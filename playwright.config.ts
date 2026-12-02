@@ -20,7 +20,17 @@ export default defineConfig({
   },
   // channel "chrome" usa o Google Chrome instalado no sistema (evita baixar o
   // chromium do Playwright). Troque/remova se preferir o chromium gerenciado.
-  projects: [{ name: "chrome", use: { ...devices["Desktop Chrome"], channel: "chrome" } }],
+  // A flag evita que o Chrome morto pelo Playwright deixe um code_sign_clone no macOS.
+  projects: [
+    {
+      name: "chrome",
+      use: {
+        ...devices["Desktop Chrome"],
+        channel: "chrome",
+        launchOptions: { args: ["--disable-features=MacAppCodeSignClone"] },
+      },
+    },
+  ],
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {

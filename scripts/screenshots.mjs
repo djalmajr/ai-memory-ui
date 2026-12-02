@@ -8,7 +8,11 @@ import { chromium } from "@playwright/test";
 const BASE = (process.env.BASE ?? "http://127.0.0.1:49374/web").replace(/\/$/, "");
 const OUT = "docs/screenshots";
 
-const browser = await chromium.launch({ channel: "chrome" });
+// A flag evita que o Chrome deixe um code_sign_clone no macOS se o script for interrompido.
+const browser = await chromium.launch({
+  channel: "chrome",
+  args: ["--disable-features=MacAppCodeSignClone"],
+});
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 
 async function shot(path, file, action) {
