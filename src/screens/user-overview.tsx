@@ -32,7 +32,6 @@ export function UserOverviewScreen() {
   return (
     <Shell
       description={<span>{t(() => m.user_overview_subtitle())}</span>}
-      crumb={[{ label: t(() => m.nav_overview()) }]}
       heading={<span>{t(() => m.nav_overview())}</span>}
       level="server"
     >

@@ -459,14 +459,14 @@ export function MySessionsScreen() {
                   {
                     id: "started",
                     label: t(() => m.sessions_col_started()),
-                    class: "w-40 tabular-nums",
+                    class: "w-48 truncate tabular-nums",
                     sortValue: (row) => row.started_at,
                     cell: (row) => formatDateTime(fromRfc3339(row.started_at)),
                   },
                   {
                     id: "ended",
                     label: t(() => m.sessions_col_ended()),
-                    class: "w-40 tabular-nums",
+                    class: "w-48 truncate tabular-nums",
                     sortValue: (row) => row.ended_at ?? "",
                     cell: (row) =>
                       row.ended_at

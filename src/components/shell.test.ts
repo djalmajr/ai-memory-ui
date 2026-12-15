@@ -158,6 +158,10 @@ describe("breadcrumb: só escopo e detalhe de workspace têm faixa", () => {
     expect(crumbItems(server({}))).toEqual([]);
   });
 
+  it("trilho de um item só (Visão geral) não vira faixa", () => {
+    expect(crumbItems(server({ crumb: [{ label: "Visão geral" }], screen: "Visão geral" }))).toEqual([]);
+  });
+
   it("detalhe de workspace tem Workspaces / <workspace> (trilho explícito da tela)", () => {
     const items = crumbItems(
       server({

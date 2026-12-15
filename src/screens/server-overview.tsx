@@ -244,7 +244,6 @@ function AdminOverviewScreen() {
   return (
     <Shell
       description={<span>{t(() => m.overview_subtitle())}</span>}
-      crumb={[{ label: t(() => m.nav_overview()) }]}
       heading={<span>{t(() => m.nav_overview())}</span>}
       level="server"
     >

@@ -576,7 +576,9 @@ function loadSidebarCollapsed(): boolean {
 
 /** Faixa de breadcrumb: só escopo (`/s/$workspace/$project/...`) e trilho explícito (detalhe de workspace). Tela de servidor não tem faixa — ela não está dentro de outra. */
 export function crumbItems(props: ShellProps): { label: string; params?: Record<string, string>; to?: string }[] {
-  if (props.crumb) return props.crumb;
+  // Trilho de um item só é título, não caminho (a tela não está dentro de
+  // outra): só um trilho com pai, como Workspaces / <workspace>, vira faixa.
+  if (props.crumb) return props.crumb.length > 1 ? props.crumb : [];
   if (!props.screen) return [];
   if (props.level === "scope" && props.scope) {
     const scope = props.scope;
