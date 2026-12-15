@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { mySessions } from "~/lib/management-api";
-import { projectScope } from "./my-sessions";
+import { filterProjects, projectScope } from "./my-sessions";
 import type { MyProject } from "~/lib/management-api";
 
 // O engine resolve o escopo por nome (`workspace_name`/`project_name`, que
@@ -56,6 +56,28 @@ describe("escopo de Minhas sessões", () => {
     expect(url).toBe("/management/v1/sessions?workspace=centralit&project=agility-v2&offset=0");
     expect(url).not.toContain(PROJECT.workspace_id);
     expect(url).not.toContain(PROJECT.project_id);
+  });
+
+  it("filtro vazio devolve todos os projetos", () => {
+    expect(filterProjects([PROJECT], "")).toEqual([PROJECT]);
+    expect(filterProjects([PROJECT], "   ")).toEqual([PROJECT]);
+  });
+
+  it("filtro acerta por workspace e por projeto, sem diferenciar maiúsculas", () => {
+    const other: MyProject = {
+      ...PROJECT,
+      workspace_name: "labs",
+      workspace_id: "01a27b73-0000-7000-8000-000000000099",
+      project_name: "beta",
+      project_id: "01a27b75-0000-7000-8000-000000000098",
+    };
+    const projects = [PROJECT, other];
+    expect(filterProjects(projects, "CENTRALIT")).toEqual([PROJECT]);
+    expect(filterProjects(projects, "centralit")).toEqual([PROJECT]);
+    expect(filterProjects(projects, "Agility-V2")).toEqual([PROJECT]);
+    expect(filterProjects(projects, "labs")).toEqual([other]);
+    expect(filterProjects(projects, "BETA")).toEqual([other]);
+    expect(filterProjects(projects, "não-existe")).toEqual([]);
   });
 
   it("chave vazia ou desconhecida não resolve escopo", () => {

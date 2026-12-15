@@ -43,12 +43,13 @@ test("navega para uma tela administrativa pela sidebar", async ({ page }) => {
 });
 
 
-test("menu do avatar abre Minha conta com o formulário de senha", async ({ page }) => {
+test("menu do avatar abre o diálogo de troca de senha", async ({ page }) => {
   await page.goto(app("/"));
   await page.getByRole("button", { name: /Root Operator/i }).click();
-  await page.getByRole("button", { name: "My account" }).click();
-  await expect(page).toHaveURL(appUrl("/account"));
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByLabel("Current password")).toBeVisible();
+  await expect(page).toHaveURL(appUrl("/"));
 });
 
 test("mobile oferece navegação por drawer e fecha com Escape", async ({ page }) => {

@@ -10,6 +10,7 @@ import {
   Clock,
   Database,
   Copy,
+  KeyRound,
   LayoutGrid,
   Mail,
   Menu,
@@ -33,6 +34,7 @@ import { adminStatus } from "~/lib/admin-api";
 import { Button } from "~/components/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
+import { PasswordChangeDialog } from "~/components/password-change-dialog";
 import { ScrollArea } from "~/components/scroll-area";
 import { useShellSearch } from "~/components/shell-search";
 import { LanguageSwitcher, ThemeToggle, userInitials } from "~/components/user-menu";
@@ -132,7 +134,6 @@ export function serverGroups(current: Tier): NavGroup[] {
       items: [
         { icon: Lock, label: () => m.nav_access(), to: "/access" },
         { icon: Clock, label: () => m.nav_my_sessions(), to: "/my-sessions" },
-        { icon: UserIcon, label: () => m.nav_account(), to: "/account" },
       ],
     });
   }
@@ -295,6 +296,8 @@ function roleLabel(current: Tier): string {
 
 function UserMenu() {
   const [open, setOpen] = createSignal(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = createSignal(false);
+  let avatarButton: HTMLButtonElement | undefined;
   const navigate = useNavigate();
 
   const label = () => authMe()?.name || authMe()?.username || "—";
@@ -312,9 +315,11 @@ function UserMenu() {
     <div class="relative">
       <Tooltip content={label() === "—" ? undefined : label()}>
       <button
+        ref={avatarButton}
         class="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         type="button"
         aria-label={label()}
+        aria-expanded={open() ? "true" : "false"}
         onClick={() => setOpen((value) => !value)}
       >
         <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
@@ -339,11 +344,11 @@ function UserMenu() {
             type="button"
             onClick={() => {
               setOpen(false);
-              navigate({ to: "/account" });
+              setPasswordDialogOpen(true);
             }}
           >
-            <UserIcon class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.nav_account())}</span>
+            <KeyRound class="shrink-0 text-muted-foreground" size={15} />
+            <span class="truncate">{t(() => m.nav_change_password())}</span>
           </button>
           <button
             class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
@@ -354,6 +359,12 @@ function UserMenu() {
             <span class="truncate">{t(() => m.user_menu_signout())}</span>
           </button>
         </div>
+      </Show>
+      <Show when={passwordDialogOpen()}>
+        <PasswordChangeDialog
+          returnFocusTo={avatarButton ?? null}
+          onClose={() => setPasswordDialogOpen(false)}
+        />
       </Show>
     </div>
   );
@@ -772,7 +783,7 @@ function CopyPathButton(props: { text: string }) {
   };
 
   return (
-    <Tooltip class="ml-auto inline-flex" content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
+    <Tooltip class="inline-flex" content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
     <button
       aria-label={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}
       class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"

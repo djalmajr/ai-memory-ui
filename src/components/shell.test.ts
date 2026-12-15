@@ -17,7 +17,7 @@ const SCOPE = { workspace: "default", project: "scratch" };
 const SERVER_PUBLIC = ["/", "/workspaces", "/help", "/graph"];
 const SERVER_MONITORING = ["/sessions", "/activity", "/audit"];
 const SERVER_ADMIN = ["/ops", "/backups", "/config"];
-const SERVER_SELF_SERVICE = ["/access", "/my-sessions", "/account"];
+const SERVER_SELF_SERVICE = ["/access", "/my-sessions"];
 
 describe("sidebar de servidor", () => {
   it("root vê tudo, com Usuários", () => {

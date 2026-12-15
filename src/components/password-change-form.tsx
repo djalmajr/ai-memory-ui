@@ -7,7 +7,7 @@ import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 // Troca de senha (`POST /auth/password` via `changePassword`): o mesmo
-// formulário serve à troca obrigatória no `/login` e à tela `/account`.
+// formulário serve à troca obrigatória no `/login` e ao modal do avatar.
 // Os rótulos do botão são getters para seguir o idioma ativo; sem eles,
 // valem os do login (troca obrigatória).
 

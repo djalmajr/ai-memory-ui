@@ -39,6 +39,22 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
   };
   const segments = () => props.path.split("/").filter(Boolean);
   const crumb = "truncate rounded-sm hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring";
+  // O copiar fica colado ao último segmento: renderizado dentro do mesmo
+  // invólucro flex do trecho final, ele não se separa na quebra de linha.
+  const copyButton = () => (
+    <Tooltip content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
+      <button
+        aria-label={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}
+        class="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        type="button"
+        onClick={() => copyPath()}
+      >
+        <Show when={copied()} fallback={<Copy size={12} />}>
+          <Check size={12} />
+        </Show>
+      </button>
+    </Tooltip>
+  );
   return (
     <nav aria-label="breadcrumb" class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
       <Link class={crumb} params={{ workspace: props.workspace }} to="/workspaces/$workspace">
@@ -69,23 +85,15 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
                 </Link>
               }
             >
-              <span class="truncate font-medium text-foreground">{segment}</span>
+              <span class="inline-flex min-w-0 items-center gap-0.5">
+                <span class="truncate font-medium text-foreground">{segment}</span>
+                {copyButton()}
+              </span>
             </Show>
           </>
         )}
       </For>
-      <Tooltip content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
-        <button
-          aria-label={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}
-          class="ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          type="button"
-          onClick={() => copyPath()}
-        >
-          <Show when={copied()} fallback={<Copy size={12} />}>
-            <Check size={12} />
-          </Show>
-        </button>
-      </Tooltip>
+      <Show when={segments().length === 0}>{copyButton()}</Show>
     </nav>
   );
 }

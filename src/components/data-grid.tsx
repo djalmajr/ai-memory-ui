@@ -64,7 +64,7 @@ function FacetFilter(props: {
   };
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background">
         <PlusCircle class="text-muted-foreground" size={16} />
         {props.label}
         <Show when={chosen().length > 0}>
@@ -117,7 +117,7 @@ function ChoiceFilter(props: GridFilter) {
   const current = () => props.options.find((option) => option.value === props.value);
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background">
         <PlusCircle class="text-muted-foreground" size={16} />
         {props.label}
         <Show when={current()}>
@@ -311,7 +311,7 @@ export function DataGrid<T>(props: {
         <div class="flex items-center gap-2">
           {props.beforeSort}
           <PopoverRoot gutter={4} open={sortOpen()} placement="bottom-end" onOpenChange={setSortOpen}>
-            <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+            <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background">
               <ArrowDownUp class="text-muted-foreground" size={16} />
               {t(() => m.table_sort())}
               <Show when={sort()}>
@@ -393,7 +393,7 @@ export function DataGrid<T>(props: {
             </PopoverPortal>
           </PopoverRoot>
           <PopoverRoot gutter={4} open={columnsOpen()} placement="bottom-end" onOpenChange={setColumnsOpen}>
-            <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+            <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background">
               <Settings2 class="text-muted-foreground" size={16} />
               {t(() => m.table_columns())}
             </PopoverTrigger>

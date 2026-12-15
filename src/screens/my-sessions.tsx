@@ -4,9 +4,9 @@ import { For, Show, createEffect, createSignal } from "solid-js";
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { ChevronLeft, ChevronRight, Eye, Trash2, X } from "~/components/icons";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Search, Trash2, X } from "~/components/icons";
+import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScrollArea } from "~/components/scroll-area";
-import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
@@ -23,6 +23,7 @@ import {
   type MySessionSummary,
   type PurgeMySessionReport,
 } from "~/lib/management-api";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 // "Minhas sessões" (`/management/v1/*`): seletor de projeto, sessões do
@@ -47,6 +48,158 @@ export function projectScope(
   if (!key) return null;
   const found = projects.find((p) => projectKey(p) === key);
   return found ? { workspace: found.workspace_name, project: found.project_name } : null;
+}
+
+/**
+ * Filtro puro do seletor buscável: casa o texto `workspace / projeto`
+ * (ou workspace, ou projeto) sem diferenciar maiúsculas; consulta vazia
+ * devolve a lista toda.
+ */
+export function filterProjects(projects: readonly MyProject[], query: string): MyProject[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...projects];
+  return projects.filter((p) => {
+    const label = `${p.workspace_name} / ${p.project_name}`.toLowerCase();
+    return (
+      label.includes(q) ||
+      p.workspace_name.toLowerCase().includes(q) ||
+      p.project_name.toLowerCase().includes(q)
+    );
+  });
+}
+
+function projectLabel(p: MyProject): string {
+  return `${p.workspace_name} / ${p.project_name}`;
+}
+
+// Seletor de projeto com busca no topo do popover (padrão do cascader):
+// digitar filtra por workspace/projeto e ↑/↓ + Enter escolhem pelo teclado.
+// O gatilho leva o id que o rótulo `for="my-sessions-project"` aponta.
+function ProjectSelector(props: {
+  onChange: (key: string) => void;
+  projects: readonly MyProject[];
+  value: string | null;
+}) {
+  const [open, setOpen] = createSignal(false);
+  const [query, setQuery] = createSignal("");
+  const [highlight, setHighlight] = createSignal(0);
+  const [width, setWidth] = createSignal(0);
+  let anchor: HTMLDivElement | undefined;
+  const measure = () => {
+    if (anchor) setWidth(anchor.offsetWidth);
+  };
+
+  const filtered = () => filterProjects(props.projects, query());
+  const selected = () => props.projects.find((p) => projectKey(p) === props.value) ?? null;
+
+  createEffect(
+    () => open(),
+    (isOpen) => {
+      if (!isOpen) return;
+      setQuery("");
+      const idx = props.projects.findIndex((p) => projectKey(p) === props.value);
+      setHighlight(idx >= 0 ? idx : 0);
+    },
+  );
+
+  const pick = (project: MyProject) => {
+    props.onChange(projectKey(project));
+    setOpen(false);
+  };
+
+  const onSearchKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setHighlight((v) => Math.min(v + 1, Math.max(0, filtered().length - 1)));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setHighlight((v) => Math.max(0, v - 1));
+    } else if (event.key === "Enter") {
+      const hit = filtered()[highlight()];
+      if (hit) {
+        event.preventDefault();
+        pick(hit);
+      }
+    }
+  };
+
+  return (
+    <div class="w-full" ref={anchor} onPointerDown={measure}>
+      <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
+        <PopoverTrigger
+          aria-haspopup="listbox"
+          class="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none transition-colors select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+          id="my-sessions-project"
+          onClick={measure}
+        >
+          <span class={cn("line-clamp-1 flex-1 text-left", !selected() && "text-muted-foreground")}>
+            {selected() ? projectLabel(selected()!) : t(() => m.my_sessions_project_placeholder())}
+          </span>
+          <ChevronDown class="shrink-0 text-muted-foreground" size={16} />
+        </PopoverTrigger>
+        <PopoverPortal>
+          <PopoverContent
+            class="z-[70] w-auto min-w-36 gap-0 p-0"
+            role="listbox"
+            style={{ width: width() > 0 ? `${width()}px` : undefined }}
+          >
+            <div class="relative border-b border-input">
+              <Search class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground" size={14} />
+              <input
+                aria-label={t(() => m.cascader_search_placeholder())}
+                autofocus
+                class="h-8 w-full bg-transparent pr-2 pl-7 text-sm outline-none placeholder:text-muted-foreground"
+                placeholder={t(() => m.cascader_search_placeholder())}
+                type="text"
+                value={query()}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setHighlight(0);
+                }}
+                onKeyDown={onSearchKeyDown}
+                onPointerDown={(event) => event.stopPropagation()}
+              />
+            </div>
+            <Show
+              when={filtered().length > 0}
+              fallback={
+                <p class="px-3 py-6 text-center text-xs text-muted-foreground">
+                  {t(() => m.cascader_no_results())}
+                </p>
+              }
+            >
+              <ScrollArea class="max-h-72 p-1">
+                <For each={filtered()}>
+                  {(project, index) => {
+                    const isSelected = () => projectKey(project) === props.value;
+                    return (
+                      <button
+                        aria-selected={isSelected() ? "true" : "false"}
+                        class={cn(
+                          "relative flex w-full cursor-default items-center rounded-md py-1 pr-8 pl-1.5 text-left text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground",
+                          index() === highlight() && "bg-accent/60",
+                          isSelected() && "font-medium",
+                        )}
+                        role="option"
+                        type="button"
+                        onClick={() => pick(project)}
+                        onMouseEnter={() => setHighlight(index())}
+                      >
+                        <span class="truncate">{projectLabel(project)}</span>
+                        <Show when={isSelected()}>
+                          <Check class="pointer-events-none absolute right-2" size={16} />
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+              </ScrollArea>
+            </Show>
+          </PopoverContent>
+        </PopoverPortal>
+      </PopoverRoot>
+    </div>
+  );
 }
 
 export function MySessionsScreen() {
@@ -188,13 +341,9 @@ export function MySessionsScreen() {
               <label class="text-sm font-medium" for="my-sessions-project">
                 {t(() => m.my_sessions_project())}
               </label>
-              <Select
-                options={(projectsQ.data ?? []).map((p) => ({
-                  label: `${p.workspace_name} / ${p.project_name}`,
-                  value: projectKey(p),
-                }))}
-                placeholder={t(() => m.my_sessions_project_placeholder())}
-                value={selectedKey() ?? ""}
+              <ProjectSelector
+                projects={projectsQ.data ?? []}
+                value={selectedKey()}
                 onChange={(value) => {
                   setSelectedKey(value || null);
                   setOffset(0);
@@ -234,6 +383,7 @@ export function MySessionsScreen() {
             <div class="flex flex-col gap-2">
               <DataGrid
                 empty={t(() => m.sessions_empty())}
+                pager={false}
                 items={rows()}
                 columns={[
                   {
@@ -311,6 +461,9 @@ export function MySessionsScreen() {
                   },
                 ]}
               />
+              {/* Único paginador desta tela: o do servidor (offset de 50).
+                  O da grade fatiaria uma página já paginada e mostraria
+                  "Página 1 de 1" — por isso `pager={false}` acima. */}
               <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1">
                 <div class="mr-auto self-start text-sm text-muted-foreground">
                   {t(() => m.sessions_page({ n: page() }))}
