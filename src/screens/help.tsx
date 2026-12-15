@@ -1,4 +1,3 @@
-import { Link } from "@tanstack/solid-router";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createSignal, onSettled } from "solid-js";
 
@@ -165,12 +164,7 @@ function Callout(props: {
         >
           {props.title}
         </strong>
-        <div
-          class={cn(
-            "text-xs leading-relaxed",
-            warning ? "text-warning-foreground" : "text-muted-foreground",
-          )}
-        >
+        <div class={cn("text-sm leading-relaxed", warning && "text-warning-foreground")}>
           {props.children}
         </div>
       </div>
@@ -183,15 +177,15 @@ function DailyCard(props: {
   title: string;
   body: string;
   children: JSX.Element;
-  foot: string;
 }) {
   return (
     <div class="flex min-w-0 flex-col gap-2 rounded-md border border-hairline bg-card p-4">
-      <span class="text-primary">{props.icon}</span>
-      <h3 class="text-sm font-medium">{props.title}</h3>
-      <p class="text-xs leading-relaxed text-muted-foreground">{props.body}</p>
+      <div class="flex items-center gap-2">
+        <span class="flex shrink-0 items-center">{props.icon}</span>
+        <h3 class="text-sm font-medium">{props.title}</h3>
+      </div>
+      <p class="text-sm leading-relaxed">{props.body}</p>
       {props.children}
-      <p class="text-xs text-muted-foreground">{props.foot}</p>
     </div>
   );
 }
@@ -200,10 +194,8 @@ function TroubleRow(props: { symptom: string; cause: string; fix: string }) {
   return (
     <tr class="border-b border-hairline last:border-b-0">
       <td class="px-3 py-2 align-top text-sm font-medium">{props.symptom}</td>
-      <td class="px-3 py-2 align-top text-xs leading-relaxed text-muted-foreground">
-        {props.cause}
-      </td>
-      <td class="px-3 py-2 align-top text-xs leading-relaxed">{props.fix}</td>
+      <td class="px-3 py-2 align-top text-sm leading-relaxed">{props.cause}</td>
+      <td class="px-3 py-2 align-top text-sm leading-relaxed">{props.fix}</td>
     </tr>
   );
 }
@@ -271,34 +263,7 @@ export function HelpScreen() {
       <div class="flex items-start gap-6" ref={rootEl}>
         <article class="flex min-w-0 flex-1 flex-col gap-8">
           <Section id="start" title={t(() => m.help_start_title())}>
-            <p class="max-w-3xl text-sm leading-relaxed">
-              {t(() => m.help_start_body())}
-            </p>
-            <div class="flex flex-col gap-2">
-              <p class="text-xs font-medium text-muted-foreground">
-                {t(() => m.help_addresses())}
-              </p>
-              <div class="flex flex-wrap items-center gap-2 text-xs">
-                <span class="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1">
-                  <span class="text-muted-foreground">
-                    {t(() => m.help_address_server())}:
-                  </span>
-                  <span class="break-all">{commands.serverUrl}</span>
-                </span>
-                <span class="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1">
-                  <span class="text-muted-foreground">
-                    {t(() => m.help_address_mcp())}:
-                  </span>
-                  <span class="break-all">{commands.mcpUrl}</span>
-                </span>
-                <span class="inline-flex items-center gap-1.5 rounded-md bg-muted px-2 py-1">
-                  <span class="text-muted-foreground">
-                    {t(() => m.help_address_key())}:
-                  </span>
-                  <span>aim_…</span>
-                </span>
-              </div>
-            </div>
+            <p class="text-sm leading-relaxed">{t(() => m.help_start_body())}</p>
           </Section>
 
           <Section id="quickstart" title={t(() => m.help_quickstart_title())}>
@@ -308,12 +273,7 @@ export function HelpScreen() {
               </HelpStep>
 
               <HelpStep number={2} title={t(() => m.help_step2_title())}>
-                <p class="text-sm leading-relaxed">
-                  {t(() => m.help_step2_body())}{" "}
-                  <Link class="text-primary underline-offset-4 hover:underline" to="/access">
-                    {t(() => m.help_step2_link())}
-                  </Link>
-                </p>
+                <p class="text-sm leading-relaxed">{t(() => m.help_step2_body())}</p>
                 <Callout title={t(() => m.help_step2_note_title())} tone="info">
                   {t(() => m.help_step2_note_body())}
                 </Callout>
@@ -368,7 +328,6 @@ export function HelpScreen() {
             <div class="grid gap-4 sm:grid-cols-2">
               <DailyCard
                 body={t(() => m.help_daily_ask_body())}
-                foot="memory_query"
                 icon={<Search size={16} />}
                 title={t(() => m.help_daily_ask_title())}
               >
@@ -378,7 +337,6 @@ export function HelpScreen() {
               </DailyCard>
               <DailyCard
                 body={t(() => m.help_daily_resume_body())}
-                foot="memory_handoff_begin / accept"
                 icon={<Repeat2 size={16} />}
                 title={t(() => m.help_daily_resume_title())}
               >
@@ -388,7 +346,6 @@ export function HelpScreen() {
               </DailyCard>
               <DailyCard
                 body={t(() => m.help_daily_durable_body())}
-                foot="memory_write_page"
                 icon={<FileText size={16} />}
                 title={t(() => m.help_daily_durable_title())}
               >
@@ -398,7 +355,6 @@ export function HelpScreen() {
               </DailyCard>
               <DailyCard
                 body={t(() => m.help_daily_project_body())}
-                foot={t(() => m.help_daily_project_foot())}
                 icon={<Folder size={16} />}
                 title={t(() => m.help_daily_project_title())}
               >
@@ -414,21 +370,53 @@ export function HelpScreen() {
           </Section>
 
           <Section id="web" title={t(() => m.help_web_title())}>
-            <p class="max-w-3xl text-sm leading-relaxed">{t(() => m.help_web_body())}</p>
-            <p class="text-sm leading-relaxed">
-              <Link class="text-primary underline-offset-4 hover:underline" to="/access">
-                {t(() => m.help_web_access_link())}
-              </Link>
-            </p>
+            <ul class="flex flex-col gap-2">
+              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
+                <strong class="shrink-0 text-sm font-medium sm:w-44">
+                  {t(() => m.help_web_workspaces_title())}
+                </strong>
+                <span class="min-w-0 text-sm leading-relaxed">
+                  {t(() => m.help_web_workspaces_body())}
+                </span>
+              </li>
+              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
+                <strong class="shrink-0 text-sm font-medium sm:w-44">
+                  {t(() => m.help_web_sessions_title())}
+                </strong>
+                <span class="min-w-0 text-sm leading-relaxed">
+                  {t(() => m.help_web_sessions_body())}
+                </span>
+              </li>
+              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
+                <strong class="shrink-0 text-sm font-medium sm:w-44">
+                  {t(() => m.help_web_handoffs_title())}
+                </strong>
+                <span class="min-w-0 text-sm leading-relaxed">
+                  {t(() => m.help_web_handoffs_body())}
+                </span>
+              </li>
+              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
+                <strong class="shrink-0 text-sm font-medium sm:w-44">
+                  {t(() => m.help_web_access_title())}
+                </strong>
+                <span class="min-w-0 text-sm leading-relaxed">
+                  {t(() => m.help_web_access_body())}
+                </span>
+              </li>
+              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
+                <strong class="shrink-0 text-sm font-medium sm:w-44">
+                  {t(() => m.help_web_change_password_title())}
+                </strong>
+                <span class="min-w-0 text-sm leading-relaxed">
+                  {t(() => m.help_web_change_password_body())}
+                </span>
+              </li>
+            </ul>
           </Section>
 
           <Section id="updates" title={t(() => m.help_updates_title())}>
-            <p class="max-w-3xl text-sm leading-relaxed">
-              {t(() => m.help_updates_routing_body())}
-            </p>
-            <p class="max-w-3xl text-sm leading-relaxed">
-              {t(() => m.help_updates_cli_body())}
-            </p>
+            <p class="text-sm leading-relaxed">{t(() => m.help_updates_routing_body())}</p>
+            <p class="text-sm leading-relaxed">{t(() => m.help_updates_cli_body())}</p>
           </Section>
 
           <Section id="trouble" title={t(() => m.help_trouble_title())}>
