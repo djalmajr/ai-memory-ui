@@ -4,7 +4,7 @@ import { For, Show, createEffect, createSignal } from "solid-js";
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Eye, Search, Trash2, X } from "~/components/icons";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
@@ -213,6 +213,37 @@ export function ProjectSelector(props: {
   );
 }
 
+function MySessionsHelp() {
+  const [open, setOpen] = createSignal(false);
+  const id = "my-sessions-help";
+  return (
+    <div class="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <Button
+        aria-describedby={id}
+        aria-label={t(() => m.my_sessions_help())}
+        size="icon-xs"
+        type="button"
+        variant="ghost"
+        onBlur={() => setOpen(false)}
+        onFocus={() => setOpen(true)}
+      >
+        <CircleHelp />
+      </Button>
+      <div
+        class={
+          open()
+            ? "absolute top-full left-0 z-50 mt-1.5 flex w-80 flex-col gap-2 rounded-md bg-foreground px-3 py-2 text-xs text-background shadow-md"
+            : "sr-only"
+        }
+        id={id}
+        role="tooltip"
+      >
+        <p>{t(() => m.my_sessions_purge_note())}</p>
+      </div>
+    </div>
+  );
+}
+
 export function MySessionsScreen() {
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const [offset, setOffset] = createSignal(0);
@@ -296,6 +327,7 @@ export function MySessionsScreen() {
     <Shell
       description={<span>{t(() => m.my_sessions_subtitle())}</span>}
       heading={<span>{t(() => m.my_sessions_title())}</span>}
+      help={<MySessionsHelp />}
       screen={t(() => m.nav_my_sessions())}
       level="server"
     >
@@ -395,6 +427,7 @@ export function MySessionsScreen() {
               <DataGrid
                 empty={t(() => m.sessions_empty())}
                 pager={false}
+                tableClass="table-fixed"
                 items={rows()}
                 columns={[
                   {
@@ -408,6 +441,20 @@ export function MySessionsScreen() {
                     search: (row) => row.agent_kind,
                     sortValue: (row) => row.agent_kind,
                     cell: (row) => row.agent_kind,
+                  },
+                  {
+                    id: "cwd",
+                    label: t(() => m.my_sessions_col_cwd()),
+                    class: "truncate text-xs",
+                    search: (row) => row.cwd ?? "",
+                    cell: (row) => row.cwd ?? "—",
+                  },
+                  {
+                    id: "observations",
+                    label: t(() => m.sessions_col_observations()),
+                    class: "w-28 text-center tabular-nums",
+                    sortValue: (row) => row.observation_count,
+                    cell: (row) => row.observation_count,
                   },
                   {
                     id: "started",
@@ -427,26 +474,12 @@ export function MySessionsScreen() {
                         : t(() => m.sessions_open()),
                   },
                   {
-                    id: "observations",
-                    label: t(() => m.sessions_col_observations()),
-                    class: "w-28 tabular-nums",
-                    sortValue: (row) => row.observation_count,
-                    cell: (row) => row.observation_count,
-                  },
-                  {
-                    id: "cwd",
-                    label: t(() => m.my_sessions_col_cwd()),
-                    class: "min-w-40 truncate text-xs",
-                    search: (row) => row.cwd ?? "",
-                    cell: (row) => row.cwd ?? "—",
-                  },
-                  {
                     id: "actions",
-                    label: "",
-                    class: "w-24",
+                    label: t(() => m.table_actions()),
+                    class: "w-[72px] text-right",
                     hideable: false,
                     cell: (row) => (
-                      <div class="flex gap-1">
+                      <div class="flex justify-end gap-1">
                         <Button
                           aria-label={t(() => m.my_sessions_view())}
                           size="icon-xs"
@@ -500,7 +533,6 @@ export function MySessionsScreen() {
                   <ChevronRight />
                 </Button>
               </div>
-              <p class="text-xs text-muted-foreground">{t(() => m.my_sessions_purge_note())}</p>
             </div>
           </Show>
         </Show>

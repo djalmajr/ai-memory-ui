@@ -6,7 +6,7 @@ import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { CircleHelp } from "~/components/icons";
+import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
@@ -40,6 +40,16 @@ type Dialog =
   | { kind: "rotate"; credential: ApiCredential }
   | { kind: "revoke"; credential: ApiCredential }
   | { kind: "secret"; label: string; token: string; source: "create" | "rotate" };
+
+/**
+ * Prévia exibida: o engine guarda só os quatro últimos caracteres com
+ * reticências (`…XXXX`) e todo segredo começa com `aim_`, então a prévia
+ * ganha o prefixo. Sem prévia, o fallback atual.
+ */
+export function credentialPreview(preview: string | null | undefined): string {
+  if (!preview) return "aim_…••••";
+  return preview.startsWith("…") ? `aim_${preview}` : preview;
+}
 
 export function AccessScreen() {
   return (
@@ -158,7 +168,7 @@ function MyKeysBody() {
           items={rows()}
           columns={[
             { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
-            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => cred.preview || "aim_…••••" },
+            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => credentialPreview(cred.preview) },
             { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
             { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
             {
@@ -181,20 +191,26 @@ function MyKeysBody() {
             },
             {
               id: "actions",
-              label: "",
-              class: "w-[100px]",
+              label: t(() => m.table_actions()),
+              class: "w-12 text-right",
               hideable: false,
               cell: (cred) => (
                 <Show when={cred.revoked_at == null}>
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setRevokeError(null);
-                      setDialog({ kind: "revoke", credential: cred });
-                    }}
-                  >
-                    {t(() => m.access_action_revoke())}
-                  </Button>
+                  <div class="flex justify-end">
+                    <Button
+                      aria-label={t(() => m.access_action_revoke())}
+                      size="icon-xs"
+                      title={t(() => m.access_action_revoke())}
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setRevokeError(null);
+                        setDialog({ kind: "revoke", credential: cred });
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
                 </Show>
               ),
             },
@@ -375,6 +391,8 @@ function AccessHelp() {
         id={id}
         role="tooltip"
       >
+        <p>{t(() => m.access_help_body())}</p>
+        <p>{t(() => m.access_secret_warning())}</p>
       </div>
     </div>
   );
@@ -457,7 +475,7 @@ export function AccessBody() {
           columns={[
             { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
             { id: "user", label: t(() => m.access_col_user()), class: "w-[150px]", sortValue: (cred) => userMap().get(cred.user_id) || cred.user_id, cell: (cred) => userMap().get(cred.user_id) || cred.user_id },
-            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => cred.preview || "aim_…••••" },
+            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => credentialPreview(cred.preview) },
             { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
             { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
             { id: "expires", label: t(() => m.access_col_expires()), class: "w-[120px]", cell: (cred) => (cred.expires_at != null ? formatDateTime(fromMicros(cred.expires_at)) : "—") },
@@ -481,17 +499,33 @@ export function AccessBody() {
             },
             {
               id: "actions",
-              label: "",
-              class: "w-[150px]",
+              label: t(() => m.table_actions()),
+              class: "w-[72px] text-right",
               hideable: false,
               cell: (cred) => (
                 <Show when={cred.revoked_at == null}>
-                  <div class="flex gap-1">
-                    <Button variant="ghost" disabled={busy() === cred.id || !canMutate(tier())} onClick={() => setDialog({ kind: "rotate", credential: cred })}>
-                      {t(() => m.access_action_rotate())}
+                  <div class="flex justify-end gap-1">
+                    <Button
+                      aria-label={t(() => m.access_action_rotate())}
+                      disabled={busy() === cred.id || !canMutate(tier())}
+                      size="icon-xs"
+                      title={t(() => m.access_action_rotate())}
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setDialog({ kind: "rotate", credential: cred })}
+                    >
+                      <RefreshCw size={14} />
                     </Button>
-                    <Button variant="ghost" disabled={busy() === cred.id || !canMutate(tier())} onClick={() => setDialog({ kind: "revoke", credential: cred })}>
-                      {t(() => m.access_action_revoke())}
+                    <Button
+                      aria-label={t(() => m.access_action_revoke())}
+                      disabled={busy() === cred.id || !canMutate(tier())}
+                      size="icon-xs"
+                      title={t(() => m.access_action_revoke())}
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setDialog({ kind: "revoke", credential: cred })}
+                    >
+                      <Trash2 size={14} />
                     </Button>
                   </div>
                 </Show>

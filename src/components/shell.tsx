@@ -574,7 +574,8 @@ function loadSidebarCollapsed(): boolean {
   }
 }
 
-function crumbItems(props: ShellProps): { label: string; params?: Record<string, string>; to?: string }[] {
+/** Faixa de breadcrumb: só escopo (`/s/$workspace/$project/...`) e trilho explícito (detalhe de workspace). Tela de servidor não tem faixa — ela não está dentro de outra. */
+export function crumbItems(props: ShellProps): { label: string; params?: Record<string, string>; to?: string }[] {
   if (props.crumb) return props.crumb;
   if (!props.screen) return [];
   if (props.level === "scope" && props.scope) {
@@ -594,14 +595,7 @@ function crumbItems(props: ShellProps): { label: string; params?: Record<string,
       { label: props.screen },
     ];
   }
-  const group = serverGroups(tier()).find(
-    (entry) => entry.title && entry.items.some((item) => t(item.label) === props.screen),
-  );
-  if (group?.title) return [{ label: t(group.title) }, { label: props.screen }];
-  return [
-    { label: t(() => m.nav_overview()), to: "/" },
-    { label: props.screen },
-  ];
+  return [];
 }
 
 export function Shell(props: ShellProps) {

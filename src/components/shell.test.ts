@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { pageCopyText, scopeCopyText, scopeGroups, serverGroups } from "~/components/shell";
+import { crumbItems, pageCopyText, scopeCopyText, scopeGroups, serverGroups } from "~/components/shell";
 import type { NavGroup } from "~/components/shell";
 import type { Tier } from "~/lib/auth";
 import { shouldLoadAdminOverview } from "~/screens/server-overview";
@@ -144,6 +144,44 @@ describe("visão geral: chama /admin ou não, por tier", () => {
   it("root e anonymous-admin mantêm a tela administrativa", () => {
     expect(shouldLoadAdminOverview("root")).toBe(true);
     expect(shouldLoadAdminOverview("anonymous-admin")).toBe(true);
+  });
+});
+
+describe("breadcrumb: só escopo e detalhe de workspace têm faixa", () => {
+  type ShellArg = Parameters<typeof crumbItems>[0];
+  const server = (extra: Partial<ShellArg>): ShellArg =>
+    ({ children: "", heading: "", level: "server", ...extra }) as ShellArg;
+
+  it("tela de servidor não tem breadcrumb", () => {
+    expect(crumbItems(server({ screen: "Workspaces" }))).toEqual([]);
+    expect(crumbItems(server({ screen: "Acesso" }))).toEqual([]);
+    expect(crumbItems(server({}))).toEqual([]);
+  });
+
+  it("detalhe de workspace tem Workspaces / <workspace> (trilho explícito da tela)", () => {
+    const items = crumbItems(
+      server({
+        crumb: [{ label: "Workspaces", to: "/workspaces" }, { label: "centralit" }],
+      }),
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0].to).toBe("/workspaces");
+    expect(items[1].label).toBe("centralit");
+  });
+
+  it("escopo tem Workspaces / workspace / projeto / tela", () => {
+    const items = crumbItems({
+      children: "",
+      heading: "",
+      level: "scope",
+      scope: { workspace: "centralit", project: "agility-v2" },
+      screen: "Wiki",
+    } as ShellArg);
+    expect(items).toHaveLength(4);
+    expect(items[0].to).toBe("/workspaces");
+    expect(items[1]).toMatchObject({ label: "centralit", to: "/workspaces/$workspace" });
+    expect(items[2]).toMatchObject({ label: "agility-v2", to: "/s/$workspace/$project" });
+    expect(items[3].label).toBe("Wiki");
   });
 });
 
