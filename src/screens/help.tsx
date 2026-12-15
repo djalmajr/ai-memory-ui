@@ -347,11 +347,9 @@ export function HelpScreen() {
                   copiedLabel={t(() => m.help_copied())}
                   copyLabel={t(() => m.help_copy())}
                   snippets={[
-                    {
-                      id: "claude-code",
-                      label: "Claude Code",
-                      code: commands.installHooks["claude-code"],
-                    },
+                    { id: "claude-code", label: "Claude Code", code: commands.installHooks["claude-code"] },
+                    { id: "codex", label: "Codex", code: commands.installHooks.codex },
+                    { id: "open-code", label: "OpenCode", code: commands.installHooks["open-code"] },
                   ]}
                 />
                 <Callout title={t(() => m.help_warning_title())} tone="warning">
