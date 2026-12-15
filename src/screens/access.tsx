@@ -1,14 +1,18 @@
+import { Link } from "@tanstack/solid-router";
+
 import { useQuery } from "~/lib/query";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import {
@@ -19,11 +23,22 @@ import {
   adminUsers,
 } from "~/lib/admin-api";
 import type { AdminUser, ApiCredential, CreatedApiCredential } from "~/lib/admin-types";
+import { BASE_PATH } from "~/lib/base-path";
+import {
+  createMyCredential,
+  myCredentials,
+  revokeMyCredential,
+  type MyCredential,
+} from "~/lib/management-api";
 import { ApiError } from "~/lib/api";
 import { canManageUsers, canMutate, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
+
+// Rota `/help` é de outro worker (paralelo): tipada como string para o
+// `Link` resolver o basepath sem depender da rota gerada ainda.
+const HELP_PATH: string = "/help";
 
 type Dialog =
   | { kind: "create" }
@@ -32,8 +47,6 @@ type Dialog =
   | { kind: "secret"; label: string; token: string; source: "create" | "rotate" };
 
 export function AccessScreen() {
-  const allowed = () => canManageUsers(tier());
-
   return (
     <Shell
       description={<span>{t(() => m.access_subtitle())}</span>}
@@ -43,17 +56,312 @@ export function AccessScreen() {
       level="server"
     >
       <Show
-        when={allowed()}
+        when={canManageUsers(tier())}
         fallback={
-          <EmptyState
-            title={t(() => m.state_empty_title())}
-            body={t(() => m.ops_admin_only())}
-          />
+          <Show
+            when={tier() === "user"}
+            fallback={
+              <EmptyState title={t(() => m.state_empty_title())} body={t(() => m.ops_admin_only())} />
+            }
+          >
+            <MyKeysBody />
+          </Show>
         }
       >
-        <AccessBody />
+        <Tabs defaultValue="mine">
+          <TabsList>
+            <TabsTrigger value="mine">{t(() => m.access_self_title())}</TabsTrigger>
+            <TabsTrigger value="all">{t(() => m.access_self_all_title())}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="mine">
+            <MyKeysBody />
+          </TabsContent>
+          <TabsContent value="all">
+            <AccessBody />
+          </TabsContent>
+        </Tabs>
       </Show>
     </Shell>
+  );
+}
+
+type MyDialog =
+  | { kind: "create" }
+  | { kind: "revoke"; credential: MyCredential }
+  | { kind: "secret"; label: string; token: string };
+
+function MyKeysBody() {
+  const credsQ = useQuery(() => ({
+    queryKey: ["management", "credentials"],
+    queryFn: myCredentials,
+  }));
+
+  const [dialog, setDialog] = createSignal<MyDialog | null>(null);
+  const [revokePending, setRevokePending] = createSignal(false);
+  const [revokeError, setRevokeError] = createSignal<string | null>(null);
+
+  const rows = () => credsQ.data ?? [];
+  const activeCount = () => rows().filter((c) => c.revoked_at == null).length;
+  const disabled = () => credsQ.error instanceof ApiError && credsQ.error.status === 404;
+
+  const confirmRevoke = async () => {
+    const d = dialog();
+    if (!d || d.kind !== "revoke") return;
+    setRevokePending(true);
+    setRevokeError(null);
+    try {
+      await revokeMyCredential(d.credential.id);
+      setDialog(null);
+      void credsQ.refetch();
+    } catch (caught) {
+      setRevokeError(caught instanceof ApiError ? caught.message : String(caught));
+    } finally {
+      setRevokePending(false);
+    }
+  };
+
+  return (
+    <div class="flex flex-col gap-4">
+      <Show when={credsQ.isPending}>
+        <div class="flex flex-col gap-2">
+          <Skeleton class="h-4 w-1/3 rounded-md" />
+          <Skeleton class="h-8 w-full rounded-md" />
+          <Skeleton class="h-8 w-full rounded-md" />
+        </div>
+      </Show>
+
+      <Show when={credsQ.isError && disabled()}>
+        <EmptyState
+          title={t(() => m.access_self_disabled_title())}
+          body={t(() => m.access_self_disabled_body())}
+        />
+      </Show>
+
+      <Show when={credsQ.isError && !disabled()}>
+        <div class="flex flex-col items-center gap-2">
+          <EmptyState
+            title={t(() => m.state_error_title())}
+            body={credsQ.error instanceof ApiError ? credsQ.error.message : t(() => m.state_error_title())}
+          />
+          <Button variant="outline" onClick={() => void credsQ.refetch()}>
+            {t(() => m.state_retry())}
+          </Button>
+        </div>
+      </Show>
+
+      <Show when={!credsQ.isPending && !credsQ.isError}>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs text-muted-foreground">
+            {t(() => m.access_self_active_count({ n: activeCount() }))}
+          </span>
+          <Link
+            class="text-xs text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+            to={HELP_PATH}
+          >
+            {t(() => m.access_self_how_to_configure())}
+          </Link>
+        </div>
+        <DataGrid
+          action={
+            <Button
+              onClick={() => setDialog({ kind: "create" })}
+            >
+              {t(() => m.access_self_new())}
+            </Button>
+          }
+          empty={t(() => m.access_self_empty())}
+          items={rows()}
+          columns={[
+            { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
+            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => cred.preview || "aim_…••••" },
+            { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
+            { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
+            {
+              id: "status",
+              label: t(() => m.access_col_status()),
+              class: "w-[100px]",
+              filter: {
+                label: t(() => m.access_col_status()),
+                value: (cred) => (cred.revoked_at != null ? "revoked" : "active"),
+                options: [
+                  { label: t(() => m.access_status_active()), value: "active" },
+                  { label: t(() => m.access_status_revoked()), value: "revoked" },
+                ],
+              },
+              cell: (cred) => (
+                <Badge variant={cred.revoked_at != null ? "error" : "success"}>
+                  {cred.revoked_at != null ? t(() => m.access_status_revoked()) : t(() => m.access_status_active())}
+                </Badge>
+              ),
+            },
+            {
+              id: "actions",
+              label: "",
+              class: "w-[100px]",
+              hideable: false,
+              cell: (cred) => (
+                <Show when={cred.revoked_at == null}>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setRevokeError(null);
+                      setDialog({ kind: "revoke", credential: cred });
+                    }}
+                  >
+                    {t(() => m.access_action_revoke())}
+                  </Button>
+                </Show>
+              ),
+            },
+          ]}
+        />
+      </Show>
+
+      <Show when={dialog()?.kind === "create"}>
+        <CreateMyCredentialDialog
+          onClose={() => setDialog(null)}
+          onCreated={(result) => {
+            void credsQ.refetch();
+            setDialog({ kind: "secret", label: result.label, token: result.token });
+          }}
+        />
+      </Show>
+
+      <Show when={dialog()?.kind === "secret" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<MyDialog, { kind: "secret" }>;
+          return <MySecretDialog label={d.label} token={d.token} onClose={() => setDialog(null)} />;
+        }}
+      </Show>
+
+      <Show when={dialog()?.kind === "revoke" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<MyDialog, { kind: "revoke" }>;
+          return (
+            <ConfirmDialog
+              body={t(() => m.access_self_revoke_body({ name: d.credential.label }))}
+              confirmLabel={t(() => m.access_action_revoke())}
+              destructive
+              error={revokeError()}
+              pending={revokePending()}
+              title={t(() => m.access_action_revoke())}
+              onClose={() => setDialog(null)}
+              onConfirm={() => void confirmRevoke()}
+            />
+          );
+        }}
+      </Show>
+    </div>
+  );
+}
+
+function CreateMyCredentialDialog(props: {
+  onClose: () => void;
+  onCreated: (result: { id: string; token: string; label: string }) => void;
+}) {
+  const [label, setLabel] = createSignal("");
+  const [pending, setPending] = createSignal(false);
+  const [formError, setFormError] = createSignal<string | null>(null);
+  const tooLong = () => label().trim().length > 128;
+
+  const submit = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const l = label().trim();
+    if (!l || tooLong() || pending()) return;
+    setPending(true);
+    setFormError(null);
+    try {
+      const result = await createMyCredential(l);
+      props.onCreated({ ...result, label: l });
+    } catch (error) {
+      setFormError(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
+          <Input
+            autofocus
+            autocomplete="off"
+            placeholder="e.g. claude-code-local"
+            value={label()}
+            onInput={(event) => setLabel(event.currentTarget.value)}
+          />
+          <Show
+            when={tooLong()}
+            fallback={<span class="text-xs text-muted-foreground">{t(() => m.access_self_label_hint())}</span>}
+          >
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_self_label_too_long())}
+            </span>
+          </Show>
+        </label>
+        <Show when={formError()}>
+          {(message) => (
+            <p class="text-xs text-destructive" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="ghost" onClick={props.onClose}>
+            {t(() => m.users_cancel())}
+          </Button>
+          <Button type="submit" disabled={pending() || label().trim().length === 0 || tooLong()}>
+            {t(() => m.access_create_submit())}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function MySecretDialog(props: { label: string; token: string; onClose: () => void }) {
+  const [copied, setCopied] = createSignal(false);
+  const origin = () => `${window.location.origin}${BASE_PATH}`;
+  const mcpExample = () =>
+    `claude mcp add --transport http --scope user ai-memory ${origin()}/mcp --header "Authorization: Bearer ${props.token}"`;
+  const hooksExample = () =>
+    `ai-memory install-hooks --agent claude-code --server-url ${origin()} --auth-token ${props.token} --apply`;
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.token);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <Modal title={t(() => m.access_secret_title({ name: props.label }))} onClose={props.onClose}>
+      <p class="text-xs text-muted-foreground">{t(() => m.access_secret_warning())}</p>
+      <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+        {props.token}
+      </code>
+      <div class="flex flex-col gap-2">
+        <p class="text-sm font-medium">{t(() => m.access_self_examples_title())}</p>
+        <p class="text-xs text-muted-foreground">{t(() => m.access_self_example_mcp())}</p>
+        <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+          {mcpExample()}
+        </code>
+        <p class="text-xs text-muted-foreground">{t(() => m.access_self_example_hooks())}</p>
+        <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+          {hooksExample()}
+        </code>
+      </div>
+      <div class="flex justify-end gap-2">
+        <Button variant="outline" onClick={() => void copy()}>
+          {copied() ? t(() => m.users_secret_copied()) : t(() => m.users_secret_copy())}
+        </Button>
+        <Button onClick={props.onClose}>{t(() => m.users_secret_done())}</Button>
+      </div>
+    </Modal>
   );
 }
 

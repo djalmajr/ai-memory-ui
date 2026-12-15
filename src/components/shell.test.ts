@@ -13,9 +13,10 @@ function targets(groups: NavGroup[]): string[] {
 
 const SCOPE = { workspace: "default", project: "scratch" };
 
-const SERVER_PUBLIC = ["/", "/workspaces", "/graph"];
+const SERVER_PUBLIC = ["/", "/workspaces", "/graph", "/help"];
 const SERVER_MONITORING = ["/sessions", "/activity", "/audit"];
 const SERVER_ADMIN = ["/ops", "/backups", "/config"];
+const SERVER_SELF_SERVICE = ["/access", "/my-sessions", "/account"];
 
 describe("sidebar de servidor", () => {
   it("root vê tudo, com Usuários", () => {
@@ -24,11 +25,12 @@ describe("sidebar de servidor", () => {
       "/workspaces",
       ...SERVER_MONITORING,
       "/graph",
-      "/access",
+      ...SERVER_SELF_SERVICE,
       "/users",
       "/ops",
       "/backups",
       "/config",
+      "/help",
     ]);
   });
   // `Capability::UserManagement` é root-only inclusive no modo anônimo:
@@ -40,12 +42,23 @@ describe("sidebar de servidor", () => {
       ...SERVER_MONITORING,
       "/graph",
       ...SERVER_ADMIN,
+      "/help",
     ]);
   });
 
   // Sessões/Atividade/Auditoria e o grupo Administração são `/admin/*`: para
   // estes degraus o engine responde 401, então nada disso pode ser oferecido.
-  const readOnly: Tier[] = ["user", "anonymous", "unauthenticated", "unreachable"];
+  it("user vê o autoatendimento, sem monitoramento administrativo nem Administração", () => {
+    expect(targets(serverGroups("user"))).toEqual([
+      "/",
+      "/workspaces",
+      "/graph",
+      ...SERVER_SELF_SERVICE,
+      "/help",
+    ]);
+  });
+
+  const readOnly: Tier[] = ["anonymous", "unauthenticated", "unreachable"];
   for (const current of readOnly) {
     it(`${current} só vê leitura pública`, () => {
       expect(targets(serverGroups(current))).toEqual(SERVER_PUBLIC);
@@ -54,7 +67,7 @@ describe("sidebar de servidor", () => {
 
   it("mantém o grupo de monitoramento titulado mesmo só com o grafo", () => {
     const groups = serverGroups("user");
-    expect(groups).toHaveLength(2);
+    expect(groups).toHaveLength(4);
     expect(groups[1].title?.()).toBeTruthy();
     expect(targets([groups[1]])).toEqual(["/graph"]);
   });

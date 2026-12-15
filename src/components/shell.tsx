@@ -122,16 +122,26 @@ export function serverGroups(current: Tier): NavGroup[] {
   monitoring.push({ icon: Waypoints, label: () => m.nav_graph(), to: "/graph" });
   groups.push({ title: () => m.nav_group_monitoring(), items: monitoring });
 
+  // Autoatendimento (`/management/v1/*` + `/auth/password`): só sessão
+  // humana real (`root`/`user`) — o engine recusa bearer e anônimo.
+  if (current === "root" || current === "user") {
+    groups.push({
+      title: () => m.nav_group_account(),
+      items: [
+        { icon: Lock, label: () => m.nav_access(), to: "/access" },
+        { icon: Clock, label: () => m.nav_my_sessions(), to: "/my-sessions" },
+        { icon: UserIcon, label: () => m.nav_account(), to: "/account" },
+      ],
+    });
+  }
+
   // O grupo Administração inteiro depende de Admin. Para `user`, `anonymous`
   // e degraus indeterminados ele nem é montado.
   if (admin) {
     const administration: NavItem[] = [];
     // `UserManagement` é root-only inclusive no modo anônimo.
     if (canManageUsers(current)) {
-      administration.push(
-        { icon: Lock, label: () => m.nav_access(), to: "/access" },
-        { icon: UserIcon, label: () => m.nav_users(), to: "/users" },
-      );
+      administration.push({ icon: UserIcon, label: () => m.nav_users(), to: "/users" });
     }
     administration.push(
       { icon: Settings2, label: () => m.nav_ops(), to: "/ops" },
@@ -140,6 +150,8 @@ export function serverGroups(current: Tier): NavGroup[] {
     );
     groups.push({ title: () => m.nav_group_admin(), items: administration });
   }
+
+  groups.push({ items: [{ icon: CircleHelp, label: () => m.nav_help(), to: "/help" }] });
 
   return groups;
 }
@@ -327,8 +339,7 @@ function UserMenu() {
             type="button"
             onClick={() => {
               setOpen(false);
-              sessionStorage.setItem("ai-memory-ui.change-password", "1");
-              navigate({ to: "/login" });
+              navigate({ to: "/account" });
             }}
           >
             <KeyRound class="shrink-0 text-muted-foreground" size={15} />

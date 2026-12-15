@@ -15,7 +15,7 @@ import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { adminMoveSession, adminPendingWrites, adminPurgeSession } from "~/lib/admin-api";
 import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import {
@@ -401,7 +401,7 @@ function ObservationsDrawer(props: {
           </Button>
         </div>
 
-        <Show when={canMutate(tier())}>
+        <Show when={isAdminTier(tier())}>
           <SessionOps
             project={props.project}
             sessionId={props.session.session_id}
