@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { scopeGroups, serverGroups } from "~/components/shell";
+import { pageCopyText, scopeCopyText, scopeGroups, serverGroups } from "~/components/shell";
 import type { NavGroup } from "~/components/shell";
 import type { Tier } from "~/lib/auth";
+import { shouldLoadAdminOverview } from "~/screens/server-overview";
 
 // A sidebar é a fronteira visível de capability: oferecer um item que o engine
 // vai recusar é mentira de UI. Por isso as asserções são a lista COMPLETA por
@@ -13,7 +14,7 @@ function targets(groups: NavGroup[]): string[] {
 
 const SCOPE = { workspace: "default", project: "scratch" };
 
-const SERVER_PUBLIC = ["/", "/workspaces", "/graph", "/help"];
+const SERVER_PUBLIC = ["/", "/workspaces", "/help", "/graph"];
 const SERVER_MONITORING = ["/sessions", "/activity", "/audit"];
 const SERVER_ADMIN = ["/ops", "/backups", "/config"];
 const SERVER_SELF_SERVICE = ["/access", "/my-sessions", "/account"];
@@ -23,6 +24,7 @@ describe("sidebar de servidor", () => {
     expect(targets(serverGroups("root"))).toEqual([
       "/",
       "/workspaces",
+      "/help",
       ...SERVER_MONITORING,
       "/graph",
       ...SERVER_SELF_SERVICE,
@@ -30,7 +32,6 @@ describe("sidebar de servidor", () => {
       "/ops",
       "/backups",
       "/config",
-      "/help",
     ]);
   });
   // `Capability::UserManagement` é root-only inclusive no modo anônimo:
@@ -39,10 +40,10 @@ describe("sidebar de servidor", () => {
     expect(targets(serverGroups("anonymous-admin"))).toEqual([
       "/",
       "/workspaces",
+      "/help",
       ...SERVER_MONITORING,
       "/graph",
       ...SERVER_ADMIN,
-      "/help",
     ]);
   });
 
@@ -52,9 +53,9 @@ describe("sidebar de servidor", () => {
     expect(targets(serverGroups("user"))).toEqual([
       "/",
       "/workspaces",
+      "/help",
       "/graph",
       ...SERVER_SELF_SERVICE,
-      "/help",
     ]);
   });
 
@@ -67,7 +68,7 @@ describe("sidebar de servidor", () => {
 
   it("mantém o grupo de monitoramento titulado mesmo só com o grafo", () => {
     const groups = serverGroups("user");
-    expect(groups).toHaveLength(4);
+    expect(groups).toHaveLength(3);
     expect(groups[1].title?.()).toBeTruthy();
     expect(targets([groups[1]])).toEqual(["/graph"]);
   });
@@ -132,5 +133,26 @@ describe("sidebar de escopo", () => {
       groups[0].items.find((item) => item.to === "/s/$workspace/$project/pending");
     expect(find(scopeGroups(SCOPE, "root", 3))?.badge?.()).toBe(3);
     expect(find(scopeGroups(SCOPE, "root"))?.badge?.()).toBeUndefined();
+  });
+});
+
+describe("visão geral: chama /admin ou não, por tier", () => {
+  it("user não chama /admin (tela própria, sem os blocos 403)", () => {
+    expect(shouldLoadAdminOverview("user")).toBe(false);
+  });
+
+  it("root e anonymous-admin mantêm a tela administrativa", () => {
+    expect(shouldLoadAdminOverview("root")).toBe(true);
+    expect(shouldLoadAdminOverview("anonymous-admin")).toBe(true);
+  });
+});
+
+describe("texto copiado pelo botão de copiar caminho", () => {
+  it("escopo copia workspace/project (nomes reais, sem o rótulo da tela)", () => {
+    expect(scopeCopyText({ workspace: "default", project: "scratch" })).toBe("default/scratch");
+  });
+
+  it("página copia o path da página na wiki, sem prefixo de escopo", () => {
+    expect(pageCopyText("notes/foo.md")).toBe("notes/foo.md");
   });
 });

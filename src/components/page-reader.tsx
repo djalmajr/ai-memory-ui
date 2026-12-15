@@ -16,6 +16,7 @@ import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 
 import { Link, useNavigate } from "@tanstack/solid-router";
 
+import { pageCopyText } from "~/components/shell";
 import { Tooltip } from "~/components/tooltip";
 import { Markdown, stripFrontmatter, stripLeadingTitle } from "~/components/markdown";
 import { Chip, KindBadge } from "~/components/ui-bits";
@@ -29,7 +30,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(copiedTimer));
   const copyPath = () => {
-    const value = `${props.workspace}/${props.project}/${props.path}`;
+    const value = pageCopyText(props.path);
     void navigator.clipboard.writeText(value).then(() => {
       setCopied(true);
       clearTimeout(copiedTimer);

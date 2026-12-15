@@ -24,8 +24,10 @@ import type {
   StatusReport,
 } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
+import { isAdminTier, tier, type Tier } from "~/lib/auth";
 import { formatRelative, fromUnixSeconds } from "~/lib/datetime";
 import { t, useLocale } from "~/lib/i18n";
+import { UserOverviewScreen } from "~/screens/user-overview";
 import { formatBytes } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -202,7 +204,21 @@ function QueryBlock(props: {
   );
 }
 
+/**
+ * Só tiers Admin montam a tela administrativa (e suas queries `/admin/*`):
+ * para `user` o engine responde 403 e a tela é a versão própria
+ * (`UserOverviewScreen`), sem nenhuma chamada a `/admin`.
+ */
+export function shouldLoadAdminOverview(current: Tier): boolean {
+  return isAdminTier(current);
+}
+
 export function ServerOverviewScreen() {
+  if (!shouldLoadAdminOverview(tier())) return <UserOverviewScreen />;
+  return <AdminOverviewScreen />;
+}
+
+function AdminOverviewScreen() {
   const statusQ = useQuery<StatusReport>(() => ({
     queryFn: adminStatus,
     queryKey: ["admin", "status"],

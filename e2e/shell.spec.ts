@@ -43,11 +43,11 @@ test("navega para uma tela administrativa pela sidebar", async ({ page }) => {
 });
 
 
-test("menu de troca de senha abre o formulário autenticado", async ({ page }) => {
+test("menu do avatar abre Minha conta com o formulário de senha", async ({ page }) => {
   await page.goto(app("/"));
   await page.getByRole("button", { name: /Root Operator/i }).click();
-  await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page).toHaveURL(appUrl("/login"));
+  await page.getByRole("button", { name: "My account" }).click();
+  await expect(page).toHaveURL(appUrl("/account"));
   await expect(page.getByLabel("Current password")).toBeVisible();
 });
 

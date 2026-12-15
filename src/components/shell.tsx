@@ -4,11 +4,12 @@ import {
   Archive,
   BookOpen,
   Brain,
+  Check,
   ChevronLeft,
   CircleHelp,
   Clock,
   Database,
-  KeyRound,
+  Copy,
   LayoutGrid,
   Mail,
   Menu,
@@ -104,6 +105,7 @@ export function serverGroups(current: Tier): NavGroup[] {
       items: [
         { icon: LayoutGrid, label: () => m.nav_overview(), to: "/" },
         { icon: Layers, label: () => m.nav_workspaces(), to: "/workspaces" },
+        { icon: CircleHelp, label: () => m.nav_help(), to: "/help" },
       ],
     },
   ];
@@ -150,8 +152,6 @@ export function serverGroups(current: Tier): NavGroup[] {
     );
     groups.push({ title: () => m.nav_group_admin(), items: administration });
   }
-
-  groups.push({ items: [{ icon: CircleHelp, label: () => m.nav_help(), to: "/help" }] });
 
   return groups;
 }
@@ -342,8 +342,8 @@ function UserMenu() {
               navigate({ to: "/account" });
             }}
           >
-            <KeyRound class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.user_menu_change_password())}</span>
+            <UserIcon class="shrink-0 text-muted-foreground" size={15} />
+            <span class="truncate">{t(() => m.nav_account())}</span>
           </button>
           <button
             class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
@@ -727,7 +727,7 @@ export function Shell(props: ShellProps) {
             }
           >
             <Show when={crumbItems(props).length > 0}>
-              <CrumbBar items={crumbItems(props)} />
+              <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
             </Show>
             {props.children}
           </div>
@@ -745,7 +745,52 @@ export function ScopeBreadcrumb(props: { scope: ScopeRef; screen: string }) {
   return <span>{props.screen}</span>;
 }
 
-function CrumbBar(props: { items: { label: string; params?: Record<string, string>; to?: string }[] }) {
+/** Texto copiado na faixa de breadcrumb de uma tela de escopo: só `workspace/project` (nomes reais, sem o rótulo da tela). */
+export function scopeCopyText(scope: ScopeRef): string {
+  return `${scope.workspace}/${scope.project}`;
+}
+
+/** Texto copiado na leitura de página: o `path` da página na wiki, como recebido (`notes/foo.md`). */
+export function pageCopyText(path: string): string {
+  return path;
+}
+
+function CopyPathButton(props: { text: string }) {
+  const [copied, setCopied] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(props.text);
+    } catch {
+      return;
+    }
+    setCopied(true);
+    clearTimeout(timer);
+    timer = setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <Tooltip class="ml-auto inline-flex" content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
+    <button
+      aria-label={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}
+      class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      type="button"
+      onClick={() => void copy()}
+    >
+      <Show when={copied()} fallback={<Copy size={12} />}>
+        <Check size={12} />
+      </Show>
+    </button>
+    </Tooltip>
+  );
+}
+
+function CrumbBar(props: {
+  items: { label: string; params?: Record<string, string>; to?: string }[];
+  scope?: ScopeRef;
+}) {
   return (
     <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
       <nav aria-label="breadcrumb" class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
@@ -776,6 +821,9 @@ function CrumbBar(props: { items: { label: string; params?: Record<string, strin
             );
           }}
         </For>
+        <Show when={props.scope}>
+          {(scope) => <CopyPathButton text={scopeCopyText(scope())} />}
+        </Show>
       </nav>
     </div>
   );

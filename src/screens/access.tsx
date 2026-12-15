@@ -1,5 +1,3 @@
-import { Link } from "@tanstack/solid-router";
-
 import { useQuery } from "~/lib/query";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -36,10 +34,6 @@ import { canManageUsers, canMutate, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
-
-// Rota `/help` é de outro worker (paralelo): tipada como string para o
-// `Link` resolver o basepath sem depender da rota gerada ainda.
-const HELP_PATH: string = "/help";
 
 type Dialog =
   | { kind: "create" }
@@ -102,7 +96,6 @@ function MyKeysBody() {
   const [revokeError, setRevokeError] = createSignal<string | null>(null);
 
   const rows = () => credsQ.data ?? [];
-  const activeCount = () => rows().filter((c) => c.revoked_at == null).length;
   // Só o 404 sem `error` de escopo é "desligado": o 404 de revogar
   // (`credential not found`) nunca pode virar esse estado.
   const disabled = () => isManagementRouteMissing(credsQ.error);
@@ -153,17 +146,6 @@ function MyKeysBody() {
       </Show>
 
       <Show when={!credsQ.isPending && !credsQ.isError}>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="text-xs text-muted-foreground">
-            {t(() => m.access_self_active_count({ n: activeCount() }))}
-          </span>
-          <Link
-            class="text-xs text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-            to={HELP_PATH}
-          >
-            {t(() => m.access_self_how_to_configure())}
-          </Link>
-        </div>
         <DataGrid
           action={
             <Button
