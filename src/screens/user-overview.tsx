@@ -6,7 +6,6 @@ import { CircleHelp, Clock, Lock } from "~/components/icons";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
-import { ApiError } from "~/lib/api";
 import { t } from "~/lib/i18n";
 import { isManagementRouteMissing, myProjects } from "~/lib/management-api";
 import { useQuery } from "~/lib/query";
@@ -64,7 +63,7 @@ export function UserOverviewScreen() {
               <div class="flex flex-col items-start gap-2" role="alert">
                 <strong class="text-sm">{t(() => m.state_error_title())}</strong>
                 <p class="text-sm text-destructive">
-                  {projectsQ.error instanceof ApiError ? projectsQ.error.message : t(() => m.state_error_title())}
+                  {projectsQ.error instanceof Error ? projectsQ.error.message : String(projectsQ.error)}
                 </p>
                 <Button onClick={() => void projectsQ.refetch()} type="button" variant="outline">
                   {t(() => m.state_retry())}
