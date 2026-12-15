@@ -1,5 +1,5 @@
 import { Portal } from "@solidjs/web";
-import { Show, createSignal, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { Button } from "~/components/button";
 import { CheckCircle2, X } from "~/components/icons";
@@ -22,11 +22,25 @@ export function PasswordChangeDialog(props: {
   const previousFocus =
     typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
 
+  // Esc no documento, não só no painel: se o foco cair no `body` (o botão
+  // focado some quando o formulário vira a confirmação), o Esc ainda fecha.
+  const onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") props.onClose();
+  };
+
   onSettled(() => {
     dialog?.focus();
+    document.addEventListener("keydown", onDocumentKeyDown);
     return () => {
+      document.removeEventListener("keydown", onDocumentKeyDown);
       (props.returnFocusTo ?? previousFocus)?.focus();
     };
+  });
+
+  // A confirmação desmonta o botão de enviar, que estava focado: devolve o
+  // foco ao diálogo para o Tab continuar preso.
+  createEffect(changed, (done) => {
+    if (done) dialog?.focus();
   });
 
   const trapTab = (event: KeyboardEvent) => {
@@ -42,7 +56,9 @@ export function PasswordChangeDialog(props: {
     }
     const first = focusable[0]!;
     const last = focusable[focusable.length - 1]!;
-    if (event.shiftKey && document.activeElement === first) {
+    // O foco inicial fica no próprio contêiner: Shift+Tab dali também volta
+    // ao último elemento, senão escaparia para antes do portal.
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
       event.preventDefault();
       last.focus();
     } else if (!event.shiftKey && document.activeElement === last) {
@@ -66,10 +82,7 @@ export function PasswordChangeDialog(props: {
           role="dialog"
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => {
-            trapTab(event);
-            if (event.key === "Escape") props.onClose();
-          }}
+          onKeyDown={trapTab}
         >
           <Button
             aria-label={t(() => m.about_close())}

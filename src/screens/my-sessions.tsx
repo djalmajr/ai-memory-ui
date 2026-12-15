@@ -75,7 +75,7 @@ function projectLabel(p: MyProject): string {
 // Seletor de projeto com busca no topo do popover (padrão do cascader):
 // digitar filtra por workspace/projeto e ↑/↓ + Enter escolhem pelo teclado.
 // O gatilho leva o id que o rótulo `for="my-sessions-project"` aponta.
-function ProjectSelector(props: {
+export function ProjectSelector(props: {
   onChange: (key: string) => void;
   projects: readonly MyProject[];
   value: string | null;
@@ -99,6 +99,16 @@ function ProjectSelector(props: {
       setQuery("");
       const idx = props.projects.findIndex((p) => projectKey(p) === props.value);
       setHighlight(idx >= 0 ? idx : 0);
+    },
+  );
+
+  // Destaque mudou (↑/↓ ou hover) → rola o item para dentro da lista, como
+  // a paleta de comandos; sem isso o Enter escolheria um projeto invisível.
+  createEffect(
+    () => (open() ? highlight() : -1),
+    (idx) => {
+      if (idx < 0 || typeof document === "undefined") return;
+      document.getElementById(`my-sessions-project-option-${idx}`)?.scrollIntoView?.({ block: "nearest" });
     },
   );
 
@@ -180,6 +190,7 @@ function ProjectSelector(props: {
                           index() === highlight() && "bg-accent/60",
                           isSelected() && "font-medium",
                         )}
+                        id={`my-sessions-project-option-${index()}`}
                         role="option"
                         type="button"
                         onClick={() => pick(project)}
