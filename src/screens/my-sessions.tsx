@@ -14,6 +14,7 @@ import { ApiError } from "~/lib/api";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import {
+  isManagementRouteMissing,
   myProjects,
   mySessionObservations,
   mySessions,
@@ -34,18 +35,18 @@ function projectKey(p: MyProject): string {
   return JSON.stringify([p.workspace_id, p.project_id]);
 }
 
-function parseProjectKey(key: string | null): { workspace: string; project: string } | null {
+/**
+ * A chave do seletor são os ids; o escopo que vai para o engine são os
+ * NOMES (`workspace_name`/`project_name`) — `scope()` no engine resolve por
+ * nome, e com ids responde 404 `project not found`.
+ */
+export function projectScope(
+  projects: readonly MyProject[],
+  key: string | null,
+): { workspace: string; project: string } | null {
   if (!key) return null;
-  try {
-    const [workspace, project] = JSON.parse(key) as [string, string];
-    return workspace && project ? { workspace, project } : null;
-  } catch {
-    return null;
-  }
-}
-
-function isNotFound(error: Error | null): boolean {
-  return error instanceof ApiError && error.status === 404;
+  const found = projects.find((p) => projectKey(p) === key);
+  return found ? { workspace: found.workspace_name, project: found.project_name } : null;
 }
 
 export function MySessionsScreen() {
@@ -60,12 +61,12 @@ export function MySessionsScreen() {
   const [purgeError, setPurgeError] = createSignal<string | null>(null);
   const [rowError, setRowError] = createSignal<string | null>(null);
 
-  const scope = () => parseProjectKey(selectedKey());
-
   const projectsQ = useQuery(() => ({
     queryKey: ["management", "projects"],
     queryFn: myProjects,
   }));
+
+  const scope = () => projectScope(projectsQ.data ?? [], selectedKey());
 
   createEffect(
     () => [projectsQ.data, selectedKey()] as const,
@@ -150,14 +151,14 @@ export function MySessionsScreen() {
           </div>
         </Show>
 
-        <Show when={projectsQ.isError && isNotFound(projectsQ.error)}>
+        <Show when={projectsQ.isError && isManagementRouteMissing(projectsQ.error)}>
           <EmptyState
             title={t(() => m.my_sessions_disabled_title())}
             body={t(() => m.my_sessions_disabled_body())}
           />
         </Show>
 
-        <Show when={projectsQ.isError && !isNotFound(projectsQ.error)}>
+        <Show when={projectsQ.isError && !isManagementRouteMissing(projectsQ.error)}>
           <div class="flex flex-col items-start gap-2">
             <EmptyState
               title={t(() => m.state_error_title())}
@@ -213,14 +214,10 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && sessionsQ.isError && isNotFound(sessionsQ.error)}>
-            <EmptyState
-              title={t(() => m.my_sessions_disabled_title())}
-              body={t(() => m.my_sessions_disabled_body())}
-            />
-          </Show>
-
-          <Show when={scope() && sessionsQ.isError && !isNotFound(sessionsQ.error)}>
+          {/* O 404 de GET /projects já decidiu se a rota existe: qualquer
+              erro de sessões daqui para baixo (404 de escopo incluso) é erro
+              comum com a mensagem do engine, nunca "desligado". */}
+          <Show when={scope() && sessionsQ.isError}>
             <div class="flex flex-col items-start gap-2" role="alert">
               <p class="text-sm text-destructive">
                 {sessionsQ.error instanceof ApiError

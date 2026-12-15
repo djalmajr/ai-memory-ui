@@ -75,6 +75,25 @@ export interface PurgeMySessionReport {
   files_failed: number;
 }
 
+/**
+ * "Recurso desligado" só quando a rota não existe: um 404 com `error` de
+ * escopo (`project not found`, `session not found`, `credential not found`)
+ * é um erro comum com a mensagem do engine — a rota existe e respondeu.
+ */
+const SCOPE_NOT_FOUND_MESSAGES = new Set([
+  "project not found",
+  "session not found",
+  "credential not found",
+]);
+
+export function isManagementRouteMissing(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    !SCOPE_NOT_FOUND_MESSAGES.has(error.message)
+  );
+}
+
 async function managementFetch(path: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);

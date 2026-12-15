@@ -26,6 +26,7 @@ import type { AdminUser, ApiCredential, CreatedApiCredential } from "~/lib/admin
 import { BASE_PATH } from "~/lib/base-path";
 import {
   createMyCredential,
+  isManagementRouteMissing,
   myCredentials,
   revokeMyCredential,
   type MyCredential,
@@ -102,7 +103,9 @@ function MyKeysBody() {
 
   const rows = () => credsQ.data ?? [];
   const activeCount = () => rows().filter((c) => c.revoked_at == null).length;
-  const disabled = () => credsQ.error instanceof ApiError && credsQ.error.status === 404;
+  // Só o 404 sem `error` de escopo é "desligado": o 404 de revogar
+  // (`credential not found`) nunca pode virar esse estado.
+  const disabled = () => isManagementRouteMissing(credsQ.error);
 
   const confirmRevoke = async () => {
     const d = dialog();
@@ -347,11 +350,11 @@ function MySecretDialog(props: { label: string; token: string; onClose: () => vo
       <div class="flex flex-col gap-2">
         <p class="text-sm font-medium">{t(() => m.access_self_examples_title())}</p>
         <p class="text-xs text-muted-foreground">{t(() => m.access_self_example_mcp())}</p>
-        <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+        <code class="whitespace-pre-wrap break-words rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
           {mcpExample()}
         </code>
         <p class="text-xs text-muted-foreground">{t(() => m.access_self_example_hooks())}</p>
-        <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+        <code class="whitespace-pre-wrap break-words rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
           {hooksExample()}
         </code>
       </div>

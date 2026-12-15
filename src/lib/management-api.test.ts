@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 
 import {
   createMyCredential,
+  isManagementRouteMissing,
   myCredentials,
   myProjects,
   mySessionObservations,
@@ -148,6 +149,26 @@ describe("sessão, CSRF e bearer", () => {
     fetchMock.mockResolvedValueOnce(response({ id: "c1", token: "aim_x" }));
     await createMyCredential("laptop");
     expect(headers()["X-CSRF-Token"]).toBe("csrf123");
+  });
+});
+
+describe("isManagementRouteMissing (recurso desligado)", () => {
+  it("404 genérico (rota ausente) conta como desligado", () => {
+    expect(isManagementRouteMissing(new ApiError(404, "404 Not Found"))).toBe(true);
+    expect(isManagementRouteMissing(new ApiError(404, "not found"))).toBe(true);
+  });
+
+  it("404 com error de escopo NÃO conta como desligado (vira erro comum)", () => {
+    expect(isManagementRouteMissing(new ApiError(404, "project not found"))).toBe(false);
+    expect(isManagementRouteMissing(new ApiError(404, "session not found"))).toBe(false);
+    expect(isManagementRouteMissing(new ApiError(404, "credential not found"))).toBe(false);
+  });
+
+  it("não-404 e não-ApiError não contam como desligado", () => {
+    expect(isManagementRouteMissing(new ApiError(403, "project access denied"))).toBe(false);
+    expect(isManagementRouteMissing(new ApiError(500, "boom"))).toBe(false);
+    expect(isManagementRouteMissing(new Error("404 Not Found"))).toBe(false);
+    expect(isManagementRouteMissing(null)).toBe(false);
   });
 });
 

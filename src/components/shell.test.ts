@@ -58,7 +58,7 @@ describe("sidebar de servidor", () => {
     ]);
   });
 
-  const readOnly: Tier[] = ["anonymous", "unauthenticated", "unreachable"];
+  const readOnly: Tier[] = ["anonymous", "must-change-password", "unauthenticated", "unreachable"];
   for (const current of readOnly) {
     it(`${current} só vê leitura pública`, () => {
       expect(targets(serverGroups(current))).toEqual(SERVER_PUBLIC);
