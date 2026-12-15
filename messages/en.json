@@ -820,7 +820,6 @@
   "my_sessions_title": "My sessions",
   "my_sessions_subtitle": "Sessions from your agents, by project",
   "my_sessions_project": "Project",
-  "my_sessions_project_placeholder": "Select a project",
   "my_sessions_empty_project": "Select a project to see its sessions.",
   "my_sessions_no_projects": "No projects are available for your account.",
   "my_sessions_disabled_title": "Session management is not enabled",

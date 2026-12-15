@@ -211,7 +211,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                 {
                   id: "project",
                   label: t(() => m.workspaces_col_project()),
-                  class: "w-48",
+                  class: "w-[45%] truncate",
                   search: (row) => row.project_name,
                   sortValue: (row) => row.project_name,
                   cell: (row) => (
@@ -227,14 +227,14 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                 {
                   id: "pages",
                   label: t(() => m.workspaces_col_pages()),
-                  class: "w-24 tabular-nums",
+                  class: "w-32 text-center tabular-nums",
                   sortValue: (row) => row.page_count,
                   cell: (row) => row.page_count,
                 },
                 {
                   id: "updated",
                   label: t(() => m.workspaces_col_updated()),
-                  class: "w-36",
+                  class: "w-44 truncate tabular-nums",
                   sortValue: (row) => row.last_updated ?? "",
                   cell: (row) => formatDateShort(row.last_updated),
                 },
@@ -243,6 +243,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                       {
                         id: "actions",
                         label: "",
+                        class: "w-32",
                         hideable: false,
                         cell: (row: (typeof projectsQ.data) extends (infer R)[] | undefined ? R : never) => (
                           <div class="flex justify-end gap-1">

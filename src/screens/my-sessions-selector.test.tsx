@@ -2,7 +2,7 @@ import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MyProject } from "~/lib/management-api";
-import { ProjectSelector } from "./my-sessions";
+import { ProjectFilter } from "./my-sessions";
 
 // jsdom não tem ResizeObserver, que a ScrollArea da lista usa.
 globalThis.ResizeObserver ??= class {
@@ -13,7 +13,7 @@ globalThis.ResizeObserver ??= class {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function project(i: number): MyProject {
+function project(i: number, over: Partial<MyProject> = {}): MyProject {
   return {
     workspace_id: `ws-${i}`,
     workspace_name: "centralit",
@@ -25,15 +25,88 @@ function project(i: number): MyProject {
     open_session_count: 0,
     last_updated: "",
     last_activity: "",
+    ...over,
   };
 }
+
+const keyOf = (p: MyProject) => JSON.stringify([p.workspace_id, p.project_id]);
+const labelOf = (p: MyProject) => `${p.workspace_name} / ${p.project_name}`;
+
+function setup(projects: MyProject[], value: string | null, onChange: (key: string) => void) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(
+    () => <ProjectFilter projects={projects} value={value} onChange={onChange} />,
+    host,
+  );
+  return { dispose, host };
+}
+
+async function openChip() {
+  document.querySelector<HTMLElement>("#my-sessions-project")!.click();
+  await tick();
+  return document.querySelector<HTMLInputElement>('[role="listbox"] input')!;
+}
+
+function keydown(target: Element, key: string) {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+}
+
+function typeSearch(text: string) {
+  const input = document.querySelector<HTMLInputElement>('[role="listbox"] input')!;
+  input.value = text;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+const optionLabels = () =>
+  Array.from(document.querySelectorAll('[role="option"]')).map((el) => el.textContent?.trim());
 
 afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
 });
 
-describe("ProjectSelector: destaque por teclado", () => {
+describe("ProjectFilter: chip na barra da grade", () => {
+  it("mostra o rótulo Projeto e o valor escolhido no chip, e abre a lista ao clicar", async () => {
+    const projects = [project(0), project(1), project(2)];
+    const { dispose } = setup(projects, keyOf(projects[1]), () => {});
+    await tick();
+
+    const trigger = document.querySelector<HTMLElement>("#my-sessions-project")!;
+    // Mesmo visual dos chips de faceta do DataGrid: borda tracejada.
+    expect(trigger.className).toContain("border-dashed");
+    expect(trigger.textContent).toContain(labelOf(projects[1]));
+
+    const input = await openChip();
+    expect(input).not.toBeNull();
+    expect(optionLabels()).toEqual(projects.map(labelOf));
+    dispose();
+  });
+
+  it("busca por workspace/projeto filtra a lista sem diferenciar maiúsculas", async () => {
+    const projects = [
+      project(0, { project_name: "alpha" }),
+      project(1, { workspace_id: "ws-labs", workspace_name: "labs", project_name: "beta" }),
+      project(2, { project_name: "gama" }),
+    ];
+    const { dispose } = setup(projects, keyOf(projects[0]), () => {});
+    await tick();
+    await openChip();
+
+    typeSearch("labs");
+    await tick();
+    expect(optionLabels()).toEqual(["labs / beta"]);
+
+    typeSearch("CENTRALIT");
+    await tick();
+    expect(optionLabels()).toEqual(["centralit / alpha", "centralit / gama"]);
+
+    typeSearch("não-existe");
+    await tick();
+    expect(optionLabels()).toEqual([]);
+    dispose();
+  });
+
   it("rola o item destacado para dentro da lista ao descer com a seta", async () => {
     // jsdom não implementa scrollIntoView: registra quem foi rolado.
     const scrolled: string[] = [];
@@ -41,22 +114,46 @@ describe("ProjectSelector: destaque por teclado", () => {
       scrolled.push(this.id);
     });
     const projects = Array.from({ length: 20 }, (_, i) => project(i));
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    const dispose = render(
-      () => <ProjectSelector projects={projects} value={null} onChange={() => {}} />,
-      host,
-    );
+    const { dispose } = setup(projects, null, () => {});
     await tick();
-    document.querySelector<HTMLElement>("#my-sessions-project")!.click();
-    await tick();
-    const input = document.querySelector<HTMLInputElement>('[role="listbox"] input')!;
-    expect(input).not.toBeNull();
+    const input = await openChip();
     for (let i = 0; i < 12; i++) {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      keydown(input, "ArrowDown");
     }
     await tick();
     expect(scrolled.at(-1)).toBe("my-sessions-project-option-12");
+    dispose();
+  });
+
+  it("Enter escolhe o projeto destacado e fecha a lista", async () => {
+    const chosen: string[] = [];
+    const projects = [project(0), project(1), project(2)];
+    const { dispose } = setup(projects, keyOf(projects[0]), (key) => chosen.push(key));
+    await tick();
+    const input = await openChip();
+
+    keydown(input, "ArrowDown");
+    await tick();
+    keydown(input, "Enter");
+    await tick();
+
+    expect(chosen).toEqual([keyOf(projects[1])]);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    dispose();
+  });
+
+  it("Esc fecha a lista sem escolher projeto", async () => {
+    const chosen: string[] = [];
+    const projects = [project(0), project(1)];
+    const { dispose } = setup(projects, keyOf(projects[0]), (key) => chosen.push(key));
+    await tick();
+    const input = await openChip();
+
+    keydown(input, "Escape");
+    await tick();
+
+    expect(chosen).toEqual([]);
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
     dispose();
   });
 });

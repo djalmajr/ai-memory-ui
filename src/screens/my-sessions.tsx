@@ -1,10 +1,11 @@
 import { useQuery } from "~/lib/query";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
+import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
+import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, PlusCircle, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
@@ -26,7 +27,7 @@ import {
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
-// "Minhas sessões" (`/management/v1/*`): seletor de projeto, sessões do
+// "Minhas sessões" (`/management/v1/*`): filtro de projeto na barra da grade, sessões do
 // projeto (página de 50 por offset), observações em drawer e purge em dois
 // passos — `dry_run` mostra as contagens, `confirm` apaga.
 
@@ -72,10 +73,12 @@ function projectLabel(p: MyProject): string {
   return `${p.workspace_name} / ${p.project_name}`;
 }
 
-// Seletor de projeto com busca no topo do popover (padrão do cascader):
-// digitar filtra por workspace/projeto e ↑/↓ + Enter escolhem pelo teclado.
-// O gatilho leva o id que o rótulo `for="my-sessions-project"` aponta.
-export function ProjectSelector(props: {
+// Filtro de projeto como chip na barra da grade, com o mesmo visual dos
+// chips de faceta do `DataGrid` (borda tracejada, rótulo e valor escolhido
+// em badge): seleção única, sem "limpar" — sempre há um projeto escolhido.
+// O popover tem busca no topo (padrão do cascader): digitar filtra por
+// workspace/projeto e ↑/↓ + Enter escolhem pelo teclado, Esc fecha.
+export function ProjectFilter(props: {
   onChange: (key: string) => void;
   projects: readonly MyProject[];
   value: string | null;
@@ -83,11 +86,6 @@ export function ProjectSelector(props: {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const [highlight, setHighlight] = createSignal(0);
-  const [width, setWidth] = createSignal(0);
-  let anchor: HTMLDivElement | undefined;
-  const measure = () => {
-    if (anchor) setWidth(anchor.offsetWidth);
-  };
 
   const filtered = () => filterProjects(props.projects, query());
   const selected = () => props.projects.find((p) => projectKey(p) === props.value) ?? null;
@@ -130,29 +128,34 @@ export function ProjectSelector(props: {
         event.preventDefault();
         pick(hit);
       }
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      setOpen(false);
     }
   };
 
   return (
-    <div class="w-full" ref={anchor} onPointerDown={measure}>
       <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
         <PopoverTrigger
           aria-haspopup="listbox"
-          class="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none transition-colors select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background"
           id="my-sessions-project"
-          onClick={measure}
         >
-          <span class={cn("line-clamp-1 flex-1 text-left", !selected() && "text-muted-foreground")}>
-            {selected() ? projectLabel(selected()!) : t(() => m.my_sessions_project_placeholder())}
-          </span>
-          <ChevronDown class="shrink-0 text-muted-foreground" size={16} />
+          <PlusCircle class="text-muted-foreground" size={16} />
+          {t(() => m.my_sessions_project())}
+          <Show when={selected()}>
+            {(project) => (
+              <>
+                <span class="mx-0.5 h-4 w-px bg-border" />
+                <Badge class="max-w-56 truncate rounded-sm px-1 font-normal" variant="secondary">
+                  {projectLabel(project())}
+                </Badge>
+              </>
+            )}
+          </Show>
         </PopoverTrigger>
         <PopoverPortal>
-          <PopoverContent
-            class="z-[70] w-auto min-w-36 gap-0 p-0"
-            role="listbox"
-            style={{ width: width() > 0 ? `${width()}px` : undefined }}
-          >
+          <PopoverContent class="z-[70] w-72 max-w-[calc(100vw-2rem)] gap-0 p-0" role="listbox">
             <div class="relative border-b border-input">
               <Search class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground" size={14} />
               <input
@@ -209,7 +212,6 @@ export function ProjectSelector(props: {
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
-    </div>
   );
 }
 
@@ -323,6 +325,21 @@ export function MySessionsScreen() {
     }
   };
 
+  // O chip vive na barra da grade (slot `leading`, ao lado do chip
+  // "Agente"); nos estados sem grade — antes da primeira escolha e
+  // enquanto as sessões carregam ou falham — a mesma linha o mostra,
+  // para trocar de projeto não depender de a consulta responder.
+  const ProjectChip = () => (
+    <ProjectFilter
+      projects={projectsQ.data ?? []}
+      value={selectedKey()}
+      onChange={(value) => {
+        setSelectedKey(value || null);
+        setOffset(0);
+      }}
+    />
+  );
+
   return (
     <Shell
       description={<span>{t(() => m.my_sessions_subtitle())}</span>}
@@ -371,36 +388,29 @@ export function MySessionsScreen() {
         </Show>
 
         <Show when={!projectsQ.isPending && !projectsQ.isError}>
-          <Show
-            when={(projectsQ.data ?? []).length > 0}
-            fallback={
-              <EmptyState
-                title={t(() => m.state_empty_title())}
-                body={t(() => m.my_sessions_no_projects())}
-              />
-            }
-          >
-            <div class="flex max-w-sm flex-col gap-1.5">
-              <label class="text-sm font-medium" for="my-sessions-project">
-                {t(() => m.my_sessions_project())}
-              </label>
-              <ProjectSelector
-                projects={projectsQ.data ?? []}
-                value={selectedKey()}
-                onChange={(value) => {
-                  setSelectedKey(value || null);
-                  setOffset(0);
-                }}
-              />
-            </div>
+          <Show when={(projectsQ.data ?? []).length === 0}>
+            <EmptyState
+              title={t(() => m.state_empty_title())}
+              body={t(() => m.my_sessions_no_projects())}
+            />
           </Show>
 
           <Show when={!scope()}>
-            <p class="text-xs text-muted-foreground">{t(() => m.my_sessions_empty_project())}</p>
+            <div class="flex flex-col gap-2">
+              <Show when={(projectsQ.data ?? []).length > 0}>
+                <div class="flex flex-wrap items-center gap-2 p-1">
+                  <ProjectChip />
+                </div>
+              </Show>
+              <p class="text-xs text-muted-foreground">{t(() => m.my_sessions_empty_project())}</p>
+            </div>
           </Show>
 
           <Show when={scope() && sessionsQ.isPending}>
             <div class="flex flex-col gap-2">
+              <div class="flex flex-wrap items-center gap-2 p-1">
+                <ProjectChip />
+              </div>
               <Skeleton class="h-8 w-full rounded-md" />
               <Skeleton class="h-8 w-full rounded-md" />
             </div>
@@ -410,15 +420,20 @@ export function MySessionsScreen() {
               erro de sessões daqui para baixo (404 de escopo incluso) é erro
               comum com a mensagem do engine, nunca "desligado". */}
           <Show when={scope() && sessionsQ.isError}>
-            <div class="flex flex-col items-start gap-2" role="alert">
-              <p class="text-sm text-destructive">
-                {sessionsQ.error instanceof ApiError
-                  ? sessionsQ.error.message
-                  : t(() => m.state_error_title())}
-              </p>
-              <Button variant="outline" onClick={() => void sessionsQ.refetch()}>
-                {t(() => m.state_retry())}
-              </Button>
+            <div class="flex flex-col gap-2">
+              <div class="flex flex-wrap items-center gap-2 p-1">
+                <ProjectChip />
+              </div>
+              <div class="flex flex-col items-start gap-2" role="alert">
+                <p class="text-sm text-destructive">
+                  {sessionsQ.error instanceof ApiError
+                    ? sessionsQ.error.message
+                    : t(() => m.state_error_title())}
+                </p>
+                <Button variant="outline" onClick={() => void sessionsQ.refetch()}>
+                  {t(() => m.state_retry())}
+                </Button>
+              </div>
             </div>
           </Show>
 
@@ -426,6 +441,7 @@ export function MySessionsScreen() {
             <div class="flex flex-col gap-2">
               <DataGrid
                 empty={t(() => m.sessions_empty())}
+                leading={<ProjectChip />}
                 pager={false}
                 tableClass="table-fixed"
                 items={rows()}

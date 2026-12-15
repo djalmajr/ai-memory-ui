@@ -820,7 +820,6 @@
   "my_sessions_title": "Mis sesiones",
   "my_sessions_subtitle": "Sesiones de tus agentes, por proyecto",
   "my_sessions_project": "Proyecto",
-  "my_sessions_project_placeholder": "Selecciona un proyecto",
   "my_sessions_empty_project": "Selecciona un proyecto para ver sus sesiones.",
   "my_sessions_no_projects": "No hay proyectos disponibles para tu cuenta.",
   "my_sessions_disabled_title": "La gestión de sesiones no está activada",
