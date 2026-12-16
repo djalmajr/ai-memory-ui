@@ -33,6 +33,7 @@ const chunkGate = vi.hoisted(() => {
 
 interface FakeCy {
   add: ReturnType<typeof vi.fn>;
+  dataWrites: Array<{ id: string; key: string; value: unknown }>;
   currentElements: Array<{ data: Record<string, unknown> }>;
   destroy: ReturnType<typeof vi.fn>;
   elements: ReturnType<typeof vi.fn>;
@@ -64,6 +65,7 @@ vi.mock("cytoscape", async () => {
         inst.currentElements.push(...els);
       }),
       currentElements: [...((options.elements as Array<{ data: Record<string, unknown> }>) ?? [])],
+      dataWrites: [],
       destroy: vi.fn(),
       elements: vi.fn((selector?: string) => {
         const selected = () =>
@@ -72,8 +74,10 @@ vi.mock("cytoscape", async () => {
           forEach: (cb: (node: { data: ReturnType<typeof vi.fn>; id: () => string }) => void) => {
             for (const el of selected()) {
               cb({
-                data: vi.fn((_key: string, value: string) => {
-                  inst.labelWrites.push({ id: String(el.data.id), label: value });
+                data: vi.fn((key: string, value: unknown) => {
+                  inst.dataWrites.push({ id: String(el.data.id), key, value });
+                  el.data[key] = value;
+                  if (key === "label") inst.labelWrites.push({ id: String(el.data.id), label: String(value) });
                 }),
                 id: () => String(el.data.id),
               });
@@ -376,6 +380,28 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(inst.labelWrites.length).toBeGreaterThan(0);
     expect(inst.labelWrites.some((w) => w.label.includes("de saída"))).toBe(true);
     expect(inst.labelWrites.every((w) => !w.label.includes(" out · "))).toBe(true);
+    dispose();
+  });
+
+  it("F2: locale change recomputes nodeWidth/nodeHeight from the new label", async () => {
+    const { dispose, inst } = await setup();
+    // ws/alpha nasce em EN com caixa mínima (110×52: "2 out · 1 in").
+    const initial = inst.currentElements.find((el) => el.data.id === "ws/alpha")!;
+    expect(initial.data.nodeWidth).toBe(110);
+    inst.dataWrites.length = 0;
+    switchLocale("pt-BR");
+    await ticks();
+    const widthPt = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeWidth");
+    const heightPt = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeHeight");
+    // "2 de saída · 1 de entrada" (25 chars) exige 187px — a caixa EN (110) extravasaria.
+    expect(widthPt?.value).toBe(187);
+    expect(heightPt?.value).toBe(52);
+    inst.dataWrites.length = 0;
+    switchLocale("es");
+    await ticks();
+    const widthEs = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeWidth");
+    // Variante vizinha PT→ES: "2 de salida · 1 de entrada" (26 chars) exige 193px.
+    expect(widthEs?.value).toBe(193);
     dispose();
   });
 

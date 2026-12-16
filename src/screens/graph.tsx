@@ -106,9 +106,17 @@ type GraphModel = ReturnType<typeof layout>;
 export function nodeBoxSize(label: string): { height: number; width: number } {
   const lines = label.split("\n");
   const longest = Math.max(0, ...lines.map((line) => line.length));
+  const width = Math.min(320, Math.max(110, Math.ceil(longest * 6.5) + 24));
+  // A folha quebra em `text-max-width: 296px`: uma linha explícita longa vira
+  // várias linhas visuais, e a altura precisa contar todas (F4).
+  const contentWidth = Math.min(width - 20, 296);
+  const visualLines = lines.reduce(
+    (total, line) => total + Math.max(1, Math.ceil((line.length * 6.5) / contentWidth)),
+    0,
+  );
   return {
-    height: Math.max(44, lines.length * 16 + 20),
-    width: Math.min(320, Math.max(110, Math.ceil(longest * 6.5) + 24)),
+    height: Math.max(44, visualLines * 16 + 20),
+    width,
   };
 }
 
@@ -257,6 +265,7 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
     },
     {
       css: {
+        color: tokens.foreground,
         "control-point-step-size": "48px",
         "curve-style": "bezier",
         "font-family": fontFamily,
@@ -306,16 +315,23 @@ export function buildCytoscapeOptions(args: {
   };
 }
 
+/** Geração do layout por instância: só o `layoutstop` do layout vigente enquadra (F3). */
+const layoutGenerations = new WeakMap<object, number>();
+
 /**
  * Roda o layout e enquadra o grafo ao terminar (`layoutstop`): fit/padding
- * são opções do fcose/cose; o tipo genérico só expõe name.
+ * são opções do fcose/cose; o tipo genérico só expõe name. `animate: false`
+ * evita o flash da pilha inicial e os avisos `invalid endpoints` enquanto
+ * os nós animam sobrepostos.
  */
 export function runGraphLayout(instance: Core, layoutName: string, isLive: () => boolean): void {
-  const lay = instance.layout({ fit: true, name: layoutName, padding: 24 } as unknown as Parameters<
+  const generation = (layoutGenerations.get(instance) ?? 0) + 1;
+  layoutGenerations.set(instance, generation);
+  const lay = instance.layout({ animate: false, fit: true, name: layoutName, padding: 24 } as unknown as Parameters<
     Core["layout"]
   >[0]) as unknown as { on: (event: string, handler: () => void) => void; run: () => void };
   lay.on("layoutstop", () => {
-    if (isLive()) instance.fit(undefined, 24);
+    if (generation === layoutGenerations.get(instance) && isLive()) instance.fit(undefined, 24);
   });
   lay.run();
 }
@@ -496,14 +512,16 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         runGraphLayout(cy, layoutName, () => !cancelled && cy !== null);
       }
       if (host) cy.style(buildGraphStyle(readGraphTokens(host))).update();
-      // Rótulos têm o grau localizado: só o idioma muda o texto dos elementos.
+      // Rótulos têm o grau localizado: só o idioma muda o texto dos elementos,
+      // e a caixa do nó (dado, não mais `label` automático) precisa acompanhar.
       cy.elements("node").forEach((node) => {
         const found = model.nodes.find((n) => n.key === node.id());
         if (found) {
-          node.data(
-            "label",
-            `${found.key}\n${t(() => m.graph_node_degree({ inbound: found.inbound, outbound: found.outbound }))}`,
-          );
+          const label = `${found.key}\n${t(() => m.graph_node_degree({ inbound: found.inbound, outbound: found.outbound }))}`;
+          const box = nodeBoxSize(label);
+          node.data("label", label);
+          node.data("nodeWidth", box.width);
+          node.data("nodeHeight", box.height);
         }
       });
     },

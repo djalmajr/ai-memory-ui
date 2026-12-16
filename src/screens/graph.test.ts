@@ -187,6 +187,10 @@ describe("nodeBoxSize", () => {
     expect(wide.height).toBe(52);
     expect(nodeBoxSize(`${"x".repeat(80)}\nline two\nline three`).width).toBe(320);
     expect(nodeBoxSize("a\nb\nc").height).toBe(68);
+    // F4: a linha de 80 chars quebra em 2 visuais (296px) — altura para 4 linhas.
+    expect(nodeBoxSize(`${"x".repeat(80)}\nline two\nline three`).height).toBe(84);
+    // Linha única longa acima da largura da caixa também conta a quebra.
+    expect(nodeBoxSize("x".repeat(50)).height).toBe(52);
   });
 
   it("node elements carry the box as data for data(nodeWidth)/data(nodeHeight)", () => {
@@ -229,7 +233,9 @@ describe("runGraphLayout", () => {
       })),
     };
     runGraphLayout(cy as unknown as Parameters<typeof runGraphLayout>[0], "fcose", () => true);
-    expect(cy.layout).toHaveBeenCalledWith(expect.objectContaining({ name: "fcose", padding: 24 }));
+    expect(cy.layout).toHaveBeenCalledWith(
+      expect.objectContaining({ animate: false, name: "fcose", padding: 24 }),
+    );
     expect(run).toHaveBeenCalledTimes(1);
     expect(fit).not.toHaveBeenCalled();
     stop!();
@@ -250,6 +256,29 @@ describe("runGraphLayout", () => {
     stopDead!();
     expect(fitDead).not.toHaveBeenCalled();
   });
+
+  it("F3: a layoutstop of a superseded layout on the same instance does not fit", () => {
+    const stops: Array<() => void> = [];
+    const fit = vi.fn();
+    const cy = {
+      fit,
+      layout: vi.fn(() => ({
+        on: (_event: string, cb: () => void) => {
+          stops.push(cb);
+        },
+        run: vi.fn(),
+      })),
+    };
+    const asCore = cy as unknown as Parameters<typeof runGraphLayout>[0];
+    // Predicado do caminho de troca de modelo: verdade para os dois layouts.
+    runGraphLayout(asCore, "fcose", () => true);
+    runGraphLayout(asCore, "fcose", () => true);
+    stops[0]!();
+    expect(fit).not.toHaveBeenCalled();
+    stops[1]!();
+    expect(fit).toHaveBeenCalledTimes(1);
+    expect(fit).toHaveBeenCalledWith(undefined, 24);
+  });
 });
 
 describe("buildGraphStyle / readGraphTokens", () => {
@@ -268,10 +297,14 @@ describe("buildGraphStyle / readGraphTokens", () => {
       css: Record<string, unknown>;
     };
     expect(edgeStyle.css).toMatchObject({
+      // F1: sem `color` o Cytoscape usa preto — invisível sobre o fundo escuro.
+      color: "FG",
       "curve-style": "bezier",
       "font-family": "FONT",
       label: "data(label)",
       "target-arrow-shape": "triangle",
+      "text-background-color": "BG",
+      "text-outline-color": "BG",
       width: "data(edgeWidth)",
     });
     const nodeStyle = style.find((s) => s.selector === "node")! as unknown as {
