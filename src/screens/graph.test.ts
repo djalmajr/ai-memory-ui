@@ -18,7 +18,8 @@ import {
   onGraphWheel,
   readGraphTokens,
   runGraphLayout,
-  sortProjectNodesByLinks,
+  GRAPH_POPOVER_LIMIT,
+  nodeNeighbours,
   wheelZoomFactor,
   toCytoscapeColor,
   toCytoscapeElements,
@@ -402,6 +403,23 @@ describe("buildGraphStyle / readGraphTokens", () => {
     });
   });
 
+  it("core has no tap indicator circle and nodes have no press overlay (pin 7)", () => {
+    const style = buildGraphStyle({
+      accent: "ACCENT",
+      accentForeground: "ACCENT_FG",
+      background: "BG",
+      fontFamily: "FONT",
+      foreground: "FG",
+      mutedForeground: "MUTED_FG",
+      primary: "PRIMARY",
+      ring: "RING",
+    });
+    const core = style.find((s) => s.selector === "core")! as unknown as { css: Record<string, unknown> };
+    expect(core.css["active-bg-opacity"]).toBe(0);
+    const node = style.find((s) => s.selector === "node")! as unknown as { css: Record<string, unknown> };
+    expect(node.css["overlay-opacity"]).toBe(0);
+  });
+
   it("reads the theme CSS variables and converts them (var or fallback) to rgb()", () => {
     mockCanvas2d();
     const host = document.createElement("div");
@@ -507,26 +525,41 @@ describe("onGraphWheel", () => {
   });
 });
 
-describe("sortProjectNodesByLinks", () => {
-  it("orders by total links descending, ties by key ascending, without mutating the input", () => {
-    const nodes = [
-      { inbound: 1, key: "ws/delta", outbound: 0, project: "delta", workspace: "ws" },
-      { inbound: 1, key: "ws/gamma", outbound: 1, project: "gamma", workspace: "ws" },
-      { inbound: 1, key: "ws/alpha", outbound: 2, project: "alpha", workspace: "ws" },
-      { inbound: 1, key: "ws/beta", outbound: 1, project: "beta", workspace: "ws" },
-    ];
-    const sorted = sortProjectNodesByLinks(nodes);
-    expect(sorted.map((n) => n.key)).toEqual(["ws/alpha", "ws/beta", "ws/gamma", "ws/delta"]);
-    expect(nodes.map((n) => n.key)).toEqual(["ws/delta", "ws/gamma", "ws/alpha", "ws/beta"]);
-  });
-});
-
 describe("graphStatsText", () => {
   it("agrees both nouns in number (en default locale)", () => {
     expect(graphStatsText(18, 21)).toBe("18 projects · 21 links");
     expect(graphStatsText(1, 2)).toBe("1 project · 2 links");
     expect(graphStatsText(2, 1)).toBe("2 projects · 1 link");
     expect(graphStatsText(1, 1)).toBe("1 project · 1 link");
+  });
+});
+
+describe("nodeNeighbours (popover do nó)", () => {
+  it("separa saídas e entradas, cada lado por peso desc. e chave asc. no empate", () => {
+    const model = layout([
+      edge("ws", "alpha", "ws", "beta"),
+      edge("ws", "alpha", "ws", "beta"),
+      edge("ws", "alpha", "ws", "gamma"),
+      edge("ws", "delta", "ws", "alpha"),
+      edge("ws", "delta", "ws", "alpha"),
+      edge("ws", "delta", "ws", "alpha"),
+      edge("ws", "gamma", "ws", "alpha"),
+    ]);
+    const { incoming, outgoing } = nodeNeighbours(model, "ws/alpha");
+    expect(outgoing).toEqual([
+      { from: "ws/alpha", to: "ws/beta", weight: 2 },
+      { from: "ws/alpha", to: "ws/gamma", weight: 1 },
+    ]);
+    expect(incoming).toEqual([
+      { from: "ws/delta", to: "ws/alpha", weight: 3 },
+      { from: "ws/gamma", to: "ws/alpha", weight: 1 },
+    ]);
+    expect(GRAPH_POPOVER_LIMIT).toBe(8);
+  });
+
+  it("nó sem ligações devolve os dois lados vazios", () => {
+    const model = layout([edge("ws", "alpha", "ws", "beta")]);
+    expect(nodeNeighbours(model, "ws/isolated")).toEqual({ incoming: [], outgoing: [] });
   });
 });
 

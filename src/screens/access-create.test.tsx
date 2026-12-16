@@ -131,6 +131,27 @@ describe("Nova chave do admin: duplicado só compara com o usuário selecionado"
     dispose();
   });
 
+  it("initialUsername (usuário logado) é o dono padrão do diálogo do admin", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <CreateApiCredentialDialog
+          credentials={credentials}
+          initialUsername="ana"
+          users={users}
+          onClose={() => undefined}
+          onCreated={() => undefined}
+        />
+      ),
+      host,
+    );
+    await tick();
+    // O Select de dono mostra ana (logada), não bia (primeira da lista).
+    expect(host.textContent).toContain("ana (Ana)");
+    dispose();
+  });
+
   it("rótulo que é só de outro usuário não bloqueia a usuária padrão", async () => {
     const { dispose, host } = mountAdmin();
     await tick();

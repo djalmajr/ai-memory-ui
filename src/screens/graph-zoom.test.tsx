@@ -199,8 +199,14 @@ vi.mock("cytoscape-fcose", () => ({ default: vi.fn() }));
 // O Link real exige o RouterProvider; aqui ele vira uma âncora para a rota
 // de projeto, que é o comportamento que a lista focável precisa provar.
 vi.mock("@tanstack/solid-router", () => ({
-  Link: (props: { children?: unknown; params: { project: string; workspace: string } }) => (
-    <a href={`/s/${props.params.workspace}/${props.params.project}`}>{props.children as never}</a>
+  Link: (props: {
+    children?: unknown;
+    onClick?: (event: MouseEvent) => void;
+    params: { project: string; workspace: string };
+  }) => (
+    <a href={`/s/${props.params.workspace}/${props.params.project}`} onClick={props.onClick}>
+      {props.children as never}
+    </a>
   ),
   useNavigate: () => vi.fn(),
 }));
@@ -341,20 +347,87 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
-  it("a tap on a node navigates; a tap after dragging the node does not", async () => {
+  // Pin 8: tap no nó abre o popover ancorado (sem navegar); navegar é o
+  // link "Open project" dentro dele.
+  it("tap on a node opens the popover with name, counts and neighbours, without navigating", async () => {
+    const onSelect = vi.fn();
+    const { dispose, inst } = await setup(onSelect);
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+
+    tapNode("ws/alpha");
+    await ticks();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(inst.selectedId).toBe("ws/alpha");
+
+    const panel = document.querySelector('[role="dialog"]');
+    expect(panel, "popover aberto").not.toBeNull();
+    expect(panel!.getAttribute("aria-label")).toContain("ws/alpha");
+    expect(panel!.textContent).toContain("ws/alpha");
+    // alpha: 2 de saída (beta, delta) e 1 de entrada (gamma) no modelo do fake.
+    expect(panel!.textContent).toContain("2 out · 1 in");
+    expect(panel!.textContent).toContain("Links to");
+    expect(panel!.textContent).toContain("ws/beta");
+    expect(panel!.textContent).toContain("ws/delta");
+    expect(panel!.textContent).toContain("Links from");
+    expect(panel!.textContent).toContain("ws/gamma");
+    // Foco inicial no link de navegar.
+    const link = panel!.querySelector("a")!;
+    expect(document.activeElement).toBe(link);
+    expect(link.getAttribute("href")).toBe("/s/ws/alpha");
+    expect(link.textContent).toContain("Open project");
+
+    link.click();
+    await tick();
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0]).toMatchObject({ key: "ws/alpha", project: "alpha", workspace: "ws" });
+    dispose();
+  });
+
+  it("tap after dragging the node opens no popover", async () => {
     const onSelect = vi.fn();
     const { dispose, inst } = await setup(onSelect);
     const target = (id: string, x: number, y: number) => ({
-      target: { id: () => id, position: () => ({ x, y }) },
+      target: { id: () => id, position: () => ({ x, y }), renderedPosition: () => ({ x, y }) },
     });
-
-    inst.handlers.get("tap:node")!(target("ws/alpha", 0, 0));
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect.mock.calls[0][0]).toMatchObject({ key: "ws/alpha", project: "alpha", workspace: "ws" });
-
     inst.handlers.get("grab:node")!(target("ws/beta", 0, 0));
     inst.handlers.get("tap:node")!(target("ws/beta", 120, 0));
-    expect(onSelect).toHaveBeenCalledTimes(1);
+    await ticks();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+
+  it("Esc closes the popover and returns focus to the map frame; tap on background and pan also close", async () => {
+    const { dispose, inst } = await setup();
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+
+    tapNode("ws/alpha");
+    await ticks();
+    const link = document.querySelector<HTMLElement>('[role="dialog"] a')!;
+    link.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(frame());
+
+    tapNode("ws/beta");
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    inst.handlers.get("tap:")!({ target: inst });
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    tapNode("ws/gamma");
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    inst.handlers.get("pan:")!({});
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     dispose();
   });
 
@@ -449,154 +522,20 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(inst.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it("project table: rows sorted by total links with right-aligned counts; click/Enter centres and highlights, canvas unselect clears", async () => {
-    const { dispose, inst } = await setup();
-    const rows = () => Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
-    expect(Array.from(document.querySelectorAll("thead th")).map((th) => th.textContent?.trim())).toEqual([
-      "Project",
-      "Out",
-      "In",
-    ]);
-    expect(rows().map((row) => row.children[0]!.textContent?.trim())).toEqual([
-      "ws/alpha",
-      "ws/beta",
-      "ws/gamma",
-      "ws/delta",
-    ]);
-    // alpha: 2 out / 1 in — numeric cells right-aligned.
-    const alphaCells = rows()[0]!.children;
-    expect(alphaCells[1]!.textContent?.trim()).toBe("2");
-    expect(alphaCells[2]!.textContent?.trim()).toBe("1");
-    expect(alphaCells[1]!.className).toContain("text-right");
-    expect(alphaCells[2]!.className).toContain("text-right");
-
-    rows()[2]!.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/gamma");
-    expect((inst.center.mock.calls.at(-1)![0] as { id: () => string }).id()).toBe("ws/gamma");
-    expect(rows()[2]!.classList.contains("bg-muted")).toBe(true);
-
-    // O <tr> não é mais focável: quem recebe Tab/Enter/Space é o botão real
-    // da célula do projeto (ativação nativa do navegador = clique).
-    const betaButton = rows()[1]!.querySelector("button")!;
-    betaButton.focus();
-    expect(document.activeElement).toBe(betaButton);
-    betaButton.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/beta");
-    expect((inst.center.mock.calls.at(-1)![0] as { id: () => string }).id()).toBe("ws/beta");
-
-    // Clique em outro lugar do canvas: o unselect do Cytoscape apaga o destaque da linha.
-    inst.handlers.get("unselect:node")!({ target: { id: () => "ws/beta" } });
-    await tick();
-    expect(rows()[1]!.classList.contains("bg-muted")).toBe(false);
+  it("pin 3: the map tab has no projects table", async () => {
+    const { dispose } = await setup();
+    await ticks();
+    expect(document.querySelector("table")).toBeNull();
+    expect(document.body.textContent).not.toContain("Projects in the map");
     dispose();
   });
 
-  // F1 da revisão: no fake, `elements().unselect()` dispara o handler
-  // `unselect:node` com o id anterior (como no Cytoscape real) — sem a
-  // guarda de `applyHighlight`, o segundo clique apagava o espelho.
-  it("F1: second activation of the same row keeps row, button and node highlighted", async () => {
-    const { dispose, inst } = await setup();
-    const rows = () => Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
-    const gammaRow = rows()[2]!;
-    const gammaButton = gammaRow.querySelector("button")!;
-    gammaButton.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/gamma");
-    expect(gammaRow.classList.contains("bg-muted")).toBe(true);
-    expect(gammaButton.getAttribute("aria-pressed")).toBe("true");
-
-    gammaButton.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/gamma");
-    expect(gammaRow.classList.contains("bg-muted")).toBe(true);
-    expect(gammaRow.getAttribute("data-state")).toBe("selected");
-    expect(gammaButton.getAttribute("aria-pressed")).toBe("true");
-
-    // Clique na linha (fora do botão) delega para o mesmo botão.
-    gammaRow.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/gamma");
-    expect(gammaRow.classList.contains("bg-muted")).toBe(true);
-    expect(gammaButton.getAttribute("aria-pressed")).toBe("true");
-    dispose();
-  });
-
-  it("F1: model change reapplies the highlight when the node still exists", async () => {
-    const { dispose, inst, setM } = await setupReactive(modelA());
-    const rowFor = (key: string) =>
-      Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr")).find(
-        (row) => row.querySelector("button")?.textContent?.trim() === key,
-      )!;
-    rowFor("ws/alpha").querySelector("button")!.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/alpha");
-
-    setM(modelB());
-    await ticks();
-    // O fit do novo layout e o handler de pendentes rodam no mesmo layoutstop.
-    inst.layoutStop!();
-    inst.handlers.get("layoutstop:")!({});
-    await ticks();
-    expect(inst.selectedId).toBe("ws/alpha");
-    const alphaRow = rowFor("ws/alpha");
-    expect(alphaRow.classList.contains("bg-muted")).toBe(true);
-    expect(alphaRow.querySelector("button")!.getAttribute("aria-pressed")).toBe("true");
-    dispose();
-  });
-
-  it("F1: model change clears row and button highlight when the node disappears", async () => {
-    const { dispose, inst, setM } = await setupReactive(modelA());
-    const rowFor = (key: string) =>
-      Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr")).find(
-        (row) => row.querySelector("button")?.textContent?.trim() === key,
-      )!;
-    rowFor("ws/beta").querySelector("button")!.click();
-    await tick();
-    expect(inst.selectedId).toBe("ws/beta");
-
-    setM(modelB());
-    await ticks();
-    inst.layoutStop!();
-    inst.handlers.get("layoutstop:")!({});
-    await ticks();
-    // O fake guarda `selectedId` como string mesmo após a remoção do
-    // elemento; o que prova o canvas é a ausência do nó no modelo novo.
-    expect(inst.currentElements.some((el) => String(el.data.id) === "ws/beta")).toBe(false);
-    for (const row of document.querySelectorAll<HTMLTableRowElement>("tbody tr")) {
-      expect(row.classList.contains("bg-muted")).toBe(false);
-      expect(row.querySelector("button")!.getAttribute("aria-pressed")).toBe("false");
-    }
-    dispose();
-  });
-
-  it("F3: minimap is hidden from AT and the project cell is a real button announcing its state", async () => {
+  it("minimap is hidden from AT (decorative)", async () => {
     const { dispose } = await setup();
     const mini = document.querySelector<HTMLElement>('[data-testid="graph-minimap"]')!;
     expect(mini.getAttribute("aria-hidden")).toBe("true");
     expect(mini.getAttribute("role")).toBeNull();
     expect(mini.hasAttribute("aria-label")).toBe(false);
-
-    const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(row.getAttribute("tabindex")).toBeNull();
-      const btn = row.children[0]!.querySelector("button")!;
-      expect(btn).not.toBeNull();
-      expect(btn.tagName).toBe("BUTTON");
-      expect(btn.getAttribute("type")).toBe("button");
-      // Nome acessível = chave (texto do botão, sem aria-label por cima).
-      expect(btn.textContent?.trim()).toBe(row.children[0]!.textContent?.trim());
-      expect(btn.hasAttribute("aria-label")).toBe(false);
-      expect(btn.getAttribute("aria-pressed")).toBe("false");
-    }
-    rows[0]!.querySelector("button")!.click();
-    await tick();
-    expect(rows[0]!.querySelector("button")!.getAttribute("aria-pressed")).toBe("true");
-    for (const row of rows.slice(1)) {
-      expect(row.querySelector("button")!.getAttribute("aria-pressed")).toBe("false");
-    }
     dispose();
   });
 

@@ -168,6 +168,34 @@ describe("DataGrid: gatilhos da barra são o outline do botão Restaurar", () =>
   });
 });
 
+describe("DataGrid: slot trailing no grupo da direita, antes de Ordenar", () => {
+  it("trailing fica no cluster direito e precede o botão Ordenar no DOM", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <DataGrid<Row>
+          columns={columns}
+          empty="EMPTY"
+          items={[{ agent: "pi", name: "alpha" }]}
+          trailing={<span data-testid="trailing-slot">TRAIL</span>}
+        />
+      ),
+      host,
+    );
+    await tick();
+    const toolbar = host.querySelector('[role="toolbar"]')!;
+    const [leftCluster, rightCluster] = Array.from(toolbar.children);
+    const slot = host.querySelector('[data-testid="trailing-slot"]')!;
+    expect(rightCluster!.contains(slot)).toBe(true);
+    expect(leftCluster!.contains(slot)).toBe(false);
+    const sort = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Sort"))!;
+    // Documento: trailing vem antes de Ordenar (compareDocumentPosition 4 = following).
+    expect(slot.compareDocumentPosition(sort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    dispose();
+  });
+});
+
 describe("TablePager: seta desabilitada usa o token de desabilitado", () => {
   it("próxima/última desabilitadas têm disabled:text-muted-foreground", async () => {
     const host = document.createElement("div");

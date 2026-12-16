@@ -425,24 +425,6 @@ test("mapa do /graph desenha com 18 projetos (tema escuro), peso legível e sem 
   await expectMapDrawn(page, warnings, testInfo, "dark");
 });
 
-// Ordem esperada da tabela: total de ligações (saem+entram) decrescente,
-// empate pela chave — a mesma regra de `sortProjectNodesByLinks`.
-function expectedProjectOrder(): string[] {
-  const counts = new Map<string, { inbound: number; outbound: number }>();
-  const bump = (key: string, side: "inbound" | "outbound") => {
-    const entry = counts.get(key) ?? { inbound: 0, outbound: 0 };
-    entry[side] += 1;
-    counts.set(key, entry);
-  };
-  for (const e of EDGES) {
-    bump(`${e.from_workspace}/${e.from_project}`, "outbound");
-    bump(`${e.to_workspace}/${e.to_project}`, "inbound");
-  }
-  return [...counts.entries()]
-    .sort(([ka, a], [kb, b]) => b.inbound + b.outbound - (a.inbound + a.outbound) || (ka < kb ? -1 : ka > kb ? 1 : 0))
-    .map(([key]) => key);
-}
-
 async function cyProbe(page: Page): Promise<{ pan: { x: number; y: number }; zoom: number }> {
   return page.evaluate(() => {
     const host = [...document.querySelectorAll("div")].find(
@@ -478,7 +460,28 @@ async function nodeScreenState(
   }, key);
 }
 
-// Pins do Djalma (tabela, roda, minimapa) num navegador de verdade: roda sem
+// Clica num nó de verdade: centra o nó, espera o frame, e clica no centro
+// renderizado dele (coordenadas cliente via container do Cytoscape).
+async function clickGraphNode(page: Page, key: string): Promise<void> {
+  const point = await page.evaluate((nodeKey: string) => {
+    const host = [...document.querySelectorAll("div")].find(
+      (el) => (el as unknown as { _cyreg?: { cy?: unknown } })._cyreg?.cy,
+    );
+    if (!host) throw new Error("instância do Cytoscape não encontrada no container");
+    const cy = (host as unknown as { _cyreg: { cy: CyLike } })._cyreg.cy;
+    const node = cy.nodes().find((candidate) => candidate.id() === nodeKey);
+    if (!node) throw new Error(`nó ${nodeKey} não encontrado`);
+    cy.center(node);
+    const rect = cy.container().getBoundingClientRect();
+    const pos = node.renderedPosition();
+    return { x: rect.left + pos.x, y: rect.top + pos.y };
+  }, key);
+  await page.waitForTimeout(400);
+  await page.mouse.click(point.x, point.y);
+  await page.waitForTimeout(500);
+}
+
+// Pins do Djalma (roda, minimapa, popover do nó) num navegador de verdade: roda sem
 // modificador sobre o canvas muda o zoom; o clique no minimapa move a vista;
 // o clique na linha centraliza e destaca o nó; console limpo no fim.
 async function expectGraphUi(
@@ -536,73 +539,40 @@ async function expectGraphUi(
   const moved = Math.hypot(afterMinimap.pan.x - afterTinyWheel.pan.x, afterMinimap.pan.y - afterTinyWheel.pan.y);
   expect(moved, `clique no minimapa não moveu a vista (pan ${JSON.stringify(afterTinyWheel.pan)} -> ${JSON.stringify(afterMinimap.pan)})`).toBeGreaterThan(5);
 
-  // Tabela: título, ordem por total de ligações e contagens.
-  const heading = page.getByText("Projects in the map");
-  await heading.scrollIntoViewIfNeeded();
-  await expect(heading).toBeVisible();
-  // Escopo pela section da tabela: a aba Links (oculta) tem outra tabela no DOM.
-  const projectRows = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { name: "Projects in the map" }) })
-    .locator("tbody tr");
-  const rowKeys = await projectRows.evaluateAll((rows) =>
-    rows.map((row) => row.querySelector("td")?.textContent?.trim()),
-  );
-  expect(rowKeys).toEqual(expectedProjectOrder());
-
-  // Clique na linha: centraliza e destaca o nó no canvas. A célula do
-  // projeto é um <button> real (nome acessível = chave, aria-pressed =
-  // estado) e o <tr> não é focável.
+  // Pin 8: clique no nó abre o popover ancorado (nome, graus, ligados e o
+  // link do projeto) sem navegar; Esc fecha e devolve o foco ao quadro; o
+  // link leva à rota do projeto.
   const targetKey = "centralit/demo-grafo-01";
-  const targetRow = projectRows.filter({ hasText: targetKey }).first();
-  const targetButton = targetRow.getByRole("button", { name: targetKey });
-  await expect(targetButton).toBeVisible();
-  await expect(targetButton).toHaveAttribute("aria-pressed", "false");
-  expect(await targetRow.evaluate((el) => el.getAttribute("tabindex"))).toBeNull();
-  await targetRow.click();
-  await page.waitForTimeout(400);
+  await clickGraphNode(page, targetKey);
+  const dialog = page.getByRole("dialog", { name: `Project ${targetKey}` });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(targetKey);
+  await expect(dialog).toContainText("Links to");
+  await expect(dialog).toContainText("Links from");
+  const openLink = dialog.getByRole("link", { name: "Open project" });
+  await expect(openLink).toBeFocused();
   const nodeState = await nodeScreenState(page, targetKey);
   expect(nodeState.selected, `nó ${targetKey} não destacado: ${JSON.stringify(nodeState)}`).toBe(true);
-  expect(Math.abs(nodeState.x - nodeState.w / 2), `nó fora do centro: ${JSON.stringify(nodeState)}`).toBeLessThan(4);
-  expect(Math.abs(nodeState.y - nodeState.h / 2), `nó fora do centro: ${JSON.stringify(nodeState)}`).toBeLessThan(4);
-  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
-  await expect(targetRow).toHaveAttribute("data-state", "selected");
 
-  // F1: segundo clique na mesma linha (o usuário explora e volta para
-  // recentralizar) mantém o destaque da linha/botão e o do nó.
-  await targetButton.click();
-  await page.waitForTimeout(400);
-  const nodeState2 = await nodeScreenState(page, targetKey);
-  expect(nodeState2.selected, `segundo clique apagou o nó: ${JSON.stringify(nodeState2)}`).toBe(true);
-  expect(Math.abs(nodeState2.x - nodeState2.w / 2), `nó fora do centro: ${JSON.stringify(nodeState2)}`).toBeLessThan(4);
-  expect(Math.abs(nodeState2.y - nodeState2.h / 2), `nó fora do centro: ${JSON.stringify(nodeState2)}`).toBeLessThan(4);
-  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
-  await expect(targetRow).toHaveAttribute("data-state", "selected");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
 
-  // Enter e Space nativos do botão repetem o mesmo caminho de clique.
-  await targetButton.focus();
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
-  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
-  await expect(targetRow).toHaveAttribute("data-state", "selected");
-  await page.keyboard.press("Space");
-  await page.waitForTimeout(400);
-  const nodeState3 = await nodeScreenState(page, targetKey);
-  expect(nodeState3.selected, `Enter/Space repetido apagou o nó: ${JSON.stringify(nodeState3)}`).toBe(true);
-  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
-  await expect(targetRow).toHaveAttribute("data-state", "selected");
-
+  await clickGraphNode(page, targetKey);
+  await expect(dialog).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath(`graph-ui-${theme}.png`), fullPage: true });
   expect(warnings).toEqual([]);
+
+  await openLink.click();
+  await page.waitForURL(`**/s/centralit/demo-grafo-01`);
 }
 
-test("tabela, roda sem modificador e minimapa funcionam (tema claro), sem avisos", async ({ page }, testInfo) => {
+test("roda sem modificador, minimapa e popover do nó funcionam (tema claro), sem avisos", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   const warnings = await openGraph(page, "light");
   await expectGraphUi(page, warnings, testInfo, "light");
 });
 
-test("tabela, roda sem modificador e minimapa funcionam (tema escuro), sem avisos", async ({ page }, testInfo) => {
+test("roda sem modificador, minimapa e popover do nó funcionam (tema escuro), sem avisos", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   const warnings = await openGraph(page, "dark");
   await expectGraphUi(page, warnings, testInfo, "dark");

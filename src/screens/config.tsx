@@ -2,6 +2,7 @@ import { useQuery } from "~/lib/query";
 import { Show } from "solid-js";
 
 import { Badge } from "~/components/badge";
+import { Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Button } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
@@ -122,7 +123,7 @@ function ProviderCard(props: { role: ProviderRoleHealthSnapshot; title: string }
   );
 }
 
-function ConfigBody(props: { status: StatusReport }) {
+export function ConfigBody(props: { status: StatusReport }) {
   const derived = () => derivedView(props.status.derived);
   const counts = () => props.status.counts;
   const embedding = () => props.status.providers.embedding;
@@ -207,14 +208,25 @@ function ConfigBody(props: { status: StatusReport }) {
       </Show>
 
       <section class="flex flex-col gap-4">
-        <h2 class="text-sm font-medium">{t(() => m.config_providers())}</h2>
+        <div class="flex items-center gap-1">
+          <h2 class="text-sm font-medium">{t(() => m.config_providers())}</h2>
+          <Tooltip content={t(() => m.config_readonly_note())}>
+            <Button
+              aria-label={t(() => m.config_about())}
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <Info size={16} />
+            </Button>
+          </Tooltip>
+        </div>
         <div class="flex flex-col gap-4 sm:flex-row">
           <ProviderCard role={props.status.providers.llm} title={t(() => m.config_provider_llm())} />
           <ProviderCard role={props.status.providers.embedding} title={t(() => m.config_provider_embedding())} />
         </div>
       </section>
 
-      <p class="text-sm text-muted-foreground">{t(() => m.config_readonly_note())}</p>
       </TabsContent>
       <TabsContent value="derived" class="flex flex-col gap-4">
         <StatStrip>

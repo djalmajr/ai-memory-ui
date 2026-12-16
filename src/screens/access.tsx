@@ -10,7 +10,6 @@ import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import {
@@ -30,7 +29,7 @@ import {
   type MyCredential,
 } from "~/lib/management-api";
 import { ApiError } from "~/lib/api";
-import { canManageUsers, canMutate, tier } from "~/lib/auth";
+import { authMe, canManageUsers, canMutate, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -103,18 +102,7 @@ export function AccessScreen() {
           </Show>
         }
       >
-        <Tabs defaultValue="mine">
-          <TabsList>
-            <TabsTrigger value="mine">{t(() => m.access_self_title())}</TabsTrigger>
-            <TabsTrigger value="all">{t(() => m.access_self_all_title())}</TabsTrigger>
-          </TabsList>
-          <TabsContent value="mine">
-            <MyKeysBody />
-          </TabsContent>
-          <TabsContent value="all">
-            <AccessBody />
-          </TabsContent>
-        </Tabs>
+        <AccessBody />
       </Show>
     </Shell>
   );
@@ -487,7 +475,18 @@ export function AccessBody() {
           items={rows()}
           columns={[
             { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
-            { id: "user", label: t(() => m.access_col_user()), class: "w-[150px]", sortValue: (cred) => userMap().get(cred.user_id) || cred.user_id, cell: (cred) => userMap().get(cred.user_id) || cred.user_id },
+            {
+              id: "user",
+              label: t(() => m.access_col_user()),
+              class: "w-[150px]",
+              filter: {
+                label: t(() => m.access_field_user()),
+                value: (cred) => userMap().get(cred.user_id) || cred.user_id,
+              },
+              search: (cred) => userMap().get(cred.user_id) || cred.user_id,
+              sortValue: (cred) => userMap().get(cred.user_id) || cred.user_id,
+              cell: (cred) => userMap().get(cred.user_id) || cred.user_id,
+            },
             { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => credentialPreview(cred.preview) },
             { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
             { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
@@ -531,6 +530,7 @@ export function AccessBody() {
       <Show when={dialog()?.kind === "create"}>
         <CreateApiCredentialDialog
           credentials={rows()}
+          initialUsername={authMe()?.username ?? undefined}
           users={usersQ.data ?? []}
           onClose={close}
           onCreated={(result) => {
@@ -680,12 +680,13 @@ function Modal(props: { title: string; onClose: () => void; children: JSX.Elemen
 
 export function CreateApiCredentialDialog(props: {
   credentials: readonly ApiCredential[];
+  initialUsername?: string;
   users: AdminUser[];
   onClose: () => void;
   onCreated: (result: CreatedApiCredential) => void;
 }) {
   const [label, setLabel] = createSignal("");
-  const defaultUser = () => props.users[0]?.username || "";
+  const defaultUser = () => props.initialUsername || authMe()?.username || props.users[0]?.username || "";
   const [username, setUsername] = createSignal(defaultUser());
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);

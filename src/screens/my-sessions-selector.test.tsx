@@ -69,15 +69,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("ProjectFilter: chip na barra da grade", () => {
-  it("mostra o rótulo Projeto e o valor escolhido no chip, e abre a lista ao clicar", async () => {
+describe("ProjectFilter: gatilho de select na barra da grade", () => {
+  it("mostra Projeto: workspace / projeto no gatilho, e abre a lista ao clicar", async () => {
     const projects = [project(0), project(1), project(2)];
     const { dispose } = setup(projects, keyOf(projects[1]), () => {});
     await tick();
 
     const trigger = document.querySelector<HTMLElement>("#my-sessions-project")!;
-    // Mesmo visual dos chips de faceta do DataGrid: outline do Restaurar + borda tracejada.
-    const expected = cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal").split(/\s+/);
+    // Gatilho de barra comum: outline do Restaurar + font-normal, sem o
+    // tracejado de faceta (pin 6: é select comum, não filtro de faceta).
+    const expected = cn(buttonVariants({ variant: "outline" }), "font-normal").split(/\s+/);
     expect(trigger.className.split(/\s+/).sort()).toEqual([...new Set(expected)].sort());
     expect(trigger.textContent).toContain(labelOf(projects[1]));
 
@@ -87,13 +88,16 @@ describe("ProjectFilter: chip na barra da grade", () => {
     dispose();
   });
 
-  it("chip indica que o projeto é obrigatório (a API de sessões exige o escopo)", async () => {
+  it("sem texto de obrigatório e sem botão de limpar a seleção (pins 5–6)", async () => {
     const projects = [project(0), project(1)];
     const { dispose } = setup(projects, keyOf(projects[0]), () => {});
     await tick();
     const trigger = document.querySelector<HTMLElement>("#my-sessions-project")!;
-    expect(trigger.textContent).toContain(labelOf(projects[0]));
-    expect(trigger.textContent).toMatch(/required|obrigatório|obligatorio/i);
+    expect(trigger.textContent).toContain(`Project: ${labelOf(projects[0])}`);
+    expect(trigger.textContent).not.toMatch(/required|obrigatório|obligatorio/i);
+    // Nada de botão de limpar aninhado nem de × de remoção no gatilho.
+    expect(trigger.querySelector("button")).toBeNull();
+    expect(trigger.textContent).not.toContain("×");
     dispose();
   });
 

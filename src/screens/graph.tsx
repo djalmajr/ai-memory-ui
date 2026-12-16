@@ -8,7 +8,6 @@ import { Button } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
@@ -119,11 +118,19 @@ export function layout(edges: CrossProjectEdge[]): { links: ProjectLink[]; nodes
   return { links: [...weights.values()], nodes };
 }
 
-/** Linhas da tabela de projetos: total de ligações (saem+entram) decrescente; empate pela chave. */
-export function sortProjectNodesByLinks(nodes: ProjectNode[]): ProjectNode[] {
-  return [...nodes].sort(
-    (a, b) => b.inbound + b.outbound - (a.inbound + a.outbound) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-  );
+/** Ligações de um nó para o popover do mapa, cada lado por peso desc., empate pela chave. */
+export const GRAPH_POPOVER_LIMIT = 8;
+
+export function nodeNeighbours(
+  model: GraphModel,
+  key: string,
+): { incoming: ProjectLink[]; outgoing: ProjectLink[] } {
+  const byWeight = (a: ProjectLink, b: ProjectLink) =>
+    b.weight - a.weight || (a.from < b.from ? -1 : a.from > b.from ? 1 : a.to < b.to ? -1 : a.to > b.to ? 1 : 0);
+  return {
+    incoming: model.links.filter((link) => link.to === key).sort(byWeight),
+    outgoing: model.links.filter((link) => link.from === key).sort(byWeight),
+  };
 }
 
 /** Rodapé do mapa com os dois substantivos concordando (padrão singular das chaves `_one`). */
@@ -340,6 +347,15 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
   );
   return [
     {
+      // Sem o indicador de toque do fundo (círculo ao pressionar/arrastar):
+      // o padrão do Cytoscape (`active-bg-opacity` 0,15) lia como mancha.
+      css: {
+        "active-bg-color": tokens.primary,
+        "active-bg-opacity": 0,
+      },
+      selector: "core",
+    },
+    {
       css: {
         "background-color": tokens.accent,
         "border-color": tokens.primary,
@@ -349,6 +365,7 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
         "font-size": "11px",
         height: "data(nodeHeight)",
         label: "data(label)",
+        "overlay-opacity": 0,
         padding: "10px",
         "shape": "round-rectangle",
         "text-halign": "center",
@@ -409,9 +426,9 @@ export function buildCytoscapeOptions(args: {
   style: StylesheetJsonBlock[];
 }): CytoscapeOptions {
   return {
-    // `false` porque o destaque da tabela usa `select()` programático — com
-    // `true` os elementos nascem não-selecionáveis e o `select()` é no-op.
-    // O toque no fundo limpa a seleção à mão (`wireEvents`).
+    // `false` porque o popover do nó usa `select()` programático para o
+    // anel de destaque — com `true` os elementos nascem não-selecionáveis
+    // e o `select()` é no-op. O toque no fundo limpa à mão (`wireEvents`).
     autounselectify: false,
     boxSelectionEnabled: false,
     container: args.container,
@@ -623,13 +640,98 @@ async function loadCytoscape(): Promise<{ create: CytoscapeFactory; layoutName: 
   }
 }
 
+/** Uma metade (saídas ou entradas) do popover do nó, com o teto de itens. */
+function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title: string; total: number }) {
+  const shown = () => props.links.slice(0, GRAPH_POPOVER_LIMIT);
+  return (
+    <Show when={props.total > 0}>
+      <div class="flex flex-col gap-1">
+        <p class="text-xs font-medium text-muted-foreground">{props.title}</p>
+        <ul class="flex flex-col gap-0.5">
+          <For each={shown()}>
+            {(link) => (
+              <li class="flex items-baseline justify-between gap-2">
+                <span class="min-w-0 truncate">{props.side === "to" ? link.to : link.from}</span>
+                <span class="shrink-0 tabular-nums">{link.weight}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+        <Show when={props.total > GRAPH_POPOVER_LIMIT}>
+          <p class="text-xs text-muted-foreground">
+            {t(() => m.graph_popover_more({ count: props.total - GRAPH_POPOVER_LIMIT }))}
+          </p>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
+/**
+ * Conteúdo do popover do nó. Componente próprio (não JSX inline no
+ * `<Show>`): ler signals direto no corpo do filho do `Show` dispara o
+ * diagnóstico de leitura não-rastreada do Solid 2 — aqui tudo chega por
+ * prop reativa e os vizinhos saem de um memo.
+ */
+function GraphNodePopover(props: {
+  anchorStyle: { left: string; top: string };
+  model: GraphModel;
+  node: ProjectNode;
+  onCloseRefocus: () => void;
+  onOpenProject: () => void;
+  setPanelRef: (el: HTMLDivElement | undefined) => void;
+}) {
+  const neighbours = createMemo(() => nodeNeighbours(props.model, props.node.key));
+  return (
+    <div
+      ref={props.setPanelRef}
+      aria-label={t(() => m.graph_popover_title({ project: props.node.key }))}
+      class="absolute z-20 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100%-1rem)] flex-col gap-2 overflow-y-auto rounded-lg bg-popover p-2.5 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden"
+      role="dialog"
+      style={props.anchorStyle}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          props.onCloseRefocus();
+        }
+      }}
+    >
+      <p class="font-medium break-all">{props.node.key}</p>
+      <p class="text-xs text-muted-foreground">
+        {t(() => m.graph_node_degree({ inbound: props.node.inbound, outbound: props.node.outbound }))}
+      </p>
+      <NeighbourList
+        links={neighbours().outgoing}
+        side="to"
+        title={t(() => m.graph_popover_outgoing())}
+        total={neighbours().outgoing.length}
+      />
+      <NeighbourList
+        links={neighbours().incoming}
+        side="from"
+        title={t(() => m.graph_popover_incoming())}
+        total={neighbours().incoming.length}
+      />
+      <Link
+        class="mt-1 inline-flex items-center gap-1.5 self-start rounded-sm text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        params={{ project: props.node.project, workspace: props.node.workspace }}
+        to="/s/$workspace/$project"
+        onClick={() => props.onOpenProject()}
+      >
+        {t(() => m.graph_popover_open())}
+      </Link>
+    </div>
+  );
+}
+
 /**
  * O quadro do mapa: canvas Cytoscape (fcose) com zoom (botões, roda do
  * mouse, teclado), arrasto do fundo e dos nós, e um minimapa em canvas no
- * canto inferior esquerdo (clicar/arrastar move a vista). O canvas não é
- * navegável por teclado, então abaixo vai uma tabela focável de projetos
- * (Tab/Enter centraliza e destaca o nó) — a aba Links continua como
- * alternativa acessível completa.
+ * canto inferior esquerdo (clicar/arrastar move a vista). O clique num nó
+ * não navega: abre um popover ancorado ao nó (nome, graus, projetos
+ * ligados por peso e o link para o projeto); a aba Links continua como
+ * alternativa acessível completa ao canvas.
  */
 export function GraphMapView(props: { model: GraphModel; onSelect: (node: ProjectNode) => void }) {
   const [loadState, setLoadState] = createSignal<"error" | "loading" | "ready">("loading");
@@ -640,19 +742,18 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   let cancelled = false;
   let appliedModel: GraphModel | null = null;
   let grab: { id: string; x: number; y: number } | null = null;
-  const [selectedKey, setSelectedKey] = createSignal<string | undefined>(undefined);
-  const sortedNodes = createMemo(() => sortProjectNodesByLinks(props.model.nodes));
-  // Espelho síncrono do destaque: escritas de signal do Solid 2 são
-  // encenadas (`get()` lê o valor velho até o microtask), então a guarda do
-  // `unselect` lê esta variável, não o signal.
-  let selectedNodeKey: string | undefined;
-  let pendingHighlight: string | undefined;
-  // Durante o `applyHighlight` (e a troca de elementos do modelo) o
-  // `unselect` do Cytoscape não pode apagar o espelho: selecionar de novo o
-  // mesmo nó passa por `elements().unselect()` antes do `select()`, e sem
-  // esta guarda o segundo clique na linha destacada apagava só o lado da
-  // tabela (F1 da revisão).
-  let applyingHighlight = false;
+  // Popover do nó tocado: elemento absoluto dentro do quadro (o popover do
+  // projeto ancora num botão real via `Trigger` e não aceita âncora virtual
+  // em px de canvas), com a mesma superfície do `Content` dele.
+  const [popoverNode, setPopoverNode] = createSignal<ProjectNode | null>(null);
+  const [popoverAnchor, setPopoverAnchor] = createSignal({ x: 0, y: 0 });
+  let frameEl: HTMLDivElement | undefined;
+  let popoverEl: HTMLDivElement | undefined;
+  const closePopover = () => setPopoverNode(null);
+  const closePopoverRefocusFrame = () => {
+    setPopoverNode(null);
+    frameEl?.focus({ preventScroll: true });
+  };
   let miniCanvas: HTMLCanvasElement | undefined;
   let miniTokens: GraphTokens | null = null;
   let miniDragging = false;
@@ -665,30 +766,45 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
     cy?.fit(undefined, 24);
   };
 
-  const applyHighlight = (instance: Core, key: string) => {
-    const el = instance.getElementById(key);
-    if (!el || el.length === 0) return;
-    applyingHighlight = true;
+  // Posição do nó em px do container (renderizada): é a âncora do popover.
+  // Sem `renderedPosition` (fakes), converte a posição do modelo por
+  // zoom+pan como o próprio Cytoscape faz.
+  const nodeAnchor = (instance: Core, target: { position: () => { x: number; y: number }; renderedPosition?: () => { x: number; y: number } }) => {
     try {
-      instance.elements().unselect();
-      el.select();
-      instance.center(el);
-    } finally {
-      applyingHighlight = false;
+      const rendered = target.renderedPosition?.();
+      if (rendered) return rendered;
+    } catch {
+      // cai para a conversão modelo → container abaixo
     }
+    const p = target.position();
+    const zoom = instance.zoom() || 1;
+    const pan = instance.pan?.() ?? { x: 0, y: 0 };
+    return { x: p.x * zoom + pan.x, y: p.y * zoom + pan.y };
   };
 
-  // Clique/Enter na linha da tabela: destaca (anel `:selected` dos tokens) e
-  // centraliza sem navegar; antes de o Cytoscape carregar, fica pendente e
-  // aplica no primeiro `layoutstop`.
-  const highlightNode = (node: ProjectNode) => {
-    selectedNodeKey = node.key;
-    setSelectedKey(node.key);
-    if (!cy) {
-      pendingHighlight = node.key;
-      return;
+  const popoverStyle = (point: { x: number; y: number }) => {
+    const width = host?.clientWidth ?? 0;
+    const height = host?.clientHeight ?? 0;
+    const left = width > 0 ? Math.min(Math.max(point.x + 14, 8), Math.max(8, width - 296)) : point.x + 14;
+    const preferredTop = height > 0 && point.y > height - 260 ? point.y - 260 : point.y + 12;
+    const top = Math.max(8, preferredTop);
+    return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+  };
+  const popoverStyleMemo = createMemo(() => popoverStyle(popoverAnchor()));
+
+  // Toque no nó: destaca (anel `:selected`) e abre o popover ancorado, sem
+  // navegar — navegar é o link "Abrir projeto" dentro dele. O foco vai
+  // para esse link assim que o painel monta.
+  const openPopover = (instance: Core, target: Parameters<typeof nodeAnchor>[1], node: ProjectNode) => {
+    setPopoverAnchor(nodeAnchor(instance, target));
+    try {
+      instance.elements().unselect();
+      instance.getElementById(node.key).select();
+    } catch {
+      // Popover não depende do anel de seleção.
     }
-    applyHighlight(cy, node.key);
+    setPopoverNode(node);
+    setTimeout(() => popoverEl?.querySelector("a")?.focus({ preventScroll: true }), 0);
   };
 
   const minimapItems = (instance: Core) =>
@@ -800,36 +916,20 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         grab = null;
         if (movedPx > DRAG_THRESHOLD_PX) return;
       }
-      props.onSelect(node);
+      openPopover(instance, event.target, node);
     });
     instance.on("tap", (event) => {
       if (event.target === instance) {
         instance.elements().unselect();
-        selectedNodeKey = undefined;
-        setSelectedKey(undefined);
-        pendingHighlight = undefined;
+        closePopover();
       }
     });
-    instance.on("unselect", "node", (event) => {
-      if (applyingHighlight) return;
-      if (selectedNodeKey === event.target.id()) {
-        selectedNodeKey = undefined;
-        setSelectedKey(undefined);
-        if (pendingHighlight === event.target.id()) pendingHighlight = undefined;
-      }
-    });
-    instance.on("pan zoom resize layoutstop dragfree", () => drawMinimap());
-    instance.on("layoutstop", () => {
-      const pending = pendingHighlight;
-      if (!pending) return;
-      pendingHighlight = undefined;
-      // Depois do `fit` do `runGraphLayout` (mesmo `layoutstop`, registrado
-      // depois): o timer roda após os callbacks síncronos do evento.
-      setTimeout(() => {
-        // Só reaplica se o espelho ainda aponta para o pendente: um toque no
-        // fundo/unselect entre o `layoutstop` e o timer já cancelou o destaque.
-        if (!cancelled && cy === instance && pending === selectedNodeKey) applyHighlight(instance, pending);
-      }, 0);
+    // Pan/zoom movem o nó sob o popover: fecha em vez de reposicionar.
+    // (Resize/layoutstop/dragfree junto: o painel também não sobrevive a
+    // remontagens do modelo.)
+    instance.on("pan zoom resize layoutstop dragfree", () => {
+      closePopover();
+      drawMinimap();
     });
   };
 
@@ -877,32 +977,10 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       }
       if (appliedModel !== model) {
         appliedModel = model;
-        // Remover/readicionar os elementos apaga a seleção do canvas: o
-        // destaque da tabela só sobrevive se for reaplicado (nó ainda
-        // existe → pendente para o próximo `layoutstop`) ou limpo dos dois
-        // lados (nó sumiu do modelo). A guarda cobre um `unselect` emitido
-        // pela remoção.
-        const highlighted = selectedNodeKey;
-        const stillExists =
-          highlighted !== undefined && model.nodes.some((node) => node.key === highlighted);
-        applyingHighlight = true;
-        try {
-          cy.elements().remove();
-          cy.add(toCytoscapeElements(model));
-        } finally {
-          applyingHighlight = false;
-        }
-        if (highlighted !== undefined) {
-          if (stillExists) {
-            selectedNodeKey = highlighted;
-            setSelectedKey(highlighted);
-            pendingHighlight = highlighted;
-          } else {
-            selectedNodeKey = undefined;
-            setSelectedKey(undefined);
-            if (pendingHighlight === highlighted) pendingHighlight = undefined;
-          }
-        }
+        // Troca de elementos reposiciona tudo: o popover não sobrevive.
+        closePopover();
+        cy.elements().remove();
+        cy.add(toCytoscapeElements(model));
         runGraphLayout(cy, layoutName, () => !cancelled && cy !== null);
       }
       if (host) cy.style(buildGraphStyle(readGraphTokens(host))).update();
@@ -950,6 +1028,22 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
     };
   });
 
+  // Clique fora do painel (canvas incluso, antes do `tap` do Cytoscape)
+  // fecha; clique em outro nó reabre no `tap` seguinte. Dentro dele, não.
+  createEffect(
+    () => popoverNode(),
+    (node) => {
+      if (!node) return;
+      const onPointerDown = (event: PointerEvent) => {
+        const target = event.target as Node;
+        if (popoverEl?.contains(target)) return;
+        closePopover();
+      };
+      document.addEventListener("pointerdown", onPointerDown, true);
+      return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    },
+  );
+
   const onFrameKeyDown = (event: KeyboardEvent) => {
     if (event.key === "+" || event.key === "=") {
       event.preventDefault();
@@ -966,6 +1060,7 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   return (
     <div class="flex flex-col gap-2">
       <div
+        ref={frameEl}
         aria-label={t(() => m.graph_map_title())}
         class="relative rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
         role="group"
@@ -1047,49 +1142,22 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
           >
             <canvas class="block h-28 w-40" height={MINIMAP_HEIGHT * 2} ref={miniCanvas} width={MINIMAP_WIDTH * 2} />
           </div>
+          <Show when={popoverNode()}>
+            {(node) => (
+              <GraphNodePopover
+                anchorStyle={popoverStyleMemo()}
+                model={props.model}
+                node={node()}
+                setPanelRef={(el) => {
+                  popoverEl = el;
+                }}
+                onCloseRefocus={closePopoverRefocusFrame}
+                onOpenProject={() => props.onSelect(node())}
+              />
+            )}
+          </Show>
         </div>
       </div>
-      <section class="flex flex-col gap-1.5">
-        <h3 class="text-sm font-medium">{t(() => m.graph_projects_title())}</h3>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t(() => m.graph_col_project())}</TableHead>
-              <TableHead class="text-right">{t(() => m.graph_col_out())}</TableHead>
-              <TableHead class="text-right">{t(() => m.graph_col_in())}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            <For each={sortedNodes()}>
-              {(node) => (
-                <TableRow
-                  class={selectedKey() === node.key ? "cursor-pointer bg-muted" : "cursor-pointer"}
-                  data-state={selectedKey() === node.key ? "selected" : undefined}
-                  onClick={(event) => {
-                    // O clique na linha delega para o botão real da célula;
-                    // o clique direto no botão já passou pelo handler dele.
-                    if ((event.target as HTMLElement).closest("button")) return;
-                    (event.currentTarget as unknown as HTMLElement).querySelector("button")?.click();
-                  }}
-                >
-                  <TableCell>
-                    <button
-                      aria-pressed={selectedKey() === node.key ? "true" : "false"}
-                      class="cursor-pointer rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
-                      onClick={() => highlightNode(node)}
-                      type="button"
-                    >
-                      {node.key}
-                    </button>
-                  </TableCell>
-                  <TableCell class="text-right tabular-nums">{node.outbound}</TableCell>
-                  <TableCell class="text-right tabular-nums">{node.inbound}</TableCell>
-                </TableRow>
-              )}
-            </For>
-          </TableBody>
-        </Table>
-      </section>
     </div>
   );
 }

@@ -1,11 +1,10 @@
 import { useQuery } from "~/lib/query";
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
-import { Badge } from "~/components/badge";
 import { Button, buttonVariants } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, PlusCircle, Search, Trash2, X } from "~/components/icons";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
@@ -73,11 +72,13 @@ function projectLabel(p: MyProject): string {
   return `${p.workspace_name} / ${p.project_name}`;
 }
 
-// Filtro de projeto como chip na barra da grade, com o mesmo visual dos
-// chips de faceta do `DataGrid` (borda tracejada, rótulo e valor escolhido
-// em badge): seleção única, sem "limpar" — a API de sessões exige
-// workspace+projeto (`mySessions`), então o chip marca "obrigatório"
-// em vez de parecer removível.
+// Seletor de projeto como gatilho de select comum na barra da grade
+// (slot `trailing`, à direita): outline + `font-normal` como os outros
+// gatilhos da barra, sem tracejado (não é faceta) e sem "limpar" — a API
+// de sessões exige workspace+projeto (`mySessions`), então não há o que
+// limpar. O `Select` comum (`components/select.tsx`) não serve aqui: o
+// gatilho dele tem classes próprias (não o outline da barra), sem `id`,
+// e a lista não tem busca com ↑/↓/Enter nem devolve o foco ao gatilho.
 // O popover tem busca no topo (padrão do cascader): digitar filtra por
 // workspace/projeto e ↑/↓ + Enter escolhem pelo teclado, Esc fecha.
 export function ProjectFilter(props: {
@@ -151,7 +152,7 @@ export function ProjectFilter(props: {
       <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
         <PopoverTrigger
           aria-haspopup="listbox"
-          class={cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal")}
+          class={cn(buttonVariants({ variant: "outline" }), "font-normal")}
           id="my-sessions-project"
           onBlur={(event) => {
             // O usuário levou o foco para outro lugar (outro controle, ou o
@@ -165,21 +166,11 @@ export function ProjectFilter(props: {
             }, 0);
           }}
         >
-          <PlusCircle class="text-muted-foreground" size={16} />
           {t(() => m.my_sessions_project())}
           <Show when={selected()}>
-            {(project) => (
-              <>
-                <span class="mx-0.5 h-4 w-px bg-border" />
-                <Badge class="max-w-56 truncate rounded-sm px-1 font-normal" variant="secondary">
-                  {projectLabel(project())}
-                </Badge>
-                <span class="text-xs text-muted-foreground">
-                  {t(() => m.my_sessions_project_required())}
-                </span>
-              </>
-            )}
+            {(project) => `: ${projectLabel(project())}`}
           </Show>
+          <ChevronDown class="text-muted-foreground" size={16} />
         </PopoverTrigger>
         <PopoverPortal>
           <PopoverContent class="z-[70] w-72 max-w-[calc(100vw-2rem)] gap-0 p-0" role="listbox">
@@ -352,10 +343,11 @@ export function MySessionsScreen() {
     }
   };
 
-  // O chip vive na barra da grade (slot `leading`, ao lado do chip
-  // "Agente"); nos estados sem grade — antes da primeira escolha e
-  // enquanto as sessões carregam ou falham — a mesma linha o mostra,
-  // para trocar de projeto não depender de a consulta responder.
+  // O seletor vive na barra da grade (slot `trailing`, à direita junto de
+  // Ordenar/Colunas); nos estados sem grade — antes da primeira escolha e
+  // enquanto as sessões carregam ou falham — a mesma linha o mostra
+  // alinhado à direita, para trocar de projeto não depender de a consulta
+  // responder.
   // Escolha feita pelo chip: a próxima instância montada (a tela troca de
   // estado e remonta o chip) retoma o foco, até o usuário levá-lo embora.
   const [chipRefocus, setChipRefocus] = createSignal(false);
@@ -431,7 +423,7 @@ export function MySessionsScreen() {
           <Show when={!scope()}>
             <div class="flex flex-col gap-2">
               <Show when={(projectsQ.data ?? []).length > 0}>
-                <div class="flex flex-wrap items-center gap-2 p-1">
+                <div class="flex flex-wrap items-center justify-end gap-2 p-1">
                   <ProjectChip />
                 </div>
               </Show>
@@ -441,7 +433,7 @@ export function MySessionsScreen() {
 
           <Show when={scope() && sessionsQ.isPending}>
             <div class="flex flex-col gap-2">
-              <div class="flex flex-wrap items-center gap-2 p-1">
+              <div class="flex flex-wrap items-center justify-end gap-2 p-1">
                 <ProjectChip />
               </div>
               <Skeleton class="h-8 w-full rounded-md" />
@@ -454,7 +446,7 @@ export function MySessionsScreen() {
               comum com a mensagem do engine, nunca "desligado". */}
           <Show when={scope() && sessionsQ.isError}>
             <div class="flex flex-col gap-2">
-              <div class="flex flex-wrap items-center gap-2 p-1">
+              <div class="flex flex-wrap items-center justify-end gap-2 p-1">
                 <ProjectChip />
               </div>
               <div class="flex flex-col items-start gap-2" role="alert">
@@ -474,7 +466,7 @@ export function MySessionsScreen() {
             <div class="flex flex-col gap-2">
               <DataGrid
                 empty={t(() => m.sessions_empty())}
-                leading={<ProjectChip />}
+                trailing={<ProjectChip />}
                 pager={false}
                 tableClass="table-fixed min-w-[820px]"
                 items={rows()}

@@ -183,6 +183,8 @@ export function DataGrid<T>(props: {
   leading?: JSX.Element;
   /** Slot immediately to the left of the Sort button. */
   beforeSort?: JSX.Element;
+  /** Slot in the right toolbar cluster, before Sort/Columns (like `leading`, on the right). */
+  trailing?: JSX.Element;
   columns: GridColumn<T>[];
   countLabel?: (total: number) => string;
   defaultQuery?: string;
@@ -324,6 +326,7 @@ export function DataGrid<T>(props: {
           </Show>
         </div>
         <div class="flex items-center gap-2">
+          {props.trailing}
           {props.beforeSort}
           <PopoverRoot gutter={4} open={sortOpen()} placement="bottom-end" onOpenChange={setSortOpen}>
             <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
