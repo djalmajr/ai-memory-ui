@@ -1,5 +1,5 @@
 import { useQuery } from "~/lib/query";
-import { Link, useNavigate } from "@tanstack/solid-router";
+import { Link, useNavigate, useRouter } from "@tanstack/solid-router";
 import type { Core, CytoscapeOptions, ElementDefinition, StylesheetJsonBlock } from "cytoscape";
 import { CircleHelp, Scan, ZoomIn, ZoomOut } from "~/components/icons";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
@@ -672,16 +672,31 @@ function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title
  * `<Show>`): ler signals direto no corpo do filho do `Show` dispara o
  * diagnóstico de leitura não-rastreada do Solid 2 — aqui tudo chega por
  * prop reativa e os vizinhos saem de um memo.
+ *
+ * O Esc é ouvido no `document` (efeito do quadro, enquanto o painel vive):
+ * clicar no texto do painel ou dar Tab podem ter tirado o foco do diálogo,
+ * e um handler só no `role="dialog"` perderia esses casos.
  */
 function GraphNodePopover(props: {
   anchorStyle: { left: string; top: string };
   model: GraphModel;
   node: ProjectNode;
-  onCloseRefocus: () => void;
   onOpenProject: () => void;
   setPanelRef: (el: HTMLDivElement | undefined) => void;
 }) {
   const neighbours = createMemo(() => nodeNeighbours(props.model, props.node.key));
+  const router = useRouter();
+  // Âncora comum, não o `Link` do router: o `Link` focado que desmonta na
+  // navegação dispara `onBlur`→`handleLeave`, que lê `preload()` num effect e
+  // emite `STRICT_READ_UNTRACKED` (F1 da revisão 2). O href é o mesmo que o
+  // `Link` geraria: basepath do router (o engine injeta `<base href>` sob
+  // slug/caminho web) + a rota do projeto. O clique simples navega pelo app
+  // (`onOpenProject`); Ctrl/⌘/Shift e botão do meio ficam com o navegador
+  // (outra aba/janela), como em `page-reader.tsx`.
+  const projectHref = () => {
+    const base = router.basepath === "/" ? "" : router.basepath.replace(/\/+$/, "");
+    return `${base}/s/${props.node.workspace}/${props.node.project}`;
+  };
   return (
     <div
       ref={props.setPanelRef}
@@ -689,13 +704,6 @@ function GraphNodePopover(props: {
       class="absolute z-20 flex max-h-[calc(100%-1rem)] w-72 max-w-[calc(100%-1rem)] flex-col gap-2 overflow-y-auto rounded-lg bg-popover p-2.5 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden"
       role="dialog"
       style={props.anchorStyle}
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          props.onCloseRefocus();
-        }
-      }}
     >
       <p class="font-medium break-all">{props.node.key}</p>
       <p class="text-xs text-muted-foreground">
@@ -713,14 +721,17 @@ function GraphNodePopover(props: {
         title={t(() => m.graph_popover_incoming())}
         total={neighbours().incoming.length}
       />
-      <Link
+      <a
         class="mt-1 inline-flex items-center gap-1.5 self-start rounded-sm text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-        params={{ project: props.node.project, workspace: props.node.workspace }}
-        to="/s/$workspace/$project"
-        onClick={() => props.onOpenProject()}
+        href={projectHref()}
+        onClick={(event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
+          event.preventDefault();
+          props.onOpenProject();
+        }}
       >
         {t(() => m.graph_popover_open())}
-      </Link>
+      </a>
     </div>
   );
 }
@@ -751,11 +762,11 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   let popoverEl: HTMLDivElement | undefined;
   // Ponto único de fechamento (Esc, pan/zoom, clique fora, troca de nó/modelo,
   // aba): se o foco ainda está no painel, devolve-o ao quadro ANTES de limpar
-  // o sinal — o `Link` do popover sai desfocado (sem o `onBlur`/`handleLeave`
-  // ler `preload()` durante o descarte do Solid, que emitia
-  // `STRICT_READ_UNTRACKED`) e quem navegava pelo teclado não perde o foco
-  // para o `body`. Um clique fora num controle focável (o foco já migrou ou
-  // vai migrar para ele) não é roubado: só reposiciona se ainda estiver aqui.
+  // o sinal — quem navegava pelo teclado não perde o foco para o `body`, e o
+  // `<a>` comum do popover não tem os handlers de preload do `Link` do router
+  // para emitir aviso ao desmontar focado. Um clique fora num controle
+  // focável (o foco já migrou ou vai migrar para ele) não é roubado: só
+  // reposiciona se ainda estiver aqui.
   const closePopover = () => {
     if (popoverEl?.contains(document.activeElement)) {
       frameEl?.focus({ preventScroll: true });
@@ -1044,6 +1055,11 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
 
   // Clique fora do painel (canvas incluso, antes do `tap` do Cytoscape)
   // fecha; clique em outro nó reabre no `tap` seguinte. Dentro dele, não.
+  // O Esc é ouvido no `document` com o mesmo ciclo de vida: clicar no texto
+  // do painel joga o foco para o quadro (e o Tab leva-o para fora), e um
+  // handler só no diálogo não pegaria esses casos. Esc já tratado por outro
+  // componente (`defaultPrevented`) não fecha — dono único sem sequestrar o
+  // teclado alheio.
   createEffect(
     () => popoverNode(),
     (node) => {
@@ -1062,8 +1078,16 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
           }, 0);
         }
       };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        closePopoverRefocusFrame();
+      };
       document.addEventListener("pointerdown", onPointerDown, true);
-      return () => document.removeEventListener("pointerdown", onPointerDown, true);
+      document.addEventListener("keydown", onKeyDown);
+      return () => {
+        document.removeEventListener("pointerdown", onPointerDown, true);
+        document.removeEventListener("keydown", onKeyDown);
+      };
     },
   );
 
@@ -1174,8 +1198,14 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
                 setPanelRef={(el) => {
                   popoverEl = el;
                 }}
-                onCloseRefocus={closePopoverRefocusFrame}
-                onOpenProject={() => props.onSelect(node())}
+                onOpenProject={() => {
+                  // Clique simples no link: o foco sai do `<a>` ANTES de o
+                  // painel desmontar na navegação (sem blur em desmontagem) e
+                  // quem navegava pelo teclado não perde o foco.
+                  frameEl?.focus({ preventScroll: true });
+                  closePopover();
+                  props.onSelect(node());
+                }}
               />
             )}
           </Show>

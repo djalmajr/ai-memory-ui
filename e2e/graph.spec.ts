@@ -562,6 +562,15 @@ async function expectGraphUi(
   await expect(openLink).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath(`graph-ui-${theme}.png`), fullPage: true });
 
+  // F2 (rev2): clicar no texto do painel joga o foco para o quadro no Chrome
+  // (o mousedown não-focável tira o foco do link); Esc ainda fecha — o
+  // listener é do document enquanto o painel vive, com dono único.
+  await dialog.locator("p").first().click();
+  await expect(dialog).toBeVisible(); // clique interno não fecha
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(frame).toBeFocused();
+
   // F1/F2: fechar o popover pelo botão de zoom e pela troca de aba também
   // sai sem aviso do Solid (o foco deixa o link antes de o painel desmontar)
   // e o mapa / as abas seguem utilizáveis.
@@ -583,8 +592,32 @@ async function expectGraphUi(
   await expect(dialog).toBeVisible();
   expect(warnings).toEqual([]);
 
+  // F1 (rev2): clicar em "Abrir projeto" navega pelo `<a>` comum do popover.
+  // O passo afirma console limpo DEPOIS do clique, descontando só os avisos
+  // que a rota de destino já emite carregada direto — medidos com um goto
+  // fresco na mesma rota (não por lista fixa). Com o `Link` do router de
+  // volta, o `STRICT_READ_UNTRACKED` do `handleLeave` cai aqui e reprova.
+  const mark = warnings.length;
   await openLink.click();
   await page.waitForURL(`**/s/centralit/demo-grafo-01`);
+  await page.waitForTimeout(2500);
+  const afterClick = warnings.slice(mark);
+
+  warnings.length = 0;
+  await page.goto(`${origin}/s/centralit/demo-grafo-01`, { waitUntil: "load" });
+  await page.waitForTimeout(2500);
+  const destBaseline = [...warnings];
+
+  // Desconta uma ocorrência da baseline por aviso do clique (multiconjunto).
+  const remaining = [...afterClick];
+  for (const text of destBaseline) {
+    const index = remaining.indexOf(text);
+    if (index !== -1) remaining.splice(index, 1);
+  }
+  expect(
+    remaining,
+    `avisos após o clique fora da baseline da rota de destino: ${JSON.stringify(remaining)} (baseline=${JSON.stringify(destBaseline)})`,
+  ).toEqual([]);
 }
 
 test("roda sem modificador, minimapa e popover do nó funcionam (tema claro), sem avisos", async ({ page }, testInfo) => {

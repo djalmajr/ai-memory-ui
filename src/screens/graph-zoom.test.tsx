@@ -196,8 +196,11 @@ vi.mock("cytoscape", async () => {
 
 vi.mock("cytoscape-fcose", () => ({ default: vi.fn() }));
 
-// O Link real exige o RouterProvider; aqui ele vira uma âncora para a rota
-// de projeto, que é o comportamento que a lista focável precisa provar.
+// O Link real exige o RouterProvider; aqui ele vira uma âncora para a rota de
+// projeto (aba Links) e `useRouter` dá o basepath que o `<a>` comum do
+// popover leva no href (o mesmo que o Link geraria).
+const routerMock = vi.hoisted(() => ({ basepath: "/" }));
+
 vi.mock("@tanstack/solid-router", () => ({
   Link: (props: {
     children?: unknown;
@@ -209,6 +212,7 @@ vi.mock("@tanstack/solid-router", () => ({
     </a>
   ),
   useNavigate: () => vi.fn(),
+  useRouter: () => routerMock,
 }));
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -290,6 +294,7 @@ afterEach(() => {
   instances.length = 0;
   chunkGate.failCreate = false;
   chunkGate.onCreate = null;
+  routerMock.basepath = "/";
   setTheme("light");
   switchLocale("en");
   vi.unstubAllGlobals();
@@ -499,6 +504,171 @@ describe("GraphMapView with mocked cytoscape", () => {
     inst.handlers.get("pan:")!({});
     await ticks();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+
+  // F1 (rev2): o "Abrir projeto" do popover é um `<a>` comum, não o `Link` do
+  // router — o Link focado que desmonta na navegação lê `preload()` num effect
+  // (`STRICT_READ_UNTRACKED`). Clique simples: preventDefault, foco de volta
+  // ao quadro, fecha e navega por onSelect; Ctrl/⌘/Shift/botão do meio ficam
+  // com o navegador (outra aba/janela), sem navegação do app.
+  it("F1(rev2): plain anchor click navigates via onSelect and refocuses the frame; Ctrl/⌘/Shift/middle click leave it to the browser", async () => {
+    const onSelect = vi.fn();
+    const { dispose, inst } = await setup(onSelect);
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    const link = document.querySelector<HTMLAnchorElement>('[role="dialog"] a')!;
+    expect(link.tagName).toBe("A");
+    expect(link.getAttribute("href")).toBe("/s/ws/alpha");
+
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { button: 1 }]) {
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+      link.dispatchEvent(ev);
+      expect(ev.defaultPrevented, JSON.stringify(init)).toBe(false);
+    }
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    const plain = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(plain);
+    await ticks();
+    expect(plain.defaultPrevented).toBe(true);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls[0][0]).toMatchObject({ key: "ws/alpha", project: "alpha", workspace: "ws" });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(frame());
+    dispose();
+  });
+
+  // O href é o mesmo que o Link do router geraria: basepath (o engine injeta
+  // `<base href>` sob slug/caminho web) + a rota do projeto.
+  it("F1(rev2): the anchor href carries the router basepath under an engine subpath mount", async () => {
+    routerMock.basepath = "/wiki/web";
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    const link = document.querySelector<HTMLAnchorElement>('[role="dialog"] a')!;
+    expect(link.getAttribute("href")).toBe("/wiki/web/s/ws/alpha");
+    dispose();
+  });
+
+  // F2 (rev2): o Esc é ouvido no document enquanto o painel vive — clicar no
+  // texto do painel joga o foco para o quadro (Chrome) e o Tab leva-o para
+  // fora do diálogo; um handler só no `role="dialog"` perderia esses casos.
+  it("F2(rev2): Esc closes after a panel-text click or after Tab moved focus out of the dialog", async () => {
+    const { dispose, inst } = await setup();
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+
+    tapNode("ws/alpha");
+    await ticks();
+    const panel = document.querySelector('[role="dialog"]')!;
+    // Clique no texto do painel: o pointerdown interno sai cedo (o painel
+    // vive) e não fecha. O Chrome joga o foco para o quadro nesse mousedown
+    // não-focável; simule o foco fora do diálogo.
+    panel.querySelector("p")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+
+    // Tecla que não é Esc não fecha.
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(frame());
+
+    // Tab para fora do diálogo (botão externo com o foco) e Esc fecha também.
+    tapNode("ws/beta");
+    await ticks();
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    outside.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(frame());
+    dispose();
+  });
+
+  // F2 (rev2): Esc já tratado por outro componente (`defaultPrevented`) não
+  // fecha o popover — dono único sem sequestrar o teclado alheio.
+  it("F2(rev2): an Escape already handled elsewhere (defaultPrevented) does not close the popover", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    // Um listener em captura no document dispara antes do listener de bolha
+    // do componente: outro componente tratou o Esc primeiro.
+    const intercept = (event: Event) => event.preventDefault();
+    document.addEventListener("keydown", intercept, true);
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    } finally {
+      document.removeEventListener("keydown", intercept, true);
+    }
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    // Sem a interceptação, o mesmo Esc fecha.
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+
+  // F3 (rev2): o ramo do `setTimeout(0)` do clique fora em alvo não-focável
+  // (canvas/header): o mousedown joga o foco do quadro para o body depois do
+  // pointerdown; o timeout devolve o foco ao quadro.
+  it("F3(rev2): pointerdown outside on a non-focusable target returns focus to the frame after the timeout", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] a'));
+    const outside = document.createElement("div"); // alvo não-focável, como o canvas
+    document.body.appendChild(outside);
+    outside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    // O closePopover já devolveu o foco ao quadro; o mousedown do Chrome num
+    // alvo não-focável joga o foco para o body depois (jsdom não simula) — o
+    // timeout encontra o body e devolve o foco ao quadro.
+    expect(document.activeElement).toBe(frame());
+    frame().blur();
+    expect(document.activeElement).toBe(document.body);
+    await tick();
+    expect(document.activeElement).toBe(frame());
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+
+  // F3 (rev2): complemento — alvo focável externo com o foco ainda no painel
+  // no pointerdown (`hadFocusInPanel=true`): o timeout não pode roubar o foco
+  // do controle focável que o tomou.
+  it("F3(rev2): an outside focusable control keeps its focus when the panel still had it at pointerdown", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] a'));
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(frame()); // closePopover repôs o foco
+    outside.focus(); // o mousedown no controle focável leva o foco para ele
+    await tick();
+    expect(document.activeElement).toBe(outside); // o timeout não pode roubar
     dispose();
   });
 
