@@ -114,6 +114,13 @@ describe("graph layout", () => {
 });
 
 describe("toCytoscapeElements", () => {
+  it("marks every node pannable so a drag that starts on a node pans the view", () => {
+    const model = layout([edge("ws", "a", "ws", "b")]);
+    const nodes = toCytoscapeElements(model).filter((el) => !el.data?.source);
+    expect(nodes.length).toBeGreaterThan(0);
+    for (const node of nodes) expect(node.pannable).toBe(true);
+  });
+
   it("emits one node per project labelled workspace/project plus degree", () => {
     const model = layout([
       edge("djalmajr", "infra", "zommehq", "buntime"),

@@ -3,6 +3,7 @@ import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { Button, buttonVariants } from "~/components/button";
 import { OffsetPager } from "~/components/table-pager";
+import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
@@ -523,26 +524,28 @@ export function MySessionsScreen() {
                     hideable: false,
                     cell: (row) => (
                       <div class="flex justify-end gap-1">
-                        <Button
-                          aria-label={t(() => m.my_sessions_view())}
-                          size="icon-xs"
-                          title={t(() => m.my_sessions_view())}
-                          type="button"
-                          variant="ghost"
-                          onClick={() => setViewing(row)}
-                        >
-                          <Eye size={14} />
-                        </Button>
-                        <Button
-                          aria-label={t(() => m.my_sessions_delete())}
-                          size="icon-xs"
-                          title={t(() => m.my_sessions_delete())}
-                          type="button"
-                          variant="ghost"
-                          onClick={() => void startPurge(row)}
-                        >
-                          <Trash2 size={14} />
-                        </Button>
+                        <Tooltip content={t(() => m.my_sessions_view())}>
+                          <Button
+                            aria-label={t(() => m.my_sessions_view())}
+                            size="icon-sm"
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setViewing(row)}
+                          >
+                            <Eye />
+                          </Button>
+                        </Tooltip>
+                        <Tooltip content={t(() => m.my_sessions_delete())}>
+                          <Button
+                            aria-label={t(() => m.my_sessions_delete())}
+                            size="icon-sm"
+                            type="button"
+                            variant="ghost"
+                            onClick={() => void startPurge(row)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </Tooltip>
                       </div>
                     ),
                   },

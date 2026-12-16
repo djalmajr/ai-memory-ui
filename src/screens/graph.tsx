@@ -241,6 +241,10 @@ export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
         project: node.project,
         workspace: node.workspace,
       },
+      // Com `autoungrabify` o nó não se arrasta, mas o Cytoscape só faz pan
+      // a partir do fundo; `pannable` deixa o arrasto iniciado no nó mover a
+      // vista. Toque sem arrasto continua emitindo `tap` (abre o popover).
+      pannable: true,
       position: {
         x: (index % PRESET_COLUMNS) * PRESET_SPACING_X_PX,
         y: Math.floor(index / PRESET_COLUMNS) * PRESET_SPACING_Y_PX,
@@ -429,8 +433,8 @@ export function buildCytoscapeOptions(args: {
     // anel de destaque — com `true` os elementos nascem não-selecionáveis
     // e o `select()` é no-op. O toque no fundo limpa à mão (`wireEvents`).
     autounselectify: false,
-    // Os nós não se arrastam (pedido do Djalma, 16/12): arrastar sobre um nó
-    // move a vista, como no fundo, e o toque abre o popover.
+    // Os nós não se arrastam (pedido do Djalma, 16/12); o pan a partir do nó
+    // vem do `pannable` de cada nó em `toCytoscapeElements`.
     autoungrabify: true,
     boxSelectionEnabled: false,
     container: args.container,

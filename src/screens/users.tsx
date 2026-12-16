@@ -113,7 +113,7 @@ function UserRowActions(props: {
         <Tooltip content={t(() => m.users_actions())}>
           <PopoverTrigger
             aria-label={t(() => m.users_actions())}
-            class="inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+            class="inline-flex size-7 items-center justify-center rounded-lg outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4"
             disabled={props.busy}
           >
             <Ellipsis />
