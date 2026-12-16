@@ -287,6 +287,8 @@ export interface GraphTokens {
   primary: string;
   ring: string;
   successForeground: string;
+  /** Seta que sai do nó destacado: `primary` no claro, `sidebar-primary` no escuro. */
+  outgoing?: string;
 }
 
 // Valores claro de DESIGN.md/index.css, usados só quando a variável CSS não
@@ -302,6 +304,7 @@ const TOKEN_FALLBACKS: Required<GraphTokens> = {
   primary: "oklch(0.555 0.163 48.998)",
   ring: "oklch(0.737 0.021 106.9)",
   successForeground: "oklch(0.627 0.194 149.214)",
+  outgoing: "oklch(0.555 0.163 48.998)",
 };
 
 /**
@@ -346,6 +349,13 @@ export function readGraphTokens(host: Element): GraphTokens {
     primary: toCytoscapeColor(read("--primary", TOKEN_FALLBACKS.primary)),
     ring: toCytoscapeColor(read("--ring", TOKEN_FALLBACKS.ring)),
     successForeground: toCytoscapeColor(read("--success-foreground", TOKEN_FALLBACKS.successForeground)),
+    // No escuro o `--primary` é cor de fundo de botão (contraste 2,8 com o
+    // fundo): a seta que sai usa o laranja claro do mesmo tema.
+    outgoing: toCytoscapeColor(
+      host.closest(".dark")
+        ? read("--sidebar-primary", TOKEN_FALLBACKS.outgoing)
+        : read("--primary", TOKEN_FALLBACKS.outgoing),
+    ),
   };
 }
 
@@ -423,7 +433,11 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
     // Destaque do nó selecionado (pin do Djalma, 16/12): o que sai na cor
     // primária, o que entra em verde, por cima das outras; o resto esmaece.
     {
-      css: { "line-color": tokens.primary, "target-arrow-color": tokens.primary, "z-index": 10 },
+      css: {
+        "line-color": tokens.outgoing ?? tokens.primary,
+        "target-arrow-color": tokens.outgoing ?? tokens.primary,
+        "z-index": 10,
+      },
       selector: "edge.graph-out",
     },
     {
@@ -677,7 +691,7 @@ async function loadCytoscape(): Promise<{ create: CytoscapeFactory; layoutName: 
 /** Uma metade (saídas ou entradas) do popover do nó, com o teto de itens. */
 function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title: string; total: number }) {
   // A bolinha repete a cor da seta no mapa: laranja sai, verde entra.
-  const dot = () => (props.side === "to" ? "bg-primary" : "bg-success-foreground");
+  const dot = () => (props.side === "to" ? "bg-primary dark:bg-sidebar-primary" : "bg-success-foreground");
   const shown = () => props.links.slice(0, GRAPH_POPOVER_LIMIT);
   return (
     <Show when={props.total > 0}>
@@ -993,6 +1007,16 @@ export function GraphMapView(props: {
     instance.on("tap", "node", (event) => {
       const node = props.model.nodes.find((n) => n.key === event.target.id());
       if (node) selectNode(instance, node);
+    });
+    // Clicar numa seta desseleciona o nó: sem nó selecionado, nada fica
+    // destacado nem esmaecido. (`selectNode` reaplica logo depois do seu
+    // próprio `unselect`.)
+    instance.on("unselect", "node", () => {
+      try {
+        if (instance.nodes(":selected").length === 0) applyHighlight(instance, null);
+      } catch {
+        // Fakes sem seletor de estado: o fundo continua limpando.
+      }
     });
     instance.on("dbltap", "node", (event) => {
       const node = props.model.nodes.find((n) => n.key === event.target.id());

@@ -24,6 +24,7 @@ import {
   toCytoscapeColor,
   toCytoscapeElements,
   neighbourhoodClasses,
+  HIGHLIGHT_CLASSES,
   wrapNodeKey,
 } from "./graph";
 
@@ -449,6 +450,26 @@ describe("buildGraphStyle / readGraphTokens", () => {
     expect(tokens.accent).toBe("rgb(245, 245, 240)");
   });
 
+  it("outgoing highlight reads --primary in light and the lighter --sidebar-primary in dark", () => {
+    mockCanvas2d();
+    const light = document.createElement("div");
+    light.style.setProperty("--primary", "oklch(0.5 0.1 40)");
+    light.style.setProperty("--sidebar-primary", "oklch(0.553 0.195 27.5)");
+    expect(readGraphTokens(light).outgoing).toBe("rgb(128, 64, 32)");
+    const dark = document.createElement("div");
+    dark.className = "dark";
+    const host = document.createElement("div");
+    dark.append(host);
+    host.style.setProperty("--primary", "oklch(0.5 0.1 40)");
+    host.style.setProperty("--sidebar-primary", "oklch(0.553 0.195 27.5)");
+    const darkTokens = readGraphTokens(host);
+    expect(darkTokens.outgoing).not.toBe("rgb(128, 64, 32)");
+    const out = buildGraphStyle(darkTokens).find((s) => s.selector === "edge.graph-out") as unknown as {
+      css: Record<string, unknown>;
+    };
+    expect(out.css["line-color"]).toBe(darkTokens.outgoing);
+  });
+
   it("node and edge labels use the product font family from --font-sans, with the DESIGN.md fallback", () => {
     const bare = document.createElement("div");
     const fallbackTokens = readGraphTokens(bare);
@@ -645,5 +666,9 @@ describe("neighbourhoodClasses", () => {
     expect(classes.get(ids.get("ws/d>ws/a")!)).toBe("graph-in");
     expect(classes.has(ids.get("ws/b>ws/c")!)).toBe(false);
     for (const key of ["ws/a", "ws/b", "ws/c", "ws/d"]) expect(classes.get(key)).toBe("graph-near");
+  });
+
+  it("HIGHLIGHT_CLASSES lists every class the highlight can apply, so clearing removes them all", () => {
+    expect(HIGHLIGHT_CLASSES.split(" ").sort()).toEqual(["graph-faded", "graph-in", "graph-near", "graph-out"]);
   });
 });

@@ -147,8 +147,13 @@ vi.mock("cytoscape", async () => {
               });
             }
           },
-          removeClass: () => {
-            for (const el of selected()) inst.classes.delete(String(el.data.id));
+          // Respeita o argumento, como o Cytoscape: só tira as classes listadas.
+          removeClass: (names: string) => {
+            const drop = new Set(names.split(/\s+/).filter(Boolean));
+            for (const el of selected()) {
+              const id = String(el.data.id);
+              if (drop.has(inst.classes.get(id) ?? "")) inst.classes.delete(id);
+            }
           },
           remove: vi.fn(() => {
             const gone = new Set(selected());
@@ -178,9 +183,16 @@ vi.mock("cytoscape", async () => {
       })),
       layoutStop: null,
       level: 1,
-      nodes: vi.fn(() => {
-        const likes = inst.currentElements.filter((el) => !el.data.source).map((el) => nodeLike(el));
-        return { forEach: (cb: (node: ReturnType<typeof nodeLike>) => void) => likes.forEach(cb), toArray: () => likes };
+      nodes: vi.fn((selector?: string) => {
+        const likes = inst.currentElements
+          .filter((el) => !el.data.source)
+          .filter((el) => selector !== ":selected" || String(el.data.id) === inst.selectedId)
+          .map((el) => nodeLike(el));
+        return {
+          forEach: (cb: (node: ReturnType<typeof nodeLike>) => void) => likes.forEach(cb),
+          length: likes.length,
+          toArray: () => likes,
+        };
       }),
       on: vi.fn((event: string, selectorOrHandler: string | ((e: unknown) => void), maybeHandler?: (e: unknown) => void) => {
         const isBare = typeof selectorOrHandler === "function";
@@ -917,6 +929,20 @@ describe("GraphMapView with mocked cytoscape", () => {
     delete (document as { fonts?: unknown }).fonts;
   });
 
+  it("clears the highlight when the node is deselected by something other than the background (an edge click)", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    expect(inst.classes.size).toBeGreaterThan(0);
+    // O Cytoscape desseleciona o nó ao selecionar a aresta clicada.
+    (inst.elements as unknown as () => { unselect: () => void })().unselect();
+    await ticks();
+    expect(inst.classes.size).toBe(0);
+    dispose();
+  });
+
   it("a single tap selects and highlights the node without opening the popover", async () => {
     const { dispose, inst } = await setup();
     inst.handlers.get("tap:node")!({
@@ -946,10 +972,15 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(inst.classes.get(sep("ws/beta", "ws/gamma"))).toBe("graph-faded");
     expect(inst.classes.get("ws/alpha")).toBe("graph-near");
     expect(inst.classes.get("ws/gamma")).toBe("graph-near");
-    // Legenda do popover: bolinha laranja em "sai", verde em "entra".
-    const dots = [...document.querySelectorAll('[role="dialog"] p > span[aria-hidden="true"]')].map((el) => el.className);
-    expect(dots.some((c) => c.includes("bg-primary"))).toBe(true);
-    expect(dots.some((c) => c.includes("bg-success-foreground"))).toBe(true);
+    // Legenda do popover: cada título leva a cor das suas setas.
+    const dotOf = (title: string) =>
+      [...document.querySelectorAll('[role="dialog"] p')]
+        .find((p) => p.textContent?.trim() === title)
+        ?.querySelector('span[aria-hidden="true"]')?.className ?? "";
+    expect(dotOf("Links to")).toContain("bg-primary");
+    expect(dotOf("Links to")).toContain("dark:bg-sidebar-primary");
+    expect(dotOf("Links from")).toContain("bg-success-foreground");
+    expect(dotOf("Links from")).not.toContain("bg-primary");
     inst.handlers.get("tap:")!({ target: inst });
     await ticks();
     expect(inst.classes.size).toBe(0);
