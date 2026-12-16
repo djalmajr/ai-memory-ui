@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import subprocess
+import time
 import uuid
 import sys
 import urllib.request
@@ -242,6 +243,49 @@ def create_hook_session(token: str, project: str, cwd: str, prompt: str) -> dict
     return {"id": session_id, "cwd": cwd, "prompt": prompt}
 
 
+def wait_seeded_handoff(run_id: str, timeout: float = 60.0, interval: float = 2.0) -> dict:
+    """Aguarda o motor criar o handoff aberto das sessões semeadas.
+
+    O engine cria um handoff aberto quando uma sessão com prompt encerra
+    (efeito assíncrono do session-end; medido em <1s, mas a latência não é
+    garantida). A jornada `scope-handoffs-empty-filter` afirma esse handoff
+    como pré-condição, então o seed espera por ele antes de gravar as
+    credenciais: o fixture é determinístico para a suíte. Casa apenas handoffs
+    cujas sessões foram criadas por este seed (cwd do `run_id` corrente), para
+    não confundir com sobras de seeds anteriores.
+    """
+    expected = {
+        f"/tmp/e2e-sess-a-{run_id}",
+        f"/tmp/e2e-sess-b-{run_id}",
+        f"/tmp/e2e-sess-other-{run_id}",
+    }
+    deadline = time.monotonic() + timeout
+    while True:
+        req = urllib.request.Request(
+            f"{BASE}/api/v1/workspaces/{WORKSPACE}/projects/{PROJECT}"
+            "/handoffs?all_owners=true&state=open&limit=50",
+            headers={"Authorization": f"Bearer {ROOT_TOKEN}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                handoffs = json.loads(resp.read()).get("handoffs", [])
+        except (urllib.error.URLError, ValueError) as exc:
+            raise SystemExit(f"seed: consulta de handoffs falhou: {exc}") from exc
+        for handoff in handoffs:
+            if handoff.get("cwd") in expected:
+                print(
+                    "seed: handoff aberto da sessão semeada garantido "
+                    f"({handoff.get('id', '')[:8]}…)"
+                )
+                return handoff
+        if time.monotonic() >= deadline:
+            raise SystemExit(
+                f"seed: o motor não criou handoff aberto das sessões semeadas "
+                f"em {timeout:.0f}s (cwds esperados: {sorted(expected)})"
+            )
+        time.sleep(interval)
+
+
 def write_page(workspace: str, project: str, path: str, body: str) -> None:
     """Escreve (ou sobrescreve) uma página via CLI do container; cai para o
     POST /admin/write-page com o bearer de root. Idempotente."""
@@ -347,6 +391,11 @@ def main() -> None:
         f"Observação semeada outro projeto {run_id}",
     )
     print("seed: sessões de hook da usuária comum criadas")
+
+    # Garante a pré-condição da jornada scope-handoffs-empty-filter: o motor
+    # cria o handoff aberto ao encerrar as sessões semeadas; sem a espera, o
+    # fixture chega na suíte por timing (intermitente).
+    wait_seeded_handoff(run_id)
 
     # Projeto e página semeados com a CLI (POST /admin/write-page no server).
     body = (

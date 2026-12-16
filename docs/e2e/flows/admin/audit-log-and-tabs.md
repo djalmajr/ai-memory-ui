@@ -14,10 +14,10 @@ semeada, sabendo que a inspeção de contaminação está limpa para o seed.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. No console, abre **Auditoria** na navegação (grupo Monitoramento) → a aba padrão “Contaminação” mostra o filtro de escopo e, para o seed, “Nenhuma sessão suspeita neste escopo.”.
-2. (abas) **clica na aba “Trilha de auditoria recente”** → a tabela de eventos lista as operações do seed (colunas Data/OP/Workspace/Projeto/Página/Autor).
-3. (trilha) **busca na trilha** → existe evento `create_page` da página consolidada da sessão semeada do seed corrente (`sessions/<id>.md`); a trilha mostra os 50 eventos mais recentes e a busca filtra antes de render.
+2. (abas) **clica na aba “Trilha de auditoria recente”** → a tabela de eventos lista as operações recentes (colunas Data/OP/Workspace/Projeto/Página/Autor); a trilha mostra os 50 eventos mais recentes.
+3. (trilha) **busca na trilha** → a busca filtra antes de render: um termo de um evento listado mantém a linha; um termo inexistente (`zzz-nao-existe`) mostra “Nenhum evento na trilha.”; limpar a busca devolve a lista. O teste deriva o termo do evento mais recente listado em vez de fixar uma página histórica (que sairia da janela de 50 após mutações de rodadas anteriores).
 
 ## Expected result
-As abas alternam conteúdo; a trilha recente mostra os eventos do seed
-(inclusive a criação da página consolidada da sessão semeada), e a aba de
-contaminação informa ausência de achados.
+As abas alternam conteúdo; a trilha recente lista os eventos mais recentes e a
+busca discrimina (termo listado mantém a linha, termo inexistente esvazia, limpar
+restaura), e a aba de contaminação informa ausência de achados.

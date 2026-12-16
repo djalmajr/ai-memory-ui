@@ -41,13 +41,17 @@ describe("scope-overview-health", { session: "root" }, () => {
 
     await app.open(`/s/${seeded.workspace}/${seeded.project}/overview`);
 
-    // Estado principal: saúde da memória com os contadores do seed.
+    // Estado principal: o briefing do projeto (bloco de contagens) e a saúde
+    // da memória com os rótulos condicionais.
+    await expect(screen.getByTestId("briefing")).toBeVisible();
     await expect(screen.getByText("Saúde da memória")).toBeVisible();
     await expect(screen.getByText("Duplicadas")).toBeVisible();
     await expect(screen.getByText("Órfãs (sem links)")).toBeVisible();
 
-    // Ação de leitura: navegação do escopo para a Wiki.
-    await app.open(`/s/${seeded.workspace}/${seeded.project}`);
+    // Ação de leitura: navegação do escopo para a Wiki — o teste percorre o
+    // caminho real (clica no link Wiki da navegação), então um link que
+    // aponte para outra rota derruba o teste.
+    await screen.getByRole("link", "Wiki").tap();
     await expect(screen.getByText("Páginas atuais deste projeto.")).toBeVisible();
   });
 });
@@ -61,9 +65,10 @@ describe("scope-handoffs-empty-filter", { session: "root" }, () => {
 
     await app.open(`/s/${seeded.workspace}/${seeded.project}/handoffs`);
 
-    // Estado principal: sem handoffs do próprio root; o motor criou um
-    // handoff aberto da sessão encerrada (dono e2e-common), então o botão
-    // de expirar fica habilitado.
+    // Estado principal: sem handoffs do próprio root; o seed garante um
+    // handoff aberto da sessão encerrada (dono e2e-common — o motor o cria ao
+    // encerrar a sessão e o seed espera por ele), então o botão de expirar
+    // fica habilitado.
     await expect(screen.getByText("Nenhum handoff neste escopo.")).toBeVisible();
     await expect(screen.getByRole("button", "Executar")).toBeEnabled();
 
@@ -111,15 +116,20 @@ describe("scope-pending-status-filter", { session: "root" }, () => {
     await app.open(`/s/${seeded.workspace}/${seeded.project}/pending`);
 
     await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
+    // O gatilho do filtro mostra o valor selecionado (badge do botão
+    // "status <atual>"): um filtro no-op não mudaria o badge.
+    await expect(screen.getByRole("button", /^status /)).toContainText("pendente");
 
     // Ação de leitura: filtro de status para "todos" e volta (o gatilho é
     // o botão do toolbar "status <atual>"; o cabeçalho da coluna não conta).
     await screen.getByRole("button", /^status /).tap();
     await screen.getByRole("button", "todos").tap();
+    await expect(screen.getByRole("button", /^status /)).toContainText("todos");
     await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
 
     await screen.getByRole("button", /^status /).tap();
     await screen.getByRole("button", "pendente").tap();
+    await expect(screen.getByRole("button", /^status /)).toContainText("pendente");
     await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
     await expect(screen.getByRole("alert")).toHaveCount(0);
   });

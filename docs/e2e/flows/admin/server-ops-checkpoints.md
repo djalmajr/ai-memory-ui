@@ -15,9 +15,10 @@ deixa claro que NÃO faz (lint/embed são por projeto; restore vive no leitor).
 ## Steps (each step is a UI ACTION + the expected result)
 1. No console, abre **Operações** na navegação (grupo Administração) → os cartões Backup, Checkpoints, Commit, Reorg e Exportar OKF aparecem, e o bloco “O que NÃO está aqui” lembra que lint/embed/forget-sweep são por projeto.
 2. (cartão Checkpoints) **clica em “Executar”** → a lista de checkpoints carrega com os commits do wiki (OID + mensagem), sem erro.
-3. (cartão Checkpoints) **observa as linhas** → o commit da sessão semeada do seed corrente está presente (o prompt semeado aparece no resumo do commit da sessão).
+3. (cartão Checkpoints) **observa as linhas** → o commit da página semeadas (`write-page e2e-ws/e2e-proj: notes/e2e-seed.md`) está presente — o commit que o seed garante de forma síncrona; os commits de sessão chegam de forma assíncrona e não são pré-condição estável.
 
 ## Expected result
 Pedir os checkpoints devolve os commits do wiki com OID e mensagem, incluindo
-os do seed corrente; a tela deixa explícito que as operações por projeto e o
-restore vivem em outras telas. Nenhuma operação destrutiva é disparada.
+o commit da página semeadas do seed corrente; a tela deixa explícito que as
+operações por projeto e o restore vivem em outras telas. Nenhuma operação
+destrutiva é disparada.
