@@ -4,7 +4,7 @@ import { Box, Boxes, ChevronDown, ChevronRight, Search } from "~/components/icon
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 
 import { ScrollArea } from "~/components/scroll-area";
-import { t } from "~/lib/i18n";
+import { pagesText, t } from "~/lib/i18n";
 import type { ProjectKey, WorkspaceWithProjects } from "~/lib/types";
 import { cn, highlightSegments } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -215,7 +215,7 @@ export function WorkspaceProjectCascader(props: {
                             </Show>
                           </span>
                           <small class="shrink-0 text-xs text-muted-foreground">
-                            {t(() => m.count_pages({ count: hit.pageCount }))}
+                            {pagesText(hit.pageCount)}
                           </small>
                         </button>
                       );
@@ -298,7 +298,7 @@ export function WorkspaceProjectCascader(props: {
                             <span class="flex min-w-0 flex-1 flex-col">
                               <strong class="truncate text-sm font-medium leading-tight">{project().project_name}</strong>
                               <small class="truncate text-xs text-muted-foreground">
-                                {t(() => m.count_pages({ count: project().page_count }))}
+                                {pagesText(project().page_count)}
                               </small>
                             </span>
                           </button>

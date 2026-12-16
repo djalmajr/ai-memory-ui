@@ -5,7 +5,10 @@ vi.mock("~/lib/auth", () => ({
   changePassword: vi.fn(async () => undefined),
 }));
 
+import { switchLocale } from "~/lib/i18n";
+
 import { PasswordChangeDialog } from "./password-change-dialog";
+import { passwordChangeErrorMessage } from "~/components/password-change-form";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -31,6 +34,23 @@ function mount() {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  switchLocale("en");
+});
+
+describe("erro da troca de senha: mensagens conhecidas viram i18n", () => {
+  it("invalid credentials do engine vira mensagem no idioma ativo", () => {
+    expect(passwordChangeErrorMessage(new Error("invalid credentials"))).toBe(
+      "Current password is incorrect.",
+    );
+    switchLocale("pt-BR");
+    expect(passwordChangeErrorMessage(new Error("invalid credentials"))).toBe(
+      "A senha atual está incorreta.",
+    );
+  });
+
+  it("erro desconhecido passa como veio", () => {
+    expect(passwordChangeErrorMessage(new Error("boom-rede"))).toBe("boom-rede");
+  });
 });
 
 describe("PasswordChangeDialog: foco e Esc", () => {

@@ -3,6 +3,7 @@ import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/button";
+import { CopyButton } from "~/components/copy-button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
@@ -58,6 +59,16 @@ export function credentialPreview(preview: string | null | undefined): string {
  */
 export function visibleCredentials<T extends { revoked_at?: number | null }>(items: readonly T[]): T[] {
   return items.filter((cred) => cred.revoked_at == null);
+}
+
+/**
+ * Rótulo duplicado entre as chaves ATIVAS: o engine aceita dois rótulos
+ * iguais (provado no explorador), então a recusa é do cliente — comparação
+ * do rótulo aparado, sem diferenciar caixa.
+ */
+export function isDuplicateActiveLabel(labels: readonly string[], candidate: string): boolean {
+  const wanted = candidate.trim().toLowerCase();
+  return wanted.length > 0 && labels.some((label) => label.trim().toLowerCase() === wanted);
 }
 
 /** Excluir a própria chave chama o revoke do self-service por baixo. */
@@ -184,6 +195,7 @@ function MyKeysBody() {
             </Button>
           }
           empty={t(() => m.access_self_empty())}
+          emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[
             { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
@@ -219,6 +231,7 @@ function MyKeysBody() {
 
       <Show when={dialog()?.kind === "create"}>
         <CreateMyCredentialDialog
+          existingLabels={rows().map((cred) => cred.label)}
           onClose={() => setDialog(null)}
           onCreated={(result) => {
             void credsQ.refetch();
@@ -255,7 +268,8 @@ function MyKeysBody() {
   );
 }
 
-function CreateMyCredentialDialog(props: {
+export function CreateMyCredentialDialog(props: {
+  existingLabels: readonly string[];
   onClose: () => void;
   onCreated: (result: { id: string; token: string; label: string }) => void;
 }) {
@@ -263,11 +277,12 @@ function CreateMyCredentialDialog(props: {
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
   const tooLong = () => label().trim().length > 128;
+  const duplicate = () => isDuplicateActiveLabel(props.existingLabels, label());
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     const l = label().trim();
-    if (!l || tooLong() || pending()) return;
+    if (!l || tooLong() || duplicate() || pending()) return;
     setPending(true);
     setFormError(null);
     try {
@@ -288,7 +303,7 @@ function CreateMyCredentialDialog(props: {
           <Input
             autofocus
             autocomplete="off"
-            placeholder="e.g. claude-code-local"
+            placeholder={t(() => m.access_label_placeholder())}
             value={label()}
             onInput={(event) => setLabel(event.currentTarget.value)}
           />
@@ -298,6 +313,11 @@ function CreateMyCredentialDialog(props: {
           >
             <span class="text-xs text-destructive" role="alert">
               {t(() => m.access_self_label_too_long())}
+            </span>
+          </Show>
+          <Show when={duplicate()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_label_duplicate())}
             </span>
           </Show>
         </label>
@@ -312,7 +332,7 @@ function CreateMyCredentialDialog(props: {
           <Button type="button" variant="ghost" onClick={props.onClose}>
             {t(() => m.users_cancel())}
           </Button>
-          <Button type="submit" disabled={pending() || label().trim().length === 0 || tooLong()}>
+          <Button type="submit" disabled={pending() || label().trim().length === 0 || tooLong() || duplicate()}>
             {t(() => m.access_create_submit())}
           </Button>
         </div>
@@ -321,22 +341,13 @@ function CreateMyCredentialDialog(props: {
   );
 }
 
-function MySecretDialog(props: { label: string; token: string; onClose: () => void }) {
-  const [copied, setCopied] = createSignal(false);
+export function MySecretDialog(props: { label: string; token: string; onClose: () => void }) {
   const origin = () => `${window.location.origin}${BASE_PATH}`;
   const mcpExample = () =>
     `claude mcp add --transport http --scope user ai-memory ${origin()}/mcp --header "Authorization: Bearer ${props.token}"`;
   const hooksExample = () =>
     `ai-memory install-hooks --agent claude-code --server-url ${origin()} --auth-token ${props.token} --apply`;
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.token);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   return (
     <Modal title={t(() => m.access_secret_title({ name: props.label }))} onClose={props.onClose}>
@@ -356,9 +367,12 @@ function MySecretDialog(props: { label: string; token: string; onClose: () => vo
         </code>
       </div>
       <div class="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => void copy()}>
-          {copied() ? t(() => m.users_secret_copied()) : t(() => m.users_secret_copy())}
-        </Button>
+        <CopyButton
+          copiedLabel={t(() => m.users_secret_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.users_secret_copy())}
+          text={props.token}
+        />
         <Button onClick={props.onClose}>{t(() => m.users_secret_done())}</Button>
       </div>
     </Modal>
@@ -391,7 +405,6 @@ function AccessHelp() {
         role="tooltip"
       >
         <p>{t(() => m.access_help_body())}</p>
-        <p>{t(() => m.access_secret_warning())}</p>
       </div>
     </div>
   );
@@ -470,6 +483,7 @@ export function AccessBody() {
             </Button>
           }
           empty={t(() => m.access_empty())}
+          emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[
             { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
@@ -516,6 +530,7 @@ export function AccessBody() {
 
       <Show when={dialog()?.kind === "create"}>
         <CreateApiCredentialDialog
+          credentials={rows()}
           users={usersQ.data ?? []}
           onClose={close}
           onCreated={(result) => {
@@ -663,7 +678,8 @@ function Modal(props: { title: string; onClose: () => void; children: JSX.Elemen
   );
 }
 
-function CreateApiCredentialDialog(props: {
+export function CreateApiCredentialDialog(props: {
+  credentials: readonly ApiCredential[];
   users: AdminUser[];
   onClose: () => void;
   onCreated: (result: CreatedApiCredential) => void;
@@ -673,12 +689,22 @@ function CreateApiCredentialDialog(props: {
   const [username, setUsername] = createSignal(defaultUser());
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
+  const selectedUserId = () =>
+    props.users.find((user) => user.username === (username() || defaultUser()))?.id;
+  const duplicate = () =>
+    isDuplicateActiveLabel(
+      props.credentials
+        .filter((cred) => cred.user_id === selectedUserId())
+        .map((cred) => cred.label),
+      label(),
+    );
+  const tooLong = () => label().trim().length > 128;
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     const l = label().trim();
     const u = username() || defaultUser();
-    if (!l || !u || pending()) return;
+    if (!l || !u || duplicate() || tooLong() || pending()) return;
 
     setPending(true);
     setFormError(null);
@@ -707,10 +733,20 @@ function CreateApiCredentialDialog(props: {
           <Input
             autofocus
             autocomplete="off"
-            placeholder="e.g. claude-code-local"
+            placeholder={t(() => m.access_label_placeholder())}
             value={label()}
             onInput={(event) => setLabel(event.currentTarget.value)}
           />
+          <Show when={tooLong()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_self_label_too_long())}
+            </span>
+          </Show>
+          <Show when={duplicate()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_label_duplicate())}
+            </span>
+          </Show>
         </label>
 
         <label class="flex flex-col gap-1.5">
@@ -740,7 +776,7 @@ function CreateApiCredentialDialog(props: {
           <Button type="button" variant="ghost" onClick={props.onClose}>
             {t(() => m.users_cancel())}
           </Button>
-          <Button type="submit" disabled={pending() || label().trim().length === 0}>
+          <Button type="submit" disabled={pending() || label().trim().length === 0 || duplicate() || tooLong()}>
             {t(() => m.access_create_submit())}
           </Button>
         </div>
@@ -800,22 +836,12 @@ function ConfirmNameDialog(props: {
   );
 }
 
-function SecretDialog(props: {
+export function SecretDialog(props: {
   label: string;
   token: string;
   source: "create" | "rotate";
   onClose: () => void;
 }) {
-  const [copied, setCopied] = createSignal(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.token);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   return (
     <Modal
@@ -831,9 +857,12 @@ function SecretDialog(props: {
         {props.token}
       </code>
       <div class="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => void copy()}>
-          {copied() ? t(() => m.users_secret_copied()) : t(() => m.users_secret_copy())}
-        </Button>
+        <CopyButton
+          copiedLabel={t(() => m.users_secret_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.users_secret_copy())}
+          text={props.token}
+        />
         <Button onClick={props.onClose}>
           {t(() => m.users_secret_done())}
         </Button>

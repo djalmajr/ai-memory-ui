@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildHelpCommands } from "./help";
+import { buildHelpCommands, scrollspyTarget } from "./help";
 
 const ORIGIN = "https://memory.example.com";
 
@@ -18,9 +18,6 @@ describe("help commands", () => {
     );
     expect(commands.openCode).toBe(
       `ai-memory install-mcp --client open-code --server-url ${ORIGIN} --auth-token aim_… --apply`,
-    );
-    expect(commands.pi).toBe(
-      `ai-memory install-mcp --client pi --server-url ${ORIGIN} --auth-token aim_… --apply`,
     );
   });
 
@@ -60,5 +57,21 @@ describe("help commands", () => {
     expect(commands.serverUrl).toBe(ORIGIN);
     expect(commands.mcpUrl).toBe(`${ORIGIN}/mcp`);
     expect(commands.installHooks["claude-code"]).toContain(`--server-url ${ORIGIN} `);
+  });
+});
+
+describe("scrollspy da Ajuda", () => {
+  it("no fundo do rolável, a última seção vence mesmo sem entrar na faixa", () => {
+    expect(scrollspyTarget(new Set(["web"]), true)).toBe("trouble");
+    expect(scrollspyTarget(new Set(), true)).toBe("trouble");
+  });
+
+  it("fora do fundo, vence a última seção visível na faixa", () => {
+    expect(scrollspyTarget(new Set(["web", "updates"]), false)).toBe("updates");
+    expect(scrollspyTarget(new Set(["start", "quickstart"]), false)).toBe("quickstart");
+  });
+
+  it("nada visível e fora do fundo: sem seção ativa", () => {
+    expect(scrollspyTarget(new Set(), false)).toBeUndefined();
   });
 });

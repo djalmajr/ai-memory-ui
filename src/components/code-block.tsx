@@ -1,5 +1,6 @@
-import { For, Show, createSignal, onCleanup } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 
+import { useCopyFeedback } from "~/components/copy-button";
 import { Check, Copy } from "~/components/icons";
 import { cn } from "~/lib/utils";
 
@@ -14,21 +15,17 @@ export interface CodeSnippet {
  * página de documentação do console do apigate, sobre os tokens daqui:
  * moldura `border-hairline` sobre `muted`, sem sombra. Com um snippet só a
  * barra mostra apenas o botão de copiar. A cópia usa o comando exato do
- * snippet ativo; o ícone de confirmação só aparece depois que o clipboard
- * aceita — com permissão negada o botão não mente.
+ * snippet ativo; o sucesso mostra "Copiado" por ~2 s e a negação do
+ * clipboard vira mensagem de erro — o botão não mente.
  */
 export function CodeBlock(props: {
   snippets: CodeSnippet[];
   copyLabel: string;
   copiedLabel: string;
+  errorLabel: string;
 }) {
   const [activeId, setActiveId] = createSignal(props.snippets[0]?.id ?? "");
-  const [copied, setCopied] = createSignal(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-
-  onCleanup(() => {
-    if (timer) clearTimeout(timer);
-  });
+  const feedback = useCopyFeedback();
 
   const active = () =>
     props.snippets.find((snippet) => snippet.id === activeId()) ?? props.snippets[0];
@@ -36,14 +33,7 @@ export function CodeBlock(props: {
   const copy = async () => {
     const snippet = active();
     if (!snippet) return;
-    try {
-      await navigator.clipboard.writeText(snippet.code);
-    } catch {
-      return;
-    }
-    setCopied(true);
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => setCopied(false), 1500);
+    await feedback.copy(snippet.code);
   };
 
   return (
@@ -74,7 +64,9 @@ export function CodeBlock(props: {
           </div>
         </Show>
         <button
-          aria-label={copied() ? props.copiedLabel : props.copyLabel}
+          aria-label={
+            feedback.state() === "copied" ? props.copiedLabel : props.copyLabel
+          }
           class="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => void copy()}
           type="button"
@@ -85,12 +77,17 @@ export function CodeBlock(props: {
                 <Copy size={14} /> {props.copyLabel}
               </>
             }
-            when={copied()}
+            when={feedback.state() === "copied"}
           >
             <Check size={14} /> {props.copiedLabel}
           </Show>
         </button>
       </div>
+      <Show when={feedback.state() === "failed"}>
+        <p class="border-t border-hairline px-3 py-1.5 text-xs text-destructive" role="alert">
+          {props.errorLabel}
+        </p>
+      </Show>
       <pre class="overflow-x-auto border-t border-hairline p-3 text-sm leading-relaxed whitespace-pre-wrap break-words">
         <code>{active()?.code}</code>
       </pre>

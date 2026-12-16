@@ -58,9 +58,13 @@ function derivedView(d: DerivedIndexStatus) {
   };
 }
 
+function hasCurrentEmbedding(embedding: ProviderRoleHealthSnapshot): boolean {
+  return !(embedding.provider == null && embedding.model == null && embedding.dim == null);
+}
+
 function tripleIsStale(triple: EmbeddingTripleCount, embedding: ProviderRoleHealthSnapshot): boolean {
   // Sem provider/modelo/dim atuais não há o que comparar — não marcar.
-  if (embedding.provider == null && embedding.model == null && embedding.dim == null) {
+  if (!hasCurrentEmbedding(embedding)) {
     return false;
   }
   if (embedding.provider != null && triple.provider !== embedding.provider) return true;
@@ -69,13 +73,18 @@ function tripleIsStale(triple: EmbeddingTripleCount, embedding: ProviderRoleHeal
   return false;
 }
 
-export type TripleSituation = "stale" | "current";
+export type TripleSituation = "stale" | "current" | "unknown";
 
-/** Situação explícita da tripla: obsoleta quando difere do embedding atual. */
+/**
+ * Situação explícita da tripla: obsoleta quando difere do embedding atual,
+ * em dia quando confere, e `unknown` quando o snapshot não traz embedding
+ * atual nenhum para comparar (nunca afirmar "em dia" sem o que conferir).
+ */
 export function tripleSituation(
   triple: EmbeddingTripleCount,
   embedding: ProviderRoleHealthSnapshot,
 ): TripleSituation {
+  if (!hasCurrentEmbedding(embedding)) return "unknown";
   return tripleIsStale(triple, embedding) ? "stale" : "current";
 }
 
@@ -250,14 +259,18 @@ function ConfigBody(props: { status: StatusReport }) {
               label: t(() => m.config_col_situation()),
               class: "w-28",
               hideable: false,
-              cell: (triple) =>
-                tripleSituation(triple, embedding()) === "stale" ? (
+              cell: (triple) => {
+                const situation = tripleSituation(triple, embedding());
+                return situation === "stale" ? (
                   <Tooltip content={t(() => m.config_stale_hint())}>
                     <Badge variant="warning">{t(() => m.config_stale_triple())}</Badge>
                   </Tooltip>
-                ) : (
+                ) : situation === "current" ? (
                   <Badge variant="success">{t(() => m.config_status_current())}</Badge>
-                ),
+                ) : (
+                  <Badge variant="outline">{t(() => m.config_status_unknown())}</Badge>
+                );
+              },
             },
           ]}
         />

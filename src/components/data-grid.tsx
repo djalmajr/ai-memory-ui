@@ -24,6 +24,8 @@ export type GridColumn<T> = {
   cell: (item: T) => JSX.Element;
   class?: string;
   filter?: {
+    /** Mensagem do popover quando não há opção alguma (ex.: nenhum agente nas linhas carregadas). */
+    emptyLabel?: string;
     label: string;
     options?: GridOption[];
     value: (item: T) => string;
@@ -49,6 +51,7 @@ function compare(left: string | number, right: string | number): number {
 }
 
 function FacetFilter(props: {
+  emptyLabel?: string;
   label: string;
   onChange: (selected: string[]) => void;
   options: GridOption[];
@@ -80,6 +83,14 @@ function FacetFilter(props: {
       </PopoverTrigger>
       <PopoverPortal>
         <PopoverContent class="w-52 gap-0 p-0">
+          <Show
+            when={props.options.length > 0}
+            fallback={
+              <p class="px-3 py-4 text-center text-xs text-muted-foreground">
+                {props.emptyLabel ?? t(() => m.table_no_options())}
+              </p>
+            }
+          >
           <ScrollArea class="max-h-72 p-1">
           <For each={props.options}>
             {(option) => {
@@ -106,6 +117,7 @@ function FacetFilter(props: {
             }}
           </For>
           </ScrollArea>
+          </Show>
         </PopoverContent>
       </PopoverPortal>
     </PopoverRoot>
@@ -175,6 +187,8 @@ export function DataGrid<T>(props: {
   countLabel?: (total: number) => string;
   defaultQuery?: string;
   empty: string;
+  /** Vazio filtrado: há itens, mas busca/filtros não casam nenhum — diferente do vazio de verdade. */
+  emptyFiltered?: string;
   filters?: GridFilter[];
   items: readonly T[];
   onRow?: (item: T) => void;
@@ -280,6 +294,7 @@ export function DataGrid<T>(props: {
           <For each={props.columns.filter((column) => column.filter)}>
             {(column) => (
               <FacetFilter
+                emptyLabel={column.filter?.emptyLabel}
                 label={column.filter?.label ?? column.label}
                 options={
                   column.filter?.options ??
@@ -430,14 +445,19 @@ export function DataGrid<T>(props: {
                   <TableHead class={cn(column.class, "font-sans")}>
                     <Show
                       when={column.sortValue}
-                      fallback={<span class="-ml-1.5 inline-flex h-8 items-center px-2">{column.label}</span>}
+                      fallback={
+                        <span class="-ml-1.5 inline-flex h-8 max-w-full items-center truncate px-2" title={column.label}>
+                          {column.label}
+                        </span>
+                      }
                     >
                       <button
-                        class="-ml-1.5 inline-flex h-8 items-center gap-1.5 rounded-md px-2 hover:bg-accent"
+                        class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md px-2 hover:bg-accent"
+                        title={column.label}
                         type="button"
                         onClick={() => toggleSort(column.id)}
                       >
-                        {column.label}
+                        <span class="truncate">{column.label}</span>
                         <Show when={sort()?.id === column.id && sort()?.desc} fallback={<Show when={sort()?.id === column.id} fallback={<ChevronsUpDown class="text-muted-foreground" size={14} />}><ChevronUp class="text-muted-foreground" size={14} /></Show>}>
                           <ChevronDown class="text-muted-foreground" size={14} />
                         </Show>
@@ -454,7 +474,9 @@ export function DataGrid<T>(props: {
               fallback={
                 <TableRow>
                   <TableCell class="h-24 text-center whitespace-normal text-muted-foreground" colspan={Math.max(shown().length, 1)}>
-                    {props.empty}
+                    {filtering() && props.items.length > 0
+                      ? (props.emptyFiltered ?? props.empty)
+                      : props.empty}
                   </TableCell>
                 </TableRow>
               }

@@ -1,0 +1,101 @@
+import { render } from "@solidjs/web";
+import type { JSX } from "@solidjs/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@tanstack/solid-router", () => ({
+  Link: (props: { children?: JSX.Element }) => <a>{props.children}</a>,
+  useLocation: () => () => ({ pathname: "/" }),
+  useNavigate: () => vi.fn(),
+}));
+
+vi.mock("~/lib/query", () => ({
+  useQuery: () => ({
+    data: undefined,
+    error: null,
+    isError: false,
+    isPending: false,
+    refetch: vi.fn(async () => undefined),
+  }),
+}));
+
+import { UserMenu } from "~/components/shell";
+
+// jsdom não tem ResizeObserver, que o ScrollArea da sidebar usa.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+function mount() {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(() => <UserMenu />, host);
+  const trigger = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+  const items = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>("[data-menu-item]"));
+  return { dispose, items, trigger };
+}
+
+function keydown(target: Element, key: string) {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+}
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+describe("menu do avatar: Esc e setas", () => {
+  it("Esc fecha o menu e devolve o foco ao gatilho", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    expect(items().length).toBe(2);
+
+    items()[0]!.focus();
+    expect(document.activeElement).toBe(items()[0]);
+    keydown(items()[0]!, "Escape");
+    await tick();
+    expect(items().length).toBe(0);
+    expect(document.activeElement).toBe(trigger());
+    dispose();
+  });
+
+  it("setas andam entre os itens (com volta nas pontas)", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    const [first, second] = items();
+    first!.focus();
+
+    keydown(first!, "ArrowDown");
+    await tick();
+    expect(document.activeElement).toBe(second);
+
+    keydown(second!, "ArrowDown");
+    await tick();
+    expect(document.activeElement).toBe(first);
+
+    keydown(first!, "ArrowUp");
+    await tick();
+    expect(document.activeElement).toBe(second);
+    dispose();
+  });
+
+  it("ArrowDown no gatilho abre o menu já focando o primeiro item", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().focus();
+    keydown(trigger(), "ArrowDown");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(items().length).toBe(2);
+    expect(document.activeElement).toBe(items()[0]);
+    dispose();
+  });
+});

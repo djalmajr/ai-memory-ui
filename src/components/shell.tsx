@@ -34,6 +34,7 @@ import { adminStatus } from "~/lib/admin-api";
 import { Button } from "~/components/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
+import { useCopyFeedback } from "~/components/copy-button";
 import { PasswordChangeDialog } from "~/components/password-change-dialog";
 import { ScrollArea } from "~/components/scroll-area";
 import { useShellSearch } from "~/components/shell-search";
@@ -294,7 +295,7 @@ function roleLabel(current: Tier): string {
   }
 }
 
-function UserMenu() {
+export function UserMenu() {
   const [open, setOpen] = createSignal(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = createSignal(false);
   let avatarButton: HTMLButtonElement | undefined;
@@ -311,6 +312,46 @@ function UserMenu() {
     await signOut();
     navigate({ to: "/login" });
   };
+
+  let menuEl: HTMLDivElement | undefined;
+  const menuItems = () =>
+    Array.from(menuEl?.querySelectorAll<HTMLButtonElement>("[data-menu-item]") ?? []);
+  const closeMenu = (returnFocus: boolean) => {
+    setOpen(false);
+    if (returnFocus) avatarButton?.focus();
+  };
+  // Menu de avatar: Esc fecha e devolve o foco ao gatilho; ↑/↓ (e Home/End)
+  // andam entre os itens com foco visível, como um menu de verdade.
+  const onMenuKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu(true);
+      return;
+    }
+    const items = menuItems();
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(index + 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+  const openAndFocus = (last: boolean) => {
+    setOpen(true);
+    setTimeout(() => {
+      const items = menuItems();
+      (last ? items[items.length - 1] : items[0])?.focus();
+    }, 0);
+  };
   return (
     <div class="relative">
       <Tooltip content={label() === "—" ? undefined : label()}>
@@ -320,7 +361,20 @@ function UserMenu() {
         type="button"
         aria-label={label()}
         aria-expanded={open() ? "true" : "false"}
+        aria-haspopup="menu"
         onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open()) {
+            event.preventDefault();
+            closeMenu(true);
+          } else if (event.key === "ArrowDown" && !open()) {
+            event.preventDefault();
+            openAndFocus(false);
+          } else if (event.key === "ArrowUp" && !open()) {
+            event.preventDefault();
+            openAndFocus(true);
+          }
+        }}
       >
         <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
           {initials()}
@@ -329,7 +383,12 @@ function UserMenu() {
       </Tooltip>
       <Show when={open()}>
         <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-        <div class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl">
+        <div
+          ref={menuEl}
+          class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
+          role="menu"
+          onKeyDown={onMenuKeyDown}
+        >
           <div class="flex items-center gap-3 px-2 py-1.5">
             <span class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
               {initials()}
@@ -341,6 +400,7 @@ function UserMenu() {
           </div>
           <button
             class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
+            data-menu-item
             type="button"
             onClick={() => {
               setOpen(false);
@@ -352,6 +412,7 @@ function UserMenu() {
           </button>
           <button
             class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
+            data-menu-item
             type="button"
             onClick={() => void doSignOut()}
           >
@@ -547,13 +608,15 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
             </h2>
             <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
           </div>
-          <Tooltip content={t(() => m.overview_engine_status_hint())}>
-          <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
-            <Show when={props.version} fallback="—">
-              {(version) => t(() => m.overview_engine_status({ version: version() }))}
-            </Show>
-          </span>
-          </Tooltip>
+          <Show when={props.version}>
+            {(version) => (
+              <Tooltip content={t(() => m.overview_engine_status_hint())}>
+                <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
+                  {t(() => m.overview_engine_status({ version: version() }))}
+                </span>
+              </Tooltip>
+            )}
+          </Show>
           <p class="text-sm text-muted-foreground">{t(() => m.about_description())}</p>
         </div>
       </div>
@@ -635,7 +698,7 @@ export function Shell(props: ShellProps) {
         <button
           class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm lg:hidden"
           type="button"
-          aria-label="Close navigation"
+          aria-label={t(() => m.nav_close_aria())}
           onClick={() => setMobileNavOpen(false)}
         />
       </Show>
@@ -646,7 +709,7 @@ export function Shell(props: ShellProps) {
           "fixed inset-y-0 left-0 z-50 flex w-[220px] min-h-0 flex-col gap-4 bg-sidebar-bg p-4 transition-transform lg:hidden",
           mobileNavOpen() ? "visible translate-x-0" : "invisible -translate-x-full",
         )}
-        aria-label="Primary navigation"
+        aria-label={t(() => m.nav_primary_aria())}
         onKeyDown={(event) => {
           if (event.key === "Escape") setMobileNavOpen(false);
         }}
@@ -667,7 +730,7 @@ export function Shell(props: ShellProps) {
           "hidden min-h-0 shrink-0 flex-col gap-4 border-r border-hairline bg-sidebar-bg p-2 lg:flex",
           collapsed() ? "w-[52px]" : "w-[220px]",
         )}
-        aria-label="Primary navigation"
+        aria-label={t(() => m.nav_primary_aria())}
       >
         <SidebarContent
           collapsed={collapsed()}
@@ -685,7 +748,7 @@ export function Shell(props: ShellProps) {
               <button
                 class="-ml-1 rounded-md p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
                 type="button"
-                aria-label="Open navigation"
+                aria-label={t(() => m.nav_open_aria())}
                 aria-expanded={mobileNavOpen() ? "true" : "false"}
                 onClick={() => setMobileNavOpen(true)}
               >
@@ -763,30 +826,23 @@ export function pageCopyText(path: string): string {
 }
 
 function CopyPathButton(props: { text: string }) {
-  const [copied, setCopied] = createSignal(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(timer));
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.text);
-    } catch {
-      return;
-    }
-    setCopied(true);
-    clearTimeout(timer);
-    timer = setTimeout(() => setCopied(false), 1500);
-  };
+  const feedback = useCopyFeedback();
+  const copyLabel = () =>
+    feedback.state() === "copied"
+      ? t(() => m.page_path_copied())
+      : feedback.state() === "failed"
+        ? t(() => m.copy_failed())
+        : t(() => m.page_copy_path());
 
   return (
-    <Tooltip class="inline-flex" content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
+    <Tooltip class="inline-flex" content={copyLabel()}>
     <button
-      aria-label={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}
+      aria-label={copyLabel()}
       class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       type="button"
-      onClick={() => void copy()}
+      onClick={() => void feedback.copy(props.text)}
     >
-      <Show when={copied()} fallback={<Copy size={12} />}>
+      <Show when={feedback.state() === "copied"} fallback={<Copy size={12} />}>
         <Check size={12} />
       </Show>
     </button>
@@ -800,7 +856,7 @@ function CrumbBar(props: {
 }) {
   return (
     <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
-      <nav aria-label="breadcrumb" class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      <nav aria-label={t(() => m.nav_breadcrumb_aria())} class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
         <For each={props.items}>
           {(item, index) => {
             const last = () => index() === props.items.length - 1;

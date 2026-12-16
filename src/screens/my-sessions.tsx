@@ -13,7 +13,7 @@ import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { ApiError } from "~/lib/api";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
-import { t } from "~/lib/i18n";
+import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   isManagementRouteMissing,
   myProjects,
@@ -75,7 +75,9 @@ function projectLabel(p: MyProject): string {
 
 // Filtro de projeto como chip na barra da grade, com o mesmo visual dos
 // chips de faceta do `DataGrid` (borda tracejada, rótulo e valor escolhido
-// em badge): seleção única, sem "limpar" — sempre há um projeto escolhido.
+// em badge): seleção única, sem "limpar" — a API de sessões exige
+// workspace+projeto (`mySessions`), então o chip marca "obrigatório"
+// em vez de parecer removível.
 // O popover tem busca no topo (padrão do cascader): digitar filtra por
 // workspace/projeto e ↑/↓ + Enter escolhem pelo teclado, Esc fecha.
 export function ProjectFilter(props: {
@@ -172,6 +174,9 @@ export function ProjectFilter(props: {
                 <Badge class="max-w-56 truncate rounded-sm px-1 font-normal" variant="secondary">
                   {projectLabel(project())}
                 </Badge>
+                <span class="text-xs text-muted-foreground">
+                  {t(() => m.my_sessions_project_required())}
+                </span>
               </>
             )}
           </Show>
@@ -471,14 +476,15 @@ export function MySessionsScreen() {
                 empty={t(() => m.sessions_empty())}
                 leading={<ProjectChip />}
                 pager={false}
-                tableClass="table-fixed"
+                tableClass="table-fixed min-w-[820px]"
                 items={rows()}
                 columns={[
                   {
                     id: "agent",
                     label: t(() => m.sessions_col_agent()),
-                    class: "w-32 truncate",
+                    class: "w-28 truncate",
                     filter: {
+                      emptyLabel: t(() => m.my_sessions_no_agents()),
                       label: t(() => m.sessions_col_agent()),
                       value: (row) => row.agent_kind,
                     },
@@ -489,28 +495,28 @@ export function MySessionsScreen() {
                   {
                     id: "cwd",
                     label: t(() => m.my_sessions_col_cwd()),
-                    class: "truncate text-xs",
+                    class: "w-52 truncate text-xs",
                     search: (row) => row.cwd ?? "",
                     cell: (row) => row.cwd ?? "—",
                   },
                   {
                     id: "observations",
                     label: t(() => m.sessions_col_observations()),
-                    class: "w-28 text-center tabular-nums",
+                    class: "w-24 text-center tabular-nums",
                     sortValue: (row) => row.observation_count,
                     cell: (row) => row.observation_count,
                   },
                   {
                     id: "started",
                     label: t(() => m.sessions_col_started()),
-                    class: "w-48 truncate tabular-nums",
+                    class: "w-40 truncate tabular-nums",
                     sortValue: (row) => row.started_at,
                     cell: (row) => formatDateTime(fromRfc3339(row.started_at)),
                   },
                   {
                     id: "ended",
                     label: t(() => m.sessions_col_ended()),
-                    class: "w-48 truncate tabular-nums",
+                    class: "w-40 truncate tabular-nums",
                     sortValue: (row) => row.ended_at ?? "",
                     cell: (row) =>
                       row.ended_at
@@ -558,6 +564,7 @@ export function MySessionsScreen() {
                 </div>
                 <Button
                   aria-label={t(() => m.sessions_prev())}
+                  class="disabled:text-muted-foreground"
                   disabled={offset() === 0}
                   size="icon"
                   type="button"
@@ -568,6 +575,7 @@ export function MySessionsScreen() {
                 </Button>
                 <Button
                   aria-label={t(() => m.sessions_next())}
+                  class="disabled:text-muted-foreground"
                   disabled={rows().length < PAGE_SIZE}
                   size="icon"
                   type="button"
@@ -686,7 +694,7 @@ function ObservationsDrawer(props: {
           {(data) => (
             <>
               <p class="text-xs text-muted-foreground">
-                {t(() => m.sessions_total({ n: data().total }))}
+                {sessionsTotalText(data().total)}
               </p>
               <Show
                 when={data().records.length > 0}
@@ -718,6 +726,7 @@ function ObservationsDrawer(props: {
               </Show>
               <div class="flex items-center gap-2">
                 <Button
+                  class="disabled:text-muted-foreground"
                   disabled={offset() === 0}
                   type="button"
                   variant="outline"
@@ -726,6 +735,7 @@ function ObservationsDrawer(props: {
                   {t(() => m.sessions_prev())}
                 </Button>
                 <Button
+                  class="disabled:text-muted-foreground"
                   disabled={offset() + data().records.length >= data().total}
                   type="button"
                   variant="outline"

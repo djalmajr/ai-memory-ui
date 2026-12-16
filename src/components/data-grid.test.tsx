@@ -1,0 +1,141 @@
+import { render } from "@solidjs/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DataGrid } from "~/components/data-grid";
+import { TablePager } from "~/components/table-pager";
+
+// jsdom não tem ResizeObserver, que a ScrollArea usa.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+type Row = { agent: string; name: string };
+
+const columns = [
+  {
+    id: "name",
+    label: "Name",
+    search: (row: Row) => row.name,
+    cell: (row: Row) => row.name,
+  },
+  {
+    id: "agent",
+    label: "Agent",
+    class: "w-28",
+    filter: {
+      emptyLabel: "No agents",
+      label: "Agent",
+      value: (row: Row) => row.agent,
+    },
+    cell: (row: Row) => row.agent,
+  },
+];
+
+function mountGrid(items: Row[]) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(
+    () => (
+      <DataGrid<Row>
+        columns={columns}
+        empty="EMPTY-TRUE"
+        emptyFiltered="EMPTY-FILTERED"
+        items={items}
+      />
+    ),
+    host,
+  );
+  return { dispose, host };
+}
+
+describe("DataGrid: vazio de verdade x sem resultado da busca", () => {
+  it("sem itens, mostra o vazio de verdade", async () => {
+    const { dispose, host } = mountGrid([]);
+    await tick();
+    expect(host.textContent).toContain("EMPTY-TRUE");
+    expect(host.textContent).not.toContain("EMPTY-FILTERED");
+    dispose();
+  });
+
+  it("com itens mas busca sem casamento, mostra o vazio filtrado", async () => {
+    const { dispose, host } = mountGrid([{ agent: "pi", name: "alpha" }]);
+    await tick();
+    expect(host.textContent).toContain("alpha");
+    const input = host.querySelector<HTMLInputElement>("input")!;
+    input.value = "zzz-nao-existe";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    await tick();
+    expect(host.textContent).toContain("EMPTY-FILTERED");
+    expect(host.textContent).not.toContain("EMPTY-TRUE");
+    dispose();
+  });
+});
+
+describe("DataGrid: filtro de faceta sem opções", () => {
+  it("sem linhas, o popover mostra a mensagem de vazio em vez de um painel em branco", async () => {
+    const { dispose, host } = mountGrid([]);
+    await tick();
+    const trigger = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Agent"),
+    )!;
+    trigger.click();
+    await tick();
+    await tick();
+    expect(document.body.textContent).toContain("No agents");
+    dispose();
+  });
+
+  it("com linhas, o popover lista as opções das linhas carregadas", async () => {
+    const { dispose, host } = mountGrid([
+      { agent: "pi", name: "alpha" },
+      { agent: "codex", name: "beta" },
+    ]);
+    await tick();
+    const trigger = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Agent"),
+    )!;
+    trigger.click();
+    await tick();
+    await tick();
+    expect(document.body.textContent).toContain("pi");
+    expect(document.body.textContent).toContain("codex");
+    dispose();
+  });
+});
+
+describe("TablePager: seta desabilitada usa o token de desabilitado", () => {
+  it("próxima/última desabilitadas têm disabled:text-muted-foreground", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <TablePager
+          onPage={() => undefined}
+          onPageSize={() => undefined}
+          page={1}
+          pageSize={15}
+          total={3}
+        />
+      ),
+      host,
+    );
+    await tick();
+    const next = host.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!;
+    expect(next.disabled).toBe(true);
+    expect(next.className).toContain("disabled:text-muted-foreground");
+    const prev = host.querySelector<HTMLButtonElement>('button[aria-label="Previous page"]')!;
+    expect(prev.disabled).toBe(true);
+    expect(prev.className).toContain("disabled:text-muted-foreground");
+    dispose();
+  });
+});

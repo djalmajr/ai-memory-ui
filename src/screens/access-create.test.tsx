@@ -1,0 +1,112 @@
+import { render } from "@solidjs/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("~/lib/management-api", () => ({
+  createMyCredential: vi.fn(async () => ({ id: "new-id", token: "aim_secret" })),
+  isManagementRouteMissing: () => false,
+  myCredentials: vi.fn(async () => []),
+  revokeMyCredential: vi.fn(async () => undefined),
+}));
+
+vi.mock("~/lib/admin-api", () => ({
+  adminApiCredentials: vi.fn(async () => []),
+  adminCreateApiCredential: vi.fn(async () => {
+    throw new Error("not used");
+  }),
+  adminRevokeApiCredential: vi.fn(async () => undefined),
+  adminRotateApiCredential: vi.fn(async () => {
+    throw new Error("not used");
+  }),
+  adminUsers: vi.fn(async () => []),
+}));
+
+import { createMyCredential } from "~/lib/management-api";
+
+import { CreateMyCredentialDialog, MySecretDialog } from "./access";
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  vi.clearAllMocks();
+});
+
+function type(input: HTMLInputElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+describe("Nova chave: rótulo duplicado de chave ativa é recusado no cliente", () => {
+  function mount(existingLabels: string[]) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <CreateMyCredentialDialog
+          existingLabels={existingLabels}
+          onClose={() => undefined}
+          onCreated={() => undefined}
+        />
+      ),
+      host,
+    );
+    return { dispose, host };
+  }
+
+  it("rótulo igual ao de chave ativa mostra aviso no campo e desabilita o envio", async () => {
+    const { dispose, host } = mount(["explore-notebook", "outra-chave"]);
+    await tick();
+    const input = host.querySelector<HTMLInputElement>("input")!;
+    type(input, "explore-notebook");
+    await tick();
+
+    expect(host.textContent).toContain("already uses this label");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("already uses this label");
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.disabled).toBe(true);
+
+    const form = host.querySelector("form")!;
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await tick();
+    expect(createMyCredential).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("rótulo novo (aparado) não é duplicado e libera o envio", async () => {
+    const { dispose, host } = mount(["explore-notebook"]);
+    await tick();
+    const input = host.querySelector<HTMLInputElement>("input")!;
+    type(input, "  explore-restore  ");
+    await tick();
+    expect(host.textContent).not.toContain("already uses this label");
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.disabled).toBe(false);
+    dispose();
+  });
+});
+
+describe("Diálogo do segredo: Copiar dá retorno", () => {
+  it("clique em Copiar mostra Copiado", async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <MySecretDialog label="explore-copy-check" token="aim_secret" onClose={() => undefined} />,
+      host,
+    );
+    await tick();
+    const copy = Array.from(document.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Copy"),
+    )!;
+    copy.click();
+    await tick();
+    await tick();
+    expect(writeText).toHaveBeenCalledWith("aim_secret");
+    expect(host.textContent).toContain("Copied");
+    dispose();
+  });
+});

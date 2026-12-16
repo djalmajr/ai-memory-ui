@@ -30,7 +30,6 @@ export interface HelpCommands {
   claudeCode: string;
   codex: string;
   openCode: string;
-  pi: string;
   installUnix: string;
   installWindows: string;
   installHooks: Record<HelpAgent, string>;
@@ -48,7 +47,6 @@ export function buildHelpCommands(origin: string): HelpCommands {
     claudeCode: `claude mcp add --transport http --scope user ai-memory ${serverUrl}/mcp --header "Authorization: Bearer aim_…"`,
     codex: `ai-memory install-mcp --client codex --server-url ${serverUrl} --auth-token ${authToken} --apply`,
     openCode: `ai-memory install-mcp --client open-code --server-url ${serverUrl} --auth-token ${authToken} --apply`,
-    pi: `ai-memory install-mcp --client pi --server-url ${serverUrl} --auth-token ${authToken} --apply`,
     installUnix:
       "curl -fsSL https://github.com/akitaonrails/ai-memory/releases/latest/download/install.sh | sh",
     installWindows:
@@ -83,6 +81,25 @@ function tocTitle(id: (typeof TOC_IDS)[number]): string {
     case "trouble":
       return t(() => m.help_trouble_title());
   }
+}
+
+/**
+ * Seção ativa do sumário: no fundo do rolável a última seção vence
+ * sempre (ela pode nunca entrar na faixa do topo quando a página acaba);
+ * fora do fundo, a última seção visível na faixa é a corrente — várias
+ * podem cruzá-la, e a mais profunda é a mais recente.
+ */
+export function scrollspyTarget(
+  visible: Iterable<string>,
+  atBottom: boolean,
+): string | undefined {
+  if (atBottom) return TOC_IDS[TOC_IDS.length - 1];
+  const seen = new Set(visible);
+  let current: string | undefined;
+  for (const id of TOC_IDS) {
+    if (seen.has(id)) current = id;
+  }
+  return current;
 }
 
 /** Ancestral que realmente rola a página (o ScrollArea do shell), se houver. */
@@ -223,6 +240,20 @@ export function HelpScreen() {
       (el): el is HTMLElement => el !== null,
     );
     const visible = new Set<string>();
+    const scroller = findScrollParent(rootEl);
+    const atBottom = () => {
+      if (scroller) {
+        return scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      }
+      return (
+        window.scrollY + window.innerHeight >=
+        document.documentElement.scrollHeight - 2
+      );
+    };
+    const apply = () => {
+      const current = scrollspyTarget(visible, atBottom());
+      if (current) setActiveId(current);
+    };
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -231,13 +262,23 @@ export function HelpScreen() {
             else visible.delete(entry.target.id);
           }
         }
-        const current = TOC_IDS.find((id) => visible.has(id));
-        if (current) setActiveId(current);
+        apply();
       },
-      { root: findScrollParent(rootEl), rootMargin: "0px 0px -65% 0px", threshold: 0 },
+      { root: scroller, rootMargin: "0px 0px -65% 0px", threshold: 0 },
     );
     for (const section of sections) observer.observe(section);
-    return () => observer.disconnect();
+    // Fundo do rolável: a última seção pode não entrar na faixa (a página
+    // acaba antes), então o scroll também marca o fim.
+    const scrollTarget: Element | Window = scroller ?? window;
+    const onScroll = () => {
+      if (atBottom()) setActiveId(TOC_IDS[TOC_IDS.length - 1]);
+      else apply();
+    };
+    scrollTarget.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      observer.disconnect();
+      scrollTarget.removeEventListener("scroll", onScroll);
+    };
   });
 
   // Rola só o contêiner da página até a seção (scrollIntoView rolava também
@@ -294,11 +335,11 @@ export function HelpScreen() {
                 <CodeBlock
                   copiedLabel={t(() => m.help_copied())}
                   copyLabel={t(() => m.help_copy())}
+                  errorLabel={t(() => m.copy_failed())}
                   snippets={[
                     { id: "claude-code", label: "Claude Code", code: commands.claudeCode },
                     { id: "codex", label: "Codex", code: commands.codex },
                     { id: "open-code", label: "OpenCode", code: commands.openCode },
-                    { id: "pi", label: "Pi", code: commands.pi },
                   ]}
                 />
               </HelpStep>
@@ -308,6 +349,7 @@ export function HelpScreen() {
                 <CodeBlock
                   copiedLabel={t(() => m.help_copied())}
                   copyLabel={t(() => m.help_copy())}
+                  errorLabel={t(() => m.copy_failed())}
                   snippets={[
                     { id: "unix", label: "macOS / Linux", code: commands.installUnix },
                     { id: "windows", label: "Windows", code: commands.installWindows },
@@ -317,6 +359,7 @@ export function HelpScreen() {
                 <CodeBlock
                   copiedLabel={t(() => m.help_copied())}
                   copyLabel={t(() => m.help_copy())}
+                  errorLabel={t(() => m.copy_failed())}
                   snippets={[
                     { id: "claude-code", label: "Claude Code", code: commands.installHooks["claude-code"] },
                     { id: "codex", label: "Codex", code: commands.installHooks.codex },

@@ -84,6 +84,16 @@ describe("ProjectFilter: chip na barra da grade", () => {
     dispose();
   });
 
+  it("chip indica que o projeto é obrigatório (a API de sessões exige o escopo)", async () => {
+    const projects = [project(0), project(1)];
+    const { dispose } = setup(projects, keyOf(projects[0]), () => {});
+    await tick();
+    const trigger = document.querySelector<HTMLElement>("#my-sessions-project")!;
+    expect(trigger.textContent).toContain(labelOf(projects[0]));
+    expect(trigger.textContent).toMatch(/required|obrigatório|obligatorio/i);
+    dispose();
+  });
+
   it("busca por workspace/projeto filtra a lista sem diferenciar maiúsculas", async () => {
     const projects = [
       project(0, { project_name: "alpha" }),

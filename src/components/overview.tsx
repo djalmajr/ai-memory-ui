@@ -5,7 +5,6 @@ import {
   ChevronRight,
   CircleHelp,
   Clock3,
-  Copy,
   FileText,
   History,
   ShieldCheck,
@@ -14,9 +13,10 @@ import { For, Show, createMemo, createSignal } from "solid-js";
 
 import type { ProjectPages } from "~/components/file-tree";
 import { StatCell, StatStrip } from "~/components/stat-strip";
+import { CopyButton } from "~/components/copy-button";
 import { KindBadge } from "~/components/ui-bits";
 import { formatDateShort, formatRelative } from "~/lib/datetime";
-import { t } from "~/lib/i18n";
+import { pagesText, t } from "~/lib/i18n";
 import type {
   BriefingSnapshot,
   HealthPage,
@@ -168,13 +168,9 @@ export function HealthRow(props: {
 }
 
 export function HandoffCard(props: { handoff: WorkspaceHandoff }) {
-  const copy = () => {
+  const copyText = () => {
     const h = props.handoff;
-    if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(
-        `${h.summary}\n\n${t(() => m.ws_handoff_questions())}:\n- ${h.open_questions.join("\n- ")}\n\n${t(() => m.ws_handoff_next())}:\n- ${h.next_steps.join("\n- ")}`,
-      );
-    }
+    return `${h.summary}\n\n${t(() => m.ws_handoff_questions())}:\n- ${h.open_questions.join("\n- ")}\n\n${t(() => m.ws_handoff_next())}:\n- ${h.next_steps.join("\n- ")}`;
   };
   return (
     <section class="rounded-xl border border-primary/30 bg-accent/40 p-5" data-testid="handoff-card">
@@ -188,13 +184,13 @@ export function HandoffCard(props: { handoff: WorkspaceHandoff }) {
             </p>
           </div>
         </div>
-        <button
-          class="flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm outline-none transition hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring"
-          type="button"
-          onClick={copy}
-        >
-          <Copy size={14} /> {t(() => m.ws_handoff_copy())}
-        </button>
+        <CopyButton
+          copiedLabel={t(() => m.help_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.ws_handoff_copy())}
+          size="sm"
+          text={copyText}
+        />
       </div>
       <p class="mt-3 text-sm">{props.handoff.summary}</p>
       <div class="mt-4 grid grid-cols-2 gap-5 max-sm:grid-cols-1">
@@ -290,7 +286,7 @@ export function WorkspaceOverviewBody(props: {
                     const counts = kindCounts(pagesOf(project.project_name))
                       .map((kc) => `${kc.count} ${kc.kind}`)
                       .join(" · ");
-                    const pages = t(() => m.count_pages({ count: project.page_count }));
+                    const pages = pagesText(project.page_count);
                     return counts ? `${pages} · ${counts}` : pages;
                   };
                   return (

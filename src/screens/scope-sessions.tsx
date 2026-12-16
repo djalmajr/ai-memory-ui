@@ -17,7 +17,7 @@ import { adminMoveSession, adminPendingWrites, adminPurgeSession } from "~/lib/a
 import { ApiError } from "~/lib/api";
 import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
-import { t } from "~/lib/i18n";
+import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   OBSERVATION_KINDS,
   labelIdentityKey,
@@ -452,11 +452,11 @@ function ObservationsDrawer(props: {
           {(data) => (
             <>
               <p class="text-xs text-muted-foreground">
-                {t(() => m.sessions_total({ n: data().total }))}
+                {sessionsTotalText(data().total)}
               </p>
               <Show when={data().elided_other_scope > 0}>
                 <p class="text-xs text-muted-foreground">
-                  {t(() => m.sessions_elided({ n: data().elided_other_scope }))}
+                  {t(() => (data().elided_other_scope === 1 ? m.sessions_elided_one({ n: data().elided_other_scope }) : m.sessions_elided({ n: data().elided_other_scope })))}
                 </p>
               </Show>
               <Show

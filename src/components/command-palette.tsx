@@ -16,7 +16,7 @@ import { Tooltip } from "~/components/tooltip";
 import { KindBadge } from "~/components/ui-bits";
 import { ScrollArea } from "~/components/scroll-area";
 import { HighlightMatch } from "~/components/workspace-cascader";
-import { t } from "~/lib/i18n";
+import { paletteResultsText, pagesText, t } from "~/lib/i18n";
 import type { SearchHit, WorkspaceWithProjects } from "~/lib/types";
 import * as m from "~/paraglide/messages";
 import { cn } from "~/lib/utils";
@@ -111,7 +111,7 @@ export function CommandPalette(props: {
             <Search class="shrink-0 text-muted-foreground" size={18} />
             <input
               ref={inputRef}
-              aria-label="Search memory"
+              aria-label={t(() => m.search_input_aria())}
               class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               data-testid="palette-input"
               placeholder={t(() => m.search_placeholder())}
@@ -120,7 +120,7 @@ export function CommandPalette(props: {
             />
             <Show when={props.query.length > 0}>
               <button
-                aria-label="Clear query"
+                aria-label={t(() => m.palette_clear_aria())}
                 class="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
                 type="button"
                 onClick={() => props.onInput("")}
@@ -195,7 +195,7 @@ export function CommandPalette(props: {
               <CornerDownLeft size={11} /> {t(() => m.palette_open())}
             </span>
             <span class="ml-auto truncate">
-              {t(() => m.palette_results({ count: props.results.length }))}
+              {paletteResultsText(props.results.length)}
             </span>
           </div>
         </div>
@@ -253,7 +253,7 @@ export function SearchScopeCascader(props: {
   return (
     <PopoverPrimitive.Root open={open()} onOpenChange={setOpen}>
       <PopoverPrimitive.Trigger
-        aria-label="Escopo da busca"
+        aria-label={t(() => m.palette_scope_aria())}
         class="flex h-8 shrink-0 items-center gap-1.5 rounded-md border bg-card px-2.5 text-xs font-medium outline-none transition hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring"
         type="button"
       >
@@ -341,7 +341,7 @@ export function SearchScopeCascader(props: {
                       <span class="flex min-w-0 flex-1 flex-col">
                         <strong class="truncate text-sm font-medium leading-tight">{project.project_name}</strong>
                         <small class="truncate text-xs text-muted-foreground">
-                          {t(() => m.count_pages({ count: project.page_count }))}
+                          {pagesText(project.page_count)}
                         </small>
                       </span>
                     </button>

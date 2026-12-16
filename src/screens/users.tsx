@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
+import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw } from "~/components/icons";
 import { Input } from "~/components/input";
@@ -860,16 +861,6 @@ function SecretDialog(props: {
   password: string;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = createSignal(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.password);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   return (
     <Modal
@@ -881,9 +872,12 @@ function SecretDialog(props: {
         {props.password}
       </code>
       <div class="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => void copy()}>
-          {copied() ? t(() => m.users_secret_copied()) : t(() => m.users_secret_copy())}
-        </Button>
+        <CopyButton
+          copiedLabel={t(() => m.users_secret_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.users_secret_copy())}
+          text={props.password}
+        />
         <Button onClick={props.onClose}>
           {t(() => m.users_secret_done())}
         </Button>

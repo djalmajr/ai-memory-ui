@@ -9,7 +9,7 @@ test.setup("authenticate as common", { sessions: ["common"] }, async ({ app, scr
   await screen.getByTestId("login-username").fill(user.username);
   await screen.getByTestId("login-password").fill(user.password);
   await screen.getByTestId("login-submit").tap();
-  await expect(screen.getByRole("navigation", "Primary navigation")).toBeVisible();
+  await expect(screen.getByRole("navigation", /Primary navigation|Navegação principal/)).toBeVisible();
   await session.save("common");
 });
 
@@ -22,7 +22,7 @@ test.setup(
     await screen.getByTestId("login-username").fill(user.username);
     await screen.getByTestId("login-password").fill(user.password);
     await screen.getByTestId("login-submit").tap();
-    await expect(screen.getByRole("navigation", "Primary navigation")).toBeVisible();
+    await expect(screen.getByRole("navigation", /Primary navigation|Navegação principal/)).toBeVisible();
     await session.save("pwchange");
   },
 );

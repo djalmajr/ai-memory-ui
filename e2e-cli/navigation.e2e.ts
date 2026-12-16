@@ -12,7 +12,7 @@ describe("help-and-scope-breadcrumb", { session: "common" }, () => {
 
     await expect(screen.getByRole("heading", "Comece por aqui")).toBeVisible();
     await expect(
-      screen.getByRole("navigation", "breadcrumb"),
+      screen.getByRole("navigation", /breadcrumb|Trilha de navegação/),
     ).toHaveCount(0);
   });
 
@@ -24,7 +24,7 @@ describe("help-and-scope-breadcrumb", { session: "common" }, () => {
 
     await app.open(`/s/${seeded.workspace}/${seeded.project}/overview`);
 
-    const crumb = screen.getByRole("navigation", "breadcrumb");
+    const crumb = screen.getByRole("navigation", /breadcrumb|Trilha de navegação/);
     await expect(crumb.getByText("Workspaces")).toBeVisible();
     await expect(crumb.getByText(seeded.workspace)).toBeVisible();
     await expect(crumb.getByText(seeded.project)).toBeVisible();

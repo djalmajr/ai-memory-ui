@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { credentialPreview } from "./access";
+import { credentialPreview, isDuplicateActiveLabel } from "./access";
 
 // O engine guarda só `…XXXX` (os quatro últimos caracteres); todo segredo
 // começa com `aim_`, então a prévia exibida é `aim_…XXXX`.
@@ -18,5 +18,21 @@ describe("prévia de credencial", () => {
     expect(credentialPreview(null)).toBe("aim_…••••");
     expect(credentialPreview(undefined)).toBe("aim_…••••");
     expect(credentialPreview("")).toBe("aim_…••••");
+  });
+});
+
+describe("rótulo duplicado entre chaves ativas", () => {
+  it("igual exato é duplicado", () => {
+    expect(isDuplicateActiveLabel(["explore-notebook"], "explore-notebook")).toBe(true);
+  });
+
+  it("aparado e sem diferenciar caixa também é duplicado", () => {
+    expect(isDuplicateActiveLabel(["Explore-Notebook"], "  explore-notebook  ")).toBe(true);
+  });
+
+  it("rótulo novo não é duplicado; vazio nunca é", () => {
+    expect(isDuplicateActiveLabel(["explore-notebook"], "explore-restore")).toBe(false);
+    expect(isDuplicateActiveLabel(["explore-notebook"], "   ")).toBe(false);
+    expect(isDuplicateActiveLabel([], "qualquer")).toBe(false);
   });
 });

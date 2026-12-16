@@ -35,7 +35,7 @@ export function TablePager(props: {
       <div class="flex items-center gap-2">
         <Button
           aria-label={t(() => m.table_first_page())}
-          class="hidden lg:inline-flex"
+          class="hidden disabled:text-muted-foreground lg:inline-flex"
           disabled={!canPrev()}
           size="icon"
           type="button"
@@ -46,6 +46,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_previous_page())}
+          class="disabled:text-muted-foreground"
           disabled={!canPrev()}
           size="icon"
           type="button"
@@ -56,6 +57,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_next_page())}
+          class="disabled:text-muted-foreground"
           disabled={!canNext()}
           size="icon"
           type="button"
@@ -66,7 +68,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_last_page())}
-          class="hidden lg:inline-flex"
+          class="hidden disabled:text-muted-foreground lg:inline-flex"
           disabled={!canNext()}
           size="icon"
           type="button"

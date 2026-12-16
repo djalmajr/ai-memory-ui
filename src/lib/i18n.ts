@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 
+import * as m from "~/paraglide/messages";
 import { getLocale, isLocale, locales, setLocale as paraglideSetLocale } from "~/paraglide/runtime";
 import type { Locale } from "~/paraglide/runtime";
 
@@ -30,4 +31,20 @@ export function switchLocale(next: Locale): void {
 export function t(message: () => string): string {
   useLocale();
   return message();
+}
+
+
+/** Contagem com substantivo: singular quando `count === 1` (padrão de `briefing_pending_handoff`). */
+export function pagesText(count: number): string {
+  return t(() => (count === 1 ? m.count_page({ count }) : m.count_pages({ count })));
+}
+
+export function sessionsTotalText(n: number): string {
+  return t(() => (n === 1 ? m.sessions_total_one({ n }) : m.sessions_total({ n })));
+}
+
+export function paletteResultsText(count: number): string {
+  return t(() =>
+    count === 1 ? m.palette_result_one({ count }) : m.palette_results({ count }),
+  );
 }

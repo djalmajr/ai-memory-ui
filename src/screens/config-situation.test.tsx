@@ -25,8 +25,15 @@ describe("config: situação explícita da tripla de embedding", () => {
     expect(tripleSituation(triple({ dim: 2 }), embedding)).toBe("stale");
   });
 
-  it("sem provider atual configurado, nada é marcado obsoleto", () => {
+  it("sem embedding atual (provider/modelo/dim todos nulos) é unknown, nunca Em dia", () => {
     const none = { provider: null, model: null, dim: null } as unknown as ProviderRoleHealthSnapshot;
-    expect(tripleSituation(triple({ provider: "x" }), none)).toBe("current");
+    expect(tripleSituation(triple({ provider: "x" }), none)).toBe("unknown");
+  });
+
+  it("provider nulo com modelo/dim presentes compara o que há", () => {
+    const partial = { provider: null, model: "m1", dim: 3 } as unknown as ProviderRoleHealthSnapshot;
+    expect(tripleSituation(triple(), partial)).toBe("current");
+    expect(tripleSituation(triple({ model: "m0" }), partial)).toBe("stale");
+    expect(tripleSituation(triple({ dim: 2 }), partial)).toBe("stale");
   });
 });

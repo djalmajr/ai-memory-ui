@@ -11,6 +11,19 @@ import * as m from "~/paraglide/messages";
 // Os rótulos do botão são getters para seguir o idioma ativo; sem eles,
 // valem os do login (troca obrigatória).
 
+/**
+ * Erros conhecidos do engine (`POST /auth/password`) viram mensagem i18n;
+ * o resto passa cru como antes. Hoje o conhecido é o 401 de senha atual
+ * errada, que o engine devolve em inglês ("invalid credentials").
+ */
+export function passwordChangeErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  if (raw.trim().toLowerCase() === "invalid credentials") {
+    return t(() => m.password_invalid_credentials());
+  }
+  return raw;
+}
+
 export function PasswordChangeForm(props: {
   onSuccess: () => void;
   idPrefix?: string;
@@ -56,7 +69,7 @@ export function PasswordChangeForm(props: {
       setConfirmPassword("");
       props.onSuccess();
     } catch (err: unknown) {
-      setChangeError(err instanceof Error ? err.message : String(err));
+      setChangeError(passwordChangeErrorMessage(err));
     } finally {
       setChanging(false);
     }
