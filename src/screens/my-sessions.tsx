@@ -152,8 +152,15 @@ export function ProjectFilter(props: {
           class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background"
           id="my-sessions-project"
           onBlur={(event) => {
-            // O usuário levou o foco para outro lugar: não há mais o que retomar.
+            // O usuário levou o foco para outro lugar (outro controle, ou o
+            // `body` ao clicar em algo não focável): não há mais o que
+            // retomar. Só a saída do próprio gatilho do DOM (remontagem)
+            // mantém o pedido de retomar.
+            const trigger = event.currentTarget;
             if (event.relatedTarget) props.onRefocusDone?.();
+            else setTimeout(() => {
+              if (trigger.isConnected) props.onRefocusDone?.();
+            }, 0);
           }}
         >
           <PlusCircle class="text-muted-foreground" size={16} />

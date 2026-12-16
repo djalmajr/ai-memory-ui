@@ -226,4 +226,58 @@ describe("ProjectFilter: chip na barra da grade", () => {
     expect(document.activeElement).toBe(trigger);
     dispose();
   });
+
+  it("não rouba o foco depois que o usuário clicou fora (foco no body) e foi para outro controle", async () => {
+    const projects = [project(0), project(1)];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [value, setValue] = createSignal<string | null>(keyOf(projects[0]));
+    const [phase, setPhase] = createSignal<"grid" | "loading">("grid");
+    const [refocus, setRefocus] = createSignal(false);
+    const chip = () => (
+      <ProjectFilter
+        projects={projects}
+        refocus={refocus}
+        value={value()}
+        onChange={(key) => {
+          setRefocus(true);
+          setValue(key);
+        }}
+        onRefocusDone={() => setRefocus(false)}
+      />
+    );
+    const dispose = render(
+      () => (
+        <>
+          <Show when={phase() === "grid"} fallback={<section>{chip()}</section>}>
+            <article>{chip()}</article>
+          </Show>
+          <button id="next-page" type="button">próxima</button>
+        </>
+      ),
+      host,
+    );
+    await tick();
+    const input = await openChip();
+    keydown(input, "ArrowDown");
+    await tick();
+    keydown(input, "Enter");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement).toBe(document.querySelector("#my-sessions-project"));
+
+    // Clique numa célula não focável: o foco vai para o body.
+    (document.activeElement as HTMLElement).blur();
+    await tick();
+    // Depois o usuário vai para outro controle (paginar), que remonta o chip.
+    const next = document.querySelector<HTMLButtonElement>("#next-page")!;
+    next.focus();
+    setPhase("loading");
+    await tick();
+    setPhase("grid");
+    await tick();
+    await tick();
+
+    expect(document.activeElement).toBe(next);
+    dispose();
+  });
 });
