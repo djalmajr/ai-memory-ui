@@ -88,3 +88,50 @@ export function TablePager(props: {
     </ScrollArea>
   );
 }
+
+/**
+ * Paginador de lista paginada no servidor (offset), sem total conhecido: mesmo
+ * layout e estilo do `TablePager` ("Página N" ao lado dos botões), para as
+ * telas não destoarem das grades paginadas no cliente.
+ */
+export function OffsetPager(props: {
+  canNext: boolean;
+  canPrev: boolean;
+  nextLabel: string;
+  onNext: () => void;
+  onPrev: () => void;
+  page: number;
+  prevLabel: string;
+}) {
+  return (
+    <ScrollArea class="w-full">
+      <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1 sm:gap-4">
+        <div class="text-sm font-medium">{t(() => m.sessions_page({ n: props.page }))}</div>
+        <div class="flex items-center gap-2">
+          <Button
+            aria-label={props.prevLabel}
+            class="disabled:text-muted-foreground"
+            disabled={!props.canPrev}
+            size="icon"
+            type="button"
+            variant="outline"
+            onClick={() => props.onPrev()}
+          >
+            <ChevronLeft />
+          </Button>
+          <Button
+            aria-label={props.nextLabel}
+            class="disabled:text-muted-foreground"
+            disabled={!props.canNext}
+            size="icon"
+            type="button"
+            variant="outline"
+            onClick={() => props.onNext()}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      </div>
+    </ScrollArea>
+  );
+}

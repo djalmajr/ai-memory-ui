@@ -2,9 +2,10 @@ import { useQuery } from "~/lib/query";
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { Button, buttonVariants } from "~/components/button";
+import { OffsetPager } from "~/components/table-pager";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
+import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
@@ -550,33 +551,15 @@ export function MySessionsScreen() {
               {/* Único paginador desta tela: o do servidor (offset de 50).
                   O da grade fatiaria uma página já paginada e mostraria
                   "Página 1 de 1" — por isso `pager={false}` acima. */}
-              <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1">
-                <div class="mr-auto self-start text-sm text-muted-foreground">
-                  {t(() => m.sessions_page({ n: page() }))}
-                </div>
-                <Button
-                  aria-label={t(() => m.sessions_prev())}
-                  class="disabled:text-muted-foreground"
-                  disabled={offset() === 0}
-                  size="icon"
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOffset((v) => Math.max(0, v - PAGE_SIZE))}
-                >
-                  <ChevronLeft />
-                </Button>
-                <Button
-                  aria-label={t(() => m.sessions_next())}
-                  class="disabled:text-muted-foreground"
-                  disabled={rows().length < PAGE_SIZE}
-                  size="icon"
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOffset((v) => v + PAGE_SIZE)}
-                >
-                  <ChevronRight />
-                </Button>
-              </div>
+              <OffsetPager
+                canNext={rows().length >= PAGE_SIZE}
+                canPrev={offset() > 0}
+                nextLabel={t(() => m.sessions_next())}
+                page={page()}
+                prevLabel={t(() => m.sessions_prev())}
+                onNext={() => setOffset((v) => v + PAGE_SIZE)}
+                onPrev={() => setOffset((v) => Math.max(0, v - PAGE_SIZE))}
+              />
             </div>
           </Show>
         </Show>

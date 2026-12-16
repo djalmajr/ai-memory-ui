@@ -2,11 +2,12 @@ import { useQuery } from "~/lib/query";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
+import { OffsetPager } from "~/components/table-pager";
 import { Checkbox } from "~/components/checkbox";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Tooltip } from "~/components/tooltip";
 import { DataGrid } from "~/components/data-grid";
-import { ChevronLeft, ChevronRight, X } from "~/components/icons";
+import { X } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { ScrollArea } from "~/components/scroll-area";
@@ -151,31 +152,15 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
               },
             ]}
           />
-          <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1">
-            <div class="mr-auto self-start text-sm text-muted-foreground">
-              {t(() => m.sessions_page({ n: page() }))}
-            </div>
-            <Button
-              aria-label={t(() => m.sessions_prev())}
-              disabled={offset() === 0}
-              size="icon"
-              type="button"
-              variant="outline"
-              onClick={() => setOffset((value) => Math.max(0, value - limit()))}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              aria-label={t(() => m.sessions_next())}
-              disabled={rows().length < limit()}
-              size="icon"
-              type="button"
-              variant="outline"
-              onClick={() => setOffset((value) => value + limit())}
-            >
-              <ChevronRight />
-            </Button>
-          </div>
+          <OffsetPager
+            canNext={rows().length >= limit()}
+            canPrev={offset() > 0}
+            nextLabel={t(() => m.sessions_next())}
+            page={page()}
+            prevLabel={t(() => m.sessions_prev())}
+            onNext={() => setOffset((value) => value + limit())}
+            onPrev={() => setOffset((value) => Math.max(0, value - limit()))}
+          />
         </div>
       </Show>
     </>
