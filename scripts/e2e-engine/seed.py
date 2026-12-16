@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Semeia o engine de E2E recém-subido pelo harness.
+
+Cria um root e usuárias comuns com `ai-memory user add-human --json` (dentro
+do container do engine, com o bearer de root), troca as senhas pela API
+(`POST /auth/login`, `POST /auth/password` com CSRF `ai_memory_csrf` +
+`X-CSRF-Token`), cria o projeto/página com `ai-memory write-page` e grava as
+credenciais geradas num arquivo ignorado (modo 600) que os testes leem.
+
+Idempotente: rodar de novo reseta as senhas temporárias (via
+`user reset-password`) e troca de novo, então cada suíte pode partir de um
+seed fresco. Nenhuma credencial é impressa.
+"""
+
+import http.cookiejar
+import json
+import os
+import secrets
+import subprocess
+import uuid
+import sys
+import urllib.request
+import urllib.error
+
+PORT = os.environ.get("AIMUI_E2E_PORT", "49410")
+STATE_DIR = os.environ.get("AIMUI_E2E_STATE_DIR", "")
+BASE = f"http://127.0.0.1:{PORT}"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+COMPOSE_FILE = os.path.join(ROOT_DIR, "scripts/e2e-engine/compose.yml")
+WORKSPACE = "e2e-ws"
+PROJECT = "e2e-proj"
+
+
+def load_root_token() -> str:
+    path = os.path.join(STATE_DIR, "secrets.env")
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith("AI_MEMORY_AUTH_TOKEN="):
+                return line.split("=", 1)[1].strip()
+    raise SystemExit(f"AI_MEMORY_AUTH_TOKEN não encontrado em {path}")
+
+
+ROOT_TOKEN = load_root_token()
+
+
+def docker_cli(args, stdin_text=None):
+    """Roda a CLI dentro do container do engine, contra o próprio engine."""
+    env = dict(os.environ)
+    env["AI_MEMORY_SERVER_URL"] = "http://127.0.0.1:49374"
+    env["AI_MEMORY_AUTH_TOKEN"] = ROOT_TOKEN
+    cmd = [
+        "docker", "compose", "-p", "aimui-e2e", "-f", COMPOSE_FILE,
+        "exec", "-T", "engine", "ai-memory", *args,
+    ]
+    return subprocess.run(
+        cmd, input=stdin_text, capture_output=True, text=True, env=env, timeout=120,
+    )
+
+
+def extract_temp_password(stdout: str) -> str:
+    start = stdout.find("{")
+    end = stdout.rfind("}")
+    if start < 0 or end < start:
+        raise ValueError("sem JSON na saída da CLI")
+    payload = json.loads(stdout[start : end + 1])
+    pw = payload.get("temporary_password")
+    if not pw:
+        raise ValueError("temporary_password ausente na saída da CLI")
+    return pw
+
+
+def ensure_user(username: str, role: str) -> str:
+    """Cria o usuário (ou reseta a senha temporária se já existir)."""
+    created = docker_cli(
+        ["user", "add-human", "--username", username, "--role", role, "--json"]
+    )
+    if created.returncode == 0:
+        return extract_temp_password(created.stdout)
+    reset = docker_cli(
+        ["user", "reset-password", username, "--yes", "--json"]
+    )
+    if reset.returncode == 0:
+        return extract_temp_password(reset.stdout)
+    # Último recurso: mesmo endpoint que a CLI usa, com o bearer de root.
+    req = urllib.request.Request(
+        f"{BASE}/admin/human-users",
+        data=json.dumps({"username": username, "role": role}).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {ROOT_TOKEN}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read())["temporary_password"]
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode(errors="replace")
+        raise SystemExit(
+            f"seed: não consegui criar/reseta {username} (CLI e API falharam): {exc.code} {body[:200]}"
+        ) from exc
+
+
+class Session:
+    def __init__(self):
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.jar)
+        )
+
+    def request(self, method, path, body=None, extra_headers=None):
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if method != "GET":
+            csrf = self.cookie("ai_memory_csrf")
+            if csrf:
+                headers["X-CSRF-Token"] = csrf
+        if extra_headers:
+            headers.update(extra_headers)
+        req = urllib.request.Request(
+            f"{BASE}{path}",
+            data=json.dumps(body).encode() if body is not None else None,
+            headers=headers,
+            method=method,
+        )
+        with self.opener.open(req, timeout=30) as resp:
+            raw = resp.read().decode()
+            return json.loads(raw) if raw.strip() else {}
+
+    def cookie(self, name):
+        for c in self.jar:
+            if c.name == name:
+                return c.value
+        return None
+
+
+def login(username: str, password: str) -> Session:
+    s = Session()
+    s.request("POST", "/auth/login", {"username": username, "password": password})
+    return s
+
+
+def change_password(session: Session, current: str, new: str) -> None:
+    session.request(
+        "POST",
+        "/auth/password",
+        {
+            "current_password": current,
+            "new_password": new,
+            "new_password_confirmation": new,
+        },
+    )
+
+
+def new_password() -> str:
+    return secrets.token_urlsafe(24) + "Aa1!"
+
+
+def main() -> None:
+    creds = {
+        "baseUrl": f"{BASE}/web",
+        "workspace": WORKSPACE,
+        "project": PROJECT,
+        "users": {},
+    }
+
+    # Raiz + comuns: senha temporária da CLI, trocada pela API (exceto a
+    # usuária de primeiro login, que fica com a temporária para a jornada 3).
+    plan = [
+        ("root", "e2e-root", "root", True),
+        ("common", "e2e-common", "user", True),
+        ("pwchange", "e2e-pwchange", "user", True),
+        ("firstlogin", "e2e-firstlogin", "user", False),
+    ]
+    finals = {}
+    for key, username, role, change in plan:
+        temp = ensure_user(username, role)
+        if change:
+            final = new_password()
+            session = login(username, temp)
+            change_password(session, temp, final)
+        else:
+            final = temp
+        finals[key] = final
+        creds["users"][key] = {"username": username, "password": final}
+        print(f"seed: usuário {key} ({username}) pronto")
+
+    # Chave de API da usuária comum, para a fixture de sessões criar sessões
+    # via hook atribuídas a ela (a chave usada nos hooks atribui a sessão).
+    session = login(creds["users"]["common"]["username"], finals["common"])
+    # Limpa chaves ativas de seeds/testes anteriores (limite de 20 ativas por
+    # usuário): sem isto, re-rodar a suíte no mesmo volume quebra na criação.
+    existing = session.request("GET", "/management/v1/credentials").get("credentials", [])
+    for cred in existing:
+        if cred.get("revoked_at") is None:
+            session.request("POST", f"/management/v1/credentials/{cred['id']}/revoke", {})
+    created = session.request(
+        "POST", "/management/v1/credentials", {"label": "e2e-seed-hook"}
+    )
+    creds["users"]["common"]["apiKey"] = created["token"]
+    print("seed: chave de hook da usuária comum criada")
+
+    # Duas sessões da usuária comum no projeto semeado, via hook com a chave
+    # dela: a posse da sessão vem da chave usada nos hooks (per_actor).
+    run_id = secrets.token_hex(4)
+    creds["sessions"] = []
+    for suffix in ("a", "b"):
+        session_id = str(uuid.uuid4())
+        cwd = f"/tmp/e2e-sess-{suffix}-{run_id}"
+        prompt = f"Observação semeada sessão {suffix} {run_id}"
+        qs = (
+            f"agent=claude-code&cwd={urllib.request.quote(cwd)}"
+            f"&workspace={WORKSPACE}&project={PROJECT}"
+        )
+        for event, payload in (
+            ("session-start", {"session_id": session_id, "cwd": cwd, "source": "startup", "transcript_path": ""}),
+            ("user-prompt", {"session_id": session_id, "cwd": cwd, "prompt": prompt, "transcript_path": ""}),
+            ("session-end", {"session_id": session_id, "cwd": cwd, "reason": "clear", "transcript_path": ""}),
+        ):
+            req = urllib.request.Request(
+                f"{BASE}/hook?event={event}&{qs}",
+                data=json.dumps(payload).encode(),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {created['token']}",
+                    "X-AI-Memory-Client": "hook-sh",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                resp.read()
+        creds["sessions"].append({"id": session_id, "cwd": cwd, "prompt": prompt})
+    print("seed: sessões de hook da usuária comum criadas")
+
+    # Projeto e página semeados com a CLI (POST /admin/write-page no server).
+    body = (
+        "# Página semeada do E2E\n\n"
+        "Página criada pelo seed da suíte determinística.\n"
+    )
+    written = docker_cli(
+        [
+            "write-page", "--workspace", WORKSPACE, "--project", PROJECT,
+            "--path", "notes/e2e-seed.md", "--body", "-",
+        ],
+        stdin_text=body,
+    )
+    if written.returncode != 0:
+        req = urllib.request.Request(
+            f"{BASE}/admin/write-page",
+            data=json.dumps(
+                {
+                    "workspace": WORKSPACE,
+                    "project": PROJECT,
+                    "path": "notes/e2e-seed.md",
+                    "body": body,
+                    "tier": "semantic",
+                    "tags": [],
+                    "pinned": False,
+                }
+            ).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {ROOT_TOKEN}",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+    print(f"seed: projeto {WORKSPACE}/{PROJECT} e página notes/e2e-seed.md prontos")
+
+    out = os.path.join(STATE_DIR, "credentials.json")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(creds, fh, indent=2)
+    os.chmod(out, 0o600)
+    print(f"seed: credenciais em {out} (modo 600)")
+
+
+if __name__ == "__main__":
+    main()

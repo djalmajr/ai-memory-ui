@@ -1,0 +1,27 @@
+# Engine real para a suíte E2E determinística (CLI e2e).
+# Mesmo digest do compose de validação do self-service; a imagem é pública e
+# só amd64. A SPA vem de um build próprio (.tmp/e2e-dist, ou o dist/
+# quando o CI aponta AIMUI_E2E_DIST), montada em /web-ui.
+name: aimui-e2e
+services:
+  engine:
+    image: ghcr.io/djalmajr/ai-memory@sha256:c473f3424f9eba9bbc90d1cec77ab42e77d6d5b075ef1469276b758c19f145eb
+    platform: linux/amd64
+    command: [serve, --transport, http, --bind, "0.0.0.0:49374", --workspace, e2e-ws, --project, e2e-proj, --enable-web, --web-ui-dir, /web-ui, --allow-insecure-human-auth]
+    ports: ["127.0.0.1:${AIMUI_E2E_PORT:-49410}:49374"]
+    env_file: ["${AIMUI_E2E_SECRETS:?defina AIMUI_E2E_SECRETS (scripts/e2e-engine.sh faz isso)}"]
+    environment:
+      AI_MEMORY_DATA_DIR: /data
+      AI_MEMORY_IN_CONTAINER: "true"
+      AI_MEMORY_ALLOWED_HOSTS: "localhost,127.0.0.1,::1"
+      AI_MEMORY_AUTH__ROOT_USERNAME: admin
+      AI_MEMORY_AUTH__SECURE_COOKIE: "false"
+      AI_MEMORY_ENABLE_SELF_SERVICE_KEYS: "true"
+      AI_MEMORY_ENABLE_SESSION_MANAGEMENT: "true"
+      AI_MEMORY_AUTO_SCOPE__MODE: per_actor
+      AI_MEMORY_AUTO_IMPROVE__SCHEDULER__ENABLED: "false"
+    volumes:
+      - data:/data
+      - ${AIMUI_E2E_DIST_HOST:?defina AIMUI_E2E_DIST_HOST (scripts/e2e-engine.sh faz isso)}:/web-ui:ro
+volumes:
+  data: {}

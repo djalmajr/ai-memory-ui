@@ -11,7 +11,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "design:lint": "npx -p @google/design.md designmd lint DESIGN.md"
+    "design:lint": "npx -p @google/design.md designmd lint DESIGN.md",
+    "e2e:engine": "sh scripts/e2e-engine.sh",
+    "test:e2e:cli": "e2e run"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -35,6 +37,7 @@
     "solid-js": "2.0.0-rc.6"
   },
   "devDependencies": {
+    "@e2e-dev/web": "^0.17.2",
     "@inlang/paraglide-js": "^2.18.1",
     "@playwright/test": "^1.60.0",
     "@solidjs/vite-plugin": "3.0.0-next.39",
@@ -46,6 +49,7 @@
     "@types/node": "^24.12.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "e2e": "^0.26.1",
     "jsdom": "^29.1.1",
     "postcss": "^8.5.15",
     "tailwind-merge": "^3.6.0",
@@ -58,5 +62,8 @@
   "overrides": {
     "@solidjs/web": "2.0.0-rc.6",
     "solid-js": "2.0.0-rc.6"
+  },
+  "engines": {
+    "node": "24.23.0"
   }
 }
