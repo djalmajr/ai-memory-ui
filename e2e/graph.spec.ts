@@ -559,7 +559,28 @@ async function expectGraphUi(
 
   await clickGraphNode(page, targetKey);
   await expect(dialog).toBeVisible();
+  await expect(openLink).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath(`graph-ui-${theme}.png`), fullPage: true });
+
+  // F1/F2: fechar o popover pelo botão de zoom e pela troca de aba também
+  // sai sem aviso do Solid (o foco deixa o link antes de o painel desmontar)
+  // e o mapa / as abas seguem utilizáveis.
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await expect(dialog).toBeHidden();
+
+  await clickGraphNode(page, targetKey);
+  await expect(dialog).toBeVisible();
+  await expect(openLink).toBeFocused();
+  await page.getByRole("tab", { name: /^Links/ }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole("tab", { name: "Project map" }).click();
+  await expect(frame).toBeVisible();
+  // O ResizeObserver do mapa faz resize + fit ao voltar da aba oculta;
+  // espera o quadro assentar antes de centrar e clicar no nó.
+  await page.waitForTimeout(600);
+
+  await clickGraphNode(page, targetKey);
+  await expect(dialog).toBeVisible();
   expect(warnings).toEqual([]);
 
   await openLink.click();

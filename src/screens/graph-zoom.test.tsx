@@ -386,6 +386,77 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
+  it("F1/F2: closing the popover by pan or zoom returns focus from the link to the map frame", async () => {
+    const { dispose, inst } = await setup();
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+
+    tapNode("ws/alpha");
+    await ticks();
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] a'));
+    inst.handlers.get("pan:")!({});
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(frame());
+
+    tapNode("ws/alpha");
+    await ticks();
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] a'));
+    inst.handlers.get("zoom:")!({});
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(frame());
+    dispose();
+  });
+
+  it("F1/F2: switching nodes closes the old popover through the frame and focuses the new link", async () => {
+    const { dispose, inst } = await setup();
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+
+    tapNode("ws/alpha");
+    await ticks();
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] a'));
+    // O fechamento do popover anterior (troca de nó) passa pelo quadro antes
+    // de o novo painel montar e receber o foco no seu link.
+    let focusedOldPanel = false;
+    frame().addEventListener("focus", () => {
+      focusedOldPanel = document.querySelector('[role="dialog"]') !== null;
+    });
+    tapNode("ws/beta");
+    await ticks();
+    const panel = document.querySelector('[role="dialog"]')!;
+    expect(panel.textContent).toContain("ws/beta");
+    expect(document.activeElement).toBe(panel.querySelector("a"));
+    expect((document.activeElement as HTMLAnchorElement).getAttribute("href")).toBe("/s/ws/beta");
+    expect(focusedOldPanel).toBe(true);
+    dispose();
+  });
+
+  it("F2: clicking an outside focusable control closes the popover without stealing its focus", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    expect(document.activeElement).toBe(document.querySelector('[role="dialog"] a'));
+
+    const outside = document.createElement("button");
+    outside.textContent = "Outside";
+    document.body.appendChild(outside);
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+    outside.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(outside);
+    dispose();
+  });
+
   it("tap after dragging the node opens no popover", async () => {
     const onSelect = vi.fn();
     const { dispose, inst } = await setup(onSelect);

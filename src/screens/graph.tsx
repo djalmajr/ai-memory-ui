@@ -749,9 +749,21 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   const [popoverAnchor, setPopoverAnchor] = createSignal({ x: 0, y: 0 });
   let frameEl: HTMLDivElement | undefined;
   let popoverEl: HTMLDivElement | undefined;
-  const closePopover = () => setPopoverNode(null);
-  const closePopoverRefocusFrame = () => {
+  // Ponto único de fechamento (Esc, pan/zoom, clique fora, troca de nó/modelo,
+  // aba): se o foco ainda está no painel, devolve-o ao quadro ANTES de limpar
+  // o sinal — o `Link` do popover sai desfocado (sem o `onBlur`/`handleLeave`
+  // ler `preload()` durante o descarte do Solid, que emitia
+  // `STRICT_READ_UNTRACKED`) e quem navegava pelo teclado não perde o foco
+  // para o `body`. Um clique fora num controle focável (o foco já migrou ou
+  // vai migrar para ele) não é roubado: só reposiciona se ainda estiver aqui.
+  const closePopover = () => {
+    if (popoverEl?.contains(document.activeElement)) {
+      frameEl?.focus({ preventScroll: true });
+    }
     setPopoverNode(null);
+  };
+  const closePopoverRefocusFrame = () => {
+    closePopover();
     frameEl?.focus({ preventScroll: true });
   };
   let miniCanvas: HTMLCanvasElement | undefined;
@@ -796,6 +808,8 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   // navegar — navegar é o link "Abrir projeto" dentro dele. O foco vai
   // para esse link assim que o painel monta.
   const openPopover = (instance: Core, target: Parameters<typeof nodeAnchor>[1], node: ProjectNode) => {
+    // Trocar de nó também fecha o popover anterior por este ponto único.
+    closePopover();
     setPopoverAnchor(nodeAnchor(instance, target));
     try {
       instance.elements().unselect();
@@ -1037,7 +1051,16 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       const onPointerDown = (event: PointerEvent) => {
         const target = event.target as Node;
         if (popoverEl?.contains(target)) return;
+        const hadFocusInPanel = popoverEl?.contains(document.activeElement) ?? false;
         closePopover();
+        // O mousedown num alvo não-focável (canvas/body) joga o foco do
+        // quadro para o body depois do pointerdown; devolve ao quadro só se
+        // nenhum controle focável tomou o foco (botão/aba externo conserva).
+        if (hadFocusInPanel) {
+          setTimeout(() => {
+            if (document.activeElement === document.body) frameEl?.focus({ preventScroll: true });
+          }, 0);
+        }
       };
       document.addEventListener("pointerdown", onPointerDown, true);
       return () => document.removeEventListener("pointerdown", onPointerDown, true);
