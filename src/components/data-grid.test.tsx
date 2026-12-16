@@ -196,6 +196,337 @@ describe("DataGrid: slot trailing no grupo da direita, antes de Ordenar", () => 
   });
 });
 
+describe("DataGrid: ordenação por várias colunas", () => {
+  type SortRow = { agent: string; name: string; score: number };
+
+  const sortColumns = [
+    {
+      id: "name",
+      label: "Name",
+      cell: (row: SortRow) => row.name,
+      sortValue: (row: SortRow) => row.name,
+    },
+    {
+      id: "agent",
+      label: "Agent",
+      cell: (row: SortRow) => row.agent,
+      sortValue: (row: SortRow) => row.agent,
+    },
+    {
+      id: "score",
+      label: "Score",
+      cell: (row: SortRow) => String(row.score),
+      sortValue: (row: SortRow) => row.score,
+    },
+  ];
+
+  const sortItems: SortRow[] = [
+    { agent: "codex", name: "beta", score: 3 },
+    { agent: "pi", name: "alpha", score: 10 },
+    { agent: "pi", name: "alpha", score: 2 },
+    { agent: "codex", name: "alpha", score: 7 },
+  ];
+
+  function mountSortGrid(items: SortRow[] = sortItems) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <DataGrid<SortRow> columns={sortColumns} empty="EMPTY" items={items} />,
+      host,
+    );
+    return { dispose, host };
+  }
+
+  const sortTrigger = (host: HTMLElement) =>
+    Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Sort"))!;
+
+  const openSortPopover = async (host: HTMLElement) => {
+    sortTrigger(host).click();
+    await tick();
+    await tick();
+  };
+
+  const clickButtonByText = async (text: string) => {
+    const button = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === text,
+    )!;
+    expect(button, `button ${text}`).toBeTruthy();
+    button.click();
+    await tick();
+    await tick();
+  };
+
+  const sortRowsInPopover = () =>
+    Array.from(document.querySelectorAll("[data-sort-row]")) as HTMLElement[];
+
+  const rowButtons = (row: HTMLElement) => Array.from(row.querySelectorAll("button"));
+
+  // A alça é o único button com data-sort-handle; remover leva aria-label
+  // "Remove…"; direção leva o texto Ascendente/Descendente. Sobra o seletor
+  // de coluna (mostra o rótulo da coluna).
+  const columnSelectTrigger = (row: HTMLElement) =>
+    rowButtons(row).find(
+      (b) =>
+        !b.hasAttribute("data-sort-handle") &&
+        !(b.getAttribute("aria-label") ?? "").startsWith("Remove") &&
+        !/Ascending|Descending/.test(b.textContent ?? ""),
+    )!;
+
+  const headerButton = (host: HTMLElement, label: string) =>
+    Array.from(host.querySelectorAll("th button")).find((b) =>
+      b.textContent?.includes(label),
+    ) as HTMLButtonElement;
+
+  const rowTexts = (host: HTMLElement) =>
+    Array.from(host.querySelectorAll("tbody tr")).map((tr) => tr.textContent ?? "");
+
+  const announcement = () => document.querySelector('[aria-live="polite"]')?.textContent ?? "";
+
+  const shiftClickHeader = async (host: HTMLElement, label: string) => {
+    headerButton(host, label).dispatchEvent(
+      new MouseEvent("click", { bubbles: true, shiftKey: true }),
+    );
+    await tick();
+  };
+
+  const openColumnOptions = async (row: HTMLElement) => {
+    columnSelectTrigger(row).click();
+    await tick();
+    await tick();
+    return Array.from(document.querySelectorAll('[role="option"]')).map((o) =>
+      o.textContent?.trim(),
+    );
+  };
+
+  const clickOption = async (label: string) => {
+    const option = Array.from(document.querySelectorAll('[role="option"]')).find(
+      (o) => o.textContent?.trim() === label,
+    )! as HTMLElement;
+    expect(option, `option ${label}`).toBeTruthy();
+    option.click();
+    await tick();
+    await tick();
+  };
+
+  it("Adicionar acrescenta no fim até esgotar; o badge mostra a quantidade", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    expect(sortRowsInPopover()).toHaveLength(0);
+
+    await clickButtonByText("Add");
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual(["Name"]);
+    expect(sortTrigger(host).textContent).toContain("1");
+
+    await clickButtonByText("Add");
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Name",
+      "Agent",
+    ]);
+    expect(sortTrigger(host).textContent).toContain("2");
+
+    await clickButtonByText("Add");
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Name",
+      "Agent",
+      "Score",
+    ]);
+    expect(sortTrigger(host).textContent).toContain("3");
+
+    // Esgotou: o botão desabilita e o motivo sai em tooltip i18n.
+    const add = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Add",
+    )!;
+    expect(add.disabled).toBe(true);
+    const wrapper = add.closest("span") as HTMLElement;
+    wrapper.dispatchEvent(new MouseEvent("mouseenter"));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(document.body.textContent).toContain("Every sortable column is already in the sort.");
+    dispose();
+  });
+
+  it("seletor de coluna de cada linha só oferece colunas não usadas mais a atual", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add");
+    await clickButtonByText("Add");
+
+    // Com Name e Agent usados, a linha do Agent oferece Agent (atual) e
+    // Score (não usada) — e nunca Name, usado em outra linha.
+    expect(await openColumnOptions(sortRowsInPopover()[1]!)).toEqual(["Agent", "Score"]);
+    await clickOption("Agent"); // mantém a coluna e fecha o seletor
+
+    // Remove o Agent: ele volta a ser opção não usada na linha do Name.
+    // A linha é re-consultada: o re-render após a troca de coluna recria o nó.
+    (sortRowsInPopover()[1]!.querySelector('button[aria-label^="Remove"]') as HTMLElement).click();
+    await tick();
+    await tick();
+    expect(await openColumnOptions(sortRowsInPopover()[0]!)).toEqual(["Name", "Agent", "Score"]);
+    dispose();
+  });
+
+  it("trocar coluna sem repetir: muda o critério no lugar", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    await openColumnOptions(sortRowsInPopover()[0]!);
+    await clickOption("Agent");
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual(["Agent"]);
+    expect(sortTrigger(host).textContent).toContain("1");
+    // Sem coluna repetida: adicionar agora traz a primeira não usada (Name).
+    await clickButtonByText("Add");
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Agent",
+      "Name",
+    ]);
+    dispose();
+  });
+
+  it("mover pelo teclado troca a ordem e anuncia a nova posição", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add");
+    await clickButtonByText("Add");
+
+    const handle = document.querySelector('[data-sort-handle="agent"]') as HTMLElement;
+    expect(handle, "handle do segundo critério").toBeTruthy();
+    handle.focus();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await tick();
+
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Agent",
+      "Name",
+    ]);
+    expect(announcement()).toBe("Sort by Agent moved to position 1 of 2.");
+    // O foco segue a linha movida.
+    expect((document.activeElement as HTMLElement)?.getAttribute("data-sort-handle")).toBe("agent");
+
+    // Seta para cima no topo não move nem muda o anúncio.
+    document
+      .querySelector('[data-sort-handle="agent"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await tick();
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Agent",
+      "Name",
+    ]);
+    expect(announcement()).toBe("Sort by Agent moved to position 1 of 2.");
+
+    // ArrowDown volta à posição original.
+    document
+      .querySelector('[data-sort-handle="agent"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await tick();
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Name",
+      "Agent",
+    ]);
+    expect(announcement()).toBe("Sort by Agent moved to position 2 of 2.");
+    dispose();
+  });
+
+  it("Limpar remove todos os critérios", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add");
+    await clickButtonByText("Add");
+    expect(sortTrigger(host).textContent).toContain("2");
+
+    await clickButtonByText("Clear");
+    expect(sortRowsInPopover()).toHaveLength(0);
+    expect(sortTrigger(host).textContent?.match(/\d/)).toBeNull();
+    expect(document.body.textContent).toContain("No sorting applied");
+    dispose();
+  });
+
+  it("cabeçalho mostra o número da prioridade ao lado da seta", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add");
+    await clickButtonByText("Add");
+    expect(headerButton(host, "Name").textContent).toContain("1");
+    expect(headerButton(host, "Agent").textContent).toContain("2");
+    expect(headerButton(host, "Score").textContent).not.toContain("3");
+
+    // Com um só critério, o número não aparece (a seta já basta).
+    await clickButtonByText("Clear");
+    await clickButtonByText("Add");
+    expect(headerButton(host, "Name").textContent).not.toContain("1");
+    dispose();
+  });
+
+  it("clique simples troca a ordenação para só a coluna (cicla asc → desc → sem)", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    const original = rowTexts(host);
+
+    const nameHeader = headerButton(host, "Name");
+    nameHeader.click();
+    await tick();
+    expect(rowTexts(host)).toEqual(["alphapi10", "alphapi2", "alphacodex7", "betacodex3"]);
+
+    nameHeader.click();
+    await tick();
+    expect(rowTexts(host)).toEqual(["betacodex3", "alphapi10", "alphapi2", "alphacodex7"]);
+
+    nameHeader.click();
+    await tick();
+    expect(rowTexts(host)).toEqual(original);
+    expect(sortTrigger(host).textContent?.match(/\d/)).toBeNull();
+
+    // Com dois critérios, o clique simples troca para só a coluna clicada.
+    nameHeader.click();
+    await tick();
+    await shiftClickHeader(host, "Agent");
+    expect(sortTrigger(host).textContent).toContain("2");
+    headerButton(host, "Score").click();
+    await tick();
+    expect(sortTrigger(host).textContent).toContain("1");
+    expect(rowTexts(host)).toEqual(["alphapi2", "betacodex3", "alphacodex7", "alphapi10"]);
+    dispose();
+  });
+
+  it("números comparam numericamente no clique simples", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    headerButton(host, "Score").click();
+    await tick();
+    // 2 < 3 < 7 < 10 — não a ordem lexicográfica ("10" < "2").
+    expect(rowTexts(host)).toEqual(["alphapi2", "betacodex3", "alphacodex7", "alphapi10"]);
+    dispose();
+  });
+
+  it("Shift+clique acrescenta no fim e cicla a direção sem mexer nas outras", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+
+    headerButton(host, "Name").click();
+    await tick();
+
+    // Acrescenta Agent no fim, crescente.
+    await shiftClickHeader(host, "Agent");
+    expect(sortTrigger(host).textContent).toContain("2");
+    expect(rowTexts(host)).toEqual(["alphacodex7", "alphapi10", "alphapi2", "betacodex3"]);
+
+    // Shift+clique de novo cicla a direção dela no lugar (Agent desc).
+    await shiftClickHeader(host, "Agent");
+    expect(sortTrigger(host).textContent).toContain("2");
+    expect(rowTexts(host)).toEqual(["alphapi10", "alphapi2", "alphacodex7", "betacodex3"]);
+
+    // Terceiro clique remove Agent; Name asc permanece intacto (estável).
+    await shiftClickHeader(host, "Agent");
+    expect(sortTrigger(host).textContent).toContain("1");
+    expect(rowTexts(host)).toEqual(["alphapi10", "alphapi2", "alphacodex7", "betacodex3"]);
+    dispose();
+  });
+});
+
 describe("TablePager: seta desabilitada usa o token de desabilitado", () => {
   it("próxima/última desabilitadas têm disabled:text-muted-foreground", async () => {
     const host = document.createElement("div");
