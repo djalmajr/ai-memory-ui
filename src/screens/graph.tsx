@@ -1109,11 +1109,11 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   };
 
   return (
-    <div class="flex flex-col gap-2">
+    <div class="flex min-h-0 flex-1 flex-col gap-2">
       <div
         ref={frameEl}
         aria-label={t(() => m.graph_map_title())}
-        class="relative rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class="relative flex min-h-0 flex-1 flex-col rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
         role="group"
         tabindex="0"
         onKeyDown={onFrameKeyDown}
@@ -1153,7 +1153,9 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
             </Button>
           </Tooltip>
         </div>
-        <div class="relative h-96 w-full">
+        {/* O mapa ocupa a altura que sobra na página (Shell `fill`); o
+            `min-h-64` segura uma altura usável em janelas baixas. */}
+        <div class="relative min-h-64 w-full flex-1" data-testid="graph-canvas-area">
           {/* Sem `absolute` de propósito: o CSS que o Cytoscape injeta no
               container (`.__________cytoscape_container`, sem camada) vence o
               utilitário `absolute` do Tailwind (em camada) e troca a posição
@@ -1240,6 +1242,7 @@ export function GraphScreen() {
       screen={t(() => m.nav_graph())}
       help={<GraphHelp />}
       level="server"
+      fill
     >
       <Show
         fallback={
@@ -1272,7 +1275,7 @@ export function GraphScreen() {
             }
             when={data().edges.length > 0}
           >
-            <Tabs defaultValue="map">
+            <Tabs class="min-h-0 flex-1" defaultValue="map">
               <div class="flex items-center gap-2">
                 <TabsList>
                   <TabsTrigger value="map">{t(() => m.graph_map_title())}</TabsTrigger>
@@ -1281,8 +1284,8 @@ export function GraphScreen() {
                   </TabsTrigger>
                 </TabsList>
               </div>
-              <TabsContent value="map" class="flex flex-col gap-1.5">
-              <div class="rounded-lg border border-hairline p-4">
+              <TabsContent value="map" class="flex min-h-0 flex-1 flex-col gap-1.5">
+              <div class="flex min-h-0 flex-1 flex-col rounded-lg border border-hairline p-4">
                 <GraphMapView model={model()} onSelect={goToProject} />
               </div>
               <p class="text-right text-xs text-muted-foreground">
@@ -1290,7 +1293,7 @@ export function GraphScreen() {
               </p>
               </TabsContent>
 
-              <TabsContent value="links" class="flex flex-col gap-1.5">
+              <TabsContent value="links" class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
                 <DataGrid
                   empty={t(() => m.graph_filter_no_match())}
                   items={data().edges}

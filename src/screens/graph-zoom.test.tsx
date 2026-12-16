@@ -260,9 +260,10 @@ async function setupReactive(initial: ReturnType<typeof modelA>) {
 
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 const frame = () => document.querySelector<HTMLElement>('[role="group"]')!;
-// O host é o primeiro filho do quadro `h-96` (sem `absolute`: a posição
+// O host é o primeiro filho da área do mapa (`graph-canvas-area`) (sem `absolute`: a posição
 // dele é decidida pelo CSS do Cytoscape, não pela classe).
-const canvasHost = () => frame().querySelector<HTMLElement>("div.h-96 > div")!;
+const canvasHost = () =>
+  frame().querySelector<HTMLElement>('[data-testid="graph-canvas-area"] > div')!;
 
 // Canvas 2D falso (como em graph.test.ts): o pixel devolvido é o da cor
 // pintada; cor fora do mapa é ignorada e a conversão devolve a original.
