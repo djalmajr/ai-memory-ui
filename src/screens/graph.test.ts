@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { CrossProjectEdge } from "~/lib/types";
 
@@ -8,6 +8,7 @@ import {
   buildCytoscapeOptions,
   buildGraphStyle,
   layout,
+  onGraphWheel,
   readGraphTokens,
   toCytoscapeElements,
 } from "./graph";
@@ -134,6 +135,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
       accent: "ACCENT",
       accentForeground: "ACCENT_FG",
       background: "BG",
+      fontFamily: "FONT",
       foreground: "FG",
       mutedForeground: "MUTED_FG",
       primary: "PRIMARY",
@@ -144,6 +146,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
     };
     expect(edgeStyle.css).toMatchObject({
       "curve-style": "bezier",
+      "font-family": "FONT",
       label: "data(label)",
       "target-arrow-shape": "triangle",
       width: "data(edgeWidth)",
@@ -151,7 +154,11 @@ describe("buildGraphStyle / readGraphTokens", () => {
     const nodeStyle = style.find((s) => s.selector === "node")! as unknown as {
       css: Record<string, unknown>;
     };
-    expect(nodeStyle.css).toMatchObject({ "background-color": "ACCENT", "border-color": "PRIMARY" });
+    expect(nodeStyle.css).toMatchObject({
+      "background-color": "ACCENT",
+      "border-color": "PRIMARY",
+      "font-family": "FONT",
+    });
   });
 
   it("reads the theme CSS variables and falls back to the DESIGN.md light values", () => {
@@ -160,5 +167,43 @@ describe("buildGraphStyle / readGraphTokens", () => {
     const tokens = readGraphTokens(host);
     expect(tokens.primary).toBe("oklch(0.5 0.1 40)");
     expect(tokens.accent).toBe("oklch(0.966 0.005 106.5)");
+  });
+
+  it("node and edge labels use the product font family from --font-sans, with the DESIGN.md fallback", () => {
+    const bare = document.createElement("div");
+    const fallbackTokens = readGraphTokens(bare);
+    expect(fallbackTokens.fontFamily).toBe("Noto Sans Variable, sans-serif");
+    for (const selector of ["node", "edge"]) {
+      const block = buildGraphStyle(fallbackTokens).find((s) => s.selector === selector)! as unknown as {
+        css: Record<string, unknown>;
+      };
+      expect(block.css["font-family"]).toBe("Noto Sans Variable, sans-serif");
+    }
+
+    const host = document.createElement("div");
+    host.style.setProperty("--font-sans", "'Custom Sans', sans-serif");
+    const tokens = readGraphTokens(host);
+    expect(tokens.fontFamily).toBe("'Custom Sans', sans-serif");
+    for (const selector of ["node", "edge"]) {
+      const block = buildGraphStyle(tokens).find((s) => s.selector === selector)! as unknown as {
+        css: Record<string, unknown>;
+      };
+      expect(block.css["font-family"]).toBe("'Custom Sans', sans-serif");
+    }
+  });
+});
+
+describe("onGraphWheel", () => {
+  it("Ctrl/Cmd+wheel with deltaY === 0 only (horizontal scroll) does not zoom or preventDefault", () => {
+    const host = document.createElement("div");
+    const zoom = vi.fn(() => 1);
+    const cy = { zoom } as unknown as Parameters<typeof onGraphWheel>[0];
+    for (const init of [{ ctrlKey: true }, { metaKey: true }]) {
+      const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 120, deltaY: 0, ...init });
+      Object.defineProperty(event, "currentTarget", { value: host });
+      onGraphWheel(cy, event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(zoom).not.toHaveBeenCalled();
   });
 });

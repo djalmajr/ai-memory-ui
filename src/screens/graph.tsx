@@ -129,6 +129,8 @@ export interface GraphTokens {
   accent: string;
   accentForeground: string;
   background: string;
+  fontFamily?: string;
+  fontSans?: string;
   foreground: string;
   mutedForeground: string;
   primary: string;
@@ -137,10 +139,12 @@ export interface GraphTokens {
 
 // Valores claro de DESIGN.md/index.css, usados só quando a variável CSS não
 // está disponível (ex.: jsdom sem a folha do tema).
-const TOKEN_FALLBACKS: GraphTokens = {
+const TOKEN_FALLBACKS: Required<GraphTokens> = {
   accent: "oklch(0.966 0.005 106.5)",
   accentForeground: "oklch(0.228 0.013 107.4)",
   background: "oklch(1 0 0)",
+  fontFamily: "Noto Sans Variable, sans-serif",
+  fontSans: "Noto Sans Variable, sans-serif",
   foreground: "oklch(0.153 0.006 107.1)",
   mutedForeground: "oklch(0.58 0.031 107.3)",
   primary: "oklch(0.555 0.163 48.998)",
@@ -151,10 +155,13 @@ const TOKEN_FALLBACKS: GraphTokens = {
 export function readGraphTokens(host: Element): GraphTokens {
   const css = getComputedStyle(host);
   const read = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  const fontFamily = read("--font-sans", TOKEN_FALLBACKS.fontFamily);
   return {
     accent: read("--accent", TOKEN_FALLBACKS.accent),
     accentForeground: read("--accent-foreground", TOKEN_FALLBACKS.accentForeground),
     background: read("--background", TOKEN_FALLBACKS.background),
+    fontFamily,
+    fontSans: fontFamily,
     foreground: read("--foreground", TOKEN_FALLBACKS.foreground),
     mutedForeground: read("--muted-foreground", TOKEN_FALLBACKS.mutedForeground),
     primary: read("--primary", TOKEN_FALLBACKS.primary),
@@ -175,6 +182,7 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
         "border-color": tokens.primary,
         "border-width": 2,
         color: tokens.accentForeground,
+        "font-family": tokens.fontFamily ?? tokens.fontSans ?? "Noto Sans Variable, sans-serif",
         "font-size": "11px",
         height: "label",
         padding: "10px",
@@ -198,6 +206,7 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
       css: {
         "control-point-step-size": "48px",
         "curve-style": "bezier",
+        "font-family": tokens.fontFamily ?? tokens.fontSans ?? "Noto Sans Variable, sans-serif",
         "font-size": "10px",
         "label": "data(label)",
         "line-color": tokens.mutedForeground,
@@ -247,6 +256,7 @@ export function buildCytoscapeOptions(args: {
 /** Zoom à mão: só Ctrl/⌘ + roda, centrado no cursor; sem modificador a página rola. */
 export function onGraphWheel(cy: Core, event: WheelEvent): void {
   if (!event.ctrlKey && !event.metaKey) return;
+  if (event.deltaY === 0) return;
   event.preventDefault();
   const rect = (event.currentTarget as Element).getBoundingClientRect();
   const factor = event.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP;
@@ -334,7 +344,6 @@ async function loadCytoscape(): Promise<{ create: CytoscapeFactory; layoutName: 
  */
 export function GraphMapView(props: { model: GraphModel; onSelect: (node: ProjectNode) => void }) {
   const [loadState, setLoadState] = createSignal<"error" | "loading" | "ready">("loading");
-  const [retryCount, setRetryCount] = createSignal(0);
   let host: HTMLDivElement | undefined;
   let cy: Core | null = null;
   let layoutName = "cose";
@@ -405,10 +414,10 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
     }
   };
 
-  // (Re)carrega ao montar e no retry; troca de modelo/tema/idioma reaplica
+  // Carrega ao montar (o retry do chunk recarrega a página); troca de modelo/tema/idioma reaplica
   // elementos e estilo na instância viva (sem recriar o canvas).
   createEffect(
-    () => [props.model, retryCount(), theme(), useLocale()] as const,
+    () => [props.model, theme(), useLocale()] as const,
     ([model]) => {
       if (!cy) {
         void load();
@@ -419,7 +428,6 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         cy.elements().remove();
         cy.add(toCytoscapeElements(model));
         cy.layout({ fit: true, name: layoutName, padding: 24 } as unknown as Parameters<Core["layout"]>[0]).run();
-        return;
       }
       if (host) cy.style(buildGraphStyle(readGraphTokens(host))).update();
       // Rótulos têm o grau localizado: só o idioma muda o texto dos elementos.
@@ -514,7 +522,7 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
           <Show when={loadState() === "error"}>
             <div class="flex flex-col items-start gap-2 py-8" role="alert">
               <strong class="text-sm">{t(() => m.state_error_title())}</strong>
-              <Button onClick={() => setRetryCount((n) => n + 1)} type="button" variant="outline">
+              <Button onClick={() => location.reload()} type="button" variant="outline">
                 {t(() => m.state_retry())}
               </Button>
             </div>
