@@ -92,17 +92,13 @@ describe("plurais: catálogos nos três idiomas", () => {
     );
   });
 
-  it("graph_node_degree não concorda em número (1 sai / 1 de saída)", () => {
-    expect(m.graph_node_degree({ outbound: 1, inbound: 2 }, { locale: "pt-BR" })).toBe(
-      "1 de saída · 2 de entrada",
-    );
-    expect(m.graph_node_degree({ outbound: 2, inbound: 1 }, { locale: "pt-BR" })).toBe(
-      "2 de saída · 1 de entrada",
-    );
-    expect(m.graph_node_degree({ outbound: 1, inbound: 2 }, { locale: "en" })).toBe("1 out · 2 in");
-    expect(m.graph_node_degree({ outbound: 1, inbound: 2 }, { locale: "es" })).toBe(
-      "1 de salida · 2 de entrada",
-    );
+  it("graph_popover_pages concorda em número nos três idiomas", () => {
+    expect(m.graph_popover_pages_one({ count: 1 }, { locale: "pt-BR" })).toBe("1 página");
+    expect(m.graph_popover_pages({ count: 3 }, { locale: "pt-BR" })).toBe("3 páginas");
+    expect(m.graph_popover_pages_one({ count: 1 }, { locale: "en" })).toBe("1 page");
+    expect(m.graph_popover_pages({ count: 3 }, { locale: "en" })).toBe("3 pages");
+    expect(m.graph_popover_pages_one({ count: 1 }, { locale: "es" })).toBe("1 página");
+    expect(m.graph_popover_pages({ count: 3 }, { locale: "es" })).toBe("3 páginas");
   });
 
   it("graph_stats concorda os dois substantivos nos três idiomas", () => {

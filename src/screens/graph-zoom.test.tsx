@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { switchLocale } from "~/lib/i18n";
 import { setTheme } from "~/lib/theme";
-import type { CrossProjectEdge } from "~/lib/types";
+import type { CrossProjectEdge, ProjectSummary } from "~/lib/types";
 
 import {
   GraphMapView,
@@ -236,14 +236,14 @@ const model = () =>
 const modelA = () => layout([edge("alpha", "beta"), edge("beta", "gamma")]);
 const modelB = () => layout([edge("alpha", "delta"), edge("delta", "gamma")]);
 
-async function setup(onSelect = vi.fn()) {
+async function setup(onSelect = vi.fn(), projects?: ProjectSummary[]) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   // Objeto fixo: o getter da prop reavalia a expressão a cada leitura, então
   // `model={model()}` trocaria a identidade a cada acesso e o ramo de
   // modelo do efeito entraria em toda rodada, mascarando tema/idioma.
   const fixed = model();
-  const dispose = render(() => <GraphMapView model={fixed} onSelect={onSelect} />, host);
+  const dispose = render(() => <GraphMapView model={fixed} projects={projects} onSelect={onSelect} />, host);
   // Drena os imports dinâmicos mockados e os efeitos assíncronos.
   await ticks();
   return { dispose, host, inst: instances.at(-1)!, onSelect };
@@ -372,8 +372,10 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(panel, "popover aberto").not.toBeNull();
     expect(panel!.getAttribute("aria-label")).toContain("ws/alpha");
     expect(panel!.textContent).toContain("ws/alpha");
-    // alpha: 2 de saída (beta, delta) e 1 de entrada (gamma) no modelo do fake.
-    expect(panel!.textContent).toContain("2 out · 1 in");
+    // O grau saiu do popover (pin do Djalma, 16/12); sem `projects`, nenhuma
+    // linha de projeto aparece.
+    expect(panel!.textContent).not.toContain(" out · ");
+    expect(panel!.textContent).not.toContain("pages");
     expect(panel!.textContent).toContain("Links to");
     expect(panel!.textContent).toContain("ws/beta");
     expect(panel!.textContent).toContain("ws/delta");
@@ -885,43 +887,51 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
-  it("locale change rewrites the node degree labels in the new language", async () => {
-    const { dispose, inst } = await setup();
-    inst.labelWrites.length = 0;
-    switchLocale("pt-BR");
+  it("waits for the web fonts before creating the instance (labels are measured once)", async () => {
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    Object.defineProperty(document, "fonts", { configurable: true, value: { ready } });
+    const before = instances.length;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => <GraphMapView model={model()} onSelect={vi.fn()} />, host);
     await ticks();
-    expect(inst.labelWrites.length).toBeGreaterThan(0);
-    expect(inst.labelWrites.some((w) => w.label.includes("de saída"))).toBe(true);
-    expect(inst.labelWrites.every((w) => !w.label.includes(" out · "))).toBe(true);
+    expect(instances.length, "sem fontes, nada de instância").toBe(before);
+    release();
+    await ticks();
+    expect(instances.length).toBe(before + 1);
+    dispose();
+    delete (document as { fonts?: unknown }).fonts;
+  });
+
+  it("popover shows the project's page count and last update instead of the degree", async () => {
+    const { dispose, inst } = await setup(vi.fn(), [
+      { last_updated: new Date(Date.now() - 2 * 86_400_000).toISOString(), page_count: 12, project_name: "alpha", workspace_name: "ws" },
+      { last_updated: null, page_count: 1, project_name: "beta", workspace_name: "ws" },
+    ]);
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+    tapNode("ws/alpha");
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("12 pages · updated 2 days ago");
+    tapNode("ws/beta");
+    await ticks();
+    const beta = document.querySelector('[role="dialog"]')!.textContent!;
+    expect(beta).toContain("1 page");
+    expect(beta).not.toContain("updated");
+    tapNode("ws/gamma");
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')!.textContent).not.toContain("page");
     dispose();
   });
 
-  it("F2: locale change recomputes nodeWidth/nodeHeight from the new label", async () => {
-    const { dispose, inst } = await setup();
-    // ws/alpha nasce em EN com caixa mínima (110×52: "2 out · 1 in").
-    const initial = inst.currentElements.find((el) => el.data.id === "ws/alpha")!;
-    expect(initial.data.nodeWidth).toBe(110);
-    inst.dataWrites.length = 0;
-    switchLocale("pt-BR");
-    await ticks();
-    const widthPt = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeWidth");
-    const heightPt = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeHeight");
-    // "2 de saída · 1 de entrada" (25 chars) exige 187px — a caixa EN (110) extravasaria.
-    expect(widthPt?.value).toBe(187);
-    expect(heightPt?.value).toBe(52);
-    inst.dataWrites.length = 0;
-    switchLocale("es");
-    await ticks();
-    const widthEs = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeWidth");
-    // Variante vizinha PT→ES: "2 de salida · 1 de entrada" (26 chars) exige 193px.
-    expect(widthEs?.value).toBe(193);
-    dispose();
-  });
-
-  // F7 no caminho de troca de idioma: o laço regrava rótulo E caixa a partir
-  // do mesmo `nodeLabel`/`wrapNodeKey` da criação — uma chave longa não pode
-  // voltar a uma linha só estourando a caixa quando o locale troca.
-  it("F7: locale change keeps a long key broken into explicit lines", async () => {
+  // F7: a chave longa entra no rótulo já quebrada em linhas explícitas ≤44
+  // e a caixa acompanha; sem a linha de grau, o idioma não reescreve rótulos.
+  it("F7: a long key is broken into explicit lines and locale changes do not rewrite labels", async () => {
     const longKey =
       "a-very-long-workspace-name-that-keeps-going/and-a-very-long-project-name-too-for-the-map";
     const longModel = layout([
@@ -939,22 +949,13 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(String(initial.data.label).split("\n")).toEqual([
       "a-very-long-workspace-name-that-keeps-going/",
       "and-a-very-long-project-name-too-for-the-map",
-      "1 out · 0 in",
     ]);
     expect(initial.data.nodeWidth).toBe(310);
-    expect(initial.data.nodeHeight).toBe(68);
+    expect(initial.data.nodeHeight).toBe(52);
     inst.labelWrites.length = 0;
-    inst.dataWrites.length = 0;
     switchLocale("pt-BR");
     await ticks();
-    const writes = inst.labelWrites.filter((w) => w.id === longKey);
-    expect(writes.length).toBeGreaterThan(0);
-    for (const write of writes) {
-      expect(write.label.split("\n").every((line) => line.length <= 44)).toBe(true);
-      expect(write.label.split("\n")[2]).toBe("1 de saída · 0 de entrada");
-    }
-    expect(inst.dataWrites.find((w) => w.id === longKey && w.key === "nodeWidth")?.value).toBe(310);
-    expect(inst.dataWrites.find((w) => w.id === longKey && w.key === "nodeHeight")?.value).toBe(68);
+    expect(inst.labelWrites).toEqual([]);
     dispose();
   });
 

@@ -23,6 +23,7 @@ import {
   wheelZoomFactor,
   toCytoscapeColor,
   toCytoscapeElements,
+  graphProjectInfo,
   wrapNodeKey,
 } from "./graph";
 
@@ -121,7 +122,7 @@ describe("toCytoscapeElements", () => {
     for (const node of nodes) expect(node.pannable).toBe(true);
   });
 
-  it("emits one node per project labelled workspace/project plus degree", () => {
+  it("emits one node per project labelled only with workspace/project", () => {
     const model = layout([
       edge("djalmajr", "infra", "zommehq", "buntime"),
       edge("zommehq", "buntime", "djalmajr", "infra"),
@@ -137,8 +138,8 @@ describe("toCytoscapeElements", () => {
       project: "infra",
       workspace: "djalmajr",
     });
-    expect(String(nodes[0]!.data?.label)).toContain("djalmajr/infra");
-    expect(String(nodes[0]!.data?.label)).toContain("1 out · 2 in");
+    // O grau saiu do rótulo (pin do Djalma, 16/12): só a chave.
+    expect(nodes[0]!.data?.label).toBe("djalmajr/infra");
   });
 
   // F6: sem posições espaçadas o `preset` do construtor nasce com tudo na
@@ -174,13 +175,13 @@ describe("toCytoscapeElements", () => {
       (n) => n.data?.id === "a-very-long-workspace-name-that-keeps-going/and-a-very-long-project-name-too-for-the-map",
     )!;
     expect(String(longNode.data?.label)).toBe(
-      "a-very-long-workspace-name-that-keeps-going/\nand-a-very-long-project-name-too-for-the-map\n1 out · 0 in",
+      "a-very-long-workspace-name-that-keeps-going/\nand-a-very-long-project-name-too-for-the-map",
     );
     expect(longNode.data?.nodeWidth).toBe(310);
-    expect(longNode.data?.nodeHeight).toBe(68);
+    expect(longNode.data?.nodeHeight).toBe(52);
   });
 
-  it("emits one directed edge per pair carrying the weight as label and capped width", () => {
+  it("emits one directed edge per pair, labelled only when the pair carries more than one link, with capped width", () => {
     const model = layout([
       edge("djalmajr", "infra", "zommehq", "buntime"),
       edge("djalmajr", "infra", "zommehq", "buntime"),
@@ -202,7 +203,8 @@ describe("toCytoscapeElements", () => {
       target: "zommehq/buntime",
       weight: 7,
     });
-    expect(edges[1]!.data).toMatchObject({ label: "1", source: "zommehq/buntime", weight: 1 });
+    // Peso 1 não ganha número (pin do Djalma, 16/12): a seta basta.
+    expect(edges[1]!.data).toMatchObject({ label: "", source: "zommehq/buntime", weight: 1 });
   });
 });
 
@@ -255,7 +257,7 @@ describe("nodeBoxSize", () => {
     const boxOf = (id: string) => nodes.find((n) => n.data?.id === id)!.data!;
     expect(boxOf("ws/short").nodeWidth).toBe(110);
     expect(Number(boxOf("ws/a-very-long-project-name").nodeWidth)).toBeGreaterThan(110);
-    expect(boxOf("ws/short").nodeHeight).toBe(52);
+    expect(boxOf("ws/short").nodeHeight).toBe(44);
   });
 });
 
@@ -615,5 +617,14 @@ describe("minimap geometry", () => {
     const tr = minimapTransform({ maxX: 5, maxY: 5, minX: 5, minY: 5 }, 160, 112, 10);
     expect(Number.isFinite(tr.scale)).toBe(true);
     expect(Number.isFinite(minimapToModel(tr, { x: 80, y: 56 }).x)).toBe(true);
+  });
+});
+
+describe("graphProjectInfo", () => {
+  it("joins the page count and the relative update, singular at one page", () => {
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    expect(graphProjectInfo({ last_updated: twoDaysAgo, page_count: 12 })).toBe("12 pages · updated 2 days ago");
+    expect(graphProjectInfo({ last_updated: twoDaysAgo, page_count: 1 })).toBe("1 page · updated 2 days ago");
+    expect(graphProjectInfo({ last_updated: null, page_count: 0 })).toBe("0 pages");
   });
 });
