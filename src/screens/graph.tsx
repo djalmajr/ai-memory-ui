@@ -25,9 +25,7 @@ import * as m from "~/paraglide/messages";
 // Cytoscape.js (carregado sob demanda, só nesta rota) com o layout fcose.
 
 export interface ProjectNode {
-  inbound: number;
   key: string;
-  outbound: number;
   project: string;
   workspace: string;
 }
@@ -84,28 +82,14 @@ function nodeKey(workspace: string, project: string): string {
 
 /** Agrega arestas página→página em nós e links por projeto (puro). */
 export function layout(edges: CrossProjectEdge[]): { links: ProjectLink[]; nodes: ProjectNode[] } {
-  const meta = new Map<string, { inbound: number; outbound: number; project: string; workspace: string }>();
+  const meta = new Map<string, { project: string; workspace: string }>();
   const weights = new Map<string, ProjectLink>();
 
   for (const edge of edges) {
     const from = nodeKey(edge.from_workspace, edge.from_project);
     const to = nodeKey(edge.to_workspace, edge.to_project);
-    const fromMeta = meta.get(from) ?? {
-      inbound: 0,
-      outbound: 0,
-      project: edge.from_project,
-      workspace: edge.from_workspace,
-    };
-    fromMeta.outbound += 1;
-    meta.set(from, fromMeta);
-    const toMeta = meta.get(to) ?? {
-      inbound: 0,
-      outbound: 0,
-      project: edge.to_project,
-      workspace: edge.to_workspace,
-    };
-    toMeta.inbound += 1;
-    meta.set(to, toMeta);
+    if (!meta.has(from)) meta.set(from, { project: edge.from_project, workspace: edge.from_workspace });
+    if (!meta.has(to)) meta.set(to, { project: edge.to_project, workspace: edge.to_workspace });
     const pairKey = `${from}${KEY_SEP}${to}`;
     const link = weights.get(pairKey) ?? { from, to, weight: 0 };
     link.weight += 1;
@@ -238,11 +222,9 @@ export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
     elements.push({
       data: {
         id: node.key,
-        inbound: node.inbound,
         label,
         nodeHeight: box.height,
         nodeWidth: box.width,
-        outbound: node.outbound,
         project: node.project,
         workspace: node.workspace,
       },
@@ -717,7 +699,9 @@ function GraphNodePopover(props: {
   // mudou por último, da lista `/projects` que a tela carrega. Enquanto
   // carrega, ou se falhar, a linha simplesmente não aparece.
   const projectInfo = createMemo(() => {
-    const found = props.projects?.find(
+    // Resposta fora do formato (proxy, mock) não derruba o popover.
+    if (!Array.isArray(props.projects)) return null;
+    const found = props.projects.find(
       (p) => p.workspace_name === props.node.workspace && p.project_name === props.node.project,
     );
     return found ? graphProjectInfo(found) : null;

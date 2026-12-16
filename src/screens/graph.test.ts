@@ -100,7 +100,7 @@ describe("graph layout", () => {
     expect(model.links[0]).toMatchObject({ from: "djalmajr/infra", to: "zommehq/buntime", weight: 3 });
   });
 
-  it("keeps opposite directions as separate links and counts degrees", () => {
+  it("keeps opposite directions as separate links", () => {
     const model = layout([
       edge("djalmajr", "infra", "zommehq", "buntime"),
       edge("zommehq", "buntime", "djalmajr", "infra"),
@@ -108,9 +108,13 @@ describe("graph layout", () => {
     ]);
 
     expect(model.links).toHaveLength(2);
-    const infra = model.nodes.find((node) => node.key === "djalmajr/infra")!;
-    expect(infra.outbound).toBe(1);
-    expect(infra.inbound).toBe(2);
+    expect(model.links).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ from: "djalmajr/infra", to: "zommehq/buntime", weight: 1 }),
+        expect.objectContaining({ from: "zommehq/buntime", to: "djalmajr/infra", weight: 2 }),
+      ]),
+    );
+    expect(model.nodes.map((node) => node.key)).toEqual(["djalmajr/infra", "zommehq/buntime"]);
   });
 });
 
@@ -133,8 +137,6 @@ describe("toCytoscapeElements", () => {
 
     expect(nodes.map((n) => n.data?.id)).toEqual(["djalmajr/infra", "zommehq/buntime"]);
     expect(nodes[0]!.data).toMatchObject({
-      inbound: 2,
-      outbound: 1,
       project: "infra",
       workspace: "djalmajr",
     });
