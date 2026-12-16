@@ -2,6 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { stopServer, waitForGroupGone, waitForPortClosed } from "./server-lifecycle";
+
 
 // Mapa do /graph num navegador de verdade (brief aimui-graph-impl): o jsdom
 // não desenha canvas, então só aqui dá para provar que o mapa aparece. O
@@ -252,55 +254,15 @@ let server: ChildProcess | undefined;
 let stderrTail = "";
 let origin = "";
 
-// Encerra o grupo do Vite (npm → sh → vite) esperando a saída de verdade:
-// SIGTERM no grupo, SIGKILL no grupo se o prazo estourar, e só então fecha e
-// destrói as pipes e dá unref. O afterAll antigo só mandava SIGTERM e
-// esquecia o processo: o stdout com ouvinte e o stderr em `pipe` sem leitura
-// seguravam alças abertas no worker da suíte, e um buffer de stderr cheio
-// (64 KiB) poderia bloquear a escrita do Vite.
-async function stopServer(): Promise<void> {
-  const proc = server;
-  server = undefined;
-  if (!proc) return;
-  const exited = new Promise<void>((resolve) => {
-    if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
-    proc.once("exit", () => resolve());
-  });
-  const killGroup = (signal: NodeJS.Signals) => {
-    try {
-      process.kill(-(proc.pid as number), signal);
-    } catch {
-      try {
-        proc.kill(signal);
-      } catch {
-        /* já saiu */
-      }
-    }
-  };
-  if (proc.pid !== undefined) killGroup("SIGTERM");
-  let deadlineTimer: NodeJS.Timeout | undefined;
-  const timedOut = await Promise.race([
-    exited.then(() => false),
-    new Promise<boolean>((resolve) => {
-      deadlineTimer = setTimeout(() => resolve(true), 15_000);
-    }),
-  ]);
-  clearTimeout(deadlineTimer);
-  if (timedOut) {
-    if (proc.pid !== undefined) killGroup("SIGKILL");
-    let killTimer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      exited,
-      new Promise((resolve) => {
-        killTimer = setTimeout(resolve, 5_000);
-      }),
-    ]);
-    clearTimeout(killTimer);
-  }
-  proc.stdout?.destroy();
-  proc.stderr?.destroy();
-  proc.unref();
-}
+// `stopServer` (helper compartilhado, em ./server-lifecycle) encerra o grupo
+// do Vite (npm → sh → vite) esperando a saída de verdade: SIGTERM no grupo,
+// SIGKILL no grupo se o prazo estourar, e só então fecha e destrói as pipes e
+// dá unref. O afterAll antigo só mandava SIGTERM e esquecia o processo: o
+// stdout com ouvinte e o stderr em `pipe` sem leitura seguravam alças abertas
+// no worker da suíte, e um buffer de stderr cheio (64 KiB) poderia bloquear a
+// escrita do Vite. O escalonamento SIGKILL tem prova própria em
+// e2e/server-lifecycle.spec.ts; aqui o afterAll prova que o grupo morreu e a
+// porta liberou (revisão F1).
 
 test.beforeAll(async () => {
   // O hook sobe um Vite dev próprio e pode passar dos 30s sob carga.
@@ -358,13 +320,24 @@ test.beforeAll(async () => {
     }
   } catch (err) {
     // Em falha de subida, não deixa o Vite subido (nem as pipes) para trás.
-    await stopServer();
+    const proc = server;
+    server = undefined;
+    await stopServer(proc);
     throw err;
   }
 });
 
 test.afterAll(async () => {
-  await stopServer();
+  const proc = server;
+  server = undefined;
+  await stopServer(proc);
+  // Revisão F1: provar que o teardown matou de fato — com o `stopServer`
+  // anulado, a suíte fica vermelha aqui em vez de deixar um Vite órfão
+  // escutando: o grupo tem que ter desaparecido (ESRCH) e a porta recusar.
+  if (proc?.pid !== undefined) {
+    await waitForGroupGone(proc.pid);
+    await waitForPortClosed(Number(new URL(origin).port));
+  }
 });
 
 interface LongKeyProbe {

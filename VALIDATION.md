@@ -16,6 +16,10 @@ toda a validação roda localmente, antes do PR.
 - Node fixado em 24.23.0 (`.tool-versions` e `engines` no `package.json`):
   `node --version` → `v24.23.0`.
 - Dependências instaladas: `npm ci`.
+- Browser gerenciado do Playwright: `npx playwright install chromium` — a suíte
+  de fixtures (`npm run test:e2e`) roda neste Chromium (não no Chrome do
+  sistema) e o `npm ci` não baixa browsers; sem ele o gate quebra antes do
+  primeiro teste.
 - Para a CLI e2e: engine real de pé pelo harness e seed fresco —
   `npm run e2e:engine -- up` e `npm run e2e:engine -- seed` (credenciais só
   em `.tmp/e2e-engine/credentials.json`, ignorado, modo 600).
