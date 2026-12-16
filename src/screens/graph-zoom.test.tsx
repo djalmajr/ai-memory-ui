@@ -906,6 +906,19 @@ describe("GraphMapView with mocked cytoscape", () => {
     delete (document as { fonts?: unknown }).fonts;
   });
 
+  it("ignores a non-array projects payload in the popover without throwing", async () => {
+    const { dispose, inst } = await setup(vi.fn(), {} as unknown as ProjectSummary[]);
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain("ws/alpha");
+    expect(dialog!.textContent).not.toContain("page");
+    dispose();
+  });
+
   it("popover shows the project's page count and last update instead of the degree", async () => {
     const { dispose, inst } = await setup(vi.fn(), [
       { last_updated: new Date(Date.now() - 2 * 86_400_000).toISOString(), page_count: 12, project_name: "alpha", workspace_name: "ws" },
