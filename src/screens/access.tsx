@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/button";
 import { CopyButton } from "~/components/copy-button";
+import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
@@ -197,10 +198,10 @@ function MyKeysBody() {
               hideable: false,
               cell: (cred) => (
                 <div class="flex justify-end">
+                  <Tooltip content={t(() => m.access_action_delete())}>
                   <Button
                     aria-label={t(() => m.access_action_delete())}
-                    size="icon-xs"
-                    title={t(() => m.access_action_delete())}
+                    size="icon-sm"
                     type="button"
                     variant="ghost"
                     onClick={() => {
@@ -208,8 +209,9 @@ function MyKeysBody() {
                       setDialog({ kind: "delete", credential: cred });
                     }}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 />
                   </Button>
+                  </Tooltip>
                 </div>
               ),
             },
@@ -498,28 +500,30 @@ export function AccessBody() {
               hideable: false,
               cell: (cred) => (
                 <div class="flex justify-end gap-1">
+                  <Tooltip content={t(() => m.access_action_rotate())}>
                   <Button
                     aria-label={t(() => m.access_action_rotate())}
                     disabled={busy() === cred.id || !canMutate(tier())}
-                    size="icon-xs"
-                    title={t(() => m.access_action_rotate())}
+                    size="icon-sm"
                     type="button"
                     variant="ghost"
                     onClick={() => setDialog({ kind: "rotate", credential: cred })}
                   >
-                    <RefreshCw size={14} />
+                    <RefreshCw />
                   </Button>
+                  </Tooltip>
+                  <Tooltip content={t(() => m.access_action_delete())}>
                   <Button
                     aria-label={t(() => m.access_action_delete())}
                     disabled={busy() === cred.id || !canMutate(tier())}
-                    size="icon-xs"
-                    title={t(() => m.access_action_delete())}
+                    size="icon-sm"
                     type="button"
                     variant="ghost"
                     onClick={() => setDialog({ kind: "delete", credential: cred })}
                   >
-                    <Trash2 size={14} />
+                    <Trash2 />
                   </Button>
+                  </Tooltip>
                 </div>
               ),
             },

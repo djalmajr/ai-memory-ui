@@ -97,24 +97,28 @@ function UserRowActions(props: {
 
   return (
     <div class="flex justify-end gap-1">
-      <Button
-        aria-label={t(() => m.users_action_edit())}
-        disabled={props.busy}
-        size="icon-sm"
-        type="button"
-        variant="ghost"
-        onClick={() => props.onEdit()}
-      >
-        <Pencil />
-      </Button>
-      <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-        <PopoverTrigger
-          aria-label={t(() => m.users_actions())}
-          class="inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+      <Tooltip content={t(() => m.users_action_edit())}>
+        <Button
+          aria-label={t(() => m.users_action_edit())}
           disabled={props.busy}
+          size="icon-sm"
+          type="button"
+          variant="ghost"
+          onClick={() => props.onEdit()}
         >
-          <Ellipsis />
-        </PopoverTrigger>
+          <Pencil />
+        </Button>
+      </Tooltip>
+      <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
+        <Tooltip content={t(() => m.users_actions())}>
+          <PopoverTrigger
+            aria-label={t(() => m.users_actions())}
+            class="inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+            disabled={props.busy}
+          >
+            <Ellipsis />
+          </PopoverTrigger>
+        </Tooltip>
         <PopoverPortal>
           <PopoverContent class="w-48 gap-0.5 p-1" role="menu">
             <button class={itemClass} type="button" onClick={() => close(props.onReset)}>
