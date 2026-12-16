@@ -19,6 +19,9 @@ describe("help commands", () => {
     expect(commands.openCode).toBe(
       `ai-memory install-mcp --client open-code --server-url ${ORIGIN} --auth-token aim_… --apply`,
     );
+    expect(commands.pi).toBe(
+      `ai-memory install-mcp --client pi --server-url ${ORIGIN} --auth-token aim_… --apply`,
+    );
   });
 
   it("mounts the install and hooks commands with the given origin", () => {
@@ -38,6 +41,9 @@ describe("help commands", () => {
     );
     expect(commands.installHooks["open-code"]).toBe(
       `ai-memory install-hooks --agent open-code --server-url ${ORIGIN} --auth-token aim_… --apply`,
+    );
+     expect(commands.installHooks.pi).toBe(
+      `ai-memory install-hooks --agent pi --server-url ${ORIGIN} --auth-token aim_… --apply`,
     );
   });
 

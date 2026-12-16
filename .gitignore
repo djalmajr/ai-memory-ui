@@ -47,3 +47,5 @@ bun.lock
 # CLI e2e (resultados) e engine de E2E local
 .e2e/
 .tmp/e2e-engine/
+
+__pycache__/

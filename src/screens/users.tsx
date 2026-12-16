@@ -95,7 +95,7 @@ function UserRowActions(props: {
     "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4";
 
   return (
-    <div class="flex justify-start gap-1">
+    <div class="flex justify-end gap-1">
       <Button
         aria-label={t(() => m.users_action_edit())}
         disabled={props.busy}
@@ -156,7 +156,7 @@ function UserRowActions(props: {
   );
 }
 
-function UsersBody() {
+export function UsersBody() {
   const q = useQuery(() => ({
     queryKey: ["admin", "users"],
     queryFn: adminUsers,
@@ -299,7 +299,7 @@ function UsersBody() {
             {
               id: "actions",
               label: t(() => m.users_actions()),
-              class: "w-24",
+              class: "w-24 text-right",
               hideable: false,
               cell: (user) => (
                 <UserRowActions

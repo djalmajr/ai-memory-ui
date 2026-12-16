@@ -60,26 +60,23 @@ describe("access", { session: "common" }, () => {
     const row = screen.getByRole("row").filter({ hasText: second });
 
     await expect(row.getByText(/aim_…/)).toBeVisible();
-    await expect(row.getByText("Ativo")).toBeVisible();
   });
 
-  test("own-key-lifecycle: revoked key shows Revogado and the other stays Ativo", async ({
+  test("own-key-lifecycle: deleted key leaves the list and the other stays", async ({
     app,
     screen,
   }) => {
     const first = uniqueLabel("e2e-keep");
-    const second = uniqueLabel("e2e-revoke");
+    const second = uniqueLabel("e2e-delete");
     await createKey(app, screen, first);
     await createKey(app, screen, second);
 
     // Age sobre a segunda chave criada; a primeira é o controle.
     const row = screen.getByRole("row").filter({ hasText: second });
-    await row.getByRole("button", "Revogar").tap();
-    await screen.getByRole("dialog").getByRole("button", "Revogar").tap();
+    await row.getByRole("button", "Excluir").tap();
+    await screen.getByRole("dialog").getByRole("button", "Excluir").tap();
 
-    await expect(row.getByText("Revogado")).toBeVisible();
-    await expect(
-      screen.getByRole("row").filter({ hasText: first }).getByText("Ativo"),
-    ).toBeVisible();
+    await expect(screen.getByRole("row").filter({ hasText: second })).not.toBeVisible();
+    await expect(screen.getByRole("row").filter({ hasText: first })).toBeVisible();
   });
 });

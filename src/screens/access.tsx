@@ -2,7 +2,6 @@ import { useQuery } from "~/lib/query";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
@@ -38,7 +37,7 @@ import * as m from "~/paraglide/messages";
 type Dialog =
   | { kind: "create" }
   | { kind: "rotate"; credential: ApiCredential }
-  | { kind: "revoke"; credential: ApiCredential }
+  | { kind: "delete"; credential: ApiCredential }
   | { kind: "secret"; label: string; token: string; source: "create" | "rotate" };
 
 /**
@@ -49,6 +48,26 @@ type Dialog =
 export function credentialPreview(preview: string | null | undefined): string {
   if (!preview) return "aim_…••••";
   return preview.startsWith("…") ? `aim_${preview}` : preview;
+}
+
+/**
+ * Chave excluída sai da lista: o engine não apaga a linha, só carimba
+ * `revoked_at`. Excluir = revogar por baixo, e a revogada volta a ser
+ * invisível nas duas listas. O limite do engine conta só as ativas
+ * (`count_active_api_credentials_for_user`), então excluir libera vaga.
+ */
+export function visibleCredentials<T extends { revoked_at?: number | null }>(items: readonly T[]): T[] {
+  return items.filter((cred) => cred.revoked_at == null);
+}
+
+/** Excluir a própria chave chama o revoke do self-service por baixo. */
+export async function excludeMyCredential(id: string): Promise<void> {
+  await revokeMyCredential(id);
+}
+
+/** Excluir uma credencial pelo admin chama o revoke administrativo. */
+export async function excludeApiCredential(id: string): Promise<void> {
+  await adminRevokeApiCredential(id);
 }
 
 export function AccessScreen() {
@@ -92,7 +111,7 @@ export function AccessScreen() {
 
 type MyDialog =
   | { kind: "create" }
-  | { kind: "revoke"; credential: MyCredential }
+  | { kind: "delete"; credential: MyCredential }
   | { kind: "secret"; label: string; token: string };
 
 function MyKeysBody() {
@@ -102,27 +121,27 @@ function MyKeysBody() {
   }));
 
   const [dialog, setDialog] = createSignal<MyDialog | null>(null);
-  const [revokePending, setRevokePending] = createSignal(false);
-  const [revokeError, setRevokeError] = createSignal<string | null>(null);
+  const [deletePending, setDeletePending] = createSignal(false);
+  const [deleteError, setDeleteError] = createSignal<string | null>(null);
 
-  const rows = () => credsQ.data ?? [];
+  const rows = () => visibleCredentials(credsQ.data ?? []);
   // Só o 404 sem `error` de escopo é "desligado": o 404 de revogar
   // (`credential not found`) nunca pode virar esse estado.
   const disabled = () => isManagementRouteMissing(credsQ.error);
 
-  const confirmRevoke = async () => {
+  const confirmDelete = async () => {
     const d = dialog();
-    if (!d || d.kind !== "revoke") return;
-    setRevokePending(true);
-    setRevokeError(null);
+    if (!d || d.kind !== "delete" || deletePending()) return;
+    setDeletePending(true);
+    setDeleteError(null);
     try {
-      await revokeMyCredential(d.credential.id);
+      await excludeMyCredential(d.credential.id);
       setDialog(null);
       void credsQ.refetch();
     } catch (caught) {
-      setRevokeError(caught instanceof ApiError ? caught.message : String(caught));
+      setDeleteError(caught instanceof ApiError ? caught.message : String(caught));
     } finally {
-      setRevokePending(false);
+      setDeletePending(false);
     }
   };
 
@@ -172,46 +191,26 @@ function MyKeysBody() {
             { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
             { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
             {
-              id: "status",
-              label: t(() => m.access_col_status()),
-              class: "w-[100px]",
-              filter: {
-                label: t(() => m.access_col_status()),
-                value: (cred) => (cred.revoked_at != null ? "revoked" : "active"),
-                options: [
-                  { label: t(() => m.access_status_active()), value: "active" },
-                  { label: t(() => m.access_status_revoked()), value: "revoked" },
-                ],
-              },
-              cell: (cred) => (
-                <Badge variant={cred.revoked_at != null ? "error" : "success"}>
-                  {cred.revoked_at != null ? t(() => m.access_status_revoked()) : t(() => m.access_status_active())}
-                </Badge>
-              ),
-            },
-            {
               id: "actions",
               label: t(() => m.table_actions()),
               class: "w-12 text-right",
               hideable: false,
               cell: (cred) => (
-                <Show when={cred.revoked_at == null}>
-                  <div class="flex justify-end">
-                    <Button
-                      aria-label={t(() => m.access_action_revoke())}
-                      size="icon-xs"
-                      title={t(() => m.access_action_revoke())}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        setRevokeError(null);
-                        setDialog({ kind: "revoke", credential: cred });
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
-                  </div>
-                </Show>
+                <div class="flex justify-end">
+                  <Button
+                    aria-label={t(() => m.access_action_delete())}
+                    size="icon-xs"
+                    title={t(() => m.access_action_delete())}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setDeleteError(null);
+                      setDialog({ kind: "delete", credential: cred });
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </div>
               ),
             },
           ]}
@@ -235,19 +234,19 @@ function MyKeysBody() {
         }}
       </Show>
 
-      <Show when={dialog()?.kind === "revoke" ? dialog() : null}>
+      <Show when={dialog()?.kind === "delete" ? dialog() : null}>
         {(current) => {
-          const d = current() as Extract<MyDialog, { kind: "revoke" }>;
+          const d = current() as Extract<MyDialog, { kind: "delete" }>;
           return (
             <ConfirmDialog
-              body={t(() => m.access_self_revoke_body({ name: d.credential.label }))}
-              confirmLabel={t(() => m.access_action_revoke())}
+              body={t(() => m.access_self_delete_body({ name: d.credential.label }))}
+              confirmLabel={t(() => m.access_action_delete())}
               destructive
-              error={revokeError()}
-              pending={revokePending()}
-              title={t(() => m.access_action_revoke())}
+              error={deleteError()}
+              pending={deletePending()}
+              title={t(() => m.access_action_delete())}
               onClose={() => setDialog(null)}
-              onConfirm={() => void confirmRevoke()}
+              onConfirm={() => void confirmDelete()}
             />
           );
         }}
@@ -413,7 +412,7 @@ export function AccessBody() {
   const [busy, setBusy] = createSignal<string | null>(null);
   const [rowError, setRowError] = createSignal<string | null>(null);
 
-  const rows = () => credsQ.data ?? [];
+  const rows = () => visibleCredentials(credsQ.data ?? []);
 
   const close = () => setDialog(null);
 
@@ -480,55 +479,35 @@ export function AccessBody() {
             { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
             { id: "expires", label: t(() => m.access_col_expires()), class: "w-[120px]", cell: (cred) => (cred.expires_at != null ? formatDateTime(fromMicros(cred.expires_at)) : "—") },
             {
-              id: "status",
-              label: t(() => m.access_col_status()),
-              class: "w-[100px]",
-              filter: {
-                label: t(() => m.access_col_status()),
-                value: (cred) => (cred.revoked_at != null ? "revoked" : "active"),
-                options: [
-                  { label: t(() => m.access_status_active()), value: "active" },
-                  { label: t(() => m.access_status_revoked()), value: "revoked" },
-                ],
-              },
-              cell: (cred) => (
-                <Badge variant={cred.revoked_at != null ? "error" : "success"}>
-                  {cred.revoked_at != null ? t(() => m.access_status_revoked()) : t(() => m.access_status_active())}
-                </Badge>
-              ),
-            },
-            {
               id: "actions",
               label: t(() => m.table_actions()),
               class: "w-[72px] text-right",
               hideable: false,
               cell: (cred) => (
-                <Show when={cred.revoked_at == null}>
-                  <div class="flex justify-end gap-1">
-                    <Button
-                      aria-label={t(() => m.access_action_rotate())}
-                      disabled={busy() === cred.id || !canMutate(tier())}
-                      size="icon-xs"
-                      title={t(() => m.access_action_rotate())}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setDialog({ kind: "rotate", credential: cred })}
-                    >
-                      <RefreshCw size={14} />
-                    </Button>
-                    <Button
-                      aria-label={t(() => m.access_action_revoke())}
-                      disabled={busy() === cred.id || !canMutate(tier())}
-                      size="icon-xs"
-                      title={t(() => m.access_action_revoke())}
-                      type="button"
-                      variant="ghost"
-                      onClick={() => setDialog({ kind: "revoke", credential: cred })}
-                    >
-                      <Trash2 size={14} />
-                    </Button>
-                  </div>
-                </Show>
+                <div class="flex justify-end gap-1">
+                  <Button
+                    aria-label={t(() => m.access_action_rotate())}
+                    disabled={busy() === cred.id || !canMutate(tier())}
+                    size="icon-xs"
+                    title={t(() => m.access_action_rotate())}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setDialog({ kind: "rotate", credential: cred })}
+                  >
+                    <RefreshCw size={14} />
+                  </Button>
+                  <Button
+                    aria-label={t(() => m.access_action_delete())}
+                    disabled={busy() === cred.id || !canMutate(tier())}
+                    size="icon-xs"
+                    title={t(() => m.access_action_delete())}
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setDialog({ kind: "delete", credential: cred })}
+                  >
+                    <Trash2 size={14} />
+                  </Button>
+                </div>
               ),
             },
           ]}
@@ -582,22 +561,22 @@ export function AccessBody() {
         }}
       </Show>
 
-      <Show when={dialog()?.kind === "revoke" ? dialog() : null}>
+      <Show when={dialog()?.kind === "delete" ? dialog() : null}>
         {(current) => {
-          const d = current() as Extract<Dialog, { kind: "revoke" }>;
+          const d = current() as Extract<Dialog, { kind: "delete" }>;
           return (
             <ConfirmNameDialog
-              title={t(() => m.access_action_revoke())}
-              body={t(() => m.access_confirm_revoke_body({ name: d.credential.label }))}
+              title={t(() => m.access_action_delete())}
+              body={t(() => m.access_confirm_delete_body({ name: d.credential.label }))}
               target={d.credential.label}
-              confirmLabel={t(() => m.access_action_revoke())}
+              confirmLabel={t(() => m.access_action_delete())}
               destructive
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
                 setBusy(d.credential.id);
                 try {
-                  await adminRevokeApiCredential(d.credential.id);
+                  await excludeApiCredential(d.credential.id);
                   await credsQ.refetch();
                   close();
                 } finally {

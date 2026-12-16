@@ -69,6 +69,16 @@ function tripleIsStale(triple: EmbeddingTripleCount, embedding: ProviderRoleHeal
   return false;
 }
 
+export type TripleSituation = "stale" | "current";
+
+/** Situação explícita da tripla: obsoleta quando difere do embedding atual. */
+export function tripleSituation(
+  triple: EmbeddingTripleCount,
+  embedding: ProviderRoleHealthSnapshot,
+): TripleSituation {
+  return tripleIsStale(triple, embedding) ? "stale" : "current";
+}
+
 function IdentityRow(props: { label: string; value: string }) {
   return (
     <div class="flex gap-4 text-sm">
@@ -236,17 +246,18 @@ function ConfigBody(props: { status: StatusReport }) {
               cell: (triple) => triple.count,
             },
             {
-              id: "stale",
-              label: t(() => m.config_stale_triple()),
+              id: "situation",
+              label: t(() => m.config_col_situation()),
               class: "w-28",
               hideable: false,
-              cell: (triple) => (
-                <Show when={tripleIsStale(triple, embedding())}>
+              cell: (triple) =>
+                tripleSituation(triple, embedding()) === "stale" ? (
                   <Tooltip content={t(() => m.config_stale_hint())}>
                     <Badge variant="warning">{t(() => m.config_stale_triple())}</Badge>
                   </Tooltip>
-                </Show>
-              ),
+                ) : (
+                  <Badge variant="success">{t(() => m.config_status_current())}</Badge>
+                ),
             },
           ]}
         />

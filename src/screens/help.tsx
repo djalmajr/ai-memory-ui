@@ -22,7 +22,7 @@ import * as m from "~/paraglide/messages";
 // são fixos: a origem é a do servidor que serviu a SPA, e o exemplo da
 // chave é texto literal (`aim_…`) — os comandos ficam fora do i18n.
 
-export type HelpAgent = "claude-code" | "codex" | "open-code";
+export type HelpAgent = "claude-code" | "codex" | "open-code" | "pi";
 
 export interface HelpCommands {
   serverUrl: string;
@@ -30,6 +30,7 @@ export interface HelpCommands {
   claudeCode: string;
   codex: string;
   openCode: string;
+  pi: string;
   installUnix: string;
   installWindows: string;
   installHooks: Record<HelpAgent, string>;
@@ -47,6 +48,7 @@ export function buildHelpCommands(origin: string): HelpCommands {
     claudeCode: `claude mcp add --transport http --scope user ai-memory ${serverUrl}/mcp --header "Authorization: Bearer aim_…"`,
     codex: `ai-memory install-mcp --client codex --server-url ${serverUrl} --auth-token ${authToken} --apply`,
     openCode: `ai-memory install-mcp --client open-code --server-url ${serverUrl} --auth-token ${authToken} --apply`,
+    pi: `ai-memory install-mcp --client pi --server-url ${serverUrl} --auth-token ${authToken} --apply`,
     installUnix:
       "curl -fsSL https://github.com/akitaonrails/ai-memory/releases/latest/download/install.sh | sh",
     installWindows:
@@ -55,6 +57,7 @@ export function buildHelpCommands(origin: string): HelpCommands {
       "claude-code": hooks("claude-code"),
       codex: hooks("codex"),
       "open-code": hooks("open-code"),
+      pi: hooks("pi"),
     },
   };
 }
@@ -190,7 +193,14 @@ function DailyCard(props: {
   );
 }
 
-function TroubleRow(props: { symptom: string; cause: string; fix: string }) {
+/** Nome de arquivo/caminho no texto corrido, no estilo de código inline do projeto. */
+export function InlineCode(props: { children: JSX.Element }) {
+  return (
+    <code class="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">{props.children}</code>
+  );
+}
+
+function TroubleRow(props: { symptom: JSX.Element; cause: JSX.Element; fix: JSX.Element }) {
   return (
     <tr class="border-b border-hairline last:border-b-0">
       <td class="px-3 py-2 align-top text-sm font-medium">{props.symptom}</td>
@@ -288,6 +298,7 @@ export function HelpScreen() {
                     { id: "claude-code", label: "Claude Code", code: commands.claudeCode },
                     { id: "codex", label: "Codex", code: commands.codex },
                     { id: "open-code", label: "OpenCode", code: commands.openCode },
+                    { id: "pi", label: "Pi", code: commands.pi },
                   ]}
                 />
               </HelpStep>
@@ -310,6 +321,7 @@ export function HelpScreen() {
                     { id: "claude-code", label: "Claude Code", code: commands.installHooks["claude-code"] },
                     { id: "codex", label: "Codex", code: commands.installHooks.codex },
                     { id: "open-code", label: "OpenCode", code: commands.installHooks["open-code"] },
+                    { id: "pi", label: "Pi", code: commands.installHooks.pi },
                   ]}
                 />
                 <Callout title={t(() => m.help_warning_title())} tone="warning">
@@ -415,7 +427,11 @@ export function HelpScreen() {
           </Section>
 
           <Section id="updates" title={t(() => m.help_updates_title())}>
-            <p class="text-sm leading-relaxed">{t(() => m.help_updates_routing_body())}</p>
+            <p class="text-sm leading-relaxed">
+              {t(() => m.help_updates_routing_before())}
+              <InlineCode>CLAUDE.md/AGENTS.md</InlineCode>
+              {t(() => m.help_updates_routing_after())}
+            </p>
             <p class="text-sm leading-relaxed">{t(() => m.help_updates_cli_body())}</p>
           </Section>
 
@@ -457,7 +473,13 @@ export function HelpScreen() {
                     symptom={t(() => m.help_trouble4_symptom())}
                   />
                   <TroubleRow
-                    cause={t(() => m.help_trouble5_cause())}
+                    cause={
+                      <>
+                        {t(() => m.help_trouble5_cause_before())}
+                        <InlineCode>CLAUDE.md/AGENTS.md</InlineCode>
+                        {t(() => m.help_trouble5_cause_after())}
+                      </>
+                    }
                     fix={t(() => m.help_trouble5_fix())}
                     symptom={t(() => m.help_trouble5_symptom())}
                   />
