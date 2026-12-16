@@ -87,6 +87,21 @@ case "${1:-}" in
     fi
     compose up -d
     wait_ready
+    # O engine lê o shell da SPA uma vez, na subida: com o container já no ar,
+    # um dist reconstruído deixa o index servido apontando para assets que o
+    # build apagou. Se o bundle servido não for o do dist, reinicia o engine.
+    want=$(grep -oE 'index-[A-Za-z0-9_-]+\.js' "$AIMUI_E2E_DIST_HOST/index.html" | head -n 1)
+    served=$(curl -fsS "$BASE_URL/web/" 2>/dev/null | grep -oE 'index-[A-Za-z0-9_-]+\.js' | head -n 1)
+    if [ -n "$want" ] && [ "$served" != "$want" ]; then
+      echo "e2e-engine: SPA servida ($served) difere do dist ($want); reiniciando o engine" >&2
+      compose restart
+      wait_ready
+      served=$(curl -fsS "$BASE_URL/web/" 2>/dev/null | grep -oE 'index-[A-Za-z0-9_-]+\.js' | head -n 1)
+      if [ "$served" != "$want" ]; then
+        echo "e2e-engine: o engine ainda serve $served em vez de $want" >&2
+        exit 1
+      fi
+    fi
     echo "e2e-engine: pronto em $BASE_URL (SPA em $BASE_URL/web/)"
     ;;
   seed)
