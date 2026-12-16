@@ -249,7 +249,58 @@ async function edgeLabelProbe(page: Page): Promise<EdgeLabelProbe> {
 }
 
 let server: ChildProcess | undefined;
+let stderrTail = "";
 let origin = "";
+
+// Encerra o grupo do Vite (npm → sh → vite) esperando a saída de verdade:
+// SIGTERM no grupo, SIGKILL no grupo se o prazo estourar, e só então fecha e
+// destrói as pipes e dá unref. O afterAll antigo só mandava SIGTERM e
+// esquecia o processo: o stdout com ouvinte e o stderr em `pipe` sem leitura
+// seguravam alças abertas no worker da suíte, e um buffer de stderr cheio
+// (64 KiB) poderia bloquear a escrita do Vite.
+async function stopServer(): Promise<void> {
+  const proc = server;
+  server = undefined;
+  if (!proc) return;
+  const exited = new Promise<void>((resolve) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return resolve();
+    proc.once("exit", () => resolve());
+  });
+  const killGroup = (signal: NodeJS.Signals) => {
+    try {
+      process.kill(-(proc.pid as number), signal);
+    } catch {
+      try {
+        proc.kill(signal);
+      } catch {
+        /* já saiu */
+      }
+    }
+  };
+  if (proc.pid !== undefined) killGroup("SIGTERM");
+  let deadlineTimer: NodeJS.Timeout | undefined;
+  const timedOut = await Promise.race([
+    exited.then(() => false),
+    new Promise<boolean>((resolve) => {
+      deadlineTimer = setTimeout(() => resolve(true), 15_000);
+    }),
+  ]);
+  clearTimeout(deadlineTimer);
+  if (timedOut) {
+    if (proc.pid !== undefined) killGroup("SIGKILL");
+    let killTimer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      exited,
+      new Promise((resolve) => {
+        killTimer = setTimeout(resolve, 5_000);
+      }),
+    ]);
+    clearTimeout(killTimer);
+  }
+  proc.stdout?.destroy();
+  proc.stderr?.destroy();
+  proc.unref();
+}
 
 test.beforeAll(async () => {
   // O hook sobe um Vite dev próprio e pode passar dos 30s sob carga.
@@ -266,50 +317,54 @@ test.beforeAll(async () => {
     env,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  origin = await new Promise<string>((resolve, reject) => {
-    let buffer = "";
-    const timer = setTimeout(
-      () => reject(new Error(`vite não subiu em 90s; saída: ${buffer.slice(-400)}`)),
-      90_000,
-    );
-    server!.stdout.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString().replace(/\x1b\[[0-9;]*m/g, "");
-      const match = buffer.match(/http:\/\/localhost:(\d+)\//);
-      if (match) {
+  try {
+    origin = await new Promise<string>((resolve, reject) => {
+      let buffer = "";
+      const timer = setTimeout(
+        () => reject(new Error(`vite não subiu em 90s; saída: ${buffer.slice(-400)}`)),
+        90_000,
+      );
+      server!.stdout.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString().replace(/\x1b\[[0-9;]*m/g, "");
+        const match = buffer.match(/http:\/\/localhost:(\d+)\//);
+        if (match) {
+          clearTimeout(timer);
+          resolve(`http://localhost:${match[1]}`);
+        }
+      });
+      // Drena o stderr (com cauda para diagnóstico): um `pipe` sem leitura
+      // pode encher e bloquear a escrita do Vite.
+      server!.stderr?.on("data", (chunk: Buffer) => {
+        stderrTail = (stderrTail + chunk.toString()).slice(-2000);
+      });
+      server!.on("error", (err) => {
         clearTimeout(timer);
-        resolve(`http://localhost:${match[1]}`);
-      }
+        reject(err);
+      });
+      server!.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`vite saiu com código ${code}${stderrTail ? `; stderr: ${stderrTail.slice(-400)}` : ""}`));
+      });
     });
-    server!.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
-    });
-    server!.on("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`vite saiu com código ${code}`));
-    });
-  });
-  // A linha "Local:" sai antes de o dev estar pronto para aceitar conexão.
-  const deadline = Date.now() + 60_000;
-  for (;;) {
-    try {
-      const res = await fetch(`${origin}/`);
-      if (res.ok) break;
-    } catch {}
-    if (Date.now() > deadline) throw new Error(`timeout esperando ${origin}/`);
-    await new Promise((r) => setTimeout(r, 300));
+    // A linha "Local:" sai antes de o dev estar pronto para aceitar conexão.
+    const deadline = Date.now() + 60_000;
+    for (;;) {
+      try {
+        const res = await fetch(`${origin}/`);
+        if (res.ok) break;
+      } catch {}
+      if (Date.now() > deadline) throw new Error(`timeout esperando ${origin}/`);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  } catch (err) {
+    // Em falha de subida, não deixa o Vite subido (nem as pipes) para trás.
+    await stopServer();
+    throw err;
   }
 });
 
 test.afterAll(async () => {
-  if (server?.pid) {
-    try {
-      process.kill(-server.pid, "SIGTERM");
-    } catch {
-      server.kill("SIGTERM");
-    }
-  }
-  server = undefined;
+  await stopServer();
 });
 
 interface LongKeyProbe {
