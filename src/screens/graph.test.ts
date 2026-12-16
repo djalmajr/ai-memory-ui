@@ -14,6 +14,7 @@ import {
   runGraphLayout,
   toCytoscapeColor,
   toCytoscapeElements,
+  wrapNodeKey,
 } from "./graph";
 
 // Canvas 2D falso: guarda o `fillStyle` aceito (desconhecido é ignorado, como
@@ -124,6 +125,45 @@ describe("toCytoscapeElements", () => {
     expect(String(nodes[0]!.data?.label)).toContain("1 out · 2 in");
   });
 
+  // F6: sem posições espaçadas o `preset` do construtor nasce com tudo na
+  // origem e o primeiro render volta a emitir `invalid endpoints`.
+  it("gives nodes spaced preset positions on a grid", () => {
+    const model = layout([
+      edge("ws", "alpha", "ws", "beta"),
+      edge("ws", "beta", "ws", "gamma"),
+      edge("ws", "gamma", "ws", "delta"),
+    ]);
+    const nodes = toCytoscapeElements(model).filter((el) => !el.data?.source);
+    expect(nodes.map((n) => n.position)).toEqual([
+      { x: 0, y: 0 },
+      { x: 400, y: 0 },
+      { x: 800, y: 0 },
+      { x: 1200, y: 0 },
+    ]);
+  });
+
+  // F7: chave longa sem espaços entra no rótulo já quebrada em linhas
+  // explícitas ≤44 e a caixa (310×68) acompanha as 3 linhas desenhadas.
+  it("breaks a long spaceless key into explicit label lines that fit the box", () => {
+    const model = layout([
+      edge(
+        "a-very-long-workspace-name-that-keeps-going",
+        "and-a-very-long-project-name-too-for-the-map",
+        "ws",
+        "short",
+      ),
+    ]);
+    const nodes = toCytoscapeElements(model).filter((el) => !el.data?.source);
+    const longNode = nodes.find(
+      (n) => n.data?.id === "a-very-long-workspace-name-that-keeps-going/and-a-very-long-project-name-too-for-the-map",
+    )!;
+    expect(String(longNode.data?.label)).toBe(
+      "a-very-long-workspace-name-that-keeps-going/\nand-a-very-long-project-name-too-for-the-map\n1 out · 0 in",
+    );
+    expect(longNode.data?.nodeWidth).toBe(310);
+    expect(longNode.data?.nodeHeight).toBe(68);
+  });
+
   it("emits one directed edge per pair carrying the weight as label and capped width", () => {
     const model = layout([
       edge("djalmajr", "infra", "zommehq", "buntime"),
@@ -203,6 +243,36 @@ describe("nodeBoxSize", () => {
   });
 });
 
+describe("wrapNodeKey", () => {
+  it("leaves a short key on one line", () => {
+    expect(wrapNodeKey("centralit/demo-grafo-01")).toEqual(["centralit/demo-grafo-01"]);
+    expect(wrapNodeKey("ws/a")).toEqual(["ws/a"]);
+  });
+
+  // F7: empacota depois de `/` e `-` quando possível — a chave de 88 chars
+  // da revisão vira duas linhas de 44, a primeira terminando na `/`.
+  it("breaks after `/` and `-` into lines of at most 44 chars", () => {
+    const key = "a-very-long-workspace-name-that-keeps-going/and-a-very-long-project-name-too-for-the-map";
+    const lines = wrapNodeKey(key);
+    expect(lines).toEqual([
+      "a-very-long-workspace-name-that-keeps-going/",
+      "and-a-very-long-project-name-too-for-the-map",
+    ]);
+    expect(lines.every((line) => line.length <= 44)).toBe(true);
+    expect(lines.join("")).toBe(key);
+    // Chave de 45 chars com `/` na posição 44: quebra logo depois dela.
+    expect(wrapNodeKey(`${"a".repeat(43)}/b`)).toEqual([`${"a".repeat(43)}/`, "b"]);
+  });
+
+  it("hard-breaks a spaceless stretch longer than 44 as a fallback", () => {
+    const lines = wrapNodeKey("y".repeat(90));
+    expect(lines.map((line) => line.length)).toEqual([44, 44, 2]);
+    expect(lines.join("")).toBe("y".repeat(90));
+    // Trecho longo antes da `/`: quebra dura de 44 e o resto empacota com o fim.
+    expect(wrapNodeKey(`${"x".repeat(50)}/short`)).toEqual(["x".repeat(44), `${"x".repeat(6)}/short`]);
+  });
+});
+
 describe("buildCytoscapeOptions", () => {
   it("disables user zoom (plain wheel scrolls the page) and clamps programmatic zoom", () => {
     const container = document.createElement("div");
@@ -214,7 +284,8 @@ describe("buildCytoscapeOptions", () => {
     expect(options.maxZoom).toBe(MAX_ZOOM);
     expect(options.userPanningEnabled).toBe(true);
     expect(options.boxSelectionEnabled).toBe(false);
-    expect(options.layout).toBeUndefined();
+    // F6: `preset` impede o grid síncrono do construtor no primeiro frame.
+    expect(options.layout).toEqual({ name: "preset" });
   });
 });
 

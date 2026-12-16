@@ -252,7 +252,8 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(inst.options.userZoomingEnabled).toBe(false);
     expect(inst.options.minZoom).toBe(0.25);
     expect(inst.options.maxZoom).toBe(4);
-    expect(inst.options.layout).toBeUndefined();
+    // F6: `preset` impede o grid síncrono do construtor no primeiro frame.
+    expect(inst.options.layout).toEqual({ name: "preset" });
     expect(inst.layout).toHaveBeenCalledWith(expect.objectContaining({ name: "fcose" }));
     const elements = inst.options.elements as Array<{ data: Record<string, unknown> }>;
     expect(elements.filter((el) => !el.data.source)).toHaveLength(4);
@@ -402,6 +403,46 @@ describe("GraphMapView with mocked cytoscape", () => {
     const widthEs = inst.dataWrites.find((w) => w.id === "ws/alpha" && w.key === "nodeWidth");
     // Variante vizinha PT→ES: "2 de salida · 1 de entrada" (26 chars) exige 193px.
     expect(widthEs?.value).toBe(193);
+    dispose();
+  });
+
+  // F7 no caminho de troca de idioma: o laço regrava rótulo E caixa a partir
+  // do mesmo `nodeLabel`/`wrapNodeKey` da criação — uma chave longa não pode
+  // voltar a uma linha só estourando a caixa quando o locale troca.
+  it("F7: locale change keeps a long key broken into explicit lines", async () => {
+    const longKey =
+      "a-very-long-workspace-name-that-keeps-going/and-a-very-long-project-name-too-for-the-map";
+    const longModel = layout([
+      {
+        from_path: "notes/a.md",
+        from_project: "and-a-very-long-project-name-too-for-the-map",
+        from_workspace: "a-very-long-workspace-name-that-keeps-going",
+        to_path: "notes/b.md",
+        to_project: "short",
+        to_workspace: "ws",
+      } satisfies CrossProjectEdge,
+    ]);
+    const { dispose, inst } = await setupReactive(longModel);
+    const initial = inst.currentElements.find((el) => el.data.id === longKey)!;
+    expect(String(initial.data.label).split("\n")).toEqual([
+      "a-very-long-workspace-name-that-keeps-going/",
+      "and-a-very-long-project-name-too-for-the-map",
+      "1 out · 0 in",
+    ]);
+    expect(initial.data.nodeWidth).toBe(310);
+    expect(initial.data.nodeHeight).toBe(68);
+    inst.labelWrites.length = 0;
+    inst.dataWrites.length = 0;
+    switchLocale("pt-BR");
+    await ticks();
+    const writes = inst.labelWrites.filter((w) => w.id === longKey);
+    expect(writes.length).toBeGreaterThan(0);
+    for (const write of writes) {
+      expect(write.label.split("\n").every((line) => line.length <= 44)).toBe(true);
+      expect(write.label.split("\n")[2]).toBe("1 de saída · 0 de entrada");
+    }
+    expect(inst.dataWrites.find((w) => w.id === longKey && w.key === "nodeWidth")?.value).toBe(310);
+    expect(inst.dataWrites.find((w) => w.id === longKey && w.key === "nodeHeight")?.value).toBe(68);
     dispose();
   });
 

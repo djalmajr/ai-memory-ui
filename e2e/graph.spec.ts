@@ -10,18 +10,28 @@ import { expect, test, type Page } from "@playwright/test";
 // um grafo sintético de 18 projetos — o mesmo tamanho do ambiente onde o
 // branco foi observado. Regressões que este spec pega: host com altura 0
 // (canvas nasce 1154×0), cor oklch rejeitada pelo Cytoscape (qualquer aviso
-// no console reprova, sem lista de exceções — o layout roda com
-// `animate: false`, então nem os `invalid endpoints` da animação aparecem),
+// no console reprova, sem lista de exceções — o `preset` do construtor com
+// posições espaçadas evita o primeiro frame do grid (onde pares recíprocos
+// emitiam `invalid endpoints`) e o `animate: false` evita os frames
+// animados do fcose),
 // fit antes do layout terminar (nós empilhados num canto ou cortados) e o
 // peso da aresta ilegível: amostragem dos pixels ao redor do ponto médio
 // desenhado (`renderedMidpoint`) de uma aresta, com zoom para o numeral
 // ficar contável, exigindo traços da cor do texto sobre a pílula do fundo —
 // uma mancha escura (texto preto sobre fundo preto, tema escuro) não passa.
 
-const PROJECTS = Array.from({ length: 18 }, (_, i) => ({
-  project: `proj-${String(i + 1).padStart(2, "0")}`,
-  workspace: i < 9 ? "default" : "zomme",
-}));
+// Os dois primeiros são o par recíproco de nomes longos parecidos com os
+// reais (`centralit/demo-grafo-01` ↔ `centralit/demo-grafo-02`): é a forma que
+// emitia `invalid endpoints` no frame do grid do construtor (F6), então o
+// `warnings == []` abaixo cai sem o `preset` ou sem as posições iniciais.
+const PROJECTS = [
+  { project: "demo-grafo-01", workspace: "centralit" },
+  { project: "demo-grafo-02", workspace: "centralit" },
+  ...Array.from({ length: 16 }, (_, i) => ({
+    project: `proj-${String(i + 3).padStart(2, "0")}`,
+    workspace: i < 7 ? "default" : "zomme",
+  })),
+];
 
 function edge(from: (typeof PROJECTS)[number], toProject: string, toWorkspace: string) {
   return {
@@ -36,9 +46,24 @@ function edge(from: (typeof PROJECTS)[number], toProject: string, toWorkspace: s
 
 const EDGES = [
   ...PROJECTS.slice(0, -1).map((p, i) => edge(p, PROJECTS[i + 1]!.project, PROJECTS[i + 1]!.workspace)),
-  edge(PROJECTS[17]!, "proj-01", "default"),
+  edge(PROJECTS[17]!, "demo-grafo-01", "centralit"),
   edge(PROJECTS[2]!, "proj-12", "zomme"),
-  edge(PROJECTS[6]!, "proj-02", "default"),
+  edge(PROJECTS[6]!, "demo-grafo-02", "centralit"),
+  // Recíproco do primeiro elo da cadeia (demo-01 → demo-02): fecha o par
+  // bidirecional de nomes longos que dispara o aviso do construtor (F6).
+  edge(PROJECTS[1]!, "demo-grafo-01", "centralit"),
+];
+
+// Variante F7: chave de 88 chars sem espaços (acima de 45). Sem a quebra
+// explícita em linhas ≤44, o Cytoscape desenha o token numa linha só e o
+// texto extravasa a caixa na horizontal — a captura zoomada no nó mostra.
+const LONG_KEY_WORKSPACE = "a-very-long-workspace-name-that-keeps-going";
+const LONG_KEY_PROJECT = "and-a-very-long-project-name-too-for-the-map";
+const LONG_KEY = `${LONG_KEY_WORKSPACE}/${LONG_KEY_PROJECT}`;
+const LONG_EDGES = [
+  edge({ project: LONG_KEY_PROJECT, workspace: LONG_KEY_WORKSPACE }, "short", "default"),
+  edge({ project: "short", workspace: "default" }, LONG_KEY_PROJECT, LONG_KEY_WORKSPACE),
+  edge({ project: "short", workspace: "default" }, "other", "default"),
 ];
 
 const AUTH_ME = {
@@ -130,14 +155,22 @@ interface CyEdgeLike {
   target: () => { renderedPosition: () => { x: number; y: number } };
 }
 
+interface CyNodeLike {
+  data: (name: string) => unknown;
+  id: () => string;
+  renderedPosition: () => { x: number; y: number };
+}
+
 interface CyLike {
+  center: (arg: unknown) => void;
   edges: () => CyEdgeLike[];
+  nodes: () => CyNodeLike[];
   zoom: ((arg: { level: number; renderedPosition: { x: number; y: number } }) => void) &
     (() => number);
 }
 
-// Amostra a janela (±18px renderizados) ao redor do ponto médio desenhado da
-// aresta mais afastada dos nós, depois de zoom para 2 nesse ponto (no fit, o
+// Amostra a janela (±24px renderizados) ao redor do ponto médio desenhado da
+// aresta mais afastada dos nós, depois de zoom para 3 nesse ponto (no fit, o
 // zoom ≈0,5 reduz o numeral de 10px a ~5px e os traços somem na anti-alias).
 // Conta só núcleos de cor: <60 (fundo escuro/texto escuro) e >220 (texto
 // claro/fundo claro). No tema escuro, peso legível = núcleo claro sobre a
@@ -164,7 +197,7 @@ async function edgeLabelProbe(page: Page): Promise<EdgeLabelProbe> {
       }
     }
     if (!chosen) throw new Error("nenhuma aresta para amostrar");
-    cy.zoom({ level: 2, renderedPosition: chosen.renderedMidpoint() });
+    cy.zoom({ level: 3, renderedPosition: chosen.renderedMidpoint() });
     return { id: chosen.id(), label: String(chosen.data("label")) };
   });
   // O zoom redesenha no frame seguinte; amostrar o bitmap velho leria o fit.
@@ -191,7 +224,7 @@ async function edgeLabelProbe(page: Page): Promise<EdgeLabelProbe> {
         ctx.drawImage(canvas, 0, 0);
         const scaleX = canvas.width / (canvas.clientWidth || canvas.width);
         const scaleY = canvas.height / (canvas.clientHeight || canvas.height);
-        const radius = 18;
+        const radius = 24;
         const x0 = Math.max(0, Math.floor((mid.x - radius) * scaleX));
         const x1 = Math.min(canvas.width - 1, Math.ceil((mid.x + radius) * scaleX));
         const y0 = Math.max(0, Math.floor((mid.y - radius) * scaleY));
@@ -275,7 +308,39 @@ test.afterAll(async () => {
   server = undefined;
 });
 
-async function openGraph(page: Page, theme: "dark" | "light"): Promise<string[]> {
+interface LongKeyProbe {
+  height: number;
+  id: string;
+  lines: string[];
+  label: string;
+  width: number;
+}
+
+// F7: centra e amplia o nó da chave longa e devolve rótulo/caixa desenhados,
+// para afirmar que cada linha explícita cabe na caixa que o desenho usa.
+async function longKeyProbe(page: Page): Promise<LongKeyProbe> {
+  return page.evaluate((key: string) => {
+    const host = [...document.querySelectorAll("div")].find(
+      (el) => (el as unknown as { _cyreg?: { cy?: unknown } })._cyreg?.cy,
+    );
+    if (!host) throw new Error("instância do Cytoscape não encontrada no container");
+    const cy = (host as unknown as { _cyreg: { cy: CyLike } })._cyreg.cy;
+    const node = cy.nodes().find((candidate) => candidate.id() === key);
+    if (!node) throw new Error("nó da chave longa não encontrado");
+    cy.zoom({ level: 2, renderedPosition: node.renderedPosition() });
+    cy.center(node);
+    const label = String(node.data("label"));
+    return {
+      height: Number(node.data("nodeHeight")),
+      id: node.id(),
+      label,
+      lines: label.split("\n"),
+      width: Number(node.data("nodeWidth")),
+    };
+  }, LONG_KEY);
+}
+
+async function openGraph(page: Page, theme: "dark" | "light", edges: typeof EDGES = EDGES): Promise<string[]> {
   const warnings: string[] = [];
   if (theme === "dark") {
     await page.addInitScript(() => window.localStorage.setItem("ai-memory-ui-theme", "dark"));
@@ -289,7 +354,7 @@ async function openGraph(page: Page, theme: "dark" | "light"): Promise<string[]>
   await page.route("**/api/v1/**", (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/graph")) {
-      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ edges: EDGES }) });
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify({ edges }) });
     }
     return route.fulfill({ contentType: "application/json", body: "{}" });
   });
@@ -331,8 +396,9 @@ async function expectMapDrawn(page: Page, warnings: string[], testInfo: { output
     expect(edgeProbe.veryDark, probeText).toBeGreaterThanOrEqual(8);
     expect(edgeProbe.veryLight, probeText).toBeGreaterThanOrEqual(100);
   }
-  // Qualquer aviso reprova — sem exceções (o `animate: false` do layout
-  // eliminou os `invalid endpoints` da animação do fcose).
+  // Qualquer aviso reprova — sem exceções. O par recíproco de nomes longos
+  // da fixture faz este portão cair sem o `preset`+posições (F6); o
+  // `animate: false` sozinho só cuidava dos frames animados do fcose.
   expect(warnings).toEqual([]);
 }
 
@@ -341,7 +407,7 @@ test("mapa do /graph desenha com 18 projetos (tema claro), peso legível e sem a
 }, testInfo) => {
   test.setTimeout(120_000);
   const warnings = await openGraph(page, "light");
-  await expect(page.getByText("18 projects · 20 links").first()).toBeVisible();
+  await expect(page.getByText("18 projects · 21 links").first()).toBeVisible();
   await expectMapDrawn(page, warnings, testInfo, "light");
 });
 
@@ -351,6 +417,49 @@ test("mapa do /graph desenha com 18 projetos (tema escuro), peso legível e sem 
 ) => {
   test.setTimeout(120_000);
   const warnings = await openGraph(page, "dark");
-  await expect(page.getByText("18 projects · 20 links").first()).toBeVisible();
+  await expect(page.getByText("18 projects · 21 links").first()).toBeVisible();
   await expectMapDrawn(page, warnings, testInfo, "dark");
+});
+
+async function expectLongKeyFits(
+  page: Page,
+  warnings: string[],
+  testInfo: { outputPath: (name: string) => string },
+  theme: string,
+) {
+  let pixels: PixelReport = { distinct: 0, h: 0, nonTransparent: 0, spanH: 0, spanW: 0, w: 0 };
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    pixels = await pixelProbe(page);
+    if (pixels.nonTransparent > 1000 && pixels.distinct > 5) break;
+    await page.waitForTimeout(500);
+  }
+  expect(pixels.nonTransparent, "mapa da variante não desenhou").toBeGreaterThan(1000);
+  const probe = await longKeyProbe(page);
+  // O zoom/centro redesenha no frame seguinte; a captura precisa do bitmap novo.
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: testInfo.outputPath(`graph-longkey-${theme}.png`) });
+  const probeText = JSON.stringify(probe);
+  expect(probe.id, probeText).toBe(LONG_KEY);
+  expect(probe.lines[0], probeText).toBe(`${LONG_KEY_WORKSPACE}/`);
+  expect(probe.lines[1], probeText).toBe(LONG_KEY_PROJECT);
+  expect(probe.lines.every((line) => line.length <= 44), probeText).toBe(true);
+  const longest = Math.max(0, ...probe.lines.map((line) => line.length));
+  expect(probe.width, probeText).toBe(Math.min(320, Math.max(110, Math.ceil(longest * 6.5) + 24)));
+  expect(probe.height, probeText).toBe(Math.max(44, probe.lines.length * 16 + 20));
+  expect(warnings, probeText).toEqual([]);
+}
+
+test("chave longa sem espaços quebra dentro da caixa (tema claro), sem avisos", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const warnings = await openGraph(page, "light", LONG_EDGES);
+  await expect(page.getByText("3 projects · 3 links").first()).toBeVisible();
+  await expectLongKeyFits(page, warnings, testInfo, "light");
+});
+
+test("chave longa sem espaços quebra dentro da caixa (tema escuro), sem avisos", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  const warnings = await openGraph(page, "dark", LONG_EDGES);
+  await expect(page.getByText("3 projects · 3 links").first()).toBeVisible();
+  await expectLongKeyFits(page, warnings, testInfo, "dark");
 });

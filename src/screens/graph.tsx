@@ -51,6 +51,21 @@ const MAX_EDGE_WEIGHT = 5;
 // depois fazia `split("")`, quebrando nomes multi-caractere.
 const KEY_SEP = "\u0000";
 
+/**
+ * Grade inicial do layout `preset` do construtor: espaçamento maior que a
+ * caixa máxima do nó (320px de largura), para o primeiro render não desenhar
+ * pares recíprocos colados — bezier sem vão emite `invalid endpoints` (F6).
+ */
+const PRESET_COLUMNS = 6;
+const PRESET_SPACING_X_PX = 400;
+const PRESET_SPACING_Y_PX = 300;
+
+/**
+ * Comprimento máximo de uma linha explícita da chave no rótulo: 44 chars ×
+ * ~6,5px ≈ 286px, dentro do `text-max-width: 296px` da folha (F7).
+ */
+export const NODE_KEY_MAX_LINE_LENGTH = 44;
+
 function nodeKey(workspace: string, project: string): string {
   return `${workspace}/${project}`;
 }
@@ -103,12 +118,63 @@ type GraphModel = ReturnType<typeof layout>;
  * então o tamanho vai por dado (`data(nodeWidth)`/`data(nodeHeight)`), estimado
  * da fonte de 11px da folha (largura da linha mais longa + padding de 10px).
  */
+/**
+ * Quebra a chave `workspace/projeto` em linhas explícitas de até 44 chars:
+ * empacota segmentos terminados em `/` e `-` (quebra depois do delimitador,
+ * quando possível) e, para um trecho sem delimitador maior que o limite,
+ * faz quebra dura no limite como reserva. Curta (≤44) fica numa linha só.
+ * Sem isto o Cytoscape não quebra o token sem espaços e o texto extravasa a
+ * caixa na horizontal (F7) — a folha (`text-wrap: wrap`) só quebra em espaços.
+ */
+export function wrapNodeKey(key: string): string[] {
+  if (key.length <= NODE_KEY_MAX_LINE_LENGTH) return [key];
+  const segments: string[] = [];
+  let start = 0;
+  for (let i = 0; i < key.length; i++) {
+    const char = key[i]!;
+    if (char === "/" || char === "-") {
+      segments.push(key.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  if (start < key.length) segments.push(key.slice(start));
+  const lines: string[] = [];
+  let current = "";
+  const flush = () => {
+    if (current) lines.push(current);
+    current = "";
+  };
+  for (const segment of segments) {
+    if (segment.length > NODE_KEY_MAX_LINE_LENGTH) {
+      flush();
+      let rest = segment;
+      while (rest.length > NODE_KEY_MAX_LINE_LENGTH) {
+        lines.push(rest.slice(0, NODE_KEY_MAX_LINE_LENGTH));
+        rest = rest.slice(NODE_KEY_MAX_LINE_LENGTH);
+      }
+      current = rest;
+      continue;
+    }
+    if (current.length + segment.length > NODE_KEY_MAX_LINE_LENGTH) flush();
+    current += segment;
+  }
+  flush();
+  return lines.length > 0 ? lines : [key];
+}
+
+/** Rótulo do nó: chave quebrada em linhas explícitas + linha de grau localizada. */
+function nodeLabel(node: ProjectNode): string {
+  return `${wrapNodeKey(node.key).join("\n")}\n${t(() => m.graph_node_degree({ inbound: node.inbound, outbound: node.outbound }))}`;
+}
+
 export function nodeBoxSize(label: string): { height: number; width: number } {
   const lines = label.split("\n");
   const longest = Math.max(0, ...lines.map((line) => line.length));
   const width = Math.min(320, Math.max(110, Math.ceil(longest * 6.5) + 24));
-  // A folha quebra em `text-max-width: 296px`: uma linha explícita longa vira
-  // várias linhas visuais, e a altura precisa contar todas (F4).
+  // A folha quebra em `text-max-width: 296px`: uma linha explícita longa COM
+  // espaços vira várias linhas visuais e a altura conta todas (F4). A chave,
+  // porém, chega aqui já quebrada por `wrapNodeKey` em linhas ≤44 chars
+  // (~286px), uma linha visual cada uma (F7) — sem espaços o token não quebra.
   const contentWidth = Math.min(width - 20, 296);
   const visualLines = lines.reduce(
     (total, line) => total + Math.max(1, Math.ceil((line.length * 6.5) / contentWidth)),
@@ -122,8 +188,8 @@ export function nodeBoxSize(label: string): { height: number; width: number } {
 
 export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
   const elements: ElementDefinition[] = [];
-  for (const node of model.nodes) {
-    const label = `${node.key}\n${t(() => m.graph_node_degree({ inbound: node.inbound, outbound: node.outbound }))}`;
+  for (const [index, node] of model.nodes.entries()) {
+    const label = nodeLabel(node);
     const box = nodeBoxSize(label);
     elements.push({
       data: {
@@ -135,6 +201,10 @@ export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
         outbound: node.outbound,
         project: node.project,
         workspace: node.workspace,
+      },
+      position: {
+        x: (index % PRESET_COLUMNS) * PRESET_SPACING_X_PX,
+        y: Math.floor(index / PRESET_COLUMNS) * PRESET_SPACING_Y_PX,
       },
     });
   }
@@ -292,9 +362,12 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
  * Opções da instância. `userZoomingEnabled: false` faz a roda sem
  * modificador rolar a página (o zoom à mão, com Ctrl/⌘, é tratado em
  * `onGraphWheel`); o zoom programático dos botões continua liberado.
- * O layout NÃO entra aqui: ele é rodado à mão (`runGraphLayout`) para o
- * `fit` acontecer só quando o fcose termina — ajustar no ato da criação
- * enquadra as posições iniciais, não as finais.
+ * O layout de verdade (fcose) NÃO entra aqui: ele é rodado à mão
+ * (`runGraphLayout`) para o `fit` acontecer só quando termina. Entra só o
+ * `preset`: sem `options.layout` o construtor roda o `grid` síncrono e
+ * desenha um primeiro frame antes do fcose — pares recíprocos colados nesse
+ * frame emitem `invalid endpoints` (F6). Com `preset` + as posições
+ * espaçadas de `toCytoscapeElements`, esse frame já nasce válido.
  */
 export function buildCytoscapeOptions(args: {
   container: HTMLElement;
@@ -306,6 +379,7 @@ export function buildCytoscapeOptions(args: {
     boxSelectionEnabled: false,
     container: args.container,
     elements: args.elements,
+    layout: { name: "preset" },
     maxZoom: MAX_ZOOM,
     minZoom: MIN_ZOOM,
     style: args.style,
@@ -321,8 +395,9 @@ const layoutGenerations = new WeakMap<object, number>();
 /**
  * Roda o layout e enquadra o grafo ao terminar (`layoutstop`): fit/padding
  * são opções do fcose/cose; o tipo genérico só expõe name. `animate: false`
- * evita o flash da pilha inicial e os avisos `invalid endpoints` enquanto
- * os nós animam sobrepostos.
+ * evita só o flash da pilha inicial e os avisos dos frames ANIMADOS deste
+ * layout — os do render do construtor nascem antes dele e são evitados pelo
+ * `preset` + posições iniciais (F6), não por esta opção.
  */
 export function runGraphLayout(instance: Core, layoutName: string, isLive: () => boolean): void {
   const generation = (layoutGenerations.get(instance) ?? 0) + 1;
@@ -517,7 +592,7 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       cy.elements("node").forEach((node) => {
         const found = model.nodes.find((n) => n.key === node.id());
         if (found) {
-          const label = `${found.key}\n${t(() => m.graph_node_degree({ inbound: found.inbound, outbound: found.outbound }))}`;
+          const label = nodeLabel(found);
           const box = nodeBoxSize(label);
           node.data("label", label);
           node.data("nodeWidth", box.width);
