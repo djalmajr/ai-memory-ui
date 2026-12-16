@@ -1,6 +1,9 @@
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { buttonVariants } from "~/components/button";
+import { cn } from "~/lib/utils";
+
 import { FindingsTable, ScopeFilter } from "./audit";
 
 globalThis.ResizeObserver ??= class {
@@ -16,7 +19,7 @@ afterEach(() => {
 });
 
 describe("Auditoria: gatilho Escopo segue o padrão da grade", () => {
-  it("sem fundo fixo: só hover/open (hover:bg-background + aria-expanded:bg-background)", async () => {
+  it("usa as classes do botão outline, como o Restaurar", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const dispose = render(
@@ -43,9 +46,10 @@ describe("Auditoria: gatilho Escopo segue o padrão da grade", () => {
     );
     expect(btn).not.toBeUndefined();
     const tokens = btn!.className.split(/\s+/);
-    expect(tokens).not.toContain("bg-background");
-    expect(tokens).toContain("hover:bg-background");
-    expect(tokens).toContain("aria-expanded:bg-background");
+    // `cn` resolve os conflitos do tailwind-merge, como no próprio `Button`.
+    for (const cls of cn(buttonVariants({ variant: "outline" }), "font-normal").split(/\s+/)) {
+      expect(tokens).toContain(cls);
+    }
     expect(trigger).not.toBeNull();
     dispose();
   });

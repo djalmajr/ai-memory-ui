@@ -2,7 +2,7 @@ import { useQuery } from "~/lib/query";
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Button, buttonVariants } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, PlusCircle, Search, Trash2, X } from "~/components/icons";
@@ -151,7 +151,7 @@ export function ProjectFilter(props: {
       <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
         <PopoverTrigger
           aria-haspopup="listbox"
-          class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background"
+          class={cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal")}
           id="my-sessions-project"
           onBlur={(event) => {
             // O usuário levou o foco para outro lugar (outro controle, ou o

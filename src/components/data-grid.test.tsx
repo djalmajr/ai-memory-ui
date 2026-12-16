@@ -1,8 +1,10 @@
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buttonVariants } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { TablePager } from "~/components/table-pager";
+import { cn } from "~/lib/utils";
 
 // jsdom não tem ResizeObserver, que a ScrollArea usa.
 globalThis.ResizeObserver ??= class {
@@ -109,6 +111,59 @@ describe("DataGrid: filtro de faceta sem opções", () => {
     await tick();
     expect(document.body.textContent).toContain("pi");
     expect(document.body.textContent).toContain("codex");
+    dispose();
+  });
+});
+
+describe("DataGrid: gatilhos da barra são o outline do botão Restaurar", () => {
+  // A mesma composição que o Button faz em button.tsx: cn(buttonVariants(...), class).
+  // cn (twMerge) remove o que o outline substitui, ex.: border-transparent e font-medium.
+  const outlineClasses = (dashed = false) =>
+    new Set(
+      cn(buttonVariants({ variant: "outline" }), dashed ? "border-dashed font-normal" : "font-normal").split(
+        /\s+/,
+      ),
+    );
+
+  function expectOutline(trigger: Element | undefined, dashed = false) {
+    expect(trigger, "trigger should be rendered").toBeTruthy();
+    const classes = new Set((trigger as HTMLElement).className.split(/\s+/));
+    const expected = outlineClasses(dashed);
+    for (const token of expected) expect(classes.has(token), `missing ${token}`).toBe(true);
+    expect([...classes].sort()).toEqual([...expected].sort());
+    // A classe à mão antiga tinha hover e anel próprios, sem fundo.
+    expect(classes.has("hover:bg-background")).toBe(false);
+    expect(classes.has("focus-visible:ring-2")).toBe(false);
+  }
+
+  const triggerByText = (host: HTMLElement, text: string) =>
+    Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes(text));
+
+  it("Colunas, Ordenar e faceta usam buttonVariants outline (faceta tracejada)", async () => {
+    const { dispose, host } = mountGrid([{ agent: "pi", name: "alpha" }]);
+    await tick();
+    expectOutline(triggerByText(host, "Columns"));
+    expectOutline(triggerByText(host, "Sort"));
+    expectOutline(triggerByText(host, "Agent"), true);
+    dispose();
+  });
+
+  it("filtro de escolha (GridFilter) também é outline tracejado", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <DataGrid<Row>
+          columns={columns}
+          empty="EMPTY"
+          filters={[{ label: "Kind", options: [{ label: "One", value: "one" }], value: "one", onChange: () => undefined }]}
+          items={[{ agent: "pi", name: "alpha" }]}
+        />
+      ),
+      host,
+    );
+    await tick();
+    expectOutline(triggerByText(host, "Kind"), true);
     dispose();
   });
 });

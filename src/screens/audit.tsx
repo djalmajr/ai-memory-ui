@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Show, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Button, buttonVariants } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { Filter } from "~/components/icons";
 import { Input } from "~/components/input";
@@ -25,6 +25,7 @@ import type { CuratorReport, LintReport } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { formatDateTime, fromMicros, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 // Auditoria (nível servidor) — três visões independentes, uma por aba.
@@ -67,7 +68,7 @@ export function ScopeFilter(props: {
   };
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background">
+      <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
         <Filter class="text-muted-foreground" size={16} />
         {t(() => m.audit_scope_filter())}
         <Show when={props.applied}>
@@ -387,7 +388,7 @@ function ReportRun(props: {
   };
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background">
+      <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
         {t(() => m.audit_reports_action())}
       </PopoverTrigger>
       <PopoverPortal>
