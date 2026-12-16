@@ -40,6 +40,7 @@ interface FakeCy {
   handlers: Map<string, (event: unknown) => void>;
   labelWrites: Array<{ id: string; label: string }>;
   layout: ReturnType<typeof vi.fn>;
+  layoutStop: (() => void) | null;
   level: number;
   on: ReturnType<typeof vi.fn>;
   options: Record<string, unknown>;
@@ -87,7 +88,13 @@ vi.mock("cytoscape", async () => {
       fit: vi.fn(),
       handlers,
       labelWrites: [],
-      layout: vi.fn(() => ({ run: vi.fn() })),
+      layout: vi.fn(() => ({
+        on: (_event: string, cb: () => void) => {
+          inst.layoutStop = cb;
+        },
+        run: vi.fn(),
+      })),
+      layoutStop: null,
       level: 1,
       on: vi.fn((event: string, selector: string, handler: (e: unknown) => void) => {
         handlers.set(`${event}:${selector}`, handler);
@@ -164,7 +171,34 @@ async function setupReactive(initial: ReturnType<typeof modelA>) {
 
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 const frame = () => document.querySelector<HTMLElement>('[role="group"]')!;
-const canvasHost = () => frame().querySelector<HTMLElement>("div.absolute.inset-0")!;
+// O host é o primeiro filho do quadro `h-96` (sem `absolute`: a posição
+// dele é decidida pelo CSS do Cytoscape, não pela classe).
+const canvasHost = () => frame().querySelector<HTMLElement>("div.h-96 > div")!;
+
+// Canvas 2D falso (como em graph.test.ts): o pixel devolvido é o da cor
+// pintada; cor fora do mapa é ignorada e a conversão devolve a original.
+function mockCanvas2d() {
+  const painted: Record<string, [number, number, number, number]> = {
+    "oklch(0.5 0.1 40)": [128, 64, 32, 255],
+    "rgba(1, 2, 3, 0.5)": [1, 2, 3, 128],
+  };
+  let current = "";
+  const ctx = {
+    set fillStyle(value: string) {
+      if (value in painted) current = value;
+    },
+    get fillStyle() {
+      return current;
+    },
+    fillRect() {},
+    getImageData() {
+      return { data: new Uint8ClampedArray(painted[current] ?? [0, 0, 0, 255]) };
+    },
+  };
+  return vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+}
 
 afterEach(() => {
   document.body.innerHTML = "";
@@ -214,11 +248,16 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(inst.options.userZoomingEnabled).toBe(false);
     expect(inst.options.minZoom).toBe(0.25);
     expect(inst.options.maxZoom).toBe(4);
-    expect(inst.options.layout).toMatchObject({ name: "fcose" });
+    expect(inst.options.layout).toBeUndefined();
+    expect(inst.layout).toHaveBeenCalledWith(expect.objectContaining({ name: "fcose" }));
     const elements = inst.options.elements as Array<{ data: Record<string, unknown> }>;
     expect(elements.filter((el) => !el.data.source)).toHaveLength(4);
     expect(elements.filter((el) => el.data.source)).toHaveLength(4);
-    expect(inst.fit).toHaveBeenCalled();
+    // O fit só acontece quando o layout termina — antes disso as posições
+    // ainda são as iniciais e o enquadramento sairia errado.
+    expect(inst.fit).not.toHaveBeenCalled();
+    inst.layoutStop!();
+    expect(inst.fit).toHaveBeenCalledWith(undefined, 24);
     dispose();
   });
 
@@ -315,6 +354,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   });
 
   it("theme change reapplies the style with freshly read tokens on the live instance", async () => {
+    mockCanvas2d();
     const { dispose, inst } = await setup();
     inst.style.mockClear();
     canvasHost().style.setProperty("--primary", "oklch(0.5 0.1 40)");
@@ -323,7 +363,8 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(instances).toHaveLength(1);
     expect(inst.style).toHaveBeenCalledTimes(1);
     const styled = inst.style.mock.calls[0]![0] as Array<{ css: Record<string, unknown>; selector: string }>;
-    expect(styled.find((s) => s.selector === "node")!.css["border-color"]).toBe("oklch(0.5 0.1 40)");
+    // O token oklch sai convertido para rgb() antes de ir para o Cytoscape.
+    expect(styled.find((s) => s.selector === "node")!.css["border-color"]).toBe("rgb(128, 64, 32)");
     dispose();
   });
 

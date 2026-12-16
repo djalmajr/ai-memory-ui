@@ -41,6 +41,8 @@ const ZOOM_STEP = 1.25;
 const WHEEL_ZOOM_STEP = 1.2;
 /** Um arrasto além disto (em px de tela) deixa de contar como clique no nó. */
 const DRAG_THRESHOLD_PX = 4;
+/** Cor sentinela do canvas de conversão: se o `fillStyle` não sai dela, a cor é inválida. */
+const PAINT_SENTINEL = "rgba(1, 2, 3, 0.5)";
 /** Espessura máxima da aresta, como no SVG anterior (1 + min(peso, 5)). */
 const MAX_EDGE_WEIGHT = 5;
 
@@ -96,14 +98,32 @@ type GraphModel = ReturnType<typeof layout>;
  * com o rótulo `workspace/projeto` + grau (entram/saem) e uma aresta por
  * par dirigido com o peso como rótulo e `edgeWidth` limitado.
  */
+/**
+ * Caixa do nó a partir do rótulo: o Cytoscape depreciou `width/height: label`,
+ * então o tamanho vai por dado (`data(nodeWidth)`/`data(nodeHeight)`), estimado
+ * da fonte de 11px da folha (largura da linha mais longa + padding de 10px).
+ */
+export function nodeBoxSize(label: string): { height: number; width: number } {
+  const lines = label.split("\n");
+  const longest = Math.max(0, ...lines.map((line) => line.length));
+  return {
+    height: Math.max(44, lines.length * 16 + 20),
+    width: Math.min(320, Math.max(110, Math.ceil(longest * 6.5) + 24)),
+  };
+}
+
 export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
   const elements: ElementDefinition[] = [];
   for (const node of model.nodes) {
+    const label = `${node.key}\n${t(() => m.graph_node_degree({ inbound: node.inbound, outbound: node.outbound }))}`;
+    const box = nodeBoxSize(label);
     elements.push({
       data: {
         id: node.key,
         inbound: node.inbound,
-        label: `${node.key}\n${t(() => m.graph_node_degree({ inbound: node.inbound, outbound: node.outbound }))}`,
+        label,
+        nodeHeight: box.height,
+        nodeWidth: box.width,
         outbound: node.outbound,
         project: node.project,
         workspace: node.workspace,
@@ -151,21 +171,47 @@ const TOKEN_FALLBACKS: Required<GraphTokens> = {
   ring: "oklch(0.737 0.021 106.9)",
 };
 
+/**
+ * Converte uma cor CSS para `rgb()`/`rgba()`, formato que o Cytoscape aceita:
+ * os tokens do tema são `oklch()` e ele rejeita a declaração inteira. A
+ * conversão pinta a cor num canvas 2D de 1×1 e lê o pixel — o navegador faz
+ * o `oklch → rgb`. Hex/`rgb()`/`rgba()` já passam direto; sem canvas 2D
+ * (ex.: jsdom) ou com cor inválida, devolve a cor original.
+ */
+export function toCytoscapeColor(color: string): string {
+  const trimmed = color.trim();
+  if (!trimmed || trimmed.startsWith("#") || /^rgba?\(/i.test(trimmed)) return trimmed;
+  if (typeof document === "undefined") return trimmed;
+  try {
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return trimmed;
+    ctx.fillStyle = PAINT_SENTINEL;
+    const primed = ctx.fillStyle;
+    ctx.fillStyle = trimmed;
+    if (ctx.fillStyle === primed) return trimmed;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+    return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${Number((a / 255).toFixed(3))})`;
+  } catch {
+    return trimmed;
+  }
+}
+
 /** Lê os tokens de cor das variáveis CSS do tema (DESIGN.md), com fallback claro. */
 export function readGraphTokens(host: Element): GraphTokens {
   const css = getComputedStyle(host);
   const read = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
   const fontFamily = read("--font-sans", TOKEN_FALLBACKS.fontFamily);
   return {
-    accent: read("--accent", TOKEN_FALLBACKS.accent),
-    accentForeground: read("--accent-foreground", TOKEN_FALLBACKS.accentForeground),
-    background: read("--background", TOKEN_FALLBACKS.background),
+    accent: toCytoscapeColor(read("--accent", TOKEN_FALLBACKS.accent)),
+    accentForeground: toCytoscapeColor(read("--accent-foreground", TOKEN_FALLBACKS.accentForeground)),
+    background: toCytoscapeColor(read("--background", TOKEN_FALLBACKS.background)),
     fontFamily,
     fontSans: fontFamily,
-    foreground: read("--foreground", TOKEN_FALLBACKS.foreground),
-    mutedForeground: read("--muted-foreground", TOKEN_FALLBACKS.mutedForeground),
-    primary: read("--primary", TOKEN_FALLBACKS.primary),
-    ring: read("--ring", TOKEN_FALLBACKS.ring),
+    foreground: toCytoscapeColor(read("--foreground", TOKEN_FALLBACKS.foreground)),
+    mutedForeground: toCytoscapeColor(read("--muted-foreground", TOKEN_FALLBACKS.mutedForeground)),
+    primary: toCytoscapeColor(read("--primary", TOKEN_FALLBACKS.primary)),
+    ring: toCytoscapeColor(read("--ring", TOKEN_FALLBACKS.ring)),
   };
 }
 
@@ -175,6 +221,12 @@ export function readGraphTokens(host: Element): GraphTokens {
  * peso no meio vêm do `target-arrow-shape` e do rótulo da aresta.
  */
 export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
+  // O Cytoscape rejeita família de fonte entre aspas (`'Noto Sans Variable'`);
+  // sem aspas o nome composto continua válido.
+  const fontFamily = (tokens.fontFamily ?? tokens.fontSans ?? "Noto Sans Variable, sans-serif").replace(
+    /['"]/g,
+    "",
+  );
   return [
     {
       css: {
@@ -182,16 +234,17 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
         "border-color": tokens.primary,
         "border-width": 2,
         color: tokens.accentForeground,
-        "font-family": tokens.fontFamily ?? tokens.fontSans ?? "Noto Sans Variable, sans-serif",
+        "font-family": fontFamily,
         "font-size": "11px",
-        height: "label",
+        height: "data(nodeHeight)",
+        label: "data(label)",
         padding: "10px",
         "shape": "round-rectangle",
         "text-halign": "center",
-        "text-max-width": "180px",
+        "text-max-width": "296px",
         "text-valign": "center",
         "text-wrap": "wrap",
-        width: "label",
+        width: "data(nodeWidth)",
       },
       selector: "node",
     },
@@ -206,7 +259,7 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
       css: {
         "control-point-step-size": "48px",
         "curve-style": "bezier",
-        "font-family": tokens.fontFamily ?? tokens.fontSans ?? "Noto Sans Variable, sans-serif",
+        "font-family": fontFamily,
         "font-size": "10px",
         "label": "data(label)",
         "line-color": tokens.mutedForeground,
@@ -230,11 +283,13 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
  * Opções da instância. `userZoomingEnabled: false` faz a roda sem
  * modificador rolar a página (o zoom à mão, com Ctrl/⌘, é tratado em
  * `onGraphWheel`); o zoom programático dos botões continua liberado.
+ * O layout NÃO entra aqui: ele é rodado à mão (`runGraphLayout`) para o
+ * `fit` acontecer só quando o fcose termina — ajustar no ato da criação
+ * enquadra as posições iniciais, não as finais.
  */
 export function buildCytoscapeOptions(args: {
   container: HTMLElement;
   elements: ElementDefinition[];
-  layoutName: string;
   style: StylesheetJsonBlock[];
 }): CytoscapeOptions {
   return {
@@ -242,8 +297,6 @@ export function buildCytoscapeOptions(args: {
     boxSelectionEnabled: false,
     container: args.container,
     elements: args.elements,
-    // fit/padding são opções do fcose/cose; o tipo genérico só expõe name.
-    layout: { fit: true, name: args.layoutName, padding: 24 } as unknown as CytoscapeOptions["layout"],
     maxZoom: MAX_ZOOM,
     minZoom: MIN_ZOOM,
     style: args.style,
@@ -251,6 +304,20 @@ export function buildCytoscapeOptions(args: {
     userZoomingEnabled: false,
     zoomingEnabled: true,
   };
+}
+
+/**
+ * Roda o layout e enquadra o grafo ao terminar (`layoutstop`): fit/padding
+ * são opções do fcose/cose; o tipo genérico só expõe name.
+ */
+export function runGraphLayout(instance: Core, layoutName: string, isLive: () => boolean): void {
+  const lay = instance.layout({ fit: true, name: layoutName, padding: 24 } as unknown as Parameters<
+    Core["layout"]
+  >[0]) as unknown as { on: (event: string, handler: () => void) => void; run: () => void };
+  lay.on("layoutstop", () => {
+    if (isLive()) instance.fit(undefined, 24);
+  });
+  lay.run();
 }
 
 /** Zoom à mão: só Ctrl/⌘ + roda, centrado no cursor; sem modificador a página rola. */
@@ -393,7 +460,6 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         buildCytoscapeOptions({
           container: host,
           elements: toCytoscapeElements(props.model),
-          layoutName,
           style: buildGraphStyle(readGraphTokens(host)),
         }),
       );
@@ -405,7 +471,7 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       appliedModel = props.model;
       wireEvents(created);
       host.addEventListener("wheel", (event) => onGraphWheel(created, event), { passive: false });
-      created.fit(undefined, 24);
+      runGraphLayout(created, layoutName, () => !cancelled && cy === created);
       setLoadState("ready");
     } catch {
       if (!cancelled) setLoadState("error");
@@ -427,7 +493,7 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         appliedModel = model;
         cy.elements().remove();
         cy.add(toCytoscapeElements(model));
-        cy.layout({ fit: true, name: layoutName, padding: 24 } as unknown as Parameters<Core["layout"]>[0]).run();
+        runGraphLayout(cy, layoutName, () => !cancelled && cy !== null);
       }
       if (host) cy.style(buildGraphStyle(readGraphTokens(host))).update();
       // Rótulos têm o grau localizado: só o idioma muda o texto dos elementos.
@@ -515,7 +581,13 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
           </Button>
         </div>
         <div class="relative h-96 w-full">
-          <div class="absolute inset-0" ref={host} />
+          {/* Sem `absolute` de propósito: o CSS que o Cytoscape injeta no
+              container (`.__________cytoscape_container`, sem camada) vence o
+              utilitário `absolute` do Tailwind (em camada) e troca a posição
+              para `relative`. Com `inset-0` a altura sumia (o pai tem a altura,
+              o filho relativo não) e o canvas nascia com altura 0; com
+              `h-full` a altura vem do pai nas duas posições. */}
+          <div class="h-full w-full" ref={host} />
           <Show when={loadState() === "loading"}>
             <Skeleton class="absolute inset-0 h-full w-full rounded-md" />
           </Show>

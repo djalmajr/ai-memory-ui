@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CrossProjectEdge } from "~/lib/types";
 
@@ -8,10 +8,46 @@ import {
   buildCytoscapeOptions,
   buildGraphStyle,
   layout,
+  nodeBoxSize,
   onGraphWheel,
   readGraphTokens,
+  runGraphLayout,
+  toCytoscapeColor,
   toCytoscapeElements,
 } from "./graph";
+
+// Canvas 2D falso: guarda o `fillStyle` aceito (desconhecido é ignorado, como
+// no canvas real) e devolve o pixel associado — é o navegador quem converte
+// oklch→rgb pintando, aqui só provamos a fiação e a leitura do pixel.
+const PAINTED: Record<string, [number, number, number, number]> = {
+  "oklch(0.5 0.1 40)": [128, 64, 32, 255],
+  "oklch(0.553 0.195 27.5)": [200, 40, 30, 128],
+  "oklch(0.966 0.005 106.5)": [245, 245, 240, 255],
+  "rgba(1, 2, 3, 0.5)": [1, 2, 3, 128],
+};
+
+function mockCanvas2d() {
+  let current = "";
+  const ctx = {
+    set fillStyle(value: string) {
+      if (value in PAINTED) current = value;
+    },
+    get fillStyle() {
+      return current;
+    },
+    fillRect() {},
+    getImageData() {
+      return { data: new Uint8ClampedArray(PAINTED[current] ?? [0, 0, 0, 255]) };
+    },
+  };
+  return vi
+    .spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function edge(fromWs: string, fromProj: string, toWs: string, toProj: string): CrossProjectEdge {
   return {
@@ -114,10 +150,59 @@ describe("toCytoscapeElements", () => {
   });
 });
 
+describe("toCytoscapeColor", () => {
+  it("converts an oklch token to rgb() from the painted pixel", () => {
+    mockCanvas2d();
+    expect(toCytoscapeColor("oklch(0.5 0.1 40)")).toBe("rgb(128, 64, 32)");
+  });
+
+  it("converts a translucent color to rgba() with the painted alpha", () => {
+    mockCanvas2d();
+    expect(toCytoscapeColor("oklch(0.553 0.195 27.5)")).toBe("rgba(200, 40, 30, 0.502)");
+  });
+
+  it("passes hex and rgb() through without touching the canvas", () => {
+    const getContext = mockCanvas2d();
+    expect(toCytoscapeColor("#a1b2c3")).toBe("#a1b2c3");
+    expect(toCytoscapeColor("rgb(1, 2, 3)")).toBe("rgb(1, 2, 3)");
+    expect(getContext).not.toHaveBeenCalled();
+  });
+
+  it("returns the original color when the paint does not take (invalid color)", () => {
+    mockCanvas2d();
+    expect(toCytoscapeColor("not-a-color")).toBe("not-a-color");
+  });
+
+  it("returns the original color when there is no 2D context (jsdom)", () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    expect(toCytoscapeColor("oklch(0.5 0.1 40)")).toBe("oklch(0.5 0.1 40)");
+  });
+});
+
+describe("nodeBoxSize", () => {
+  it("sizes the box from the longest label line and grows height per line", () => {
+    expect(nodeBoxSize("ws/a\n1 out · 0 in")).toEqual({ height: 52, width: 110 });
+    const wide = nodeBoxSize("djalmajr/ai-memory-ui-self-service\n1 out · 0 in");
+    expect(wide.width).toBeGreaterThan(110);
+    expect(wide.height).toBe(52);
+    expect(nodeBoxSize(`${"x".repeat(80)}\nline two\nline three`).width).toBe(320);
+    expect(nodeBoxSize("a\nb\nc").height).toBe(68);
+  });
+
+  it("node elements carry the box as data for data(nodeWidth)/data(nodeHeight)", () => {
+    const model = layout([edge("ws", "short", "ws", "a-very-long-project-name")]);
+    const nodes = toCytoscapeElements(model).filter((el) => !el.data?.source);
+    const boxOf = (id: string) => nodes.find((n) => n.data?.id === id)!.data!;
+    expect(boxOf("ws/short").nodeWidth).toBe(110);
+    expect(Number(boxOf("ws/a-very-long-project-name").nodeWidth)).toBeGreaterThan(110);
+    expect(boxOf("ws/short").nodeHeight).toBe(52);
+  });
+});
+
 describe("buildCytoscapeOptions", () => {
   it("disables user zoom (plain wheel scrolls the page) and clamps programmatic zoom", () => {
     const container = document.createElement("div");
-    const options = buildCytoscapeOptions({ container, elements: [], layoutName: "fcose", style: [] });
+    const options = buildCytoscapeOptions({ container, elements: [], style: [] });
 
     expect(options.userZoomingEnabled).toBe(false);
     expect(options.zoomingEnabled).toBe(true);
@@ -125,7 +210,45 @@ describe("buildCytoscapeOptions", () => {
     expect(options.maxZoom).toBe(MAX_ZOOM);
     expect(options.userPanningEnabled).toBe(true);
     expect(options.boxSelectionEnabled).toBe(false);
-    expect(options.layout).toMatchObject({ fit: true, name: "fcose" });
+    expect(options.layout).toBeUndefined();
+  });
+});
+
+describe("runGraphLayout", () => {
+  it("fits only on layoutstop, and only while the instance is live", () => {
+    let stop: (() => void) | null = null;
+    const run = vi.fn();
+    const fit = vi.fn();
+    const cy = {
+      fit,
+      layout: vi.fn(() => ({
+        on: (_event: string, cb: () => void) => {
+          stop = cb;
+        },
+        run,
+      })),
+    };
+    runGraphLayout(cy as unknown as Parameters<typeof runGraphLayout>[0], "fcose", () => true);
+    expect(cy.layout).toHaveBeenCalledWith(expect.objectContaining({ name: "fcose", padding: 24 }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(fit).not.toHaveBeenCalled();
+    stop!();
+    expect(fit).toHaveBeenCalledWith(undefined, 24);
+
+    let stopDead: (() => void) | null = null;
+    const fitDead = vi.fn();
+    const cyDead = {
+      fit: fitDead,
+      layout: () => ({
+        on: (_event: string, cb: () => void) => {
+          stopDead = cb;
+        },
+        run: vi.fn(),
+      }),
+    };
+    runGraphLayout(cyDead as unknown as Parameters<typeof runGraphLayout>[0], "fcose", () => false);
+    stopDead!();
+    expect(fitDead).not.toHaveBeenCalled();
   });
 });
 
@@ -158,15 +281,19 @@ describe("buildGraphStyle / readGraphTokens", () => {
       "background-color": "ACCENT",
       "border-color": "PRIMARY",
       "font-family": "FONT",
+      height: "data(nodeHeight)",
+      label: "data(label)",
+      width: "data(nodeWidth)",
     });
   });
 
-  it("reads the theme CSS variables and falls back to the DESIGN.md light values", () => {
+  it("reads the theme CSS variables and converts them (var or fallback) to rgb()", () => {
+    mockCanvas2d();
     const host = document.createElement("div");
     host.style.setProperty("--primary", "oklch(0.5 0.1 40)");
     const tokens = readGraphTokens(host);
-    expect(tokens.primary).toBe("oklch(0.5 0.1 40)");
-    expect(tokens.accent).toBe("oklch(0.966 0.005 106.5)");
+    expect(tokens.primary).toBe("rgb(128, 64, 32)");
+    expect(tokens.accent).toBe("rgb(245, 245, 240)");
   });
 
   it("node and edge labels use the product font family from --font-sans, with the DESIGN.md fallback", () => {
@@ -188,7 +315,8 @@ describe("buildGraphStyle / readGraphTokens", () => {
       const block = buildGraphStyle(tokens).find((s) => s.selector === selector)! as unknown as {
         css: Record<string, unknown>;
       };
-      expect(block.css["font-family"]).toBe("'Custom Sans', sans-serif");
+      // O Cytoscape rejeita família entre aspas; a folha sai sem aspas.
+    expect(block.css["font-family"]).toBe("Custom Sans, sans-serif");
     }
   });
 });
