@@ -179,9 +179,11 @@ describe("PasswordChangeDialog: foco e Esc", () => {
     await tick();
     const input = document.querySelector<HTMLElement>('[role="dialog"] input')!;
     input.focus();
-    input.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    // O diálogo é dono do Esc: `preventDefault` marca isso para quem ouve o
+    // Esc no documento (o popover do nó no /graph não fecha por cima dele).
+    expect(event.defaultPrevented).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
     dispose();
   });
@@ -208,9 +210,11 @@ describe("PasswordChangeDialog: foco e Esc", () => {
     // Esperado de um trap: o foco está no diálogo (ou em elemento dele) e o
     // Esc alcança o handler — o botão de submit focado foi desmontado.
     expect(dialog.contains(document.activeElement)).toBe(true);
-    document.body.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
+    // O Esc é tratado no próprio diálogo (saiu do listener tardio do
+    // documento): o evento sai do elemento focado dentro do diálogo.
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    (document.activeElement as HTMLElement).dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
     expect(onClose).toHaveBeenCalled();
     dispose();
   });

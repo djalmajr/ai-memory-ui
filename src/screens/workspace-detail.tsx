@@ -147,7 +147,12 @@ export function PurgeProjectDialog(props: {
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && !props.pending) props.onClose();
+            if (event.key === "Escape" && !props.pending) {
+              // O diálogo é dono do Esc: `preventDefault` marca isso para
+              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+              event.preventDefault();
+              props.onClose();
+            }
           }}
         >
           <h2 class="text-sm font-medium">{title()}</h2>

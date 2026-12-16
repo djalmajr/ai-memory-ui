@@ -484,7 +484,12 @@ function RestoreDialog(props: {
         tabindex="-1"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
-          if (event.key === "Escape") props.onClose();
+          if (event.key === "Escape") {
+            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
+            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+            event.preventDefault();
+            props.onClose();
+          }
         }}
       >
         <div class="flex items-center justify-between gap-3">

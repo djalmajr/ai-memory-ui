@@ -22,17 +22,13 @@ export function PasswordChangeDialog(props: {
   const previousFocus =
     typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
 
-  // Esc no documento, não só no painel: se o foco cair no `body` (o botão
-  // focado some quando o formulário vira a confirmação), o Esc ainda fecha.
-  const onDocumentKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape") props.onClose();
-  };
-
+  // Esc no próprio diálogo, como os outros modais: o `preventDefault` marca
+  // o diálogo como dono do Esc para quem o ouve no documento (o popover do
+  // nó no /graph) — mesmo com o diálogo já desmontado quando o evento chega
+  // lá. O foco fica preso no trap abaixo, então o handler sempre alcança.
   onSettled(() => {
     dialog?.focus();
-    document.addEventListener("keydown", onDocumentKeyDown);
     return () => {
-      document.removeEventListener("keydown", onDocumentKeyDown);
       (props.returnFocusTo ?? previousFocus)?.focus();
     };
   });
@@ -82,7 +78,14 @@ export function PasswordChangeDialog(props: {
           role="dialog"
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
-          onKeyDown={trapTab}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              props.onClose();
+              return;
+            }
+            trapTab(event);
+          }}
         >
           <Button
             aria-label={t(() => m.about_close())}

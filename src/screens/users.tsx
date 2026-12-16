@@ -559,6 +559,9 @@ function Modal(props: { title: string; onClose: () => void; children: JSX.Elemen
         tabindex="-1"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
+            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
+            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+            event.preventDefault();
             props.onClose();
             return;
           }

@@ -190,9 +190,11 @@ describe("PurgeProjectDialog: purga como modal", () => {
     const { props, dispose } = mount();
     await tick();
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
-    dialog.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    dialog.dispatchEvent(event);
+    // O diálogo é dono do Esc: `preventDefault` marca isso para quem ouve o
+    // Esc no documento (o popover do nó no /graph não fecha por cima dele).
+    expect(event.defaultPrevented).toBe(true);
     await tick();
     expect(props.onClose).toHaveBeenCalledTimes(1);
     dispose();

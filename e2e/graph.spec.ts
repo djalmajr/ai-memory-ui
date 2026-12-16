@@ -632,6 +632,87 @@ test("roda sem modificador, minimapa e popover do nó funcionam (tema escuro), s
   await expectGraphUi(page, warnings, testInfo, "dark");
 });
 
+// F1 (rev3 + checagem pontual): com o popover do nó aberto, abrir "Sobre"
+// por teclado e pressionar Esc fecha só o diálogo — o popover permanece
+// aberto atrás e o foco volta ao gatilho; um segundo Esc fecha o popover.
+// Os diálogos chamam `preventDefault` no ramo do Esc e o listener do popover
+// decide por `defaultPrevented` (a guarda antiga por `querySelector` não vê
+// um diálogo que se desmonta no próprio handler antes o evento chegar ao
+// documento).
+async function expectModalEscKeepsPopover(page: Page, warnings: string[], theme: string) {
+  const targetKey = "centralit/demo-grafo-01";
+  // O diálogo Sobre consulta `/admin/status` ao abrir; sem interceptação o
+  // proxy do dev responde 502 e o console não fica limpo.
+  await page.route("**/admin/**", (route) =>
+    route.fulfill({ contentType: "application/json", body: "{}" }),
+  );
+  // O canvas do minimapa já existe no DOM antes o chunk do Cytoscape carregar
+  // (o `waitForSelector("canvas")` do `openGraph` pode ter pego ele): esperar
+  // a instância registrada em `_cyreg` antes de clicar no nó.
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll("div")].some((el) =>
+        Boolean((el as unknown as { _cyreg?: { cy?: unknown } })._cyreg?.cy),
+      ),
+    undefined,
+    { timeout: 20_000 },
+  );
+  await clickGraphNode(page, targetKey);
+  const popover = page.getByRole("dialog", { name: `Project ${targetKey}` });
+  await expect(popover).toBeVisible();
+
+  // Tab até o gatilho "About Memory" (diálogo Sobre na sidebar).
+  let reached = false;
+  for (let i = 0; i < 40; i++) {
+    const label = await page.evaluate(
+      () => document.activeElement?.getAttribute("aria-label") ?? "",
+    );
+    if (label === "About Memory") {
+      reached = true;
+      break;
+    }
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(40);
+  }
+  expect(reached, "About Memory não foi alcançado por Tab").toBe(true);
+  await page.keyboard.press("Enter");
+  const about = page.locator('[aria-labelledby="about-dialog-title"]');
+  await expect(about).toBeVisible();
+  await expect(about).toHaveAttribute("aria-modal", "true");
+
+  // Esc fecha só o Sobre: o popover continua visível e o foco volta ao gatilho.
+  await page.keyboard.press("Escape");
+  await expect(about).toBeHidden();
+  await expect(popover).toBeVisible();
+  const afterAbout = await page.evaluate(() => ({
+    label: document.activeElement?.getAttribute("aria-label") ?? "",
+    tag: document.activeElement?.tagName.toLowerCase() ?? "",
+  }));
+  expect(afterAbout, JSON.stringify(afterAbout)).toEqual({ label: "About Memory", tag: "button" });
+
+  // O segundo Esc fecha o popover e devolve o foco ao quadro.
+  await page.keyboard.press("Escape");
+  await expect(popover).toBeHidden();
+  const afterPopover = await page.evaluate(() => ({
+    label: document.activeElement?.getAttribute("aria-label") ?? "",
+    role: document.activeElement?.getAttribute("role") ?? "",
+  }));
+  expect(afterPopover, JSON.stringify(afterPopover)).toEqual({ label: "Project map", role: "group" });
+  expect(warnings, theme).toEqual([]);
+}
+
+test("Esc no diálogo Sobre por cima do popover fecha só o diálogo (tema claro), sem avisos", async ({ page }) => {
+  test.setTimeout(180_000);
+  const warnings = await openGraph(page, "light");
+  await expectModalEscKeepsPopover(page, warnings, "light");
+});
+
+test("Esc no diálogo Sobre por cima do popover fecha só o diálogo (tema escuro), sem avisos", async ({ page }) => {
+  test.setTimeout(180_000);
+  const warnings = await openGraph(page, "dark");
+  await expectModalEscKeepsPopover(page, warnings, "dark");
+});
+
 async function expectLongKeyFits(
   page: Page,
   warnings: string[],

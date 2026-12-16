@@ -597,7 +597,13 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
-            if (event.key === "Escape") props.onClose();
+            if (event.key === "Escape") {
+              // O diálogo é dono do Esc: `preventDefault` marca isso para quem
+              // ouve o Esc no documento (o popover do nó no /graph), que pode
+              // receber o evento só depois de o diálogo se desmontar aqui.
+              event.preventDefault();
+              props.onClose();
+            }
           }}
         >
           <Button

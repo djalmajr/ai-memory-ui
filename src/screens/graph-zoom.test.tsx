@@ -633,16 +633,29 @@ describe("GraphMapView with mocked cytoscape", () => {
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
-    // Diálogos como Sobre e Trocar senha tratam o Esc sem `preventDefault`.
+    // Um diálogo real (Sobre em shell.tsx) trata o Esc no próprio `onKeyDown`
+    // e se desmonta síncronamente antes o evento chegar ao documento: uma
+    // guarda por `querySelector` no listener de bolha já não vê o modal. O
+    // diálogo dono chama `preventDefault` e o listener do popover decide por
+    // `event.defaultPrevented` — este espelha o handler de shell.tsx.
     const modal = document.createElement("div");
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "true");
+    const onModalKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      modal.remove();
+    };
+    modal.addEventListener("keydown", onModalKeyDown);
     document.body.appendChild(modal);
     try {
-      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       await ticks();
+      // O modal se removeu no próprio handler; o popover atrás continua aberto.
+      expect(modal.isConnected).toBe(false);
       expect(document.querySelector('[role="dialog"]:not([aria-modal])')).not.toBeNull();
     } finally {
+      modal.removeEventListener("keydown", onModalKeyDown);
       modal.remove();
     }
     // Sem o modal, o mesmo Esc fecha o popover.

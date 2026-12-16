@@ -190,3 +190,33 @@ describe("Diálogo do segredo: Copiar dá retorno", () => {
     dispose();
   });
 });
+
+describe("Access: o Esc do modal fecha com preventDefault", () => {
+  it("Esc no CreateMyCredentialDialog chama preventDefault e fecha", async () => {
+    const onClose = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <CreateMyCredentialDialog
+          existingLabels={[]}
+          onClose={onClose}
+          onCreated={() => undefined}
+        />
+      ),
+      host,
+    );
+    await tick();
+    await tick();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.getAttribute("aria-modal")).toBe("true");
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    dialog!.dispatchEvent(event);
+    // O diálogo é dono do Esc: `preventDefault` marca isso para quem ouve o
+    // Esc no documento (o popover do nó no /graph não fecha por cima dele).
+    expect(event.defaultPrevented).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+});

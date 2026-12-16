@@ -186,6 +186,14 @@ export function BackupsScreen() {
             class="flex w-full max-w-md flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card"
             role="dialog"
             onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                // O diálogo é dono do Esc: `preventDefault` marca isso para
+                // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+                event.preventDefault();
+                setRestoreOpen(false);
+              }
+            }}
           >
             <h2 class="text-sm font-medium">{t(() => m.backups_restore_title())}</h2>
             <p class="text-sm text-muted-foreground">{t(() => m.backups_restore_body())}</p>

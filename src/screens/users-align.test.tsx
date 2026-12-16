@@ -80,3 +80,46 @@ describe("Users: última coluna (Ações) alinhada à direita", () => {
     dispose();
   });
 });
+
+describe("Users: o Esc do diálogo fecha com preventDefault", () => {
+  it("Esc no diálogo de edição chama preventDefault e fecha", async () => {
+    state.users = [
+      {
+        id: "u1",
+        username: "alice",
+        name: "Alice",
+        email: "alice@example.com",
+        role: "user",
+        disabled_at: null,
+        has_password: true,
+        must_change_password: false,
+        created_at: 1,
+        last_used_at: null,
+        last_seen_at: null,
+      },
+    ];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => <UsersBody />, host);
+    await tick();
+    await tick();
+
+    const edit = document.querySelector<HTMLButtonElement>('button[aria-label="Edit"]');
+    expect(edit).not.toBeNull();
+    edit!.click();
+    await tick();
+    await tick();
+
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.getAttribute("aria-modal")).toBe("true");
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    dialog!.dispatchEvent(event);
+    // O diálogo é dono do Esc: `preventDefault` marca isso para quem ouve o
+    // Esc no documento (o popover do nó no /graph não fecha por cima dele).
+    expect(event.defaultPrevented).toBe(true);
+    await tick();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+});
