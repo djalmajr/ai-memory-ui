@@ -32,6 +32,8 @@
     "@tiptap/markdown": "^3.31.3",
     "@tiptap/pm": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
+    "cytoscape": "3.35.1",
+    "cytoscape-fcose": "2.2.0",
     "highlight.js": "^11.11.1",
     "markdown-it": "^14.2.0",
     "solid-js": "2.0.0-rc.6"
@@ -45,6 +47,7 @@
     "@tailwindcss/vite": "^4.3.0",
     "@tanstack/router-cli": "^1.167.10",
     "@tanstack/router-plugin": "^1.168.11",
+    "@types/cytoscape-fcose": "2.2.5",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^24.12.3",
     "class-variance-authority": "^0.7.1",

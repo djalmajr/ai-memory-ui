@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import type { CrossProjectEdge } from "~/lib/types";
 
-import { MAX_ZOOM, MIN_NODE_SPACING, MIN_ZOOM, fitViewBox, layout, panViewBox, zoomViewBox } from "./graph";
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  buildCytoscapeOptions,
+  buildGraphStyle,
+  layout,
+  readGraphTokens,
+  toCytoscapeElements,
+} from "./graph";
 
 function edge(fromWs: string, fromProj: string, toWs: string, toProj: string): CrossProjectEdge {
   return {
@@ -56,64 +64,101 @@ describe("graph layout", () => {
     expect(infra.outbound).toBe(1);
     expect(infra.inbound).toBe(2);
   });
+});
 
-  it("keeps the drawing unchanged for up to 3 projects", () => {
+describe("toCytoscapeElements", () => {
+  it("emits one node per project labelled workspace/project plus degree", () => {
     const model = layout([
-      edge("ws", "alpha", "ws", "beta"),
-      edge("ws", "beta", "ws", "gamma"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("zommehq", "buntime", "djalmajr", "infra"),
+      edge("zommehq", "buntime", "djalmajr", "infra"),
     ]);
-    expect(model.width).toBe(640);
-    expect(model.height).toBe(300);
-    expect(model.radius).toBe(74);
-    // First key sorted (alpha) sits at the top of the circle, as before.
-    expect(model.nodes[0]).toMatchObject({ key: "ws/alpha", x: 320, y: 300 / 2 - 74 });
+    const elements = toCytoscapeElements(model);
+    const nodes = elements.filter((el) => !el.data?.source);
+
+    expect(nodes.map((n) => n.data?.id)).toEqual(["djalmajr/infra", "zommehq/buntime"]);
+    expect(nodes[0]!.data).toMatchObject({
+      inbound: 2,
+      outbound: 1,
+      project: "infra",
+      workspace: "djalmajr",
+    });
+    expect(String(nodes[0]!.data?.label)).toContain("djalmajr/infra");
+    expect(String(nodes[0]!.data?.label)).toContain("1 out · 2 in");
   });
 
-  it("grows the circle so neighbours keep the minimum spacing with 30 projects", () => {
-    const edges = Array.from({ length: 30 }, (_, i) =>
-      edge("ws", `p-${String(i).padStart(2, "0")}`, "ws", `p-${String((i + 1) % 30).padStart(2, "0")}`),
-    );
-    const model = layout(edges);
-    expect(model.nodes).toHaveLength(30);
-    expect(model.width).toBeGreaterThan(640);
-    expect(model.height).toBeGreaterThan(560);
-    let minDistance = Infinity;
-    for (let i = 0; i < model.nodes.length; i++) {
-      const a = model.nodes[i]!;
-      const b = model.nodes[(i + 1) % model.nodes.length]!;
-      minDistance = Math.min(minDistance, Math.hypot(b.x - a.x, b.y - a.y));
-    }
-    expect(minDistance).toBeGreaterThanOrEqual(MIN_NODE_SPACING - 1e-9);
+  it("emits one directed edge per pair carrying the weight as label and capped width", () => {
+    const model = layout([
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("djalmajr", "infra", "zommehq", "buntime"),
+      edge("zommehq", "buntime", "djalmajr", "infra"),
+    ]);
+    const elements = toCytoscapeElements(model);
+    const edges = elements.filter((el) => el.data?.source);
+
+    expect(edges).toHaveLength(2);
+    expect(edges[0]!.data).toMatchObject({
+      edgeWidth: 6,
+      label: "7",
+      source: "djalmajr/infra",
+      target: "zommehq/buntime",
+      weight: 7,
+    });
+    expect(edges[1]!.data).toMatchObject({ label: "1", source: "zommehq/buntime", weight: 1 });
   });
 });
 
-describe("graph zoom/pan viewBox", () => {
-  it("fits the whole content by default", () => {
-    expect(fitViewBox(640, 560)).toEqual({ x: 0, y: 0, width: 640, height: 560 });
+describe("buildCytoscapeOptions", () => {
+  it("disables user zoom (plain wheel scrolls the page) and clamps programmatic zoom", () => {
+    const container = document.createElement("div");
+    const options = buildCytoscapeOptions({ container, elements: [], layoutName: "fcose", style: [] });
+
+    expect(options.userZoomingEnabled).toBe(false);
+    expect(options.zoomingEnabled).toBe(true);
+    expect(options.minZoom).toBe(MIN_ZOOM);
+    expect(options.maxZoom).toBe(MAX_ZOOM);
+    expect(options.userPanningEnabled).toBe(true);
+    expect(options.boxSelectionEnabled).toBe(false);
+    expect(options.layout).toMatchObject({ fit: true, name: "fcose" });
+  });
+});
+
+describe("buildGraphStyle / readGraphTokens", () => {
+  it("curves bidirectional pairs, draws the arrow and the weight, and sizes by data(edgeWidth)", () => {
+    const style = buildGraphStyle({
+      accent: "ACCENT",
+      accentForeground: "ACCENT_FG",
+      background: "BG",
+      foreground: "FG",
+      mutedForeground: "MUTED_FG",
+      primary: "PRIMARY",
+      ring: "RING",
+    });
+    const edgeStyle = style.find((s) => s.selector === "edge")! as unknown as {
+      css: Record<string, unknown>;
+    };
+    expect(edgeStyle.css).toMatchObject({
+      "curve-style": "bezier",
+      label: "data(label)",
+      "target-arrow-shape": "triangle",
+      width: "data(edgeWidth)",
+    });
+    const nodeStyle = style.find((s) => s.selector === "node")! as unknown as {
+      css: Record<string, unknown>;
+    };
+    expect(nodeStyle.css).toMatchObject({ "background-color": "ACCENT", "border-color": "PRIMARY" });
   });
 
-  it("clamps zoom between 0.25x and 4x", () => {
-    const fit = fitViewBox(640, 560);
-    const centre = { x: 320, y: 280 };
-    const zoomedIn = zoomViewBox(fit, 100, centre, 640, 560);
-    expect(640 / zoomedIn.width).toBe(MAX_ZOOM);
-    const zoomedOut = zoomViewBox(fit, 0.001, centre, 640, 560);
-    expect(640 / zoomedOut.width).toBe(MIN_ZOOM);
-    // Zooming back in from the limit stays within the limit.
-    const again = zoomViewBox(zoomedIn, 100, centre, 640, 560);
-    expect(640 / again.width).toBe(MAX_ZOOM);
-  });
-
-  it("keeps the focal point under the cursor when zooming", () => {
-    const fit = fitViewBox(640, 560);
-    const focal = { x: 100, y: 120 };
-    const zoomed = zoomViewBox(fit, 2, focal, 640, 560);
-    expect((focal.x - zoomed.x) / zoomed.width).toBeCloseTo((focal.x - fit.x) / fit.width);
-    expect((focal.y - zoomed.y) / zoomed.height).toBeCloseTo((focal.y - fit.y) / fit.height);
-    expect(zoomed.width).toBe(320);
-  });
-
-  it("pans by shifting the viewBox origin", () => {
-    expect(panViewBox(fitViewBox(640, 560), 40, -25)).toEqual({ height: 560, width: 640, x: 40, y: -25 });
+  it("reads the theme CSS variables and falls back to the DESIGN.md light values", () => {
+    const host = document.createElement("div");
+    host.style.setProperty("--primary", "oklch(0.5 0.1 40)");
+    const tokens = readGraphTokens(host);
+    expect(tokens.primary).toBe("oklch(0.5 0.1 40)");
+    expect(tokens.accent).toBe("oklch(0.966 0.005 106.5)");
   });
 });
