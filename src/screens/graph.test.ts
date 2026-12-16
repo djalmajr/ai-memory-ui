@@ -19,6 +19,7 @@ import {
   readGraphTokens,
   runGraphLayout,
   sortProjectNodesByLinks,
+  wheelZoomFactor,
   toCytoscapeColor,
   toCytoscapeElements,
   wrapNodeKey,
@@ -444,11 +445,52 @@ describe("onGraphWheel", () => {
     Object.defineProperty(up, "currentTarget", { value: host });
     onGraphWheel(cy, up);
     expect(up.defaultPrevented).toBe(true);
-    expect(zoom).toHaveBeenCalledWith({ level: 1.2, renderedPosition: { x: 30, y: 40 } });
+    expect(zoom).toHaveBeenCalledWith({ level: Math.exp(0.18), renderedPosition: { x: 30, y: 40 } });
     const down = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120, clientX: 30, clientY: 40 });
     Object.defineProperty(down, "currentTarget", { value: host });
     onGraphWheel(cy, down);
-    expect(zoom).toHaveBeenLastCalledWith({ level: 1 / 1.2, renderedPosition: { x: 30, y: 40 } });
+    expect(zoom).toHaveBeenLastCalledWith({ level: Math.exp(-0.18), renderedPosition: { x: 30, y: 40 } });
+  });
+
+  // F2 da revisão: o fator é proporcional ao delta, não um passo fixo por
+  // evento — um trackpad/pinça emite rajadas de `deltaY=-1` que, com o
+  // passo fixo de 1,2, levavam o zoom ao clamp em poucos eventos.
+  it("F2: wheel factor scales with delta magnitude and normalizes deltaMode", () => {
+    expect(wheelZoomFactor(-1, 0)).toBeCloseTo(Math.exp(0.0015));
+    expect(wheelZoomFactor(-1, 0)).toBeLessThan(1.05);
+    expect(wheelZoomFactor(-120, 0)).toBeCloseTo(Math.exp(0.18));
+    expect(wheelZoomFactor(-120, 0)).toBeGreaterThan(1.15);
+    expect(wheelZoomFactor(-120, 0)).toBeLessThan(1.25);
+    expect(wheelZoomFactor(120, 0)).toBeCloseTo(Math.exp(-0.18));
+    // deltaMode 1 = linhas (1 linha ≈ 33px), 2 = páginas (≈400px).
+    expect(wheelZoomFactor(-1, 1)).toBeCloseTo(Math.exp(33 * 0.0015));
+    expect(wheelZoomFactor(-1, 2)).toBeCloseTo(Math.exp(400 * 0.0015));
+  });
+
+  it("F2: a -1 wheel event through onGraphWheel barely moves the zoom, and the clamp holds", () => {
+    const host = document.createElement("div");
+    const zoom = vi.fn((arg?: unknown) => (typeof arg === "object" && arg !== null ? (arg as { level: number }).level : 1));
+    const cy = { zoom } as unknown as Parameters<typeof onGraphWheel>[0];
+    const tiny = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -1, clientX: 30, clientY: 40 });
+    Object.defineProperty(tiny, "currentTarget", { value: host });
+    onGraphWheel(cy, tiny);
+    const tinyLevel = (zoom.mock.calls.at(-1)![0] as { level: number }).level;
+    expect(tinyLevel).toBeGreaterThan(1);
+    expect(tinyLevel).toBeLessThan(1.05);
+
+    const nearMax = vi.fn(() => 3.9);
+    const cyMax = { zoom: nearMax } as unknown as Parameters<typeof onGraphWheel>[0];
+    const upBig = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -120, clientX: 30, clientY: 40 });
+    Object.defineProperty(upBig, "currentTarget", { value: host });
+    onGraphWheel(cyMax, upBig);
+    expect(nearMax).toHaveBeenCalledWith(expect.objectContaining({ level: MAX_ZOOM }));
+
+    const nearMin = vi.fn(() => 0.26);
+    const cyMin = { zoom: nearMin } as unknown as Parameters<typeof onGraphWheel>[0];
+    const downBig = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120, clientX: 30, clientY: 40 });
+    Object.defineProperty(downBig, "currentTarget", { value: host });
+    onGraphWheel(cyMin, downBig);
+    expect(nearMin).toHaveBeenCalledWith(expect.objectContaining({ level: MIN_ZOOM }));
   });
 
   it("Ctrl/Cmd+wheel with deltaY === 0 only (horizontal scroll) does not zoom or preventDefault", () => {

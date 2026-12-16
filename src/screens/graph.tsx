@@ -40,7 +40,18 @@ export interface ProjectLink {
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 4;
 const ZOOM_STEP = 1.25;
-const WHEEL_ZOOM_STEP = 1.2;
+/** Expoente do zoom da roda por px de `deltaY` (notch de −120 ≈ ×1,197). */
+export const WHEEL_ZOOM_EXPONENT_PER_PX = 0.0015;
+
+/**
+ * Fator de zoom da roda, proporcional ao delta (não por evento): um evento
+ * de trackpad/pinça (`deltaY=-1`) mal move o zoom, um notch (`-120`) dá
+ * ≈1,2×. `deltaMode` 1 (linhas) e 2 (páginas) são normalizados para px.
+ */
+export function wheelZoomFactor(deltaY: number, deltaMode: number): number {
+  const scale = deltaMode === 1 ? 33 : deltaMode === 2 ? 400 : 1;
+  return Math.exp(-deltaY * scale * WHEEL_ZOOM_EXPONENT_PER_PX);
+}
 /** Um arrasto além disto (em px de tela) deixa de contar como clique no nó. */
 const DRAG_THRESHOLD_PX = 4;
 /** Cor sentinela do canvas de conversão: se o `fillStyle` não sai dela, a cor é inválida. */
@@ -533,9 +544,11 @@ export function onGraphWheel(cy: Core, event: WheelEvent): void {
   if (event.deltaY === 0) return;
   event.preventDefault();
   const rect = (event.currentTarget as Element).getBoundingClientRect();
-  const factor = event.deltaY < 0 ? WHEEL_ZOOM_STEP : 1 / WHEEL_ZOOM_STEP;
+  const factor = wheelZoomFactor(event.deltaY, event.deltaMode);
+  // O clamp vale também aqui, não só nas opções da instância (MIN/MAX_ZOOM).
+  const level = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cy.zoom() * factor));
   cy.zoom({
-    level: cy.zoom() * factor,
+    level,
     renderedPosition: { x: event.clientX - rect.left, y: event.clientY - rect.top },
   });
 }
@@ -634,6 +647,12 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   // `unselect` lê esta variável, não o signal.
   let selectedNodeKey: string | undefined;
   let pendingHighlight: string | undefined;
+  // Durante o `applyHighlight` (e a troca de elementos do modelo) o
+  // `unselect` do Cytoscape não pode apagar o espelho: selecionar de novo o
+  // mesmo nó passa por `elements().unselect()` antes do `select()`, e sem
+  // esta guarda o segundo clique na linha destacada apagava só o lado da
+  // tabela (F1 da revisão).
+  let applyingHighlight = false;
   let miniCanvas: HTMLCanvasElement | undefined;
   let miniTokens: GraphTokens | null = null;
   let miniDragging = false;
@@ -649,9 +668,14 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   const applyHighlight = (instance: Core, key: string) => {
     const el = instance.getElementById(key);
     if (!el || el.length === 0) return;
-    instance.elements().unselect();
-    el.select();
-    instance.center(el);
+    applyingHighlight = true;
+    try {
+      instance.elements().unselect();
+      el.select();
+      instance.center(el);
+    } finally {
+      applyingHighlight = false;
+    }
   };
 
   // Clique/Enter na linha da tabela: destaca (anel `:selected` dos tokens) e
@@ -783,12 +807,15 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         instance.elements().unselect();
         selectedNodeKey = undefined;
         setSelectedKey(undefined);
+        pendingHighlight = undefined;
       }
     });
     instance.on("unselect", "node", (event) => {
+      if (applyingHighlight) return;
       if (selectedNodeKey === event.target.id()) {
         selectedNodeKey = undefined;
         setSelectedKey(undefined);
+        if (pendingHighlight === event.target.id()) pendingHighlight = undefined;
       }
     });
     instance.on("pan zoom resize layoutstop dragfree", () => drawMinimap());
@@ -799,7 +826,9 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       // Depois do `fit` do `runGraphLayout` (mesmo `layoutstop`, registrado
       // depois): o timer roda após os callbacks síncronos do evento.
       setTimeout(() => {
-        if (!cancelled && cy === instance) applyHighlight(instance, pending);
+        // Só reaplica se o espelho ainda aponta para o pendente: um toque no
+        // fundo/unselect entre o `layoutstop` e o timer já cancelou o destaque.
+        if (!cancelled && cy === instance && pending === selectedNodeKey) applyHighlight(instance, pending);
       }, 0);
     });
   };
@@ -848,8 +877,32 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       }
       if (appliedModel !== model) {
         appliedModel = model;
-        cy.elements().remove();
-        cy.add(toCytoscapeElements(model));
+        // Remover/readicionar os elementos apaga a seleção do canvas: o
+        // destaque da tabela só sobrevive se for reaplicado (nó ainda
+        // existe → pendente para o próximo `layoutstop`) ou limpo dos dois
+        // lados (nó sumiu do modelo). A guarda cobre um `unselect` emitido
+        // pela remoção.
+        const highlighted = selectedNodeKey;
+        const stillExists =
+          highlighted !== undefined && model.nodes.some((node) => node.key === highlighted);
+        applyingHighlight = true;
+        try {
+          cy.elements().remove();
+          cy.add(toCytoscapeElements(model));
+        } finally {
+          applyingHighlight = false;
+        }
+        if (highlighted !== undefined) {
+          if (stillExists) {
+            selectedNodeKey = highlighted;
+            setSelectedKey(highlighted);
+            pendingHighlight = highlighted;
+          } else {
+            selectedNodeKey = undefined;
+            setSelectedKey(undefined);
+            if (pendingHighlight === highlighted) pendingHighlight = undefined;
+          }
+        }
         runGraphLayout(cy, layoutName, () => !cancelled && cy !== null);
       }
       if (host) cy.style(buildGraphStyle(readGraphTokens(host))).update();
@@ -974,10 +1027,9 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
             </div>
           </Show>
           <div
-            aria-label={t(() => m.graph_minimap_title())}
+            aria-hidden="true"
             class="absolute bottom-2 left-2 z-10 cursor-pointer touch-none overflow-hidden rounded-md border border-hairline bg-background shadow-sm"
             data-testid="graph-minimap"
-            role="img"
             onPointerCancel={() => {
               miniDragging = false;
             }}
@@ -1011,22 +1063,25 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
             <For each={sortedNodes()}>
               {(node) => (
                 <TableRow
-                  class={
-                    selectedKey() === node.key
-                      ? "cursor-pointer bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      : "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  }
+                  class={selectedKey() === node.key ? "cursor-pointer bg-muted" : "cursor-pointer"}
                   data-state={selectedKey() === node.key ? "selected" : undefined}
-                  tabindex="0"
-                  onClick={() => highlightNode(node)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      highlightNode(node);
-                    }
+                  onClick={(event) => {
+                    // O clique na linha delega para o botão real da célula;
+                    // o clique direto no botão já passou pelo handler dele.
+                    if ((event.target as HTMLElement).closest("button")) return;
+                    (event.currentTarget as unknown as HTMLElement).querySelector("button")?.click();
                   }}
                 >
-                  <TableCell>{node.key}</TableCell>
+                  <TableCell>
+                    <button
+                      aria-pressed={selectedKey() === node.key ? "true" : "false"}
+                      class="cursor-pointer rounded-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => highlightNode(node)}
+                      type="button"
+                    >
+                      {node.key}
+                    </button>
+                  </TableCell>
                   <TableCell class="text-right tabular-nums">{node.outbound}</TableCell>
                   <TableCell class="text-right tabular-nums">{node.inbound}</TableCell>
                 </TableRow>

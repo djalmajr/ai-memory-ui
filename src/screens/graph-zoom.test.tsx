@@ -392,7 +392,9 @@ describe("GraphMapView with mocked cytoscape", () => {
     const plain = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100, clientX: 10, clientY: 10 });
     canvasHost().dispatchEvent(plain);
     expect(plain.defaultPrevented).toBe(true);
-    expect(inst.zoom).toHaveBeenCalledWith({ level: 1 / 1.2, renderedPosition: { x: 10, y: 10 } });
+    const plainArg = inst.zoom.mock.calls.at(-1)![0] as { level: number; renderedPosition: { x: number; y: number } };
+    expect(plainArg.level).toBeCloseTo(Math.exp(-0.15));
+    expect(plainArg.renderedPosition).toEqual({ x: 10, y: 10 });
 
     inst.zoom.mockClear();
     const ctrl = new WheelEvent("wheel", {
@@ -405,7 +407,21 @@ describe("GraphMapView with mocked cytoscape", () => {
     });
     canvasHost().dispatchEvent(ctrl);
     expect(ctrl.defaultPrevented).toBe(true);
-    expect(inst.zoom).toHaveBeenCalledWith({ level: (1 / 1.2) * 1.2, renderedPosition: { x: 10, y: 10 } });
+    const ctrlArg = inst.zoom.mock.calls.at(-1)![0] as { level: number; renderedPosition: { x: number; y: number } };
+    expect(ctrlArg.level).toBeCloseTo(1);
+    expect(ctrlArg.renderedPosition).toEqual({ x: 10, y: 10 });
+
+    // F2: rajada de eventos miúdos (trackpad/pinça) não vira notch inteiro:
+    // dez eventos de -1 dão exp(0.015) ≈ 1,015×, nunca perto de ×2.
+    const beforeTiny = inst.level;
+    for (let i = 0; i < 10; i++) {
+      canvasHost().dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -1, clientX: 10, clientY: 10 }),
+      );
+    }
+    expect(inst.level).toBeGreaterThan(beforeTiny);
+    expect(inst.level).toBeLessThan(beforeTiny * 1.05);
+    expect(inst.level).toBeLessThan(beforeTiny * 2);
     dispose();
   });
 
@@ -460,7 +476,12 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect((inst.center.mock.calls.at(-1)![0] as { id: () => string }).id()).toBe("ws/gamma");
     expect(rows()[2]!.classList.contains("bg-muted")).toBe(true);
 
-    rows()[1]!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    // O <tr> não é mais focável: quem recebe Tab/Enter/Space é o botão real
+    // da célula do projeto (ativação nativa do navegador = clique).
+    const betaButton = rows()[1]!.querySelector("button")!;
+    betaButton.focus();
+    expect(document.activeElement).toBe(betaButton);
+    betaButton.click();
     await tick();
     expect(inst.selectedId).toBe("ws/beta");
     expect((inst.center.mock.calls.at(-1)![0] as { id: () => string }).id()).toBe("ws/beta");
@@ -469,6 +490,113 @@ describe("GraphMapView with mocked cytoscape", () => {
     inst.handlers.get("unselect:node")!({ target: { id: () => "ws/beta" } });
     await tick();
     expect(rows()[1]!.classList.contains("bg-muted")).toBe(false);
+    dispose();
+  });
+
+  // F1 da revisão: no fake, `elements().unselect()` dispara o handler
+  // `unselect:node` com o id anterior (como no Cytoscape real) — sem a
+  // guarda de `applyHighlight`, o segundo clique apagava o espelho.
+  it("F1: second activation of the same row keeps row, button and node highlighted", async () => {
+    const { dispose, inst } = await setup();
+    const rows = () => Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
+    const gammaRow = rows()[2]!;
+    const gammaButton = gammaRow.querySelector("button")!;
+    gammaButton.click();
+    await tick();
+    expect(inst.selectedId).toBe("ws/gamma");
+    expect(gammaRow.classList.contains("bg-muted")).toBe(true);
+    expect(gammaButton.getAttribute("aria-pressed")).toBe("true");
+
+    gammaButton.click();
+    await tick();
+    expect(inst.selectedId).toBe("ws/gamma");
+    expect(gammaRow.classList.contains("bg-muted")).toBe(true);
+    expect(gammaRow.getAttribute("data-state")).toBe("selected");
+    expect(gammaButton.getAttribute("aria-pressed")).toBe("true");
+
+    // Clique na linha (fora do botão) delega para o mesmo botão.
+    gammaRow.click();
+    await tick();
+    expect(inst.selectedId).toBe("ws/gamma");
+    expect(gammaRow.classList.contains("bg-muted")).toBe(true);
+    expect(gammaButton.getAttribute("aria-pressed")).toBe("true");
+    dispose();
+  });
+
+  it("F1: model change reapplies the highlight when the node still exists", async () => {
+    const { dispose, inst, setM } = await setupReactive(modelA());
+    const rowFor = (key: string) =>
+      Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr")).find(
+        (row) => row.querySelector("button")?.textContent?.trim() === key,
+      )!;
+    rowFor("ws/alpha").querySelector("button")!.click();
+    await tick();
+    expect(inst.selectedId).toBe("ws/alpha");
+
+    setM(modelB());
+    await ticks();
+    // O fit do novo layout e o handler de pendentes rodam no mesmo layoutstop.
+    inst.layoutStop!();
+    inst.handlers.get("layoutstop:")!({});
+    await ticks();
+    expect(inst.selectedId).toBe("ws/alpha");
+    const alphaRow = rowFor("ws/alpha");
+    expect(alphaRow.classList.contains("bg-muted")).toBe(true);
+    expect(alphaRow.querySelector("button")!.getAttribute("aria-pressed")).toBe("true");
+    dispose();
+  });
+
+  it("F1: model change clears row and button highlight when the node disappears", async () => {
+    const { dispose, inst, setM } = await setupReactive(modelA());
+    const rowFor = (key: string) =>
+      Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr")).find(
+        (row) => row.querySelector("button")?.textContent?.trim() === key,
+      )!;
+    rowFor("ws/beta").querySelector("button")!.click();
+    await tick();
+    expect(inst.selectedId).toBe("ws/beta");
+
+    setM(modelB());
+    await ticks();
+    inst.layoutStop!();
+    inst.handlers.get("layoutstop:")!({});
+    await ticks();
+    // O fake guarda `selectedId` como string mesmo após a remoção do
+    // elemento; o que prova o canvas é a ausência do nó no modelo novo.
+    expect(inst.currentElements.some((el) => String(el.data.id) === "ws/beta")).toBe(false);
+    for (const row of document.querySelectorAll<HTMLTableRowElement>("tbody tr")) {
+      expect(row.classList.contains("bg-muted")).toBe(false);
+      expect(row.querySelector("button")!.getAttribute("aria-pressed")).toBe("false");
+    }
+    dispose();
+  });
+
+  it("F3: minimap is hidden from AT and the project cell is a real button announcing its state", async () => {
+    const { dispose } = await setup();
+    const mini = document.querySelector<HTMLElement>('[data-testid="graph-minimap"]')!;
+    expect(mini.getAttribute("aria-hidden")).toBe("true");
+    expect(mini.getAttribute("role")).toBeNull();
+    expect(mini.hasAttribute("aria-label")).toBe(false);
+
+    const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.getAttribute("tabindex")).toBeNull();
+      const btn = row.children[0]!.querySelector("button")!;
+      expect(btn).not.toBeNull();
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.getAttribute("type")).toBe("button");
+      // Nome acessível = chave (texto do botão, sem aria-label por cima).
+      expect(btn.textContent?.trim()).toBe(row.children[0]!.textContent?.trim());
+      expect(btn.hasAttribute("aria-label")).toBe(false);
+      expect(btn.getAttribute("aria-pressed")).toBe("false");
+    }
+    rows[0]!.querySelector("button")!.click();
+    await tick();
+    expect(rows[0]!.querySelector("button")!.getAttribute("aria-pressed")).toBe("true");
+    for (const row of rows.slice(1)) {
+      expect(row.querySelector("button")!.getAttribute("aria-pressed")).toBe("false");
+    }
     dispose();
   });
 

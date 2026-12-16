@@ -499,6 +499,11 @@ async function expectGraphUi(
 
   const minimap = page.locator('[data-testid="graph-minimap"]');
   await expect(minimap).toBeVisible();
+  // F3: o minimapa é decorativo para tecnologia assistiva (a tabela e a aba
+  // Links são as alternativas) — escondido, sem papel de imagem/controle.
+  await expect(minimap).toHaveAttribute("aria-hidden", "true");
+  expect(await minimap.evaluate((el) => el.getAttribute("role"))).toBeNull();
+  expect(await minimap.evaluate((el) => el.getAttribute("aria-label"))).toBeNull();
 
   // Roda sem modificador sobre o canvas: zoom sobe.
   const frame = page.locator('[role="group"][aria-label="Project map"]').first();
@@ -511,12 +516,25 @@ async function expectGraphUi(
   const afterWheel = await cyProbe(page);
   expect(afterWheel.zoom, `roda não mudou o zoom: ${before.zoom} -> ${afterWheel.zoom}`).toBeGreaterThan(before.zoom);
 
+  // F2: dez eventos miúdos de trackpad/pinça (`wheel(0,-1)`) não podem
+  // virar dez notches — com o passo fixo antigo seriam ×1,2^10 ≈ ×6,2.
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -1);
+  await page.waitForTimeout(400);
+  const afterTinyWheel = await cyProbe(page);
+  expect(afterTinyWheel.zoom, `roda miúda estourou o zoom: ${afterWheel.zoom} -> ${afterTinyWheel.zoom}`).toBeLessThan(
+    afterWheel.zoom * 2,
+  );
+  expect(afterTinyWheel.zoom, `roda miúda quase não moveu: ${afterWheel.zoom} -> ${afterTinyWheel.zoom}`).toBeLessThan(
+    afterWheel.zoom * 1.1,
+  );
+  expect(afterTinyWheel.zoom).toBeGreaterThan(afterWheel.zoom);
+
   // Clique no minimapa (canto inferior esquerdo do desenho): a vista move.
   await minimap.click({ position: { x: 12, y: 100 } });
   await page.waitForTimeout(400);
   const afterMinimap = await cyProbe(page);
-  const moved = Math.hypot(afterMinimap.pan.x - afterWheel.pan.x, afterMinimap.pan.y - afterWheel.pan.y);
-  expect(moved, `clique no minimapa não moveu a vista (pan ${JSON.stringify(afterWheel.pan)} -> ${JSON.stringify(afterMinimap.pan)})`).toBeGreaterThan(5);
+  const moved = Math.hypot(afterMinimap.pan.x - afterTinyWheel.pan.x, afterMinimap.pan.y - afterTinyWheel.pan.y);
+  expect(moved, `clique no minimapa não moveu a vista (pan ${JSON.stringify(afterTinyWheel.pan)} -> ${JSON.stringify(afterMinimap.pan)})`).toBeGreaterThan(5);
 
   // Tabela: título, ordem por total de ligações e contagens.
   const heading = page.getByText("Projects in the map");
@@ -532,14 +550,47 @@ async function expectGraphUi(
   );
   expect(rowKeys).toEqual(expectedProjectOrder());
 
-  // Clique na linha: centraliza e destaca o nó no canvas.
+  // Clique na linha: centraliza e destaca o nó no canvas. A célula do
+  // projeto é um <button> real (nome acessível = chave, aria-pressed =
+  // estado) e o <tr> não é focável.
   const targetKey = "centralit/demo-grafo-01";
-  await projectRows.filter({ hasText: targetKey }).first().click();
+  const targetRow = projectRows.filter({ hasText: targetKey }).first();
+  const targetButton = targetRow.getByRole("button", { name: targetKey });
+  await expect(targetButton).toBeVisible();
+  await expect(targetButton).toHaveAttribute("aria-pressed", "false");
+  expect(await targetRow.evaluate((el) => el.getAttribute("tabindex"))).toBeNull();
+  await targetRow.click();
   await page.waitForTimeout(400);
   const nodeState = await nodeScreenState(page, targetKey);
   expect(nodeState.selected, `nó ${targetKey} não destacado: ${JSON.stringify(nodeState)}`).toBe(true);
   expect(Math.abs(nodeState.x - nodeState.w / 2), `nó fora do centro: ${JSON.stringify(nodeState)}`).toBeLessThan(4);
   expect(Math.abs(nodeState.y - nodeState.h / 2), `nó fora do centro: ${JSON.stringify(nodeState)}`).toBeLessThan(4);
+  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
+  await expect(targetRow).toHaveAttribute("data-state", "selected");
+
+  // F1: segundo clique na mesma linha (o usuário explora e volta para
+  // recentralizar) mantém o destaque da linha/botão e o do nó.
+  await targetButton.click();
+  await page.waitForTimeout(400);
+  const nodeState2 = await nodeScreenState(page, targetKey);
+  expect(nodeState2.selected, `segundo clique apagou o nó: ${JSON.stringify(nodeState2)}`).toBe(true);
+  expect(Math.abs(nodeState2.x - nodeState2.w / 2), `nó fora do centro: ${JSON.stringify(nodeState2)}`).toBeLessThan(4);
+  expect(Math.abs(nodeState2.y - nodeState2.h / 2), `nó fora do centro: ${JSON.stringify(nodeState2)}`).toBeLessThan(4);
+  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
+  await expect(targetRow).toHaveAttribute("data-state", "selected");
+
+  // Enter e Space nativos do botão repetem o mesmo caminho de clique.
+  await targetButton.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
+  await expect(targetRow).toHaveAttribute("data-state", "selected");
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(400);
+  const nodeState3 = await nodeScreenState(page, targetKey);
+  expect(nodeState3.selected, `Enter/Space repetido apagou o nó: ${JSON.stringify(nodeState3)}`).toBe(true);
+  await expect(targetButton).toHaveAttribute("aria-pressed", "true");
+  await expect(targetRow).toHaveAttribute("data-state", "selected");
 
   await page.screenshot({ path: testInfo.outputPath(`graph-ui-${theme}.png`), fullPage: true });
   expect(warnings).toEqual([]);
