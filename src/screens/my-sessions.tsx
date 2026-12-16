@@ -702,26 +702,15 @@ function ObservationsDrawer(props: {
                   </ul>
                 </ScrollArea>
               </Show>
-              <div class="flex items-center gap-2">
-                <Button
-                  class="disabled:text-muted-foreground"
-                  disabled={offset() === 0}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOffset((v) => Math.max(0, v - PAGE_SIZE))}
-                >
-                  {t(() => m.sessions_prev())}
-                </Button>
-                <Button
-                  class="disabled:text-muted-foreground"
-                  disabled={offset() + data().records.length >= data().total}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setOffset((v) => v + PAGE_SIZE)}
-                >
-                  {t(() => m.sessions_next())}
-                </Button>
-              </div>
+              <OffsetPager
+                canNext={offset() + data().records.length < data().total}
+                canPrev={offset() > 0}
+                nextLabel={t(() => m.sessions_next())}
+                page={Math.floor(offset() / PAGE_SIZE) + 1}
+                prevLabel={t(() => m.sessions_prev())}
+                onNext={() => setOffset((v) => v + PAGE_SIZE)}
+                onPrev={() => setOffset((v) => Math.max(0, v - PAGE_SIZE))}
+              />
             </>
           )}
         </Show>
