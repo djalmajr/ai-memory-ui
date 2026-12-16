@@ -1,5 +1,5 @@
 import { useQuery } from "~/lib/query";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
@@ -82,6 +82,9 @@ export function ProjectFilter(props: {
   onChange: (key: string) => void;
   projects: readonly MyProject[];
   value: string | null;
+  /** Depois de uma escolha, a troca de estado da tela remonta o chip (carregando → grade): a instância nova pega o foco de volta. */
+  refocus?: () => boolean;
+  onRefocusDone?: () => void;
 }) {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
@@ -110,9 +113,20 @@ export function ProjectFilter(props: {
     },
   );
 
+  const focusTrigger = () => document.getElementById("my-sessions-project")?.focus({ preventScroll: true });
+
+  // Instância nova montada logo depois de uma escolha (a tela trocou de
+  // estado): o gatilho antigo saiu do DOM com o foco, então este o retoma.
+  onSettled(() => {
+    if (props.refocus?.()) focusTrigger();
+  });
+
   const pick = (project: MyProject) => {
     props.onChange(projectKey(project));
     setOpen(false);
+    // O fechamento por Enter não devolve o foco sozinho (o Esc do painel
+    // devolve): devolve aqui, depois que o painel desmonta.
+    setTimeout(focusTrigger, 0);
   };
 
   const onSearchKeyDown = (event: KeyboardEvent) => {
@@ -128,9 +142,6 @@ export function ProjectFilter(props: {
         event.preventDefault();
         pick(hit);
       }
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      setOpen(false);
     }
   };
 
@@ -140,6 +151,10 @@ export function ProjectFilter(props: {
           aria-haspopup="listbox"
           class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border px-2.5 text-sm font-normal outline-none hover:bg-background focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-background"
           id="my-sessions-project"
+          onBlur={(event) => {
+            // O usuário levou o foco para outro lugar: não há mais o que retomar.
+            if (event.relatedTarget) props.onRefocusDone?.();
+          }}
         >
           <PlusCircle class="text-muted-foreground" size={16} />
           {t(() => m.my_sessions_project())}
@@ -329,14 +344,20 @@ export function MySessionsScreen() {
   // "Agente"); nos estados sem grade — antes da primeira escolha e
   // enquanto as sessões carregam ou falham — a mesma linha o mostra,
   // para trocar de projeto não depender de a consulta responder.
+  // Escolha feita pelo chip: a próxima instância montada (a tela troca de
+  // estado e remonta o chip) retoma o foco, até o usuário levá-lo embora.
+  const [chipRefocus, setChipRefocus] = createSignal(false);
   const ProjectChip = () => (
     <ProjectFilter
       projects={projectsQ.data ?? []}
+      refocus={chipRefocus}
       value={selectedKey()}
       onChange={(value) => {
+        setChipRefocus(true);
         setSelectedKey(value || null);
         setOffset(0);
       }}
+      onRefocusDone={() => setChipRefocus(false)}
     />
   );
 

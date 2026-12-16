@@ -1,4 +1,5 @@
 import { render } from "@solidjs/web";
+import { Show, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { MyProject } from "~/lib/management-api";
@@ -154,6 +155,75 @@ describe("ProjectFilter: chip na barra da grade", () => {
 
     expect(chosen).toEqual([]);
     expect(document.querySelector('[role="listbox"]')).toBeNull();
+    // O Esc do painel devolve o foco ao gatilho.
+    expect(document.activeElement).toBe(document.querySelector("#my-sessions-project"));
+    dispose();
+  });
+
+  it("Enter escolhe e devolve o foco ao gatilho", async () => {
+    const projects = [project(0), project(1)];
+    const { dispose } = setup(projects, keyOf(projects[0]), () => {});
+    await tick();
+    const input = await openChip();
+
+    keydown(input, "ArrowDown");
+    await tick();
+    keydown(input, "Enter");
+    await tick();
+    await tick();
+
+    expect(document.activeElement).toBe(document.querySelector("#my-sessions-project"));
+    dispose();
+  });
+
+  it("depois da escolha, o chip retoma o foco a cada remontagem da tela (carregando → grade)", async () => {
+    // A tela monta o chip em estados diferentes: a escolha leva a
+    // "carregando" e, quando a consulta responde, à grade. Cada troca
+    // remonta o chip e tira do DOM o gatilho focado.
+    const projects = [project(0), project(1)];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [value, setValue] = createSignal<string | null>(keyOf(projects[0]));
+    const [phase, setPhase] = createSignal<"grid" | "loading">("grid");
+    const [refocus, setRefocus] = createSignal(false);
+    const chip = () => (
+      <ProjectFilter
+        projects={projects}
+        refocus={refocus}
+        value={value()}
+        onChange={(key) => {
+          setRefocus(true);
+          setValue(key);
+          setPhase("loading");
+        }}
+        onRefocusDone={() => setRefocus(false)}
+      />
+    );
+    const dispose = render(
+      () => (
+        <Show when={phase() === "grid"} fallback={<section>{chip()}</section>}>
+          <article>{chip()}</article>
+        </Show>
+      ),
+      host,
+    );
+    await tick();
+    const input = await openChip();
+
+    keydown(input, "ArrowDown");
+    await tick();
+    keydown(input, "Enter");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.activeElement?.closest("section")).not.toBeNull();
+
+    // A consulta responde depois: a grade volta com outra instância do chip.
+    setPhase("grid");
+    await tick();
+    await tick();
+
+    const trigger = document.querySelector("#my-sessions-project");
+    expect(trigger?.closest("article")).not.toBeNull();
+    expect(document.activeElement).toBe(trigger);
     dispose();
   });
 });
