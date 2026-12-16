@@ -71,8 +71,12 @@ export async function waitForGroupGone(pid: number, timeoutMs = 5_000): Promise<
     try {
       process.kill(-pid, 0);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ESRCH") return;
-      throw err;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return;
+      // No macOS, logo depois do SIGKILL no grupo, a sonda pode receber EPERM
+      // por ~100 ms antes do ESRCH (membros ainda sendo colhidos). O grupo
+      // ainda existe: segue sondando até ESRCH ou o prazo.
+      if (code !== "EPERM") throw err;
     }
     if (Date.now() > deadline) {
       throw new Error(`grupo -${pid} ainda existe após ${timeoutMs}ms`);

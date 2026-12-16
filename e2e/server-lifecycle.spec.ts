@@ -44,3 +44,26 @@ test("stopServer mata filho que ignora SIGTERM com o escalonamento SIGKILL", asy
     proc.unref();
   }
 });
+// Revisão 2 F1: EPERM transitório na sonda não é falha; o grupo segue sendo
+// sondado até ESRCH. Qualquer outro errno continua sendo erro.
+test("waitForGroupGone tolera EPERM transitório e só aceita ESRCH como fim", async () => {
+  const errno = (code: string) => Object.assign(new Error(code), { code });
+  const original = process.kill;
+  const codes = ["EPERM", "EPERM", "ESRCH"];
+  let calls = 0;
+  process.kill = ((pid: number, signal?: string | number) => {
+    if (pid === -424242 && signal === 0) {
+      calls += 1;
+      throw errno(codes.shift() ?? "ESRCH");
+    }
+    return original.call(process, pid, signal);
+  }) as typeof process.kill;
+  try {
+    await waitForGroupGone(424242, 2_000);
+    expect(calls).toBe(3);
+    codes.splice(0, codes.length, "EINVAL");
+    await expect(waitForGroupGone(424242, 2_000)).rejects.toThrow("EINVAL");
+  } finally {
+    process.kill = original;
+  }
+});
