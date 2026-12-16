@@ -49,6 +49,9 @@ const chunkGate = vi.hoisted(() => {
 
 interface FakeCy {
   add: ReturnType<typeof vi.fn>;
+  batch: (fn: () => void) => void;
+  /** Classes de destaque por id, como `addClass`/`removeClass` deixariam. */
+  classes: Map<string, string>;
   center: ReturnType<typeof vi.fn>;
   dataWrites: Array<{ id: string; key: string; value: unknown }>;
   currentElements: Array<{ data: Record<string, unknown>; position?: { x: number; y: number } }>;
@@ -106,6 +109,8 @@ vi.mock("cytoscape", async () => {
       add: vi.fn((els: Array<{ data: Record<string, unknown> }>) => {
         inst.currentElements.push(...els);
       }),
+      batch: (fn: () => void) => fn(),
+      classes: new Map(),
       center: vi.fn(),
       currentElements: [...((options.elements as Array<{ data: Record<string, unknown>; position?: { x: number; y: number } }>) ?? [])],
       dataWrites: [],
@@ -125,9 +130,14 @@ vi.mock("cytoscape", async () => {
         const selected = () =>
           inst.currentElements.filter((el) => selector !== "node" || !el.data.source);
         return {
-          forEach: (cb: (node: { data: ReturnType<typeof vi.fn>; id: () => string }) => void) => {
+          forEach: (
+            cb: (node: { addClass: (cls: string) => void; data: ReturnType<typeof vi.fn>; id: () => string }) => void,
+          ) => {
             for (const el of selected()) {
               cb({
+                addClass: (cls: string) => {
+                  inst.classes.set(String(el.data.id), cls);
+                },
                 data: vi.fn((key: string, value: unknown) => {
                   inst.dataWrites.push({ id: String(el.data.id), key, value });
                   el.data[key] = value;
@@ -136,6 +146,9 @@ vi.mock("cytoscape", async () => {
                 id: () => String(el.data.id),
               });
             }
+          },
+          removeClass: () => {
+            for (const el of selected()) inst.classes.delete(String(el.data.id));
           },
           remove: vi.fn(() => {
             const gone = new Set(selected());
@@ -902,6 +915,33 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(instances.length).toBe(before + 1);
     dispose();
     delete (document as { fonts?: unknown }).fonts;
+  });
+
+  it("tapping a node colours its outgoing and incoming edges and fades the rest; background tap clears", async () => {
+    const { dispose, inst } = await setup();
+    const tapNode = (id: string) =>
+      inst.handlers.get("tap:node")!({
+        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+      });
+    // Modelo do fake: alpha→beta, beta→gamma, gamma→alpha, alpha→delta.
+    tapNode("ws/alpha");
+    await ticks();
+    const sep = (from: string, to: string) =>
+      [...inst.classes.keys()].find((id) => id.startsWith(from) && id.endsWith(to) && id !== from && id !== to)!;
+    expect(inst.classes.get(sep("ws/alpha", "ws/beta"))).toBe("graph-out");
+    expect(inst.classes.get(sep("ws/alpha", "ws/delta"))).toBe("graph-out");
+    expect(inst.classes.get(sep("ws/gamma", "ws/alpha"))).toBe("graph-in");
+    expect(inst.classes.get(sep("ws/beta", "ws/gamma"))).toBe("graph-faded");
+    expect(inst.classes.get("ws/alpha")).toBe("graph-near");
+    expect(inst.classes.get("ws/gamma")).toBe("graph-near");
+    // Legenda do popover: bolinha laranja em "sai", verde em "entra".
+    const dots = [...document.querySelectorAll('[role="dialog"] p > span[aria-hidden="true"]')].map((el) => el.className);
+    expect(dots.some((c) => c.includes("bg-primary"))).toBe(true);
+    expect(dots.some((c) => c.includes("bg-success-foreground"))).toBe(true);
+    inst.handlers.get("tap:")!({ target: inst });
+    await ticks();
+    expect(inst.classes.size).toBe(0);
+    dispose();
   });
 
   // F7: a chave longa entra no rótulo já quebrada em linhas explícitas ≤44

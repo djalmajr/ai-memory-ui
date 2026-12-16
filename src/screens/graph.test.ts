@@ -23,6 +23,7 @@ import {
   wheelZoomFactor,
   toCytoscapeColor,
   toCytoscapeElements,
+  neighbourhoodClasses,
   wrapNodeKey,
 } from "./graph";
 
@@ -386,10 +387,17 @@ describe("buildGraphStyle / readGraphTokens", () => {
       mutedForeground: "MUTED_FG",
       primary: "PRIMARY",
       ring: "RING",
+      successForeground: "SUCCESS_FG",
     });
     const edgeStyle = style.find((s) => s.selector === "edge")! as unknown as {
       css: Record<string, unknown>;
     };
+    // Destaque do nó selecionado: sai em primária, entra em verde, resto esmaece.
+    const byKey = (sel: string) =>
+      (style.find((s) => s.selector === sel) as unknown as { css: Record<string, unknown> } | undefined)?.css;
+    expect(byKey("edge.graph-out")).toMatchObject({ "line-color": "PRIMARY", "target-arrow-color": "PRIMARY" });
+    expect(byKey("edge.graph-in")).toMatchObject({ "line-color": "SUCCESS_FG", "target-arrow-color": "SUCCESS_FG" });
+    expect(byKey(".graph-faded")).toMatchObject({ opacity: 0.2 });
     expect(edgeStyle.css).toMatchObject({
       // F1: sem `color` o Cytoscape usa preto — invisível sobre o fundo escuro.
       color: "FG",
@@ -424,6 +432,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
       mutedForeground: "MUTED_FG",
       primary: "PRIMARY",
       ring: "RING",
+      successForeground: "SUCCESS_FG",
     });
     const core = style.find((s) => s.selector === "core")! as unknown as { css: Record<string, unknown> };
     expect(core.css["active-bg-opacity"]).toBe(0);
@@ -620,3 +629,21 @@ describe("minimap geometry", () => {
   });
 });
 
+
+describe("neighbourhoodClasses", () => {
+  it("marks out and in edges, the node and its neighbours, and leaves the rest out", () => {
+    const model = layout([
+      edge("ws", "a", "ws", "b"),
+      edge("ws", "c", "ws", "a"),
+      edge("ws", "d", "ws", "a"),
+      edge("ws", "b", "ws", "c"),
+    ]);
+    const ids = new Map(toCytoscapeElements(model).filter((el) => el.data?.source).map((el) => [`${el.data!.source}>${el.data!.target}`, String(el.data!.id)]));
+    const classes = neighbourhoodClasses(model, "ws/a");
+    expect(classes.get(ids.get("ws/a>ws/b")!)).toBe("graph-out");
+    expect(classes.get(ids.get("ws/c>ws/a")!)).toBe("graph-in");
+    expect(classes.get(ids.get("ws/d>ws/a")!)).toBe("graph-in");
+    expect(classes.has(ids.get("ws/b>ws/c")!)).toBe(false);
+    for (const key of ["ws/a", "ws/b", "ws/c", "ws/d"]) expect(classes.get(key)).toBe("graph-near");
+  });
+});

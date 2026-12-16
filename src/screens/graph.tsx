@@ -116,6 +116,30 @@ export function nodeNeighbours(
   };
 }
 
+/** Classes do destaque de vizinhança, todas removidas juntas ao limpar. */
+export const HIGHLIGHT_CLASSES = "graph-out graph-in graph-near graph-faded";
+
+/**
+ * Classe de cada elemento quando `key` está selecionado: setas que saem dele
+ * (`graph-out`), setas que entram (`graph-in`), ele e os vizinhos
+ * (`graph-near`). Quem não está no mapa devolvido esmaece (`graph-faded`).
+ * Os ids das setas são os de `toCytoscapeElements`.
+ */
+export function neighbourhoodClasses(model: GraphModel, key: string): Map<string, string> {
+  const classes = new Map<string, string>([[key, "graph-near"]]);
+  for (const link of model.links) {
+    const id = `${link.from}${KEY_SEP}${link.to}`;
+    if (link.from === key) {
+      classes.set(id, "graph-out");
+      if (!classes.has(link.to)) classes.set(link.to, "graph-near");
+    } else if (link.to === key) {
+      classes.set(id, "graph-in");
+      if (!classes.has(link.from)) classes.set(link.from, "graph-near");
+    }
+  }
+  return classes;
+}
+
 /** Rodapé do mapa com os dois substantivos concordando (padrão singular das chaves `_one`). */
 export function graphStatsText(projects: number, links: number): string {
   return t(() =>
@@ -262,6 +286,7 @@ export interface GraphTokens {
   mutedForeground: string;
   primary: string;
   ring: string;
+  successForeground: string;
 }
 
 // Valores claro de DESIGN.md/index.css, usados só quando a variável CSS não
@@ -276,6 +301,7 @@ const TOKEN_FALLBACKS: Required<GraphTokens> = {
   mutedForeground: "oklch(0.58 0.031 107.3)",
   primary: "oklch(0.555 0.163 48.998)",
   ring: "oklch(0.737 0.021 106.9)",
+  successForeground: "oklch(0.627 0.194 149.214)",
 };
 
 /**
@@ -319,6 +345,7 @@ export function readGraphTokens(host: Element): GraphTokens {
     mutedForeground: toCytoscapeColor(read("--muted-foreground", TOKEN_FALLBACKS.mutedForeground)),
     primary: toCytoscapeColor(read("--primary", TOKEN_FALLBACKS.primary)),
     ring: toCytoscapeColor(read("--ring", TOKEN_FALLBACKS.ring)),
+    successForeground: toCytoscapeColor(read("--success-foreground", TOKEN_FALLBACKS.successForeground)),
   };
 }
 
@@ -393,6 +420,21 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
       },
       selector: "edge",
     },
+    // Destaque do nó selecionado (pin do Djalma, 16/12): o que sai na cor
+    // primária, o que entra em verde, por cima das outras; o resto esmaece.
+    {
+      css: { "line-color": tokens.primary, "target-arrow-color": tokens.primary, "z-index": 10 },
+      selector: "edge.graph-out",
+    },
+    {
+      css: {
+        "line-color": tokens.successForeground,
+        "target-arrow-color": tokens.successForeground,
+        "z-index": 10,
+      },
+      selector: "edge.graph-in",
+    },
+    { css: { opacity: 0.2 }, selector: ".graph-faded" },
     // Os tipos do cytoscape não modelam mappers "data(...)" como string.
   ] as unknown as StylesheetJsonBlock[];
 }
@@ -634,11 +676,16 @@ async function loadCytoscape(): Promise<{ create: CytoscapeFactory; layoutName: 
 
 /** Uma metade (saídas ou entradas) do popover do nó, com o teto de itens. */
 function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title: string; total: number }) {
+  // A bolinha repete a cor da seta no mapa: laranja sai, verde entra.
+  const dot = () => (props.side === "to" ? "bg-primary" : "bg-success-foreground");
   const shown = () => props.links.slice(0, GRAPH_POPOVER_LIMIT);
   return (
     <Show when={props.total > 0}>
       <div class="flex flex-col gap-1">
-        <p class="text-xs font-medium text-muted-foreground">{props.title}</p>
+        <p class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <span aria-hidden="true" class={`size-2 shrink-0 rounded-full ${dot()}`} />
+          {props.title}
+        </p>
         <ul class="flex flex-col gap-0.5">
           <For each={shown()}>
             {(link) => (
@@ -811,6 +858,22 @@ export function GraphMapView(props: {
   // Toque no nó: destaca (anel `:selected`) e abre o popover ancorado, sem
   // navegar — navegar é o link "Abrir projeto" dentro dele. O foco vai
   // para esse link assim que o painel monta.
+  // Liga/desliga o destaque de entrada e saída do nó (ou limpa com `null`).
+  const applyHighlight = (instance: Core, key: string | null) => {
+    try {
+      instance.batch(() => {
+        instance.elements().removeClass(HIGHLIGHT_CLASSES);
+        if (!key) return;
+        const classes = neighbourhoodClasses(props.model, key);
+        instance.elements().forEach((el) => {
+          el.addClass(classes.get(el.id()) ?? "graph-faded");
+        });
+      });
+    } catch {
+      // O destaque é só visual; o popover não depende dele.
+    }
+  };
+
   const openPopover = (instance: Core, target: Parameters<typeof nodeAnchor>[1], node: ProjectNode) => {
     // Trocar de nó também fecha o popover anterior por este ponto único.
     closePopover();
@@ -821,6 +884,7 @@ export function GraphMapView(props: {
     } catch {
       // Popover não depende do anel de seleção.
     }
+    applyHighlight(instance, node.key);
     setPopoverNode(node);
     setTimeout(() => popoverEl?.querySelector("a")?.focus({ preventScroll: true }), 0);
   };
@@ -928,6 +992,7 @@ export function GraphMapView(props: {
     instance.on("tap", (event) => {
       if (event.target === instance) {
         instance.elements().unselect();
+        applyHighlight(instance, null);
         closePopover();
       }
     });
