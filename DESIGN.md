@@ -274,7 +274,7 @@ Números de overview, briefing e resultado de operação usam `StatStrip`: uma b
 
 `button-primary` uma vez por superfície, para a ação principal. O resto é `button-outline` ou `button-ghost`. Ação de linha (renomear, mover, apagar) é `button-ghost` de 28px, só ícone, com tooltip no nome da ação. Ícone 16px.
 
-Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outline`: o "Restaurar" dos backups é o padrão de fundo, borda e hover. Todo gatilho de popover da barra (`Colunas`, `Ordenar`, filtros, escopo) usa `buttonVariants({ variant: "outline" })` com `font-normal` via `cn` — nunca classe de botão escrita à mão. O filtro de faceta mantém só o `border-dashed` como marca de filtro vazio; fundo, borda e hover continuam os do outline.
+Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outline`: o "Restaurar" dos backups é o padrão de fundo, borda e hover. Todo gatilho de popover da barra de ferramentas de uma tela (`Colunas`, `Ordenar`, filtros, escopo e relatórios da auditoria, projeto de Minhas sessões) usa `buttonVariants({ variant: "outline" })` com `font-normal` via `cn` — nunca classe de botão escrita à mão. O filtro de faceta mantém só o `border-dashed` como marca de filtro vazio; fundo, borda e hover continuam os do outline. Exceção: o seletor de escopo compacto do cabeçalho da paleta de busca e o gatilho do cascader de workspace no shell formam um par próprio (`text-xs`, raio `md`, `bg-card`) e não seguem o outline.
 
 ### Campo
 
@@ -288,7 +288,7 @@ Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outlin
 - Do colocar o breadcrumb na faixa com `border-b`, com o último segmento sem link.
 - Do usar `StatStrip` / `StatCell` para número de overview.
 - Do usar botão outline no cartão de operação e icon button com tooltip na linha.
-- Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra — nunca classe de botão escrita à mão.
+- Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra de ferramentas de tela — nunca classe de botão escrita à mão (exceção: o par paleta/cascader).
 - Do abrir `ConfirmDialog` antes de ação irreversível.
 - Don't inventar hex, segunda fonte, ou `text-[…]` fora da escala.
 - Don't colocar caminho de página no título do header.

@@ -347,7 +347,7 @@ function ScopeSelect(props: {
   );
 }
 
-function ReportRun(props: {
+export function ReportRun(props: {
   curatorPending: boolean;
   lintPending: boolean;
   project: string;

@@ -2,7 +2,9 @@ import { render } from "@solidjs/web";
 import { Show, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { buttonVariants } from "~/components/button";
 import type { MyProject } from "~/lib/management-api";
+import { cn } from "~/lib/utils";
 import { ProjectFilter } from "./my-sessions";
 
 // jsdom não tem ResizeObserver, que a ScrollArea da lista usa.
@@ -74,8 +76,9 @@ describe("ProjectFilter: chip na barra da grade", () => {
     await tick();
 
     const trigger = document.querySelector<HTMLElement>("#my-sessions-project")!;
-    // Mesmo visual dos chips de faceta do DataGrid: borda tracejada.
-    expect(trigger.className).toContain("border-dashed");
+    // Mesmo visual dos chips de faceta do DataGrid: outline do Restaurar + borda tracejada.
+    const expected = cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal").split(/\s+/);
+    expect(trigger.className.split(/\s+/).sort()).toEqual([...new Set(expected)].sort());
     expect(trigger.textContent).toContain(labelOf(projects[1]));
 
     const input = await openChip();

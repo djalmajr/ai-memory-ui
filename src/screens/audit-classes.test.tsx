@@ -1,10 +1,11 @@
 import { render } from "@solidjs/web";
-import { afterEach, describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { buttonVariants } from "~/components/button";
 import { cn } from "~/lib/utils";
 
-import { FindingsTable, ScopeFilter } from "./audit";
+import { FindingsTable, ReportRun, ScopeFilter } from "./audit";
 
 globalThis.ResizeObserver ??= class {
   observe() {}
@@ -16,7 +17,10 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 afterEach(() => {
   document.body.innerHTML = "";
+  vi.unstubAllGlobals();
 });
+
+const outlineSet = () => new Set(cn(buttonVariants({ variant: "outline" }), "font-normal").split(/\s+/));
 
 describe("Auditoria: gatilho Escopo segue o padrão da grade", () => {
   it("usa as classes do botão outline, como o Restaurar", async () => {
@@ -78,6 +82,39 @@ describe("Auditoria Relatórios: cabeçalhos com a mesma fonte", () => {
       expect(th.className.split(/\s+/)).not.toContain("text-xs");
     }
     expect(document.body.textContent).toContain("a.md");
+    dispose();
+  });
+});
+
+describe("Auditoria: gatilho Relatórios segue o outline do Restaurar", () => {
+  it("tem exatamente as classes do outline + font-normal", async () => {
+    // O catálogo de projetos não importa aqui: a consulta fica pendente.
+    vi.stubGlobal("fetch", () => new Promise(() => {}));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <ReportRun
+            curatorPending={false}
+            lintPending={false}
+            project=""
+            workspace=""
+            onCurator={() => {}}
+            onLint={() => {}}
+            onProject={() => {}}
+            onWorkspace={() => {}}
+          />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await tick();
+    const btn = host.querySelector("button");
+    expect(btn).not.toBeNull();
+    const classes = new Set(btn!.className.split(/\s+/));
+    expect([...classes].sort()).toEqual([...outlineSet()].sort());
     dispose();
   });
 });
