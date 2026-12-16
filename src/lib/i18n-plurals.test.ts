@@ -105,6 +105,35 @@ describe("plurais: catálogos nos três idiomas", () => {
     );
   });
 
+  it("graph_stats concorda os dois substantivos nos três idiomas", () => {
+    const stats = [
+      { locale: "en" as Locale, oneOne: "1 project · 1 link", oneProject: "1 project · 2 links", oneLink: "2 projects · 1 link", other: "2 projects · 3 links" },
+      { locale: "pt-BR" as Locale, oneOne: "1 projeto · 1 ligação", oneProject: "1 projeto · 2 ligações", oneLink: "2 projetos · 1 ligação", other: "2 projetos · 3 ligações" },
+      { locale: "es" as Locale, oneOne: "1 proyecto · 1 enlace", oneProject: "1 proyecto · 2 enlaces", oneLink: "2 proyectos · 1 enlace", other: "2 proyectos · 3 enlaces" },
+    ];
+    for (const c of stats) {
+      expect(m.graph_stats_one({ projects: 1, links: 1 }, { locale: c.locale })).toBe(c.oneOne);
+      expect(m.graph_stats_one_project({ projects: 1, links: 2 }, { locale: c.locale })).toBe(c.oneProject);
+      expect(m.graph_stats_one_link({ projects: 2, links: 1 }, { locale: c.locale })).toBe(c.oneLink);
+      expect(m.graph_stats({ projects: 2, links: 3 }, { locale: c.locale })).toBe(c.other);
+    }
+  });
+
+  it("graph_list_truncated_one (total = 1) nos três idiomas", () => {
+    expect(m.graph_list_truncated_one({ shown: 1, total: 1 }, { locale: "en" })).toBe(
+      "Showing 1 of 1 link — refine the filter to see the rest.",
+    );
+    expect(m.graph_list_truncated_one({ shown: 1, total: 1 }, { locale: "pt-BR" })).toBe(
+      "Mostrando 1 de 1 ligação — refine o filtro para ver o resto.",
+    );
+    expect(m.graph_list_truncated_one({ shown: 1, total: 1 }, { locale: "es" })).toBe(
+      "Mostrando 1 de 1 enlace — refina el filtro para ver el resto.",
+    );
+    expect(m.graph_list_truncated({ shown: 1, total: 2 }, { locale: "en" })).toBe(
+      "Showing 1 of 2 links — refine the filter to see the rest.",
+    );
+  });
+
   it("mensagens com várias contagens usam rótulo:valor (sem concordância)", () => {
     expect(m.home_ws_meta({ projects: 1, docs: 1 }, { locale: "pt-BR" })).toBe(
       "projetos: 1 · docs: 1",

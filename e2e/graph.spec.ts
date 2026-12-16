@@ -160,12 +160,15 @@ interface CyNodeLike {
   data: (name: string) => unknown;
   id: () => string;
   renderedPosition: () => { x: number; y: number };
+  selected: () => boolean;
 }
 
 interface CyLike {
   center: (arg: unknown) => void;
+  container: () => HTMLElement;
   edges: () => CyEdgeLike[];
   nodes: () => CyNodeLike[];
+  pan: () => { x: number; y: number };
   zoom: ((arg: { level: number; renderedPosition: { x: number; y: number } }) => void) &
     (() => number);
 }
@@ -420,6 +423,138 @@ test("mapa do /graph desenha com 18 projetos (tema escuro), peso legível e sem 
   const warnings = await openGraph(page, "dark");
   await expect(page.getByText("18 projects · 21 links").first()).toBeVisible();
   await expectMapDrawn(page, warnings, testInfo, "dark");
+});
+
+// Ordem esperada da tabela: total de ligações (saem+entram) decrescente,
+// empate pela chave — a mesma regra de `sortProjectNodesByLinks`.
+function expectedProjectOrder(): string[] {
+  const counts = new Map<string, { inbound: number; outbound: number }>();
+  const bump = (key: string, side: "inbound" | "outbound") => {
+    const entry = counts.get(key) ?? { inbound: 0, outbound: 0 };
+    entry[side] += 1;
+    counts.set(key, entry);
+  };
+  for (const e of EDGES) {
+    bump(`${e.from_workspace}/${e.from_project}`, "outbound");
+    bump(`${e.to_workspace}/${e.to_project}`, "inbound");
+  }
+  return [...counts.entries()]
+    .sort(([ka, a], [kb, b]) => b.inbound + b.outbound - (a.inbound + a.outbound) || (ka < kb ? -1 : ka > kb ? 1 : 0))
+    .map(([key]) => key);
+}
+
+async function cyProbe(page: Page): Promise<{ pan: { x: number; y: number }; zoom: number }> {
+  return page.evaluate(() => {
+    const host = [...document.querySelectorAll("div")].find(
+      (el) => (el as unknown as { _cyreg?: { cy?: unknown } })._cyreg?.cy,
+    );
+    if (!host) throw new Error("instância do Cytoscape não encontrada no container");
+    const cy = (host as unknown as { _cyreg: { cy: CyLike } })._cyreg.cy;
+    return { pan: cy.pan(), zoom: cy.zoom() };
+  });
+}
+
+async function nodeScreenState(
+  page: Page,
+  key: string,
+): Promise<{ h: number; selected: boolean; w: number; x: number; y: number }> {
+  return page.evaluate((nodeKey: string) => {
+    const host = [...document.querySelectorAll("div")].find(
+      (el) => (el as unknown as { _cyreg?: { cy?: unknown } })._cyreg?.cy,
+    );
+    if (!host) throw new Error("instância do Cytoscape não encontrada no container");
+    const cy = (host as unknown as { _cyreg: { cy: CyLike } })._cyreg.cy;
+    const node = cy.nodes().find((candidate) => candidate.id() === nodeKey);
+    if (!node) throw new Error(`nó ${nodeKey} não encontrado`);
+    const container = cy.container();
+    const pos = node.renderedPosition();
+    return {
+      h: container.clientHeight,
+      selected: node.selected(),
+      w: container.clientWidth,
+      x: pos.x,
+      y: pos.y,
+    };
+  }, key);
+}
+
+// Pins do Djalma (tabela, roda, minimapa) num navegador de verdade: roda sem
+// modificador sobre o canvas muda o zoom; o clique no minimapa move a vista;
+// o clique na linha centraliza e destaca o nó; console limpo no fim.
+async function expectGraphUi(
+  page: Page,
+  warnings: string[],
+  testInfo: { outputPath: (name: string) => string },
+  theme: string,
+) {
+  await expect(page.getByText("18 projects · 21 links").first()).toBeVisible();
+  let pixels: PixelReport = { distinct: 0, h: 0, nonTransparent: 0, spanH: 0, spanW: 0, w: 0 };
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    pixels = await pixelProbe(page);
+    if (pixels.nonTransparent > 2000 && pixels.distinct > 10) break;
+    await page.waitForTimeout(500);
+  }
+  expect(pixels.nonTransparent, "mapa não desenhou").toBeGreaterThan(2000);
+
+  const minimap = page.locator('[data-testid="graph-minimap"]');
+  await expect(minimap).toBeVisible();
+
+  // Roda sem modificador sobre o canvas: zoom sobe.
+  const frame = page.locator('[role="group"][aria-label="Project map"]').first();
+  const frameBox = await frame.boundingBox();
+  expect(frameBox, "quadro do mapa sem caixa").not.toBeNull();
+  const before = await cyProbe(page);
+  await page.mouse.move(frameBox!.x + frameBox!.width / 2, frameBox!.y + frameBox!.height / 2);
+  await page.mouse.wheel(0, -500);
+  await page.waitForTimeout(400);
+  const afterWheel = await cyProbe(page);
+  expect(afterWheel.zoom, `roda não mudou o zoom: ${before.zoom} -> ${afterWheel.zoom}`).toBeGreaterThan(before.zoom);
+
+  // Clique no minimapa (canto inferior esquerdo do desenho): a vista move.
+  await minimap.click({ position: { x: 12, y: 100 } });
+  await page.waitForTimeout(400);
+  const afterMinimap = await cyProbe(page);
+  const moved = Math.hypot(afterMinimap.pan.x - afterWheel.pan.x, afterMinimap.pan.y - afterWheel.pan.y);
+  expect(moved, `clique no minimapa não moveu a vista (pan ${JSON.stringify(afterWheel.pan)} -> ${JSON.stringify(afterMinimap.pan)})`).toBeGreaterThan(5);
+
+  // Tabela: título, ordem por total de ligações e contagens.
+  const heading = page.getByText("Projects in the map");
+  await heading.scrollIntoViewIfNeeded();
+  await expect(heading).toBeVisible();
+  // Escopo pela section da tabela: a aba Links (oculta) tem outra tabela no DOM.
+  const projectRows = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Projects in the map" }) })
+    .locator("tbody tr");
+  const rowKeys = await projectRows.evaluateAll((rows) =>
+    rows.map((row) => row.querySelector("td")?.textContent?.trim()),
+  );
+  expect(rowKeys).toEqual(expectedProjectOrder());
+
+  // Clique na linha: centraliza e destaca o nó no canvas.
+  const targetKey = "centralit/demo-grafo-01";
+  await projectRows.filter({ hasText: targetKey }).first().click();
+  await page.waitForTimeout(400);
+  const nodeState = await nodeScreenState(page, targetKey);
+  expect(nodeState.selected, `nó ${targetKey} não destacado: ${JSON.stringify(nodeState)}`).toBe(true);
+  expect(Math.abs(nodeState.x - nodeState.w / 2), `nó fora do centro: ${JSON.stringify(nodeState)}`).toBeLessThan(4);
+  expect(Math.abs(nodeState.y - nodeState.h / 2), `nó fora do centro: ${JSON.stringify(nodeState)}`).toBeLessThan(4);
+
+  await page.screenshot({ path: testInfo.outputPath(`graph-ui-${theme}.png`), fullPage: true });
+  expect(warnings).toEqual([]);
+}
+
+test("tabela, roda sem modificador e minimapa funcionam (tema claro), sem avisos", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const warnings = await openGraph(page, "light");
+  await expectGraphUi(page, warnings, testInfo, "light");
+});
+
+test("tabela, roda sem modificador e minimapa funcionam (tema escuro), sem avisos", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const warnings = await openGraph(page, "dark");
+  await expectGraphUi(page, warnings, testInfo, "dark");
 });
 
 async function expectLongKeyFits(

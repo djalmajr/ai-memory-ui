@@ -1,14 +1,16 @@
 import { useQuery } from "~/lib/query";
 import { Link, useNavigate } from "@tanstack/solid-router";
 import type { Core, CytoscapeOptions, ElementDefinition, StylesheetJsonBlock } from "cytoscape";
-import { CircleHelp } from "~/components/icons";
+import { CircleHelp, Scan, ZoomIn, ZoomOut } from "~/components/icons";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
 import { Button } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
 import { graph } from "~/lib/api";
 import { t, useLocale } from "~/lib/i18n";
@@ -104,6 +106,26 @@ export function layout(edges: CrossProjectEdge[]): { links: ProjectLink[]; nodes
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, info]) => ({ ...info, key }));
   return { links: [...weights.values()], nodes };
+}
+
+/** Linhas da tabela de projetos: total de ligações (saem+entram) decrescente; empate pela chave. */
+export function sortProjectNodesByLinks(nodes: ProjectNode[]): ProjectNode[] {
+  return [...nodes].sort(
+    (a, b) => b.inbound + b.outbound - (a.inbound + a.outbound) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  );
+}
+
+/** Rodapé do mapa com os dois substantivos concordando (padrão singular das chaves `_one`). */
+export function graphStatsText(projects: number, links: number): string {
+  return t(() =>
+    projects === 1
+      ? links === 1
+        ? m.graph_stats_one({ links, projects })
+        : m.graph_stats_one_project({ links, projects })
+      : links === 1
+        ? m.graph_stats_one_link({ links, projects })
+        : m.graph_stats({ links, projects }),
+  );
 }
 
 type GraphModel = ReturnType<typeof layout>;
@@ -359,9 +381,10 @@ export function buildGraphStyle(tokens: GraphTokens): StylesheetJsonBlock[] {
 }
 
 /**
- * Opções da instância. `userZoomingEnabled: false` faz a roda sem
- * modificador rolar a página (o zoom à mão, com Ctrl/⌘, é tratado em
- * `onGraphWheel`); o zoom programático dos botões continua liberado.
+ * Opções da instância. `userZoomingEnabled: false` porque quem trata a roda
+ * é `onGraphWheel` (toda roda sobre o canvas dá zoom, não só Ctrl/⌘+roda) —
+ * sem isto o Cytoscape somaria o zoom dele ao nosso; o zoom programático
+ * dos botões continua liberado.
  * O layout de verdade (fcose) NÃO entra aqui: ele é rodado à mão
  * (`runGraphLayout`) para o `fit` acontecer só quando termina. Entra só o
  * `preset`: sem `options.layout` o construtor roda o `grid` síncrono e
@@ -375,7 +398,10 @@ export function buildCytoscapeOptions(args: {
   style: StylesheetJsonBlock[];
 }): CytoscapeOptions {
   return {
-    autounselectify: true,
+    // `false` porque o destaque da tabela usa `select()` programático — com
+    // `true` os elementos nascem não-selecionáveis e o `select()` é no-op.
+    // O toque no fundo limpa a seleção à mão (`wireEvents`).
+    autounselectify: false,
     boxSelectionEnabled: false,
     container: args.container,
     elements: args.elements,
@@ -411,9 +437,99 @@ export function runGraphLayout(instance: Core, layoutName: string, isLive: () =>
   lay.run();
 }
 
-/** Zoom à mão: só Ctrl/⌘ + roda, centrado no cursor; sem modificador a página rola. */
+/**
+ * Minimapa próprio (canvas 2D sobre as posições/caixas do modelo): tamanho
+ * CSS em px; o backing é o dobro para nitidez, com `setTransform(2, …)` no
+ * desenho. O `cytoscape-navigator@2.0.2` foi avaliado e preterido: peer
+ * `cytoscape ^3.0.0` e MIT serviam, mas é UMD sem tipos (main CJS), sem
+ * release desde 2022-06 e instancia um segundo Cytoscape inteiro — o canvas
+ * próprio reaproveita tokens/posições e não soma dependência ao chunk.
+ */
+export const MINIMAP_WIDTH = 160;
+export const MINIMAP_HEIGHT = 112;
+export const MINIMAP_PADDING = 8;
+
+export interface MinimapBounds {
+  maxX: number;
+  maxY: number;
+  minX: number;
+  minY: number;
+}
+
+export interface MinimapTransform {
+  offsetX: number;
+  offsetY: number;
+  scale: number;
+}
+
+/** Caixa que contém todos os nós (centro ± meia caixa); `null` sem itens. */
+export function minimapBounds(
+  items: ReadonlyArray<{ height: number; width: number; x: number; y: number }>,
+): MinimapBounds | null {
+  if (items.length === 0) return null;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let minX = Infinity;
+  let minY = Infinity;
+  for (const item of items) {
+    minX = Math.min(minX, item.x - item.width / 2);
+    maxX = Math.max(maxX, item.x + item.width / 2);
+    minY = Math.min(minY, item.y - item.height / 2);
+    maxY = Math.max(maxY, item.y + item.height / 2);
+  }
+  return { maxX, maxY, minX, minY };
+}
+
+/** Escala que cabe a caixa no minimapa com padding, centrando a folga do eixo maior. */
+export function minimapTransform(
+  bounds: MinimapBounds,
+  width: number,
+  height: number,
+  padding: number,
+): MinimapTransform {
+  const rawW = bounds.maxX - bounds.minX;
+  const rawH = bounds.maxY - bounds.minY;
+  const availW = Math.max(width - padding * 2, 1);
+  const availH = Math.max(height - padding * 2, 1);
+  const scale = Math.min(availW / Math.max(rawW, 1), availH / Math.max(rawH, 1));
+  return {
+    offsetX: padding + (availW - rawW * scale) / 2 - bounds.minX * scale,
+    offsetY: padding + (availH - rawH * scale) / 2 - bounds.minY * scale,
+    scale,
+  };
+}
+
+export function minimapToCanvas(
+  transform: MinimapTransform,
+  point: { x: number; y: number },
+): { x: number; y: number } {
+  return { x: point.x * transform.scale + transform.offsetX, y: point.y * transform.scale + transform.offsetY };
+}
+
+export function minimapToModel(
+  transform: MinimapTransform,
+  point: { x: number; y: number },
+): { x: number; y: number } {
+  return { x: (point.x - transform.offsetX) / transform.scale, y: (point.y - transform.offsetY) / transform.scale };
+}
+
+/** Retângulo da área visível (`cy.extent()`) em px do minimapa. */
+export function minimapViewportRect(
+  transform: MinimapTransform,
+  extent: { x1: number; x2: number; y1: number; y2: number },
+): { height: number; width: number; x: number; y: number } {
+  const topLeft = minimapToCanvas(transform, { x: extent.x1, y: extent.y1 });
+  const bottomRight = minimapToCanvas(transform, { x: extent.x2, y: extent.y2 });
+  return {
+    height: bottomRight.y - topLeft.y,
+    width: bottomRight.x - topLeft.x,
+    x: topLeft.x,
+    y: topLeft.y,
+  };
+}
+
+/** Roda do mouse sobre o canvas (com ou sem Ctrl/⌘; pinch de trackpad é Ctrl+roda): zoom centrado no cursor. */
 export function onGraphWheel(cy: Core, event: WheelEvent): void {
-  if (!event.ctrlKey && !event.metaKey) return;
   if (event.deltaY === 0) return;
   event.preventDefault();
   const rect = (event.currentTarget as Element).getBoundingClientRect();
@@ -495,10 +611,12 @@ async function loadCytoscape(): Promise<{ create: CytoscapeFactory; layoutName: 
 }
 
 /**
- * O quadro do mapa: canvas Cytoscape (fcose) com zoom (botões, Ctrl/⌘+roda,
- * teclado), arrasto do fundo e dos nós. O canvas não é navegável por
- * teclado, então abaixo vai uma lista focável de projetos (Tab/Enter) —
- * a aba Links continua como alternativa acessível completa.
+ * O quadro do mapa: canvas Cytoscape (fcose) com zoom (botões, roda do
+ * mouse, teclado), arrasto do fundo e dos nós, e um minimapa em canvas no
+ * canto inferior esquerdo (clicar/arrastar move a vista). O canvas não é
+ * navegável por teclado, então abaixo vai uma tabela focável de projetos
+ * (Tab/Enter centraliza e destaca o nó) — a aba Links continua como
+ * alternativa acessível completa.
  */
 export function GraphMapView(props: { model: GraphModel; onSelect: (node: ProjectNode) => void }) {
   const [loadState, setLoadState] = createSignal<"error" | "loading" | "ready">("loading");
@@ -509,6 +627,16 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   let cancelled = false;
   let appliedModel: GraphModel | null = null;
   let grab: { id: string; x: number; y: number } | null = null;
+  const [selectedKey, setSelectedKey] = createSignal<string | undefined>(undefined);
+  const sortedNodes = createMemo(() => sortProjectNodesByLinks(props.model.nodes));
+  // Espelho síncrono do destaque: escritas de signal do Solid 2 são
+  // encenadas (`get()` lê o valor velho até o microtask), então a guarda do
+  // `unselect` lê esta variável, não o signal.
+  let selectedNodeKey: string | undefined;
+  let pendingHighlight: string | undefined;
+  let miniCanvas: HTMLCanvasElement | undefined;
+  let miniTokens: GraphTokens | null = null;
+  let miniDragging = false;
 
   const zoomAtCentre = (factor: number) => {
     if (!cy) return;
@@ -516,6 +644,120 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   };
   const fit = () => {
     cy?.fit(undefined, 24);
+  };
+
+  const applyHighlight = (instance: Core, key: string) => {
+    const el = instance.getElementById(key);
+    if (!el || el.length === 0) return;
+    instance.elements().unselect();
+    el.select();
+    instance.center(el);
+  };
+
+  // Clique/Enter na linha da tabela: destaca (anel `:selected` dos tokens) e
+  // centraliza sem navegar; antes de o Cytoscape carregar, fica pendente e
+  // aplica no primeiro `layoutstop`.
+  const highlightNode = (node: ProjectNode) => {
+    selectedNodeKey = node.key;
+    setSelectedKey(node.key);
+    if (!cy) {
+      pendingHighlight = node.key;
+      return;
+    }
+    applyHighlight(cy, node.key);
+  };
+
+  const minimapItems = (instance: Core) =>
+    instance.nodes().toArray().map((node) => ({
+      height: Number(node.data("nodeHeight")) || 52,
+      width: Number(node.data("nodeWidth")) || 110,
+      x: node.position().x,
+      y: node.position().y,
+    }));
+
+  // Redesenha o minimapa (grafo inteiro + retângulo da vista) a partir das
+  // posições/caixas vigentes; sem 2D (jsdom) sai calado.
+  const drawMinimap = () => {
+    if (!cy || !miniCanvas) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = miniCanvas.getContext("2d");
+    } catch {
+      return;
+    }
+    if (!ctx) return;
+    // Canvas parcial (mock de teste sem a API de desenho): o minimapa é
+    // decorativo e nunca pode derrubar o mapa por causa disto.
+    if (typeof ctx.setTransform !== "function" || typeof ctx.beginPath !== "function") return;
+    const items = minimapItems(cy);
+    const bounds = minimapBounds(items);
+    if (!bounds) return;
+    const tr = minimapTransform(bounds, MINIMAP_WIDTH, MINIMAP_HEIGHT, MINIMAP_PADDING);
+    const tokens = (miniTokens ??= readGraphTokens(miniCanvas));
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
+    ctx.clearRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+    ctx.fillStyle = tokens.background;
+    ctx.fillRect(0, 0, MINIMAP_WIDTH, MINIMAP_HEIGHT);
+    ctx.save();
+    ctx.strokeStyle = tokens.mutedForeground;
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    cy.edges().forEach((edge) => {
+      const a = minimapToCanvas(tr, edge.source().position());
+      const b = minimapToCanvas(tr, edge.target().position());
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    });
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    for (const item of items) {
+      const centre = minimapToCanvas(tr, item);
+      const w = Math.max(1, item.width * tr.scale);
+      const h = Math.max(1, item.height * tr.scale);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") ctx.roundRect(centre.x - w / 2, centre.y - h / 2, w, h, 2);
+      else ctx.rect(centre.x - w / 2, centre.y - h / 2, w, h);
+      ctx.fillStyle = tokens.accent;
+      ctx.fill();
+      ctx.strokeStyle = tokens.primary;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    const vp = minimapViewportRect(tr, cy.extent());
+    ctx.fillStyle = tokens.primary;
+    ctx.globalAlpha = 0.12;
+    ctx.fillRect(vp.x, vp.y, vp.width, vp.height);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = tokens.primary;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(vp.x, vp.y, vp.width, vp.height);
+    ctx.restore();
+  };
+
+  // Ponto do clique/arrasto no minimapa em coordenadas do modelo (reescala
+  // pelo retângulo CSS, para o backing 2x não vazar para a conta).
+  const minimapModelPoint = (clientX: number, clientY: number) => {
+    if (!cy || !miniCanvas) return null;
+    const rect = miniCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const bounds = minimapBounds(minimapItems(cy));
+    if (!bounds) return null;
+    const tr = minimapTransform(bounds, MINIMAP_WIDTH, MINIMAP_HEIGHT, MINIMAP_PADDING);
+    return minimapToModel(tr, {
+      x: (clientX - rect.left) * (MINIMAP_WIDTH / rect.width),
+      y: (clientY - rect.top) * (MINIMAP_HEIGHT / rect.height),
+    });
+  };
+
+  const moveMinimapView = (event: PointerEvent) => {
+    const point = minimapModelPoint(event.clientX, event.clientY);
+    if (!point || !cy) return;
+    // `center()` do Cytoscape só aceita elementos; centrar um ponto do
+    // modelo é `pan` calculado: modelo*zoom + pan = centro do container.
+    const zoom = cy.zoom();
+    cy.pan({ x: cy.width() / 2 - point.x * zoom, y: cy.height() / 2 - point.y * zoom });
+    drawMinimap();
   };
 
   const wireEvents = (instance: Core) => {
@@ -535,6 +777,30 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         if (movedPx > DRAG_THRESHOLD_PX) return;
       }
       props.onSelect(node);
+    });
+    instance.on("tap", (event) => {
+      if (event.target === instance) {
+        instance.elements().unselect();
+        selectedNodeKey = undefined;
+        setSelectedKey(undefined);
+      }
+    });
+    instance.on("unselect", "node", (event) => {
+      if (selectedNodeKey === event.target.id()) {
+        selectedNodeKey = undefined;
+        setSelectedKey(undefined);
+      }
+    });
+    instance.on("pan zoom resize layoutstop dragfree", () => drawMinimap());
+    instance.on("layoutstop", () => {
+      const pending = pendingHighlight;
+      if (!pending) return;
+      pendingHighlight = undefined;
+      // Depois do `fit` do `runGraphLayout` (mesmo `layoutstop`, registrado
+      // depois): o timer roda após os callbacks síncronos do evento.
+      setTimeout(() => {
+        if (!cancelled && cy === instance) applyHighlight(instance, pending);
+      }, 0);
     });
   };
 
@@ -599,6 +865,9 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
           node.data("nodeHeight", box.height);
         }
       });
+      // Tema/idioma/modelo mudaram as cores ou as caixas: o minimapa redesenha.
+      miniTokens = null;
+      drawMinimap();
     },
   );
 
@@ -651,27 +920,39 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
         onKeyDown={onFrameKeyDown}
       >
         <div class="absolute top-2 right-2 z-10 flex items-center gap-1">
-          <Button
-            aria-label={t(() => m.graph_zoom_in())}
-            size="icon-sm"
-            type="button"
-            variant="outline"
-            onClick={() => zoomAtCentre(ZOOM_STEP)}
-          >
-            +
-          </Button>
-          <Button
-            aria-label={t(() => m.graph_zoom_out())}
-            size="icon-sm"
-            type="button"
-            variant="outline"
-            onClick={() => zoomAtCentre(1 / ZOOM_STEP)}
-          >
-            -
-          </Button>
-          <Button size="sm" type="button" variant="outline" onClick={fit}>
-            {t(() => m.graph_zoom_fit())}
-          </Button>
+          <Tooltip content={t(() => m.graph_zoom_in())}>
+            <Button
+              aria-label={t(() => m.graph_zoom_in())}
+              size="icon-sm"
+              type="button"
+              variant="outline"
+              onClick={() => zoomAtCentre(ZOOM_STEP)}
+            >
+              <ZoomIn size={16} />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t(() => m.graph_zoom_out())}>
+            <Button
+              aria-label={t(() => m.graph_zoom_out())}
+              size="icon-sm"
+              type="button"
+              variant="outline"
+              onClick={() => zoomAtCentre(1 / ZOOM_STEP)}
+            >
+              <ZoomOut size={16} />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t(() => m.graph_zoom_fit())}>
+            <Button
+              aria-label={t(() => m.graph_zoom_fit())}
+              size="icon-sm"
+              type="button"
+              variant="outline"
+              onClick={fit}
+            >
+              <Scan size={16} />
+            </Button>
+          </Tooltip>
         </div>
         <div class="relative h-96 w-full">
           {/* Sem `absolute` de propósito: o CSS que o Cytoscape injeta no
@@ -692,23 +973,68 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
               </Button>
             </div>
           </Show>
+          <div
+            aria-label={t(() => m.graph_minimap_title())}
+            class="absolute bottom-2 left-2 z-10 cursor-pointer touch-none overflow-hidden rounded-md border border-hairline bg-background shadow-sm"
+            data-testid="graph-minimap"
+            role="img"
+            onPointerCancel={() => {
+              miniDragging = false;
+            }}
+            onPointerDown={(event) => {
+              miniDragging = true;
+              event.currentTarget.setPointerCapture?.(event.pointerId);
+              moveMinimapView(event);
+            }}
+            onPointerMove={(event) => {
+              if (miniDragging) moveMinimapView(event);
+            }}
+            onPointerUp={() => {
+              miniDragging = false;
+            }}
+          >
+            <canvas class="block h-28 w-40" height={MINIMAP_HEIGHT * 2} ref={miniCanvas} width={MINIMAP_WIDTH * 2} />
+          </div>
         </div>
       </div>
-      <ul aria-label={t(() => m.graph_map_title())} class="flex flex-wrap gap-1.5">
-        <For each={props.model.nodes}>
-          {(node) => (
-            <li>
-              <Link
-                class="inline-block rounded-md border border-hairline px-2 py-1 font-mono text-xs text-foreground outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
-                params={{ project: node.project, workspace: node.workspace }}
-                to="/s/$workspace/$project"
-              >
-                {node.key} · {t(() => m.graph_node_degree({ inbound: node.inbound, outbound: node.outbound }))}
-              </Link>
-            </li>
-          )}
-        </For>
-      </ul>
+      <section class="flex flex-col gap-1.5">
+        <h3 class="text-sm font-medium">{t(() => m.graph_projects_title())}</h3>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t(() => m.graph_col_project())}</TableHead>
+              <TableHead class="text-right">{t(() => m.graph_col_out())}</TableHead>
+              <TableHead class="text-right">{t(() => m.graph_col_in())}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            <For each={sortedNodes()}>
+              {(node) => (
+                <TableRow
+                  class={
+                    selectedKey() === node.key
+                      ? "cursor-pointer bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      : "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  }
+                  data-state={selectedKey() === node.key ? "selected" : undefined}
+                  tabindex="0"
+                  onClick={() => highlightNode(node)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      highlightNode(node);
+                    }
+                  }}
+                >
+                  <TableCell>{node.key}</TableCell>
+                  <TableCell class="text-right tabular-nums">{node.outbound}</TableCell>
+                  <TableCell class="text-right tabular-nums">{node.inbound}</TableCell>
+                </TableRow>
+              )}
+            </For>
+          </TableBody>
+        </Table>
+      </section>
     </div>
   );
 }
@@ -780,7 +1106,7 @@ export function GraphScreen() {
                 <GraphMapView model={model()} onSelect={goToProject} />
               </div>
               <p class="text-right text-xs text-muted-foreground">
-                {t(() => m.graph_stats({ links: data().edges.length, projects: model().nodes.length }))}
+                {graphStatsText(model().nodes.length, data().edges.length)}
               </p>
               </TabsContent>
 
@@ -809,7 +1135,7 @@ export function GraphScreen() {
                   ]}
                 />
                 <p class="text-right text-xs text-muted-foreground">
-                  {t(() => m.graph_stats({ links: data().edges.length, projects: model().nodes.length }))}
+                  {graphStatsText(model().nodes.length, data().edges.length)}
                 </p>
               </TabsContent>
             </Tabs>

@@ -185,10 +185,10 @@
   "graph_map_title": "Project map",
   "graph_node_degree": "{outbound} out · {inbound} in",
   "graph_stats": "{projects} projects · {links} links",
-  "graph_zoom_fit": "Fit",
+  "graph_zoom_fit": "Fit to screen",
   "graph_zoom_in": "Zoom in",
   "graph_zoom_out": "Zoom out",
-  "graph_subtitle": "Each edge is a page linking into another project via [[project:path.md]]; the number is how many links the pair carries.",
+  "graph_subtitle": "Each edge is a page linking into another project via [[project:path.md]]; the number is how many links the pair carries. Mouse wheel zooms the map; dragging moves the view.",
   "handoffs_all_owners": "all owners (Root)",
   "handoffs_col_accepted": "Accepted by/at",
   "handoffs_col_agent": "Agent",
@@ -867,5 +867,14 @@
   "theme_toggle_aria": "Toggle color theme",
   "user_account_aria": "Account",
   "config_status_unknown": "No current embedding",
-  "search_input_aria": "Search memory"
+  "search_input_aria": "Search memory",
+  "graph_stats_one_project": "{projects} project · {links} links",
+  "graph_stats_one_link": "{projects} projects · {links} link",
+  "graph_stats_one": "{projects} project · {links} link",
+  "graph_list_truncated_one": "Showing {shown} of {total} link — refine the filter to see the rest.",
+  "graph_col_project": "Project",
+  "graph_col_in": "In",
+  "graph_col_out": "Out",
+  "graph_projects_title": "Projects in the map",
+  "graph_minimap_title": "Project map minimap"
 }

@@ -6,7 +6,23 @@ import { switchLocale } from "~/lib/i18n";
 import { setTheme } from "~/lib/theme";
 import type { CrossProjectEdge } from "~/lib/types";
 
-import { GraphMapView, layout } from "./graph";
+import {
+  GraphMapView,
+  MINIMAP_HEIGHT,
+  MINIMAP_PADDING,
+  MINIMAP_WIDTH,
+  layout,
+  minimapBounds,
+  minimapToModel,
+  minimapTransform,
+} from "./graph";
+
+// jsdom não tem ResizeObserver, que a ScrollArea do Table usa.
+globalThis.ResizeObserver ??= class {
+  disconnect() {}
+  observe() {}
+  unobserve() {}
+} as unknown as typeof ResizeObserver;
 
 // Cytoscape mockado: jsdom não tem canvas; o fake captura as opções, os
 // handlers (tap/grab) e as chamadas de zoom/fit/destroy para afirmar a
@@ -33,20 +49,29 @@ const chunkGate = vi.hoisted(() => {
 
 interface FakeCy {
   add: ReturnType<typeof vi.fn>;
+  center: ReturnType<typeof vi.fn>;
   dataWrites: Array<{ id: string; key: string; value: unknown }>;
-  currentElements: Array<{ data: Record<string, unknown> }>;
+  currentElements: Array<{ data: Record<string, unknown>; position?: { x: number; y: number } }>;
   destroy: ReturnType<typeof vi.fn>;
+  edges: ReturnType<typeof vi.fn>;
   elements: ReturnType<typeof vi.fn>;
+  extent: ReturnType<typeof vi.fn>;
   fit: ReturnType<typeof vi.fn>;
+  getElementById: ReturnType<typeof vi.fn>;
   handlers: Map<string, (event: unknown) => void>;
+  height: ReturnType<typeof vi.fn>;
   labelWrites: Array<{ id: string; label: string }>;
   layout: ReturnType<typeof vi.fn>;
   layoutStop: (() => void) | null;
   level: number;
+  nodes: ReturnType<typeof vi.fn>;
   on: ReturnType<typeof vi.fn>;
   options: Record<string, unknown>;
+  pan: ReturnType<typeof vi.fn>;
   resize: ReturnType<typeof vi.fn>;
+  selectedId: string | null;
   style: ReturnType<typeof vi.fn>;
+  width: ReturnType<typeof vi.fn>;
   zoom: ReturnType<typeof vi.fn>;
 }
 
@@ -60,13 +85,42 @@ vi.mock("cytoscape", async () => {
     if (chunkGate.failCreate) throw new Error("chunk load failed");
     chunkGate.onCreate?.();
     const handlers = new Map<string, (event: unknown) => void>();
+    const nodeLike = (el: { data: Record<string, unknown>; position?: { x: number; y: number } }) => {
+      const like = {
+        data: (key: string) => el.data[key],
+        id: () => String(el.data.id),
+        length: 1,
+        position: () => el.position ?? { x: 0, y: 0 },
+        select: vi.fn(() => {
+          inst.selectedId = String(el.data.id);
+          return like;
+        }),
+      };
+      return like;
+    };
+    const nodeLikeById = (id: string) => {
+      const el = inst.currentElements.find((candidate) => String(candidate.data.id) === id);
+      return el ? nodeLike(el) : nodeLike({ data: { id } });
+    };
     const inst: FakeCy = {
       add: vi.fn((els: Array<{ data: Record<string, unknown> }>) => {
         inst.currentElements.push(...els);
       }),
-      currentElements: [...((options.elements as Array<{ data: Record<string, unknown> }>) ?? [])],
+      center: vi.fn(),
+      currentElements: [...((options.elements as Array<{ data: Record<string, unknown>; position?: { x: number; y: number } }>) ?? [])],
       dataWrites: [],
       destroy: vi.fn(),
+      edges: vi.fn(() => {
+        const likes = inst.currentElements
+          .filter((el) => el.data.source)
+          .map((el) => ({
+            data: (key: string) => el.data[key],
+            id: () => String(el.data.id),
+            source: () => nodeLikeById(String(el.data.source)),
+            target: () => nodeLikeById(String(el.data.target)),
+          }));
+        return { forEach: (cb: (edge: (typeof likes)[number]) => void) => likes.forEach(cb), toArray: () => likes };
+      }),
       elements: vi.fn((selector?: string) => {
         const selected = () =>
           inst.currentElements.filter((el) => selector !== "node" || !el.data.source);
@@ -87,10 +141,21 @@ vi.mock("cytoscape", async () => {
             const gone = new Set(selected());
             inst.currentElements = inst.currentElements.filter((el) => !gone.has(el));
           }),
+          unselect: vi.fn(() => {
+            const prev = inst.selectedId;
+            inst.selectedId = null;
+            if (prev) handlers.get("unselect:node")?.({ target: { id: () => prev } });
+          }),
         };
       }),
+      extent: vi.fn(() => ({ h: 300, w: 400, x1: -200, x2: 200, y1: -150, y2: 150 })),
       fit: vi.fn(),
+      getElementById: vi.fn((id: string) => {
+        const el = inst.currentElements.find((candidate) => String(candidate.data.id) === id);
+        return el ? nodeLike(el) : { ...nodeLike({ data: { id } }), length: 0 };
+      }),
       handlers,
+      height: vi.fn(() => 400),
       labelWrites: [],
       layout: vi.fn(() => ({
         on: (_event: string, cb: () => void) => {
@@ -100,12 +165,22 @@ vi.mock("cytoscape", async () => {
       })),
       layoutStop: null,
       level: 1,
-      on: vi.fn((event: string, selector: string, handler: (e: unknown) => void) => {
-        handlers.set(`${event}:${selector}`, handler);
+      nodes: vi.fn(() => {
+        const likes = inst.currentElements.filter((el) => !el.data.source).map((el) => nodeLike(el));
+        return { forEach: (cb: (node: ReturnType<typeof nodeLike>) => void) => likes.forEach(cb), toArray: () => likes };
+      }),
+      on: vi.fn((event: string, selectorOrHandler: string | ((e: unknown) => void), maybeHandler?: (e: unknown) => void) => {
+        const isBare = typeof selectorOrHandler === "function";
+        const handler = (isBare ? selectorOrHandler : maybeHandler) as (e: unknown) => void;
+        const selector = isBare ? "" : (selectorOrHandler as string);
+        for (const name of event.split(/\s+/).filter(Boolean)) handlers.set(`${name}:${selector}`, handler);
       }),
       options,
+      pan: vi.fn(),
       resize: vi.fn(),
+      selectedId: null,
       style: vi.fn(() => ({ update: vi.fn() })),
+      width: vi.fn(() => 800),
       zoom: vi.fn((arg?: number | { level: number }) => {
         if (typeof arg === "number") inst.level = arg;
         else if (arg) inst.level = arg.level;
@@ -283,8 +358,15 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
-  it("buttons zoom and fit; keyboard on the frame does the same", async () => {
+  it("icon buttons carry the pt-BR-card aria-labels (en: Zoom in/out/Fit to screen) and zoom/fit; keyboard on the frame does the same", async () => {
     const { dispose, inst } = await setup();
+
+    for (const label of ["Zoom in", "Zoom out", "Fit to screen"]) {
+      const btn = button(label);
+      expect(btn, label).toBeDefined();
+      expect(btn.querySelector("svg"), `${label} icon`).not.toBeNull();
+      expect(btn.textContent?.trim(), `${label} icon-only`).toBe("");
+    }
 
     button("Zoom in").click();
     await tick();
@@ -293,7 +375,7 @@ describe("GraphMapView with mocked cytoscape", () => {
     await tick();
     expect(inst.zoom).toHaveBeenCalledWith(1);
 
-    Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Fit")!.click();
+    button("Fit to screen").click();
     await tick();
     expect(inst.fit).toHaveBeenCalled();
 
@@ -304,14 +386,15 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
-  it("plain wheel does not zoom (page scrolls); Ctrl+wheel zooms at the cursor", async () => {
+  it("plain wheel zooms at the cursor (page does not scroll); Ctrl+wheel keeps zooming", async () => {
     const { dispose, inst } = await setup();
 
     const plain = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 100, clientX: 10, clientY: 10 });
     canvasHost().dispatchEvent(plain);
-    expect(inst.zoom).not.toHaveBeenCalled();
-    expect(plain.defaultPrevented).toBe(false);
+    expect(plain.defaultPrevented).toBe(true);
+    expect(inst.zoom).toHaveBeenCalledWith({ level: 1 / 1.2, renderedPosition: { x: 10, y: 10 } });
 
+    inst.zoom.mockClear();
     const ctrl = new WheelEvent("wheel", {
       bubbles: true,
       cancelable: true,
@@ -322,7 +405,7 @@ describe("GraphMapView with mocked cytoscape", () => {
     });
     canvasHost().dispatchEvent(ctrl);
     expect(ctrl.defaultPrevented).toBe(true);
-    expect(inst.zoom).toHaveBeenCalledWith({ level: 1.2, renderedPosition: { x: 10, y: 10 } });
+    expect(inst.zoom).toHaveBeenCalledWith({ level: (1 / 1.2) * 1.2, renderedPosition: { x: 10, y: 10 } });
     dispose();
   });
 
@@ -350,11 +433,78 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(inst.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it("the focusable project list navigates with Tab/Enter (real anchors to the project route)", async () => {
-    const { dispose } = await setup();
-    const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("ul a"));
-    expect(links.map((a) => a.getAttribute("href"))).toContain("/s/ws/alpha");
-    expect(links[0]!.textContent).toContain("ws/alpha");
+  it("project table: rows sorted by total links with right-aligned counts; click/Enter centres and highlights, canvas unselect clears", async () => {
+    const { dispose, inst } = await setup();
+    const rows = () => Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
+    expect(Array.from(document.querySelectorAll("thead th")).map((th) => th.textContent?.trim())).toEqual([
+      "Project",
+      "Out",
+      "In",
+    ]);
+    expect(rows().map((row) => row.children[0]!.textContent?.trim())).toEqual([
+      "ws/alpha",
+      "ws/beta",
+      "ws/gamma",
+      "ws/delta",
+    ]);
+    // alpha: 2 out / 1 in — numeric cells right-aligned.
+    const alphaCells = rows()[0]!.children;
+    expect(alphaCells[1]!.textContent?.trim()).toBe("2");
+    expect(alphaCells[2]!.textContent?.trim()).toBe("1");
+    expect(alphaCells[1]!.className).toContain("text-right");
+    expect(alphaCells[2]!.className).toContain("text-right");
+
+    rows()[2]!.click();
+    await tick();
+    expect(inst.selectedId).toBe("ws/gamma");
+    expect((inst.center.mock.calls.at(-1)![0] as { id: () => string }).id()).toBe("ws/gamma");
+    expect(rows()[2]!.classList.contains("bg-muted")).toBe(true);
+
+    rows()[1]!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await tick();
+    expect(inst.selectedId).toBe("ws/beta");
+    expect((inst.center.mock.calls.at(-1)![0] as { id: () => string }).id()).toBe("ws/beta");
+
+    // Clique em outro lugar do canvas: o unselect do Cytoscape apaga o destaque da linha.
+    inst.handlers.get("unselect:node")!({ target: { id: () => "ws/beta" } });
+    await tick();
+    expect(rows()[1]!.classList.contains("bg-muted")).toBe(false);
+    dispose();
+  });
+
+  it("minimap pointerdown moves the view to the clicked model point", async () => {
+    const { dispose, inst } = await setup();
+    const mini = document.querySelector<HTMLElement>('[data-testid="graph-minimap"]')!;
+    expect(mini).not.toBeNull();
+    const canvas = mini.querySelector("canvas")!;
+    canvas.getBoundingClientRect = () =>
+      ({
+        bottom: MINIMAP_HEIGHT,
+        height: MINIMAP_HEIGHT,
+        left: 0,
+        right: MINIMAP_WIDTH,
+        top: 0,
+        width: MINIMAP_WIDTH,
+        x: 0,
+        y: 0,
+      }) as DOMRect;
+    mini.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 140, clientY: 56 }));
+    await tick();
+    expect(inst.pan).toHaveBeenCalled();
+    const items = [
+      { height: 52, width: 110, x: 0, y: 0 },
+      { height: 52, width: 110, x: 400, y: 0 },
+      { height: 52, width: 110, x: 800, y: 0 },
+      { height: 52, width: 110, x: 1200, y: 0 },
+    ];
+    const expected = minimapToModel(
+      minimapTransform(minimapBounds(items)!, MINIMAP_WIDTH, MINIMAP_HEIGHT, MINIMAP_PADDING),
+      { x: 140, y: 56 },
+    );
+    // pan calculado para o ponto do modelo ir ao centro (800x400, zoom 1 no fake).
+    const panned = inst.pan.mock.calls.at(-1)![0] as { x: number; y: number };
+    expect(panned.x).toBeCloseTo(400 - expected.x);
+    expect(panned.y).toBeCloseTo(200 - expected.y);
     dispose();
   });
 

@@ -7,11 +7,18 @@ import {
   MIN_ZOOM,
   buildCytoscapeOptions,
   buildGraphStyle,
+  graphStatsText,
   layout,
+  minimapBounds,
+  minimapToCanvas,
+  minimapToModel,
+  minimapTransform,
+  minimapViewportRect,
   nodeBoxSize,
   onGraphWheel,
   readGraphTokens,
   runGraphLayout,
+  sortProjectNodesByLinks,
   toCytoscapeColor,
   toCytoscapeElements,
   wrapNodeKey,
@@ -274,7 +281,7 @@ describe("wrapNodeKey", () => {
 });
 
 describe("buildCytoscapeOptions", () => {
-  it("disables user zoom (plain wheel scrolls the page) and clamps programmatic zoom", () => {
+  it("disables built-in user zoom (onGraphWheel handles every wheel over the canvas) and clamps programmatic zoom", () => {
     const container = document.createElement("div");
     const options = buildCytoscapeOptions({ container, elements: [], style: [] });
 
@@ -283,6 +290,9 @@ describe("buildCytoscapeOptions", () => {
     expect(options.minZoom).toBe(MIN_ZOOM);
     expect(options.maxZoom).toBe(MAX_ZOOM);
     expect(options.userPanningEnabled).toBe(true);
+    // O destaque da tabela usa select() programático; com autounselectify os
+    // elementos nascem não-selecionáveis e o select() vira no-op.
+    expect(options.autounselectify).toBe(false);
     expect(options.boxSelectionEnabled).toBe(false);
     // F6: `preset` impede o grid síncrono do construtor no primeiro frame.
     expect(options.layout).toEqual({ name: "preset" });
@@ -426,16 +436,100 @@ describe("buildGraphStyle / readGraphTokens", () => {
 });
 
 describe("onGraphWheel", () => {
+  it("plain wheel zooms at the cursor and prevents the page scroll", () => {
+    const host = document.createElement("div");
+    const zoom = vi.fn(() => 1);
+    const cy = { zoom } as unknown as Parameters<typeof onGraphWheel>[0];
+    const up = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: -120, clientX: 30, clientY: 40 });
+    Object.defineProperty(up, "currentTarget", { value: host });
+    onGraphWheel(cy, up);
+    expect(up.defaultPrevented).toBe(true);
+    expect(zoom).toHaveBeenCalledWith({ level: 1.2, renderedPosition: { x: 30, y: 40 } });
+    const down = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY: 120, clientX: 30, clientY: 40 });
+    Object.defineProperty(down, "currentTarget", { value: host });
+    onGraphWheel(cy, down);
+    expect(zoom).toHaveBeenLastCalledWith({ level: 1 / 1.2, renderedPosition: { x: 30, y: 40 } });
+  });
+
   it("Ctrl/Cmd+wheel with deltaY === 0 only (horizontal scroll) does not zoom or preventDefault", () => {
     const host = document.createElement("div");
     const zoom = vi.fn(() => 1);
     const cy = { zoom } as unknown as Parameters<typeof onGraphWheel>[0];
-    for (const init of [{ ctrlKey: true }, { metaKey: true }]) {
+    for (const init of [{ ctrlKey: true }, { metaKey: true }, {}]) {
       const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 120, deltaY: 0, ...init });
       Object.defineProperty(event, "currentTarget", { value: host });
       onGraphWheel(cy, event);
       expect(event.defaultPrevented).toBe(false);
     }
     expect(zoom).not.toHaveBeenCalled();
+  });
+});
+
+describe("sortProjectNodesByLinks", () => {
+  it("orders by total links descending, ties by key ascending, without mutating the input", () => {
+    const nodes = [
+      { inbound: 1, key: "ws/delta", outbound: 0, project: "delta", workspace: "ws" },
+      { inbound: 1, key: "ws/gamma", outbound: 1, project: "gamma", workspace: "ws" },
+      { inbound: 1, key: "ws/alpha", outbound: 2, project: "alpha", workspace: "ws" },
+      { inbound: 1, key: "ws/beta", outbound: 1, project: "beta", workspace: "ws" },
+    ];
+    const sorted = sortProjectNodesByLinks(nodes);
+    expect(sorted.map((n) => n.key)).toEqual(["ws/alpha", "ws/beta", "ws/gamma", "ws/delta"]);
+    expect(nodes.map((n) => n.key)).toEqual(["ws/delta", "ws/gamma", "ws/alpha", "ws/beta"]);
+  });
+});
+
+describe("graphStatsText", () => {
+  it("agrees both nouns in number (en default locale)", () => {
+    expect(graphStatsText(18, 21)).toBe("18 projects · 21 links");
+    expect(graphStatsText(1, 2)).toBe("1 project · 2 links");
+    expect(graphStatsText(2, 1)).toBe("2 projects · 1 link");
+    expect(graphStatsText(1, 1)).toBe("1 project · 1 link");
+  });
+});
+
+describe("minimap geometry", () => {
+  const items = [
+    { height: 50, width: 100, x: 0, y: 0 },
+    { height: 50, width: 100, x: 200, y: 100 },
+  ];
+
+  it("bounds cover every node box", () => {
+    expect(minimapBounds(items)).toEqual({ maxX: 250, maxY: 125, minX: -50, minY: -25 });
+    expect(minimapBounds([])).toBeNull();
+  });
+
+  it("transform fits the bounds inside the minimap with padding and centres the slack", () => {
+    const bounds = minimapBounds(items)!;
+    const tr = minimapTransform(bounds, 160, 112, 10);
+    expect(tr.scale).toBeCloseTo(140 / 300);
+    // content 300x150 -> 140x70 px; slack vertical (92-70)/2 = 11 below the padding.
+    expect(minimapToCanvas(tr, { x: -50, y: -25 }).x).toBeCloseTo(10);
+    expect(minimapToCanvas(tr, { x: -50, y: -25 }).y).toBeCloseTo(21);
+    expect(minimapToCanvas(tr, { x: 250, y: 125 }).x).toBeCloseTo(150);
+    expect(minimapToCanvas(tr, { x: 250, y: 125 }).y).toBeCloseTo(91);
+  });
+
+  it("canvas -> model is the inverse of model -> canvas", () => {
+    const tr = minimapTransform(minimapBounds(items)!, 160, 112, 10);
+    const model = { x: 137, y: 42 };
+    const back = minimapToModel(tr, minimapToCanvas(tr, model));
+    expect(back.x).toBeCloseTo(model.x);
+    expect(back.y).toBeCloseTo(model.y);
+  });
+
+  it("viewport rect maps the visible extent through the same transform", () => {
+    const tr = minimapTransform(minimapBounds(items)!, 160, 112, 10);
+    const rect = minimapViewportRect(tr, { x1: -50, x2: 250, y1: -25, y2: 125 });
+    expect(rect.x).toBeCloseTo(10);
+    expect(rect.y).toBeCloseTo(21);
+    expect(rect.width).toBeCloseTo(140);
+    expect(rect.height).toBeCloseTo(70);
+  });
+
+  it("a degenerate single-point bounds still yields a finite scale", () => {
+    const tr = minimapTransform({ maxX: 5, maxY: 5, minX: 5, minY: 5 }, 160, 112, 10);
+    expect(Number.isFinite(tr.scale)).toBe(true);
+    expect(Number.isFinite(minimapToModel(tr, { x: 80, y: 56 }).x)).toBe(true);
   });
 });
