@@ -13,6 +13,14 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+// jsdom (29) não implementa a API de captura de ponteiro; a alça de
+// ordenação chama setPointerCapture no pointerdown.
+Element.prototype.setPointerCapture ??= function () {};
+Element.prototype.releasePointerCapture ??= function () {};
+Element.prototype.hasPointerCapture ??= function () {
+  return false;
+};
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 afterEach(() => {
@@ -308,6 +316,25 @@ describe("DataGrid: ordenação por várias colunas", () => {
     await tick();
   };
 
+  // O gatilho do seletor de direção mostra o valor atual (Ascending/
+  // Descendente); o de coluna mostra o rótulo da coluna.
+  const directionSelectTrigger = (row: HTMLElement) =>
+    rowButtons(row).find((b) => /^(Ascending|Descending)$/.test((b.textContent ?? "").trim()))!;
+
+  // Eventos de ponteiro para a alça: pointerId fixo para o guard de arrasto.
+  const pointer = (type: string, init: PointerEventInit = {}) =>
+    new PointerEvent(type, { bubbles: true, pointerId: 1, isPrimary: true, ...init });
+
+  // jsdom não faz layout: com rects zerados todas as linhas empatam e o alvo
+  // do arrasto seria sempre a primeira. Mocka a geometria (linhas de 40px
+  // empilhadas) para o alvo por clientY ser determinístico.
+  const mockRowRects = (rows: HTMLElement[]) => {
+    rows.forEach((row, position) => {
+      const top = position * 40;
+      row.getBoundingClientRect = () => ({ top, height: 40, bottom: top + 40 }) as DOMRect;
+    });
+  };
+
   it("Adicionar acrescenta no fim até esgotar; o badge mostra a quantidade", async () => {
     const { dispose, host } = mountSortGrid();
     await tick();
@@ -523,6 +550,119 @@ describe("DataGrid: ordenação por várias colunas", () => {
     await shiftClickHeader(host, "Agent");
     expect(sortTrigger(host).textContent).toContain("1");
     expect(rowTexts(host)).toEqual(["alphapi10", "alphapi2", "alphacodex7", "betacodex3"]);
+    dispose();
+  });
+
+  it("Esc no meio do arrasto limpa o estado: ponteiro após reabrir não reordena", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    await clickButtonByText("Add"); // Agent
+
+    // Pressiona a alça com o ponteiro; Esc fecha o popover antes do
+    // pointerup, desmontando a alça no meio do arrasto.
+    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    expect(handle, "alça do primeiro critério").toBeTruthy();
+    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
+    const panel = document.querySelector('[role="dialog"]') as HTMLElement;
+    expect(panel, "painel do popover").toBeTruthy();
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    await tick();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+    // Reabre e pressiona o ponteiro sobre a segunda linha (mesmo pointerId,
+    // botão pressionado): o estado limpo no fechamento impede o arrasto
+    // fantasma do critério preso.
+    await openSortPopover(host);
+    mockRowRects(sortRowsInPopover());
+    const second = document.querySelector('[data-sort-handle="agent"]') as HTMLElement;
+    expect(second, "alça do segundo critério").toBeTruthy();
+    second.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
+    await tick();
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Name",
+      "Agent",
+    ]);
+
+    // Hover puro (sem botão pressionado) também não reordena.
+    second.dispatchEvent(pointer("pointermove", { buttons: 0 }));
+    await tick();
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Name",
+      "Agent",
+    ]);
+    dispose();
+  });
+
+  it("press/release sem movimento não anuncia; arrasto real anuncia a posição final", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    await clickButtonByText("Add"); // Agent
+
+    // Press + release na alça sem nenhum movimento: a posição não muda e o
+    // anúncio continua vazio (o defeito anunciava "posição 1 de 2").
+    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
+    handle.dispatchEvent(pointer("pointerup", {}));
+    await tick();
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Name",
+      "Agent",
+    ]);
+    expect(announcement()).toBe("");
+
+    // pointercancel antes de mover também não anuncia.
+    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
+    handle.dispatchEvent(pointer("pointercancel", {}));
+    await tick();
+    expect(announcement()).toBe("");
+
+    // Arrasto real: o pointermove leva Name para a segunda posição (a linha
+    // sob o ponteiro) e o anúncio traz a posição final.
+    mockRowRects(sortRowsInPopover());
+    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
+    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
+    await tick();
+    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
+      "Agent",
+      "Name",
+    ]);
+    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    moved.dispatchEvent(pointer("pointerup", {}));
+    await tick();
+    expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
+    dispose();
+  });
+
+  it("seletor de direção muda a ordem das linhas com desempate pelo segundo critério", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    await clickButtonByText("Add"); // Agent
+
+    // Name asc + Agent asc: o grupo "alpha" ordena por Agent (codex antes de
+    // pi) e "beta" fica no fim.
+    expect(rowTexts(host)).toEqual(["alphacodex7", "alphapi10", "alphapi2", "betacodex3"]);
+
+    // Descendente no seletor da linha Name: "beta" sobe ao topo e o grupo
+    // "alpha" desce mantendo o desempate por Agent.
+    directionSelectTrigger(sortRowsInPopover()[0]!).click();
+    await tick();
+    await tick();
+    await clickOption("Descending");
+    expect(rowTexts(host)).toEqual(["betacodex3", "alphacodex7", "alphapi10", "alphapi2"]);
+
+    // Crescente de volta restaura a ordem anterior.
+    directionSelectTrigger(sortRowsInPopover()[0]!).click();
+    await tick();
+    await tick();
+    await clickOption("Ascending");
+    expect(rowTexts(host)).toEqual(["alphacodex7", "alphapi10", "alphapi2", "betacodex3"]);
     dispose();
   });
 });

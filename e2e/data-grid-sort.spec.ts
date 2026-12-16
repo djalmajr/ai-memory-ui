@@ -134,3 +134,76 @@ test("cabeçalho: clique simples cicla e Shift+clique acrescenta sem mexer nos o
   await expect(page.locator("th", { hasText: "Projects" })).toContainText("1");
   await expect(page.locator("th", { hasText: "Name" })).toContainText("2");
 });
+
+test("Esc no meio do arrasto: hover após reabrir não reordena e o arrasto real segue funcionando", async ({
+  page,
+}) => {
+  await openWorkspaces(page);
+
+  // Dois critérios: Name (principal) e Projects.
+  await openSortPopover(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.locator("[data-sort-row]")).toHaveCount(2);
+  await expect.poll(async () => rowNames(page)).toEqual([
+    "centralit",
+    "run2biz",
+    "zomme",
+  ]);
+
+  // Pressiona a alça e pressiona Esc sem soltar: o popover fecha e a alça
+  // desmonta no meio do arrasto (caminho do F1 da revisão — o pointerup
+  // nunca chega à alça desmontada).
+  const firstHandle = page.locator('[data-sort-handle="name"]');
+  const handleBox = await firstHandle.boundingBox();
+  expect(handleBox).not.toBeNull();
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + handleBox!.height / 2);
+  await page.mouse.down();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.mouse.up();
+
+  // Reabre e passa o ponteiro sobre a segunda linha sem pressionar nada:
+  // nenhuma ordem muda (sem estado de arrasto preso) e nada é anunciado.
+  await openSortPopover(page);
+  const reopened = page.getByRole("dialog");
+  const secondBox = await reopened.locator('[data-sort-handle="projects"]').boundingBox();
+  expect(secondBox).not.toBeNull();
+  await page.mouse.move(secondBox!.x + secondBox!.width / 2, secondBox!.y + secondBox!.height / 2);
+  await page.waitForTimeout(200);
+  await expect.poll(async () => rowNames(page)).toEqual([
+    "centralit",
+    "run2biz",
+    "zomme",
+  ]);
+  await expect
+    .poll(async () =>
+      reopened.locator("[data-sort-handle]").evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-sort-handle")),
+      ),
+    )
+    .toEqual(["name", "projects"]);
+  await expect(reopened.locator('[aria-live="polite"]')).toHaveText("");
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("1");
+  await expect(page.locator("th", { hasText: "Projects" })).toContainText("2");
+
+  // Um arrasto real após reabrir continua funcionando: o guard de ponteiro
+  // ativo não bloqueia o arrasto legítimo.
+  const nameBox = await reopened.locator('[data-sort-handle="name"]').boundingBox();
+  const secondRow = await reopened.locator("[data-sort-row]").nth(1).boundingBox();
+  expect(nameBox).not.toBeNull();
+  expect(secondRow).not.toBeNull();
+  await page.mouse.move(nameBox!.x + nameBox!.width / 2, nameBox!.y + nameBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    secondRow!.x + secondRow!.width / 2,
+    secondRow!.y + secondRow!.height / 2,
+    { steps: 8 },
+  );
+  await page.mouse.up();
+  await expect.poll(async () => rowNames(page)).toEqual(PROJECTS_ASC);
+  await expect(reopened.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Name moved to position 2 of 2.",
+  );
+});

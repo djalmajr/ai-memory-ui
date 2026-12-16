@@ -359,19 +359,44 @@ export function DataGrid<T>(props: {
   };
 
   // Arrasto por ponteiro na alça: ponteiro capturado na alça, reordenação ao
-  // vivo conforme a linha sob o ponteiro e anúncio da posição ao soltar.
+  // vivo conforme a linha sob o ponteiro e anúncio da posição ao soltar — só
+  // quando a posição de fato mudou.
   let dragCriterion: SortCriterion | null = null;
+  let dragPointerId: number | null = null;
+  let dragStartIndex = -1;
+
+  const clearCriterionDrag = () => {
+    dragCriterion = null;
+    dragPointerId = null;
+    dragStartIndex = -1;
+  };
+
+  // Fechar o popover desmonta a alça no meio do arrasto (Escape, pointerdown
+  // fora): o pointerup nunca chega à alça. Sem limpar aqui, um ponteiro
+  // futuro reordenaria a lista sozinho — hover após reabrir ou outro toque
+  // ainda pressionado (o mesmo pointerId) moveria o critério preso.
+  createEffect(
+    () => sortOpen(),
+    (open) => {
+      if (!open) clearCriterionDrag();
+    },
+  );
 
   const startCriterionDrag = (event: PointerEvent, criterion: SortCriterion) => {
     const target = event.currentTarget as HTMLElement | null;
     if (!target) return;
     dragCriterion = criterion;
+    dragPointerId = event.pointerId;
+    dragStartIndex = sort().indexOf(criterion);
     target.setPointerCapture(event.pointerId);
   };
 
   const dragCriterionTo = (event: PointerEvent) => {
     const dragged = dragCriterion;
     if (!dragged) return;
+    // Só o ponteiro que iniciou o arrasto, com o botão primário pressionado,
+    // move a linha: hover sem botão (buttons 0) não reordena.
+    if (!(event.buttons & 1) || event.pointerId !== dragPointerId) return;
     const list = (event.currentTarget as HTMLElement).closest("[data-sort-list]");
     const rows = Array.from(list?.querySelectorAll<HTMLElement>("[data-sort-row]") ?? []);
     if (rows.length === 0) return;
@@ -400,12 +425,16 @@ export function DataGrid<T>(props: {
     // pointermove anteriores já deram flush; aqui a leitura é anterior a
     // qualquer escrita deste handler.
     const position = sort().indexOf(dragCriterion);
-    dragCriterion = null;
+    const start = dragStartIndex;
+    clearCriterionDrag();
     const target = event.currentTarget as HTMLElement | null;
     if (target?.hasPointerCapture?.(event.pointerId)) {
       target.releasePointerCapture(event.pointerId);
     }
-    if (position >= 0) announceSortMove(position, sort());
+    // Anuncia só quando o arrasto mudou a posição de fato: press/release sem
+    // movimento (ou pointercancel antes de mover) não muda nada, e anunciar
+    // seria falso para leitores de tela.
+    if (position >= 0 && position !== start) announceSortMove(position, sort());
   };
 
   return (
