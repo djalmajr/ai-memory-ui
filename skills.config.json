@@ -13,12 +13,12 @@
     "regression": {
       "tool": "e2e",
       "root": "e2e-cli",
-      "heavyRuns": "ci"
+      "heavyRuns": "local"
     },
     "races": {
       "tool": "tear",
       "requirement": "optional",
-      "heavyRuns": "ci"
+      "heavyRuns": "local"
     }
   }
 }

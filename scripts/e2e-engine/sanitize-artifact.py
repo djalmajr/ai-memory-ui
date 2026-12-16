@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sanitiza os relatórios de E2E antes do upload do artefato do CI.
+"""Sanitiza os relatórios de E2E antes de compartilhá-los.
 
 Um teste que falha com o modal do segredo aberto grava a chave completa
 (`aim_…`) nos textos de falha, e uma captura de tela do modal a mostraria

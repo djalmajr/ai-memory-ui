@@ -68,7 +68,8 @@ case "${1:-}" in
     ensure_secrets
     # A SPA vai para um diretório próprio e ignorado (.tmp/e2e-dist): o
     # dist/ do worktree pode estar montado no engine local de outra porta.
-    # No CI, AIMUI_E2E_DIST aponta para o dist/ do `npm run build`.
+    # AIMUI_E2E_DIST aponta para um dist já construído (por exemplo o dist/ do
+    # `npm run build`), sem rebuild.
     if [ -n "${AIMUI_E2E_DIST:-}" ]; then
       export AIMUI_E2E_DIST_HOST="$AIMUI_E2E_DIST"
     else

@@ -8,7 +8,8 @@ NOT RUN. O resultado geral é o pior item: FAIL > BLOCKED > NOT RUN > PASS.
 ## Scope
 
 Vale para toda mudança na SPA (`src/`), nos testes e na configuração. Não
-substitui o CI do PR nem a revisão: é o contrato local e do workflow.
+substitui a revisão. O projeto não tem CI: decisão do dono (15/12/2026),
+toda a validação roda localmente, antes do PR.
 
 ## Preconditions
 
@@ -26,8 +27,8 @@ substitui o CI do PR nem a revisão: é o contrato local e do workflow.
   `index.html` são mais novos que o dist. Reset total da árvore:
   `npm run e2e:engine -- down -v` (ou `reset`) — derruba o container e
   remove o volume do projeto desta árvore; `down` sem `-v` só derruba.
-- O artefato do CI passa por `scripts/e2e-engine/sanitize-artifact.py`
-  antes do upload: redige `aim_[A-Za-z0-9_-]+` e as senhas do seed nos
+- Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`,
+  `playwright-report/`), rode `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as senhas do seed nos
   textos de `.e2e/`/`test-results/`/`playwright-report/`, remove capturas
   de tela, traces e diretórios `sessions/`.
 
@@ -49,9 +50,8 @@ substitui o CI do PR nem a revisão: é o contrato local e do workflow.
 3. `npm run build` (required) — i18n + geração de rotas + `tsc -b` + vite.
 4. `npm run design:lint` (required) — `DESIGN.md` confere com os tokens.
 5. `npm run test:e2e:cli` (required) — suíte determinística da CLI e2e verde
-   contra o engine real do harness, após `up` + `seed` frescos. Roda no CI
-   do PR; até o workflow estar na `main`, roda localmente com o harness
-   (exceção declarada enquanto não há CI publicado).
+   contra o engine real do harness, após `up` + `seed` frescos, rodada
+   localmente antes do PR.
 6. `npm run test:e2e` (required) — suíte Playwright em modo fixtures verde.
 7. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
    `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.

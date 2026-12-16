@@ -1,7 +1,7 @@
 # Engine real para a suíte E2E determinística (CLI e2e).
 # Mesmo digest do compose de validação do self-service; a imagem é pública e
 # só amd64. A SPA vem de um build próprio (.tmp/e2e-dist, ou o dist/
-# quando o CI aponta AIMUI_E2E_DIST), montada em /web-ui.
+# quando AIMUI_E2E_DIST aponta um dist pronto), montada em /web-ui.
 # O nome vem de AIMUI_E2E_PROJECT (hash curto da árvore, ver e2e-engine.sh):
 # cada worktree tem projeto/volume próprios, sem dividir o `data` com
 # segredos de outra árvore. O default abaixo só vale sem o script.
