@@ -1111,6 +1111,150 @@ describe("DataGrid: ordenação por várias colunas", () => {
     expect(rowTexts(host)).toEqual(["alphacodex7", "alphapi10", "alphapi2", "betacodex3"]);
     dispose();
   });
+
+  // Espia addEventListener/removeEventListener de document e window e conta
+  // os ouvintes ativos por alvo:tipo. O arrasto (@dnd-kit/dom) deixa
+  // ouvintes em document/window durante a operação e injeta <style> no head
+  // (StyleInjector); fechar o popover e desmontar o DataGrid precisam
+  // devolver tudo ao baseline capturado antes do mount — sem os onCleanup de
+  // manager.destroy()/dragEntity.destroy() os contadores ficam acima de zero.
+  const trackDocumentWindowListeners = () => {
+    const counts = new Map<string, number>();
+    const wrap = (target: EventTarget, name: string) => {
+      const add = target.addEventListener.bind(target);
+      const remove = target.removeEventListener.bind(target);
+      vi.spyOn(target, "addEventListener").mockImplementation((type, listener, options) => {
+        const key = `${name}:${type}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        add(type, listener, options);
+      });
+      vi.spyOn(target, "removeEventListener").mockImplementation((type, listener, options) => {
+        const key = `${name}:${type}`;
+        counts.set(key, (counts.get(key) ?? 0) - 1);
+        remove(type, listener, options);
+      });
+    };
+    wrap(document, "document");
+    wrap(window, "window");
+    return {
+      liveListeners: () =>
+        [...counts.entries()]
+          .filter(([, count]) => count !== 0)
+          .map(([key, count]) => `${key}=${String(count)}`),
+      headStyles: () => document.head.querySelectorAll("style").length,
+    };
+  };
+
+  it("abrir → arrastar → fechar → desmontar: ouvintes de document/window voltam ao baseline", async () => {
+    const tracker = trackDocumentWindowListeners();
+    const stylesBefore = tracker.headStyles();
+    const { dispose, host } = mountSortGrid();
+    try {
+      await tick();
+      await openSortPopover(host);
+      await clickButtonByText("Add"); // Name
+      await clickButtonByText("Add"); // Agent
+      // Cada linha registra um Draggable: o sensor do PointerSensor patcha o
+      // window (touchmove) — o patch só sai quando dragEntity.destroy() roda.
+      expect(tracker.liveListeners()).toContain("window:touchmove=1");
+
+      mockRowRects(sortRowsInPopover());
+      const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+      expect(handle, "alça do primeiro critério").toBeTruthy();
+      pressHandle(handle);
+      await dragFlush();
+      await dragTo(60);
+      releasePointer();
+      await dragFlush();
+      // Arrasto concluído: os ouvintes da operação saíram do document
+      // (pointermove/up/cancel, dragstart, scroll, selectionchange).
+      expect(tracker.liveListeners()).not.toContain("document:pointermove=1");
+      expect(tracker.liveListeners()).not.toContain("document:selectionchange=1");
+
+      // Fechar o popover desmonta as linhas: o onCleanup de cada linha
+      // destrói o Draggable e libera o patch do window. Sem ele, o
+      // touchmove ficaria em 1 (vazamento do mutante R-DESTROY-row).
+      const panel = document.querySelector('[role="dialog"]') as HTMLElement;
+      expect(panel, "painel do popover").toBeTruthy();
+      panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await tick();
+      await tick();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(tracker.liveListeners(), "fechar devolve todos os ouvintes ao baseline").toEqual([]);
+
+      // O arrasto injetou <style> no head (StyleInjector); eles só saem no
+      // manager.destroy() — a asserção final abaixo os cobra.
+      expect(tracker.headStyles(), "o manager injetou estilos durante o arrasto").toBeGreaterThan(stylesBefore);
+    } finally {
+      dispose();
+    }
+    // Desmontar sem onCleanup(() => manager.destroy()) deixaria os estilos
+    // no head (mutante R-DESTROY-manager).
+    await tick();
+    expect(tracker.liveListeners(), "desmontar não deixa ouvintes").toEqual([]);
+    expect(tracker.headStyles(), "desmontar remove os estilos do manager").toBe(stylesBefore);
+  });
+
+  it("desmontar o DataGrid com o popover aberto limpa entidades e manager", async () => {
+    const tracker = trackDocumentWindowListeners();
+    const stylesBefore = tracker.headStyles();
+    const { dispose, host } = mountSortGrid();
+    try {
+      await tick();
+      await openSortPopover(host);
+      await clickButtonByText("Add"); // Name
+      await clickButtonByText("Add"); // Agent
+      mockRowRects(sortRowsInPopover());
+      const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+      expect(handle, "alça do primeiro critério").toBeTruthy();
+      pressHandle(handle);
+      await dragFlush();
+      await dragTo(60);
+      releasePointer();
+      await dragFlush();
+      // Sem fechar o popover: as linhas (e seus Draggables) seguem vivas.
+      expect(tracker.liveListeners()).toContain("window:touchmove=1");
+      expect(tracker.headStyles(), "o manager injetou estilos durante o arrasto").toBeGreaterThan(stylesBefore);
+    } finally {
+      dispose();
+    }
+    // O desmontar destrói as linhas (onCleanup por linha) e o manager
+    // (onCleanup do componente): nenhum ouvinte nem estilo sobrevive.
+    await tick();
+    expect(tracker.liveListeners(), "desmontar não deixa ouvintes").toEqual([]);
+    expect(tracker.headStyles(), "desmontar remove os estilos do manager").toBe(stylesBefore);
+  });
+
+  it("desmontar no meio do arrasto cancela a operação e remove os ouvintes do documento", async () => {
+    const tracker = trackDocumentWindowListeners();
+    const stylesBefore = tracker.headStyles();
+    const { dispose, host } = mountSortGrid();
+    try {
+      await tick();
+      await openSortPopover(host);
+      await clickButtonByText("Add"); // Name
+      await clickButtonByText("Add"); // Agent
+      mockRowRects(sortRowsInPopover());
+      const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+      expect(handle, "alça do primeiro critério").toBeTruthy();
+      pressHandle(handle);
+      await dragFlush();
+      await dragTo(60);
+      // Ramo: o ponteiro ainda está pressionado — a operação de arrasto está
+      // ativa no momento do desmontar (sem pointerup de encerramento).
+      expect(tracker.liveListeners()).toContain("document:pointermove=1");
+      expect(tracker.liveListeners()).toContain("document:pointerup=1");
+    } finally {
+      dispose();
+    }
+    // manager.destroy() para a operação ativa: os ouvintes da operação saem
+    // do document e os estilos injetados saem do head. Sem o onCleanup do
+    // manager (mutante R-DESTROY-manager) pointermove/up/cancel e dragstart
+    // ficariam presos no document para sempre.
+    await tick();
+    expect(tracker.liveListeners(), "desmontar no meio do arrasto não deixa ouvintes").toEqual([]);
+    expect(tracker.headStyles(), "desmontar remove os estilos do manager").toBe(stylesBefore);
+  });
 });
 
 describe("TablePager: seta desabilitada usa o token de desabilitado", () => {
