@@ -4,7 +4,7 @@ name: Ordenação de usuários por várias colunas com prioridade de cima para b
 persona: root-admin
 entry: "/users"
 preconditions:
-  - Engine real no ar pelo harness (porta 49420 via `AIMUI_E2E_PORT`) com seed fresco dos quatro usuários (e2e-root, e2e-common, e2e-firstlogin, e2e-pwchange).
+  - Engine real no ar pelo harness (porta própria via `AIMUI_E2E_PORT`, nunca a 49390) com seed fresco dos quatro usuários (e2e-root, e2e-common, e2e-firstlogin, e2e-pwchange).
   - Logada como admin (usuário root `e2e-root`); a tela Usuários exige gerenciar usuários.
 ---
 

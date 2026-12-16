@@ -38,7 +38,7 @@ Camadas: **CLI e2e** = `e2e-cli/` (gate, sem `agent.*`); **fixtures** =
 | `/s/$ws/$proj/pending` | `scope/scope-pending-status-filter` (root-admin) | `scope.e2e.ts` — “scope-pending-status-filter: empty queue and the status filter reloads both ways” | CLI e2e | Seed sem propostas: fila vazia; aprovar/rejeitar não executados. |
 | `/s/$ws/$proj/pages/$` | `scope/scope-page-reader` (root-admin) | `scope.e2e.ts` — “scope-page-reader: clicking the seeded path opens it in the reader with its content” | CLI e2e; fixtures (`live.spec.ts` — leitor) | Editar/apagar/restaurar não executados. |
 | `/s/$ws/$proj/ops` | `scope/scope-ops-dry-run-lint` (root-admin) | `scope.e2e.ts` — “scope-ops-dry-run-lint: the resolved scope card shows the route scope and dry-run lint reports no findings” | CLI e2e | Embed/sweep/auto-improve não executados (escrita no engine). |
-| — (ordenação múltipla do DataGrid) | `tables/multi-sort-by-priority` | — | — | **Pendente de integração**: fatia paralela no worktree `ai-memory-ui-multi-sort` (jornada + testes entram no catálogo quando a fatia entregar). |
+| `/users` (ordenação múltipla do DataGrid) | `tables/multi-sort-by-priority` (root-admin) | `multi-sort-by-priority.e2e.ts` — “multi-sort-by-priority: prioridade de cima para baixo inverte pela alça com o teclado e limpa” | CLI e2e; fixtures (`data-grid-sort.spec.ts` — popover, arrasto pelo ponteiro nas matrizes de 2 e 3 critérios, Shift+clique no cabeçalho, Esc no meio do arrasto); unit + pbt (`data-grid.test.tsx`, `sort.test.ts` com Tear) | O arrasto pelo ponteiro é provado só no Playwright de fixtures; na CLI a inversão é pelo teclado da alça. |
 
 ## Notas
 
