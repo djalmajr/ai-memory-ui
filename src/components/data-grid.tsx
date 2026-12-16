@@ -266,20 +266,29 @@ export function DataGrid<T>(props: {
   const columnLabel = (id: string) =>
     props.columns.find((column) => column.id === id)?.label ?? id;
 
+  // Toda edição de critério zera a região aria-live: o texto de um anúncio
+  // antigo não pode sobreviver a Limpar, remover, adicionar ou troca de
+  // direção (o leitor de tela não deve reler nada obsoleto).
+  const resetSortAnnouncement = () => setSortAnnouncement("");
+
   // O anúncio recebe a nova lista por argumento: no Solid 2, escrita de sinal
   // dentro do handler é adiadada — reler `sort()` aqui daria o valor velho.
   const announceSortMove = (position: number, criteria: readonly SortCriterion[]) => {
     const criterion = criteria[position];
     if (!criterion) return;
-    setSortAnnouncement(
-      t(() =>
-        m.table_sort_moved({
-          column: columnLabel(criterion.id),
-          position: position + 1,
-          total: criteria.length,
-        }),
-      ),
+    const text = t(() =>
+      m.table_sort_moved({
+        column: columnLabel(criterion.id),
+        position: position + 1,
+        total: criteria.length,
+      }),
     );
+    // O sinal do Solid suprime escrita igual à atual: um movimento real cujo
+    // texto repete o anterior (ex.: depois de Limpar e recriar os critérios)
+    // não mutaria a região aria-live. Zera e escreve o texto novo depois do
+    // flush para garantir uma mutação a cada movimento real.
+    setSortAnnouncement("");
+    queueMicrotask(() => setSortAnnouncement(text));
   };
 
   // Clique simples no cabeçalho: a ordenação passa a ser só esta coluna,
@@ -315,6 +324,7 @@ export function DataGrid<T>(props: {
     const next = addableColumns()[0];
     if (!next) return;
     setSort([...sort(), { desc: false, id: next.id }]);
+    resetSortAnnouncement();
   };
 
   const changeCriterionColumn = (index: number, id: string) => {
@@ -329,10 +339,12 @@ export function DataGrid<T>(props: {
     setSort(
       sort().map((criterion, position) => (position === index ? { desc, id: criterion.id } : criterion)),
     );
+    resetSortAnnouncement();
   };
 
   const removeCriterion = (index: number) => {
     setSort(sort().filter((_, position) => position !== index));
+    resetSortAnnouncement();
   };
 
   // Teclado na alça: ↑/↓ movem a linha; a nova posição é anunciada numa
@@ -385,6 +397,10 @@ export function DataGrid<T>(props: {
   const startCriterionDrag = (event: PointerEvent, criterion: SortCriterion) => {
     const target = event.currentTarget as HTMLElement | null;
     if (!target) return;
+    // Um segundo ponteiro não sequestra o arrasto ativo: enquanto há
+    // critério em arrasto, um novo pointerdown (outra alça, outro toque) é
+    // ignorado — o estado de arrasto pertence a um só ponteiro.
+    if (dragCriterion !== null) return;
     dragCriterion = criterion;
     dragPointerId = event.pointerId;
     dragStartIndex = sort().indexOf(criterion);
@@ -421,7 +437,9 @@ export function DataGrid<T>(props: {
   };
 
   const endCriterionDrag = (event: PointerEvent) => {
-    if (!dragCriterion) return;
+    // Só o ponteiro que iniciou o arrasto encerra: soltar com outro ponteiro
+    // (o segundo dedo de um toque) não pode limpar nem anunciar pelo primeiro.
+    if (!dragCriterion || event.pointerId !== dragPointerId) return;
     // pointermove anteriores já deram flush; aqui a leitura é anterior a
     // qualquer escrita deste handler.
     const position = sort().indexOf(dragCriterion);
@@ -580,7 +598,15 @@ export function DataGrid<T>(props: {
                     </Button>
                   </Tooltip>
                   <Show when={sort().length > 0}>
-                    <Button class="rounded-md" type="button" variant="outline" onClick={() => setSort([])}>
+                    <Button
+                      class="rounded-md"
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setSort([]);
+                        resetSortAnnouncement();
+                      }}
+                    >
                       {t(() => m.table_sort_clear())}
                     </Button>
                   </Show>
