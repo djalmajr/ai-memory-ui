@@ -320,9 +320,17 @@ export function UserMenu() {
     setOpen(false);
     if (returnFocus) avatarButton?.focus();
   };
-  // Menu de avatar: Esc fecha e devolve o foco ao gatilho; ↑/↓ (e Home/End)
-  // andam entre os itens com foco visível, como um menu de verdade.
+  // Popover do avatar, sem `role="menu"`: os itens são botões-comando
+  // nativos (um abre diálogo, outro sai) — `menuitem` prometeria a semântica
+  // de menu com roving tabindex, que não implementamos. O teclado segue o
+  // padrão: Esc fecha e devolve o foco ao gatilho; Tab fecha sem interceptar
+  // (o foco segue para o próximo elemento da página); ↑/↓ (e Home/End)
+  // andam entre os itens com foco visível.
   const onMenuKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Tab") {
+      closeMenu(false);
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       closeMenu(true);
@@ -361,16 +369,18 @@ export function UserMenu() {
         type="button"
         aria-label={label()}
         aria-expanded={open() ? "true" : "false"}
-        aria-haspopup="menu"
+        aria-haspopup="true"
         onClick={() => setOpen((value) => !value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && open()) {
+          if (event.key === "Tab" && open()) {
+            closeMenu(false);
+          } else if (event.key === "Escape" && open()) {
             event.preventDefault();
             closeMenu(true);
-          } else if (event.key === "ArrowDown" && !open()) {
+          } else if (event.key === "ArrowDown") {
             event.preventDefault();
             openAndFocus(false);
-          } else if (event.key === "ArrowUp" && !open()) {
+          } else if (event.key === "ArrowUp") {
             event.preventDefault();
             openAndFocus(true);
           }
@@ -386,7 +396,6 @@ export function UserMenu() {
         <div
           ref={menuEl}
           class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
-          role="menu"
           onKeyDown={onMenuKeyDown}
         >
           <div class="flex items-center gap-3 px-2 py-1.5">

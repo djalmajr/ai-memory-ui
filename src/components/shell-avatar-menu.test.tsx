@@ -34,14 +34,16 @@ function mount() {
   document.body.appendChild(host);
   const dispose = render(() => <UserMenu />, host);
   const trigger = () =>
-    document.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    document.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
   const items = () =>
     Array.from(document.querySelectorAll<HTMLButtonElement>("[data-menu-item]"));
   return { dispose, items, trigger };
 }
 
 function keydown(target: Element, key: string) {
-  target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
 }
 
 afterEach(() => {
@@ -85,6 +87,66 @@ describe("menu do avatar: Esc e setas", () => {
     keydown(first!, "ArrowUp");
     await tick();
     expect(document.activeElement).toBe(second);
+    dispose();
+  });
+
+  it("Tab a partir de um item fecha o menu sem preventDefault", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    expect(items().length).toBe(2);
+
+    items()[0]!.focus();
+    const event = keydown(items()[0]!, "Tab");
+    await tick();
+    expect(items().length).toBe(0);
+    expect(event.defaultPrevented).toBe(false);
+    dispose();
+  });
+
+  it("Tab no gatilho com o menu aberto fecha o menu sem preventDefault", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    expect(items().length).toBe(2);
+
+    trigger().focus();
+    const event = keydown(trigger(), "Tab");
+    await tick();
+    expect(items().length).toBe(0);
+    expect(event.defaultPrevented).toBe(false);
+    dispose();
+  });
+
+  it("ArrowDown no gatilho com o menu já aberto foca o primeiro item", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    expect(items().length).toBe(2);
+
+    trigger().focus();
+    expect(document.activeElement).toBe(trigger());
+    keydown(trigger(), "ArrowDown");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).toBe(items()[0]);
+    dispose();
+  });
+
+  it("ArrowUp no gatilho com o menu já aberto foca o último item", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    expect(items().length).toBe(2);
+
+    trigger().focus();
+    expect(document.activeElement).toBe(trigger());
+    keydown(trigger(), "ArrowUp");
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).toBe(items()[items().length - 1]);
     dispose();
   });
 

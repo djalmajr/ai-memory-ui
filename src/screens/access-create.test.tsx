@@ -20,9 +20,10 @@ vi.mock("~/lib/admin-api", () => ({
   adminUsers: vi.fn(async () => []),
 }));
 
+import { adminCreateApiCredential } from "~/lib/admin-api";
 import { createMyCredential } from "~/lib/management-api";
 
-import { CreateMyCredentialDialog, MySecretDialog } from "./access";
+import { CreateApiCredentialDialog, CreateMyCredentialDialog, MySecretDialog } from "./access";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -78,6 +79,64 @@ describe("Nova chave: rótulo duplicado de chave ativa é recusado no cliente", 
     const input = host.querySelector<HTMLInputElement>("input")!;
     type(input, "  explore-restore  ");
     await tick();
+    expect(host.textContent).not.toContain("already uses this label");
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.disabled).toBe(false);
+    dispose();
+  });
+});
+
+describe("Nova chave do admin: duplicado só compara com o usuário selecionado", () => {
+  // Usuária padrão = primeira da lista ("bia"); "shared" é rótulo ativo só
+  // da outra usuária ("ana"), "other" é rótulo ativo da própria bia.
+  const users = [
+    { id: "u-bia", username: "bia", name: "Bia" },
+    { id: "u-ana", username: "ana", name: "Ana" },
+  ] as never[];
+  const credentials = [
+    { id: "c1", user_id: "u-ana", label: "shared", preview: "…1111", created_at: 1, last_used_at: null, expires_at: null, revoked_at: null },
+    { id: "c2", user_id: "u-bia", label: "other", preview: "…2222", created_at: 1, last_used_at: null, expires_at: null, revoked_at: null },
+  ] as never[];
+
+  function mountAdmin() {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <CreateApiCredentialDialog
+          credentials={credentials}
+          users={users}
+          onClose={() => undefined}
+          onCreated={() => undefined}
+        />
+      ),
+      host,
+    );
+    return { dispose, host };
+  }
+
+  it("rótulo ativo da usuária padrão bloqueia, mostra o aviso e não chama a API", async () => {
+    const { dispose, host } = mountAdmin();
+    await tick();
+    type(host.querySelector<HTMLInputElement>("input")!, "other");
+    await tick();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("already uses this label");
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.disabled).toBe(true);
+
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await tick();
+    expect(adminCreateApiCredential).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("rótulo que é só de outro usuário não bloqueia a usuária padrão", async () => {
+    const { dispose, host } = mountAdmin();
+    await tick();
+    type(host.querySelector<HTMLInputElement>("input")!, "shared");
+    await tick();
+
     expect(host.textContent).not.toContain("already uses this label");
     const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(false);

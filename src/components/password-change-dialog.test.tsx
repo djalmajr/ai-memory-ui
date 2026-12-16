@@ -48,6 +48,56 @@ describe("erro da troca de senha: mensagens conhecidas viram i18n", () => {
     );
   });
 
+  it("auth required do engine (sessão expirada) vira mensagem no idioma ativo", () => {
+    expect(passwordChangeErrorMessage(new Error("auth required"))).toBe(
+      "Your session has expired. Sign in again.",
+    );
+    switchLocale("pt-BR");
+    expect(passwordChangeErrorMessage(new Error("auth required"))).toBe(
+      "Sua sessão expirou. Entre novamente.",
+    );
+  });
+
+  it("password is reserved do engine vira mensagem no idioma ativo", () => {
+    expect(passwordChangeErrorMessage(new Error("password is reserved"))).toBe(
+      "This password is reserved and cannot be used.",
+    );
+    switchLocale("pt-BR");
+    expect(passwordChangeErrorMessage(new Error("password is reserved"))).toBe(
+      "Esta senha é reservada e não pode ser usada.",
+    );
+  });
+
+  it("invalid password: does not meet policy do engine vira mensagem no idioma ativo", () => {
+    expect(
+      passwordChangeErrorMessage(new Error("invalid password: does not meet policy")),
+    ).toBe("This password does not meet the password policy.");
+    switchLocale("pt-BR");
+    expect(
+      passwordChangeErrorMessage(new Error("invalid password: does not meet policy")),
+    ).toBe("Esta senha não atende à política de senhas.");
+  });
+
+  it("credentials changed; retry do engine vira mensagem no idioma ativo", () => {
+    expect(passwordChangeErrorMessage(new Error("credentials changed; retry"))).toBe(
+      "Your credentials changed. Try again.",
+    );
+    switchLocale("pt-BR");
+    expect(passwordChangeErrorMessage(new Error("credentials changed; retry"))).toBe(
+      "Suas credenciais mudaram. Tente novamente.",
+    );
+  });
+
+  it("authentication unavailable do engine vira mensagem no idioma ativo", () => {
+    expect(passwordChangeErrorMessage(new Error("authentication unavailable"))).toBe(
+      "Authentication is unavailable. Try again later.",
+    );
+    switchLocale("pt-BR");
+    expect(passwordChangeErrorMessage(new Error("authentication unavailable"))).toBe(
+      "A autenticação está indisponível. Tente novamente mais tarde.",
+    );
+  });
+
   it("erro desconhecido passa como veio", () => {
     expect(passwordChangeErrorMessage(new Error("boom-rede"))).toBe("boom-rede");
   });

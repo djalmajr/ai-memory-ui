@@ -86,7 +86,7 @@ describe("plurais: catálogos nos três idiomas", () => {
     expect(m.sessions_elided_one({ n: 1 }, { locale: "es" })).toBe(
       "1 línea de esta sesión está en otro alcance.",
     );
-    expect(m.messages_cancelled_one({ n: 1 }, { locale: "es" })).toBe("1 cancelada");
+    expect(m.messages_cancelled_one({ n: 1 }, { locale: "es" })).toBe("1 cancelado");
     expect(m.palette_result_one({ count: 1 }, { locale: "es" })).toBe(
       "1 resultado · FTS5 + vector (RRF)",
     );

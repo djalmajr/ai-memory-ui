@@ -13,15 +13,27 @@ import * as m from "~/paraglide/messages";
 
 /**
  * Erros conhecidos do engine (`POST /auth/password`) viram mensagem i18n;
- * o resto passa cru como antes. Hoje o conhecido é o 401 de senha atual
- * errada, que o engine devolve em inglês ("invalid credentials").
+ * o resto passa cru como antes. O conjunto é o do handler
+ * `handle_change_password` do engine: 401 de senha atual errada
+ * ("invalid credentials"), sessão expirada/ausente ("auth required"),
+ * senha nova reservada ou igual a uma chave de API ("password is
+ * reserved"), senha fora da política ("invalid password: does not meet
+ * policy"), troca concorrente ("credentials changed; retry", 409) e
+ * falha interna ("authentication unavailable", 500).
  */
+const PASSWORD_ERROR_MESSAGES: Record<string, () => string> = {
+  "invalid credentials": () => m.password_invalid_credentials(),
+  "auth required": () => m.password_auth_required(),
+  "password is reserved": () => m.password_is_reserved(),
+  "invalid password: does not meet policy": () => m.password_does_not_meet_policy(),
+  "credentials changed; retry": () => m.password_credentials_changed(),
+  "authentication unavailable": () => m.password_authentication_unavailable(),
+};
+
 export function passwordChangeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  if (raw.trim().toLowerCase() === "invalid credentials") {
-    return t(() => m.password_invalid_credentials());
-  }
-  return raw;
+  const known = PASSWORD_ERROR_MESSAGES[raw.trim().toLowerCase()];
+  return known ? t(known) : raw;
 }
 
 export function PasswordChangeForm(props: {
