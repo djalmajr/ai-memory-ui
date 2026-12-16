@@ -44,7 +44,7 @@ afterEach(() => {
 });
 
 describe("Backups: o Esc do diálogo de restore fecha com preventDefault", () => {
-  it("Esc no diálogo chama preventDefault e fecha", async () => {
+  it("Esc no elemento focado chama preventDefault, fecha e devolve o foco ao gatilho", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const dispose = render(() => <BackupsScreen />, host);
@@ -55,6 +55,8 @@ describe("Backups: o Esc do diálogo de restore fecha com preventDefault", () =>
       (b) => b.textContent?.trim() === "Restore",
     );
     expect(restore, "botão Restore não encontrado").not.toBeUndefined();
+    // No navegador o clique foca o botão; o jsdom não faz isso sozinho.
+    restore!.focus();
     restore!.click();
     await tick();
     await tick();
@@ -62,13 +64,18 @@ describe("Backups: o Esc do diálogo de restore fecha com preventDefault", () =>
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
     expect(dialog!.getAttribute("aria-modal")).toBe("true");
+    // Caminho real: o Esc nasce no elemento focado. O diálogo precisa ter
+    // recebido o foco ao abrir, senão o evento sobe pelo gatilho e nunca o alcança.
+    expect(dialog!.contains(document.activeElement)).toBe(true);
     const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    dialog!.dispatchEvent(event);
+    document.activeElement!.dispatchEvent(event);
     // O diálogo é dono do Esc: `preventDefault` marca isso para quem ouve o
     // Esc no documento (o popover do nó no /graph não fecha por cima dele).
     expect(event.defaultPrevented).toBe(true);
     await tick();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    // O foco volta ao gatilho.
+    expect(document.activeElement).toBe(restore);
     dispose();
   });
 });
