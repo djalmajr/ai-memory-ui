@@ -173,8 +173,9 @@ def new_password() -> str:
 
 def purge_seeded_sessions(session: Session) -> int:
     """Apaga as sessões de seeds anteriores da usuária comum nos dois
-    projetos semeados (cwd `/tmp/e2e-sess-*`), via API de management.
-    Devolve quantas foram apagadas; nenhuma credencial é impressa."""
+    projetos semeados (cwd `/tmp/e2e-sess-*` e `/tmp/e2e-scope-sess-*`, via
+    API de management). Devolve quantas foram apagadas; nenhuma credencial é
+    impressa."""
     removed = 0
     for project in (PROJECT, OTHER_PROJECT):
         ids = []
@@ -191,7 +192,9 @@ def purge_seeded_sessions(session: Session) -> int:
                 ids.extend(
                     s["session_id"]
                     for s in rows
-                    if str(s.get("cwd") or "").startswith("/tmp/e2e-sess-")
+                    if str(s.get("cwd") or "").startswith(
+                        ("/tmp/e2e-sess-", "/tmp/e2e-scope-sess-")
+                    )
                 )
                 offset += len(rows)
                 if len(rows) < page.get("page_size", len(rows)):
@@ -237,6 +240,41 @@ def create_hook_session(token: str, project: str, cwd: str, prompt: str) -> dict
         with urllib.request.urlopen(req, timeout=30) as resp:
             resp.read()
     return {"id": session_id, "cwd": cwd, "prompt": prompt}
+
+
+def write_page(workspace: str, project: str, path: str, body: str) -> None:
+    """Escreve (ou sobrescreve) uma página via CLI do container; cai para o
+    POST /admin/write-page com o bearer de root. Idempotente."""
+    written = docker_cli(
+        [
+            "write-page", "--workspace", workspace, "--project", project,
+            "--path", path, "--body", "-",
+        ],
+        stdin_text=body,
+    )
+    if written.returncode == 0:
+        return
+    req = urllib.request.Request(
+        f"{BASE}/admin/write-page",
+        data=json.dumps(
+            {
+                "workspace": workspace,
+                "project": project,
+                "path": path,
+                "body": body,
+                "tier": "semantic",
+                "tags": [],
+                "pinned": False,
+            }
+        ).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {ROOT_TOKEN}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        resp.read()
 
 
 def main() -> None:
@@ -345,6 +383,24 @@ def main() -> None:
         with urllib.request.urlopen(req, timeout=30) as resp:
             resp.read()
     print(f"seed: projeto {WORKSPACE}/{PROJECT} e página notes/e2e-seed.md prontos")
+
+    # Ligação entre projetos para o Grafo: a página-fonte (em PROJECT) aponta
+    # para uma página em OTHER_PROJECT via [[project:path.md]]. O seed é
+    # idempotente: write-page sobrescreve, sem acumular commits de ligação.
+    write_page(
+        WORKSPACE,
+        OTHER_PROJECT,
+        "notes/e2e-link-target.md",
+        "# Alvo da ligação\n\nAlvo semeado da ligação entre projetos.\n",
+    )
+    write_page(
+        WORKSPACE,
+        PROJECT,
+        "notes/e2e-link.md",
+        "# Ligação entre projetos\n\n"
+        f"Página de ligação do seed: [[{OTHER_PROJECT}:notes/e2e-link-target.md]].\n",
+    )
+    print("seed: páginas de ligação entre projetos prontas (grafo)")
 
     out = os.path.join(STATE_DIR, "credentials.json")
     os.makedirs(STATE_DIR, exist_ok=True)
