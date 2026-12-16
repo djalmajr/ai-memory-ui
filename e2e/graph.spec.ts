@@ -23,7 +23,8 @@ import { expect, test, type Page } from "@playwright/test";
 // Os dois primeiros são o par recíproco de nomes longos parecidos com os
 // reais (`centralit/demo-grafo-01` ↔ `centralit/demo-grafo-02`): é a forma que
 // emitia `invalid endpoints` no frame do grid do construtor (F6), então o
-// `warnings == []` abaixo cai sem o `preset` ou sem as posições iniciais.
+// `warnings == []` abaixo cai sem o `preset`. As posições iniciais espaçadas
+// são fixadas pelo teste unitário `gives nodes spaced preset positions on a grid`.
 const PROJECTS = [
   { project: "demo-grafo-01", workspace: "centralit" },
   { project: "demo-grafo-02", workspace: "centralit" },
