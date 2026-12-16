@@ -2,6 +2,7 @@ import { useQuery } from "~/lib/query";
 import { Show } from "solid-js";
 
 import { Badge } from "~/components/badge";
+import { Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Button } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
@@ -58,15 +59,34 @@ function derivedView(d: DerivedIndexStatus) {
   };
 }
 
+function hasCurrentEmbedding(embedding: ProviderRoleHealthSnapshot): boolean {
+  return !(embedding.provider == null && embedding.model == null && embedding.dim == null);
+}
+
 function tripleIsStale(triple: EmbeddingTripleCount, embedding: ProviderRoleHealthSnapshot): boolean {
   // Sem provider/modelo/dim atuais não há o que comparar — não marcar.
-  if (embedding.provider == null && embedding.model == null && embedding.dim == null) {
+  if (!hasCurrentEmbedding(embedding)) {
     return false;
   }
   if (embedding.provider != null && triple.provider !== embedding.provider) return true;
   if (embedding.model != null && triple.model !== embedding.model) return true;
   if (embedding.dim != null && triple.dim !== embedding.dim) return true;
   return false;
+}
+
+export type TripleSituation = "stale" | "current" | "unknown";
+
+/**
+ * Situação explícita da tripla: obsoleta quando difere do embedding atual,
+ * em dia quando confere, e `unknown` quando o snapshot não traz embedding
+ * atual nenhum para comparar (nunca afirmar "em dia" sem o que conferir).
+ */
+export function tripleSituation(
+  triple: EmbeddingTripleCount,
+  embedding: ProviderRoleHealthSnapshot,
+): TripleSituation {
+  if (!hasCurrentEmbedding(embedding)) return "unknown";
+  return tripleIsStale(triple, embedding) ? "stale" : "current";
 }
 
 function IdentityRow(props: { label: string; value: string }) {
@@ -103,7 +123,7 @@ function ProviderCard(props: { role: ProviderRoleHealthSnapshot; title: string }
   );
 }
 
-function ConfigBody(props: { status: StatusReport }) {
+export function ConfigBody(props: { status: StatusReport }) {
   const derived = () => derivedView(props.status.derived);
   const counts = () => props.status.counts;
   const embedding = () => props.status.providers.embedding;
@@ -188,14 +208,25 @@ function ConfigBody(props: { status: StatusReport }) {
       </Show>
 
       <section class="flex flex-col gap-4">
-        <h2 class="text-sm font-medium">{t(() => m.config_providers())}</h2>
+        <div class="flex items-center gap-1">
+          <h2 class="text-sm font-medium">{t(() => m.config_providers())}</h2>
+          <Tooltip content={t(() => m.config_readonly_note())}>
+            <Button
+              aria-label={t(() => m.config_about())}
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <Info size={16} />
+            </Button>
+          </Tooltip>
+        </div>
         <div class="flex flex-col gap-4 sm:flex-row">
           <ProviderCard role={props.status.providers.llm} title={t(() => m.config_provider_llm())} />
           <ProviderCard role={props.status.providers.embedding} title={t(() => m.config_provider_embedding())} />
         </div>
       </section>
 
-      <p class="text-sm text-muted-foreground">{t(() => m.config_readonly_note())}</p>
       </TabsContent>
       <TabsContent value="derived" class="flex flex-col gap-4">
         <StatStrip>
@@ -236,17 +267,22 @@ function ConfigBody(props: { status: StatusReport }) {
               cell: (triple) => triple.count,
             },
             {
-              id: "stale",
-              label: t(() => m.config_stale_triple()),
+              id: "situation",
+              label: t(() => m.config_col_situation()),
               class: "w-28",
               hideable: false,
-              cell: (triple) => (
-                <Show when={tripleIsStale(triple, embedding())}>
+              cell: (triple) => {
+                const situation = tripleSituation(triple, embedding());
+                return situation === "stale" ? (
                   <Tooltip content={t(() => m.config_stale_hint())}>
                     <Badge variant="warning">{t(() => m.config_stale_triple())}</Badge>
                   </Tooltip>
-                </Show>
-              ),
+                ) : situation === "current" ? (
+                  <Badge variant="success">{t(() => m.config_status_current())}</Badge>
+                ) : (
+                  <Badge variant="outline">{t(() => m.config_status_unknown())}</Badge>
+                );
+              },
             },
           ]}
         />

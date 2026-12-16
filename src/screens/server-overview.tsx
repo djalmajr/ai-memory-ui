@@ -24,8 +24,10 @@ import type {
   StatusReport,
 } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
+import { isAdminTier, tier, type Tier } from "~/lib/auth";
 import { formatRelative, fromUnixSeconds } from "~/lib/datetime";
 import { t, useLocale } from "~/lib/i18n";
+import { UserOverviewScreen } from "~/screens/user-overview";
 import { formatBytes } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -202,7 +204,21 @@ function QueryBlock(props: {
   );
 }
 
+/**
+ * Só tiers Admin montam a tela administrativa (e suas queries `/admin/*`):
+ * para `user` o engine responde 403 e a tela é a versão própria
+ * (`UserOverviewScreen`), sem nenhuma chamada a `/admin`.
+ */
+export function shouldLoadAdminOverview(current: Tier): boolean {
+  return isAdminTier(current);
+}
+
 export function ServerOverviewScreen() {
+  if (!shouldLoadAdminOverview(tier())) return <UserOverviewScreen />;
+  return <AdminOverviewScreen />;
+}
+
+function AdminOverviewScreen() {
   const statusQ = useQuery<StatusReport>(() => ({
     queryFn: adminStatus,
     queryKey: ["admin", "status"],
@@ -228,7 +244,6 @@ export function ServerOverviewScreen() {
   return (
     <Shell
       description={<span>{t(() => m.overview_subtitle())}</span>}
-      crumb={[{ label: t(() => m.nav_overview()) }]}
       heading={<span>{t(() => m.nav_overview())}</span>}
       level="server"
     >
@@ -258,12 +273,12 @@ export function ServerOverviewScreen() {
                 />
                 <StatCell
                   label={t(() => m.overview_pages())}
-                  sub={t(() => m.overview_sub_versions({ count: formatFull(status().counts.pages_all) }))}
+                  sub={t(() => (status().counts.pages_all === 1 ? m.overview_sub_version({ count: formatFull(status().counts.pages_all) }) : m.overview_sub_versions({ count: formatFull(status().counts.pages_all) })))}
                   value={formatCompact(status().counts.pages_latest)}
                 />
                 <StatCell
                   label={t(() => m.overview_observations())}
-                  sub={t(() => m.overview_sub_sessions({ count: formatFull(status().counts.sessions) }))}
+                  sub={t(() => (status().counts.sessions === 1 ? m.overview_sub_session({ count: formatFull(status().counts.sessions) }) : m.overview_sub_sessions({ count: formatFull(status().counts.sessions) })))}
                   value={formatCompact(status().counts.observations)}
                 />
                 <StatCell
@@ -319,7 +334,7 @@ export function ServerOverviewScreen() {
                 <div class="flex items-center gap-2.5 border-hairline px-3.5 py-2.5 not-last:border-b">
                   <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-warning" />
                   <span class="min-w-0 flex-1 truncate text-sm">
-                    {t(() => m.overview_attention_row({ count: row.pending }))}
+                    {t(() => (row.pending === 1 ? m.overview_attention_row_one({ count: row.pending }) : m.overview_attention_row({ count: row.pending })))}
                   </span>
                   <span class="shrink-0 text-xs text-muted-foreground">
                     {row.workspace}/{row.project}
@@ -385,9 +400,9 @@ export function ServerOverviewScreen() {
                   </span>
                   <span class="flex shrink-0 items-center gap-1.5 text-right text-xs text-muted-foreground">
                     <span aria-hidden="true" class="size-1.5 rounded-full bg-primary" />
-                    {t(() => m.overview_activity_reads({ count: formatFull(row.reads) }))}
+                    {t(() => (row.reads === 1 ? m.overview_activity_read_one({ count: formatFull(row.reads) }) : m.overview_activity_reads({ count: formatFull(row.reads) })))}
                     <span aria-hidden="true" class="ml-1 size-1.5 rounded-full bg-primary/30" />
-                    {t(() => m.overview_activity_writes({ count: formatFull(row.writes) }))}
+                    {t(() => (row.writes === 1 ? m.overview_activity_write_one({ count: formatFull(row.writes) }) : m.overview_activity_writes({ count: formatFull(row.writes) })))}
                   </span>
                 </div>
               )}

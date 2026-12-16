@@ -2,11 +2,12 @@ import { useQuery } from "~/lib/query";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
+import { OffsetPager } from "~/components/table-pager";
 import { Checkbox } from "~/components/checkbox";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Tooltip } from "~/components/tooltip";
 import { DataGrid } from "~/components/data-grid";
-import { ChevronLeft, ChevronRight, X } from "~/components/icons";
+import { X } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { ScrollArea } from "~/components/scroll-area";
@@ -15,9 +16,9 @@ import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { adminMoveSession, adminPendingWrites, adminPurgeSession } from "~/lib/admin-api";
 import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
-import { t } from "~/lib/i18n";
+import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   OBSERVATION_KINDS,
   labelIdentityKey,
@@ -151,31 +152,15 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
               },
             ]}
           />
-          <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1">
-            <div class="mr-auto self-start text-sm text-muted-foreground">
-              {t(() => m.sessions_page({ n: page() }))}
-            </div>
-            <Button
-              aria-label={t(() => m.sessions_prev())}
-              disabled={offset() === 0}
-              size="icon"
-              type="button"
-              variant="outline"
-              onClick={() => setOffset((value) => Math.max(0, value - limit()))}
-            >
-              <ChevronLeft />
-            </Button>
-            <Button
-              aria-label={t(() => m.sessions_next())}
-              disabled={rows().length < limit()}
-              size="icon"
-              type="button"
-              variant="outline"
-              onClick={() => setOffset((value) => value + limit())}
-            >
-              <ChevronRight />
-            </Button>
-          </div>
+          <OffsetPager
+            canNext={rows().length >= limit()}
+            canPrev={offset() > 0}
+            nextLabel={t(() => m.sessions_next())}
+            page={page()}
+            prevLabel={t(() => m.sessions_prev())}
+            onNext={() => setOffset((value) => value + limit())}
+            onPrev={() => setOffset((value) => Math.max(0, value - limit()))}
+          />
         </div>
       </Show>
     </>
@@ -401,7 +386,7 @@ function ObservationsDrawer(props: {
           </Button>
         </div>
 
-        <Show when={canMutate(tier())}>
+        <Show when={isAdminTier(tier())}>
           <SessionOps
             project={props.project}
             sessionId={props.session.session_id}
@@ -452,11 +437,11 @@ function ObservationsDrawer(props: {
           {(data) => (
             <>
               <p class="text-xs text-muted-foreground">
-                {t(() => m.sessions_total({ n: data().total }))}
+                {sessionsTotalText(data().total)}
               </p>
               <Show when={data().elided_other_scope > 0}>
                 <p class="text-xs text-muted-foreground">
-                  {t(() => m.sessions_elided({ n: data().elided_other_scope }))}
+                  {t(() => (data().elided_other_scope === 1 ? m.sessions_elided_one({ n: data().elided_other_scope }) : m.sessions_elided({ n: data().elided_other_scope })))}
                 </p>
               </Show>
               <Show
@@ -489,26 +474,15 @@ function ObservationsDrawer(props: {
                 </ul>
                 </ScrollArea>
               </Show>
-              <div class="flex items-center gap-2">
-                <Button
-                  type="button"
-                 
-                  variant="outline"
-                  disabled={offset() === 0}
-                  onClick={() => setOffset((value) => Math.max(0, value - limit))}
-                >
-                  {t(() => m.sessions_prev())}
-                </Button>
-                <Button
-                  type="button"
-                 
-                  variant="outline"
-                  disabled={offset() + data().observations.length >= data().total}
-                  onClick={() => setOffset((value) => value + limit)}
-                >
-                  {t(() => m.sessions_next())}
-                </Button>
-              </div>
+              <OffsetPager
+                canNext={offset() + data().observations.length < data().total}
+                canPrev={offset() > 0}
+                nextLabel={t(() => m.sessions_next())}
+                page={Math.floor(offset() / limit) + 1}
+                prevLabel={t(() => m.sessions_prev())}
+                onNext={() => setOffset((v) => v + limit)}
+                onPrev={() => setOffset((v) => Math.max(0, v - limit))}
+              />
             </>
           )}
         </Show>

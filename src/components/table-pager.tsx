@@ -35,7 +35,7 @@ export function TablePager(props: {
       <div class="flex items-center gap-2">
         <Button
           aria-label={t(() => m.table_first_page())}
-          class="hidden lg:inline-flex"
+          class="hidden disabled:text-muted-foreground lg:inline-flex"
           disabled={!canPrev()}
           size="icon"
           type="button"
@@ -46,6 +46,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_previous_page())}
+          class="disabled:text-muted-foreground"
           disabled={!canPrev()}
           size="icon"
           type="button"
@@ -56,6 +57,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_next_page())}
+          class="disabled:text-muted-foreground"
           disabled={!canNext()}
           size="icon"
           type="button"
@@ -66,7 +68,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_last_page())}
-          class="hidden lg:inline-flex"
+          class="hidden disabled:text-muted-foreground lg:inline-flex"
           disabled={!canNext()}
           size="icon"
           type="button"
@@ -83,6 +85,53 @@ export function TablePager(props: {
         onChange={(value) => props.onPageSize(Number(value) as PageSize)}
       />
     </div>
+    </ScrollArea>
+  );
+}
+
+/**
+ * Paginador de lista paginada no servidor (offset), sem total conhecido: mesmo
+ * layout e estilo do `TablePager` ("Página N" ao lado dos botões), para as
+ * telas não destoarem das grades paginadas no cliente.
+ */
+export function OffsetPager(props: {
+  canNext: boolean;
+  canPrev: boolean;
+  nextLabel: string;
+  onNext: () => void;
+  onPrev: () => void;
+  page: number;
+  prevLabel: string;
+}) {
+  return (
+    <ScrollArea class="w-full">
+      <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1 sm:gap-4">
+        <div class="text-sm font-medium">{t(() => m.sessions_page({ n: props.page }))}</div>
+        <div class="flex items-center gap-2">
+          <Button
+            aria-label={props.prevLabel}
+            class="disabled:text-muted-foreground"
+            disabled={!props.canPrev}
+            size="icon"
+            type="button"
+            variant="outline"
+            onClick={() => props.onPrev()}
+          >
+            <ChevronLeft />
+          </Button>
+          <Button
+            aria-label={props.nextLabel}
+            class="disabled:text-muted-foreground"
+            disabled={!props.canNext}
+            size="icon"
+            type="button"
+            variant="outline"
+            onClick={() => props.onNext()}
+          >
+            <ChevronRight />
+          </Button>
+        </div>
+      </div>
     </ScrollArea>
   );
 }

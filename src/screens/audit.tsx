@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { Show, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Button, buttonVariants } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { Filter } from "~/components/icons";
 import { Input } from "~/components/input";
@@ -25,6 +25,7 @@ import type { CuratorReport, LintReport } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { formatDateTime, fromMicros, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 // Auditoria (nível servidor) — três visões independentes, uma por aba.
@@ -46,7 +47,7 @@ function failMessage(error: unknown): string {
   return String(error);
 }
 
-function ScopeFilter(props: {
+export function ScopeFilter(props: {
   applied: ScopeArgs | undefined;
   partial: boolean;
   project: string;
@@ -67,7 +68,7 @@ function ScopeFilter(props: {
   };
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+      <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
         <Filter class="text-muted-foreground" size={16} />
         {t(() => m.audit_scope_filter())}
         <Show when={props.applied}>
@@ -346,7 +347,7 @@ function ScopeSelect(props: {
   );
 }
 
-function ReportRun(props: {
+export function ReportRun(props: {
   curatorPending: boolean;
   lintPending: boolean;
   project: string;
@@ -387,7 +388,7 @@ function ReportRun(props: {
   };
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+      <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
         {t(() => m.audit_reports_action())}
       </PopoverTrigger>
       <PopoverPortal>
@@ -485,7 +486,7 @@ function LogTable(props: { empty: string; events: AuditEvent[] }) {
   );
 }
 
-function FindingsTable(props: {
+export function FindingsTable(props: {
   beforeSort?: JSX.Element;
   empty: string;
   rows: { kind: string; severity: string; message: string; pages: string[]; detail: string | null }[];
@@ -499,7 +500,7 @@ function FindingsTable(props: {
         { id: "kind", label: t(() => m.audit_col_kind()), class: "w-[120px]", search: (row) => row.message, sortValue: (row) => row.kind, cell: (row) => row.kind },
         { id: "severity", label: t(() => m.audit_col_severity()), class: "w-[110px]", filter: { label: t(() => m.audit_col_severity()), value: (row) => row.severity }, sortValue: (row) => row.severity, cell: (row) => <Badge variant={severityVariant(row.severity)}>{row.severity}</Badge> },
         { id: "message", label: t(() => m.audit_col_message()), class: "min-w-[200px]", cell: (row) => (<><span>{row.message}</span><Show when={row.detail}>{(detail) => <span class="mt-1 block text-xs text-muted-foreground">{detail()}</span>}</Show></>) },
-        { id: "pages", label: t(() => m.audit_col_pages()), class: "w-[220px] font-mono text-xs", cell: (row) => (row.pages.length > 0 ? row.pages.join(", ") : DASH) },
+        { id: "pages", label: t(() => m.audit_col_pages()), class: "w-[220px] font-mono", cell: (row) => (row.pages.length > 0 ? row.pages.join(", ") : DASH) },
       ]}
     />
   );

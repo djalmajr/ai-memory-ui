@@ -19,5 +19,11 @@ export default defineConfig({
     globals: true,
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["./vitest.setup.ts"],
+    // O deadline padrão (10s) estoura quando a máquina integration está
+    // carregada e o stop gracioso de um worker forks passa de 10s — o worker
+    // não fica preso por artefato do teste (sem handles pendentes no fim dos
+    // testes; o stop é processado em ms com a máquina saudável). 30s absorve
+    // as stalls de nível de máquina observadas (>10s, concluídas <16s).
+    teardownTimeout: 30_000,
   },
 });

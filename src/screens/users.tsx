@@ -4,6 +4,7 @@ import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
+import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw } from "~/components/icons";
 import { Input } from "~/components/input";
@@ -95,25 +96,29 @@ function UserRowActions(props: {
     "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4";
 
   return (
-    <div class="flex justify-start gap-1">
-      <Button
-        aria-label={t(() => m.users_action_edit())}
-        disabled={props.busy}
-        size="icon-sm"
-        type="button"
-        variant="ghost"
-        onClick={() => props.onEdit()}
-      >
-        <Pencil />
-      </Button>
-      <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-        <PopoverTrigger
-          aria-label={t(() => m.users_actions())}
-          class="inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+    <div class="flex justify-end gap-1">
+      <Tooltip content={t(() => m.users_action_edit())}>
+        <Button
+          aria-label={t(() => m.users_action_edit())}
           disabled={props.busy}
+          size="icon-sm"
+          type="button"
+          variant="ghost"
+          onClick={() => props.onEdit()}
         >
-          <Ellipsis />
-        </PopoverTrigger>
+          <Pencil />
+        </Button>
+      </Tooltip>
+      <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
+        <Tooltip content={t(() => m.users_actions())}>
+          <PopoverTrigger
+            aria-label={t(() => m.users_actions())}
+            class="inline-flex size-7 items-center justify-center rounded-lg outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4"
+            disabled={props.busy}
+          >
+            <Ellipsis />
+          </PopoverTrigger>
+        </Tooltip>
         <PopoverPortal>
           <PopoverContent class="w-48 gap-0.5 p-1" role="menu">
             <button class={itemClass} type="button" onClick={() => close(props.onReset)}>
@@ -156,7 +161,7 @@ function UserRowActions(props: {
   );
 }
 
-function UsersBody() {
+export function UsersBody() {
   const q = useQuery(() => ({
     queryKey: ["admin", "users"],
     queryFn: adminUsers,
@@ -299,7 +304,7 @@ function UsersBody() {
             {
               id: "actions",
               label: t(() => m.users_actions()),
-              class: "w-24",
+              class: "w-24 text-right",
               hideable: false,
               cell: (user) => (
                 <UserRowActions
@@ -558,6 +563,9 @@ function Modal(props: { title: string; onClose: () => void; children: JSX.Elemen
         tabindex="-1"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
+            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
+            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+            event.preventDefault();
             props.onClose();
             return;
           }
@@ -860,16 +868,6 @@ function SecretDialog(props: {
   password: string;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = createSignal(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.password);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   return (
     <Modal
@@ -881,9 +879,12 @@ function SecretDialog(props: {
         {props.password}
       </code>
       <div class="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => void copy()}>
-          {copied() ? t(() => m.users_secret_copied()) : t(() => m.users_secret_copy())}
-        </Button>
+        <CopyButton
+          copiedLabel={t(() => m.users_secret_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.users_secret_copy())}
+          text={props.password}
+        />
         <Button onClick={props.onClose}>
           {t(() => m.users_secret_done())}
         </Button>

@@ -18,9 +18,20 @@ export default defineConfig({
     baseURL: BASE_URL,
     trace: "on-first-retry",
   },
-  // channel "chrome" usa o Google Chrome instalado no sistema (evita baixar o
-  // chromium do Playwright). Troque/remova se preferir o chromium gerenciado.
-  projects: [{ name: "chrome", use: { ...devices["Desktop Chrome"], channel: "chrome" } }],
+  // Sem `channel`: usa o Google Chrome for Testing gerenciado pelo Playwright
+  // (chromium-1223 / Chrome for Testing 148.0.7778.96, instalado com
+  // `npx playwright install chromium`). O `channel: "chrome"` (Chrome branded
+  // do sistema) spawnava o GoogleUpdater ~19-24s após o launch (mesmo com
+  // --disable-background-networking/--check-for-update-interval), e esse
+  // helper herdava stdout/stderr do browser e os segurava após o Chrome sair.
+  // O teardown do fixture `browser` do Playwright tem timeout 0 (sem prazo) e
+  // espera o evento 'close' do processo (EOF do stdio) — sem EOF o
+  // `browser.close()` nunca resolvia, o worker da suíte não saía e o
+  // `npm run test:e2e` falhava com "worker-N process did not exit within
+  // 300000ms after stop" mesmo com todos os testes verdes. O Chrome for
+  // Testing não spawna o GoogleUpdater (verificado em launch isolado e nas
+  // 4 execuções completas da suíte após a troca).
+  projects: [{ name: "chrome", use: { ...devices["Desktop Chrome"] } }],
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {

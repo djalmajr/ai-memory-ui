@@ -12,10 +12,12 @@ import {
   Type,
   Users,
 } from "~/components/icons";
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 
 import { Link, useNavigate } from "@tanstack/solid-router";
 
+import { useCopyFeedback } from "~/components/copy-button";
+import { pageCopyText } from "~/components/shell";
 import { Tooltip } from "~/components/tooltip";
 import { Markdown, stripFrontmatter, stripLeadingTitle } from "~/components/markdown";
 import { Chip, KindBadge } from "~/components/ui-bits";
@@ -25,21 +27,34 @@ import type { ApiPage, RelatedPage } from "~/lib/types";
 import * as m from "~/paraglide/messages";
 
 export function PagePathBreadcrumb(props: { path: string; project: string; workspace: string }) {
-  const [copied, setCopied] = createSignal(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(copiedTimer));
-  const copyPath = () => {
-    const value = `${props.workspace}/${props.project}/${props.path}`;
-    void navigator.clipboard.writeText(value).then(() => {
-      setCopied(true);
-      clearTimeout(copiedTimer);
-      copiedTimer = setTimeout(() => setCopied(false), 1500);
-    });
-  };
+  const feedback = useCopyFeedback();
+  const copyLabel = () =>
+    feedback.state() === "copied"
+      ? t(() => m.page_path_copied())
+      : feedback.state() === "failed"
+        ? t(() => m.copy_failed())
+        : t(() => m.page_copy_path());
+  const copyPath = () => void feedback.copy(pageCopyText(props.path));
   const segments = () => props.path.split("/").filter(Boolean);
   const crumb = "truncate rounded-sm hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring";
+  // O copiar fica colado ao último segmento: renderizado dentro do mesmo
+  // invólucro flex do trecho final, ele não se separa na quebra de linha.
+  const copyButton = () => (
+    <Tooltip content={copyLabel()}>
+      <button
+        aria-label={copyLabel()}
+        class="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        type="button"
+        onClick={() => copyPath()}
+      >
+        <Show when={feedback.state() === "copied"} fallback={<Copy size={12} />}>
+          <Check size={12} />
+        </Show>
+      </button>
+    </Tooltip>
+  );
   return (
-    <nav aria-label="breadcrumb" class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+    <nav aria-label={t(() => m.nav_breadcrumb_aria())} class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
       <Link class={crumb} params={{ workspace: props.workspace }} to="/workspaces/$workspace">
         {props.workspace}
       </Link>
@@ -68,23 +83,15 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
                 </Link>
               }
             >
-              <span class="truncate font-medium text-foreground">{segment}</span>
+              <span class="inline-flex min-w-0 items-center gap-0.5">
+                <span class="truncate font-medium text-foreground">{segment}</span>
+                {copyButton()}
+              </span>
             </Show>
           </>
         )}
       </For>
-      <Tooltip content={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}>
-        <button
-          aria-label={copied() ? t(() => m.page_path_copied()) : t(() => m.page_copy_path())}
-          class="ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          type="button"
-          onClick={() => copyPath()}
-        >
-          <Show when={copied()} fallback={<Copy size={12} />}>
-            <Check size={12} />
-          </Show>
-        </button>
-      </Tooltip>
+      <Show when={segments().length === 0}>{copyButton()}</Show>
     </nav>
   );
 }

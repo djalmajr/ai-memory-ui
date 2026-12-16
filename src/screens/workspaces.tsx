@@ -60,11 +60,12 @@ export function WorkspacesScreen() {
               {
                 id: "name",
                 label: t(() => m.workspaces_col_name()),
+                class: "w-[45%] truncate",
                 search: (row) => row.workspace_name,
                 sortValue: (row) => row.workspace_name,
                 cell: (row) => (
                   <Link
-                    class="hover:underline"
+                    class="block truncate hover:underline"
                     to="/workspaces/$workspace"
                     params={{ workspace: row.workspace_name }}
                   >
@@ -75,21 +76,21 @@ export function WorkspacesScreen() {
               {
                 id: "projects",
                 label: t(() => m.workspaces_col_projects()),
-                class: "w-24 tabular-nums",
+                class: "w-32 text-center tabular-nums",
                 sortValue: (row) => row.project_count,
                 cell: (row) => row.project_count,
               },
               {
                 id: "pages",
                 label: t(() => m.workspaces_col_pages()),
-                class: "w-24 tabular-nums",
+                class: "w-32 text-center tabular-nums",
                 sortValue: (row) => row.page_count,
                 cell: (row) => row.page_count,
               },
               {
                 id: "updated",
                 label: t(() => m.workspaces_col_updated()),
-                class: "w-36",
+                class: "w-44 truncate tabular-nums",
                 sortValue: (row) => row.last_updated ?? "",
                 cell: (row) => formatDateShort(row.last_updated),
               },

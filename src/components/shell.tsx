@@ -4,10 +4,12 @@ import {
   Archive,
   BookOpen,
   Brain,
+  Check,
   ChevronLeft,
   CircleHelp,
   Clock,
   Database,
+  Copy,
   KeyRound,
   LayoutGrid,
   Mail,
@@ -32,6 +34,8 @@ import { adminStatus } from "~/lib/admin-api";
 import { Button } from "~/components/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
+import { useCopyFeedback } from "~/components/copy-button";
+import { PasswordChangeDialog } from "~/components/password-change-dialog";
 import { ScrollArea } from "~/components/scroll-area";
 import { useShellSearch } from "~/components/shell-search";
 import { LanguageSwitcher, ThemeToggle, userInitials } from "~/components/user-menu";
@@ -104,6 +108,7 @@ export function serverGroups(current: Tier): NavGroup[] {
       items: [
         { icon: LayoutGrid, label: () => m.nav_overview(), to: "/" },
         { icon: Layers, label: () => m.nav_workspaces(), to: "/workspaces" },
+        { icon: CircleHelp, label: () => m.nav_help(), to: "/help" },
       ],
     },
   ];
@@ -122,16 +127,25 @@ export function serverGroups(current: Tier): NavGroup[] {
   monitoring.push({ icon: Waypoints, label: () => m.nav_graph(), to: "/graph" });
   groups.push({ title: () => m.nav_group_monitoring(), items: monitoring });
 
+  // Autoatendimento (`/management/v1/*` + `/auth/password`): só sessão
+  // humana real (`root`/`user`) — o engine recusa bearer e anônimo.
+  if (current === "root" || current === "user") {
+    groups.push({
+      title: () => m.nav_group_account(),
+      items: [
+        { icon: Lock, label: () => m.nav_access(), to: "/access" },
+        { icon: Clock, label: () => m.nav_my_sessions(), to: "/my-sessions" },
+      ],
+    });
+  }
+
   // O grupo Administração inteiro depende de Admin. Para `user`, `anonymous`
   // e degraus indeterminados ele nem é montado.
   if (admin) {
     const administration: NavItem[] = [];
     // `UserManagement` é root-only inclusive no modo anônimo.
     if (canManageUsers(current)) {
-      administration.push(
-        { icon: Lock, label: () => m.nav_access(), to: "/access" },
-        { icon: UserIcon, label: () => m.nav_users(), to: "/users" },
-      );
+      administration.push({ icon: UserIcon, label: () => m.nav_users(), to: "/users" });
     }
     administration.push(
       { icon: Settings2, label: () => m.nav_ops(), to: "/ops" },
@@ -281,8 +295,10 @@ function roleLabel(current: Tier): string {
   }
 }
 
-function UserMenu() {
+export function UserMenu() {
   const [open, setOpen] = createSignal(false);
+  const [passwordDialogOpen, setPasswordDialogOpen] = createSignal(false);
+  let avatarButton: HTMLButtonElement | undefined;
   const navigate = useNavigate();
 
   const label = () => authMe()?.name || authMe()?.username || "—";
@@ -296,14 +312,79 @@ function UserMenu() {
     await signOut();
     navigate({ to: "/login" });
   };
+
+  let menuEl: HTMLDivElement | undefined;
+  const menuItems = () =>
+    Array.from(menuEl?.querySelectorAll<HTMLButtonElement>("[data-menu-item]") ?? []);
+  const closeMenu = (returnFocus: boolean) => {
+    setOpen(false);
+    if (returnFocus) avatarButton?.focus();
+  };
+  // Popover do avatar, sem `role="menu"`: os itens são botões-comando
+  // nativos (um abre diálogo, outro sai) — `menuitem` prometeria a semântica
+  // de menu com roving tabindex, que não implementamos. O teclado segue o
+  // padrão: Esc fecha e devolve o foco ao gatilho; Tab fecha sem interceptar
+  // (o foco segue para o próximo elemento da página); ↑/↓ (e Home/End)
+  // andam entre os itens com foco visível.
+  const onMenuKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "Tab") {
+      closeMenu(false);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeMenu(true);
+      return;
+    }
+    const items = menuItems();
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(index + 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+  const openAndFocus = (last: boolean) => {
+    setOpen(true);
+    setTimeout(() => {
+      const items = menuItems();
+      (last ? items[items.length - 1] : items[0])?.focus();
+    }, 0);
+  };
   return (
     <div class="relative">
       <Tooltip content={label() === "—" ? undefined : label()}>
       <button
+        ref={avatarButton}
         class="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
         type="button"
         aria-label={label()}
+        aria-expanded={open() ? "true" : "false"}
+        aria-haspopup="true"
         onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === "Tab" && open()) {
+            closeMenu(false);
+          } else if (event.key === "Escape" && open()) {
+            event.preventDefault();
+            closeMenu(true);
+          } else if (event.key === "ArrowDown") {
+            event.preventDefault();
+            openAndFocus(false);
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            openAndFocus(true);
+          }
+        }}
       >
         <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
           {initials()}
@@ -312,7 +393,11 @@ function UserMenu() {
       </Tooltip>
       <Show when={open()}>
         <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-        <div class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl">
+        <div
+          ref={menuEl}
+          class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
+          onKeyDown={onMenuKeyDown}
+        >
           <div class="flex items-center gap-3 px-2 py-1.5">
             <span class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
               {initials()}
@@ -324,18 +409,19 @@ function UserMenu() {
           </div>
           <button
             class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
+            data-menu-item
             type="button"
             onClick={() => {
               setOpen(false);
-              sessionStorage.setItem("ai-memory-ui.change-password", "1");
-              navigate({ to: "/login" });
+              setPasswordDialogOpen(true);
             }}
           >
             <KeyRound class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.user_menu_change_password())}</span>
+            <span class="truncate">{t(() => m.nav_change_password())}</span>
           </button>
           <button
             class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
+            data-menu-item
             type="button"
             onClick={() => void doSignOut()}
           >
@@ -343,6 +429,12 @@ function UserMenu() {
             <span class="truncate">{t(() => m.user_menu_signout())}</span>
           </button>
         </div>
+      </Show>
+      <Show when={passwordDialogOpen()}>
+        <PasswordChangeDialog
+          returnFocusTo={avatarButton ?? null}
+          onClose={() => setPasswordDialogOpen(false)}
+        />
       </Show>
     </div>
   );
@@ -505,7 +597,13 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
-            if (event.key === "Escape") props.onClose();
+            if (event.key === "Escape") {
+              // O diálogo é dono do Esc: `preventDefault` marca isso para quem
+              // ouve o Esc no documento (o popover do nó no /graph), que pode
+              // receber o evento só depois de o diálogo se desmontar aqui.
+              event.preventDefault();
+              props.onClose();
+            }
           }}
         >
           <Button
@@ -525,13 +623,15 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
             </h2>
             <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
           </div>
-          <Tooltip content={t(() => m.overview_engine_status_hint())}>
-          <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
-            <Show when={props.version} fallback="—">
-              {(version) => t(() => m.overview_engine_status({ version: version() }))}
-            </Show>
-          </span>
-          </Tooltip>
+          <Show when={props.version}>
+            {(version) => (
+              <Tooltip content={t(() => m.overview_engine_status_hint())}>
+                <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
+                  {t(() => m.overview_engine_status({ version: version() }))}
+                </span>
+              </Tooltip>
+            )}
+          </Show>
           <p class="text-sm text-muted-foreground">{t(() => m.about_description())}</p>
         </div>
       </div>
@@ -552,8 +652,11 @@ function loadSidebarCollapsed(): boolean {
   }
 }
 
-function crumbItems(props: ShellProps): { label: string; params?: Record<string, string>; to?: string }[] {
-  if (props.crumb) return props.crumb;
+/** Faixa de breadcrumb: só escopo (`/s/$workspace/$project/...`) e trilho explícito (detalhe de workspace). Tela de servidor não tem faixa — ela não está dentro de outra. */
+export function crumbItems(props: ShellProps): { label: string; params?: Record<string, string>; to?: string }[] {
+  // Trilho de um item só é título, não caminho (a tela não está dentro de
+  // outra): só um trilho com pai, como Workspaces / <workspace>, vira faixa.
+  if (props.crumb) return props.crumb.length > 1 ? props.crumb : [];
   if (!props.screen) return [];
   if (props.level === "scope" && props.scope) {
     const scope = props.scope;
@@ -572,14 +675,7 @@ function crumbItems(props: ShellProps): { label: string; params?: Record<string,
       { label: props.screen },
     ];
   }
-  const group = serverGroups(tier()).find(
-    (entry) => entry.title && entry.items.some((item) => t(item.label) === props.screen),
-  );
-  if (group?.title) return [{ label: t(group.title) }, { label: props.screen }];
-  return [
-    { label: t(() => m.nav_overview()), to: "/" },
-    { label: props.screen },
-  ];
+  return [];
 }
 
 export function Shell(props: ShellProps) {
@@ -617,7 +713,7 @@ export function Shell(props: ShellProps) {
         <button
           class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm lg:hidden"
           type="button"
-          aria-label="Close navigation"
+          aria-label={t(() => m.nav_close_aria())}
           onClick={() => setMobileNavOpen(false)}
         />
       </Show>
@@ -628,7 +724,7 @@ export function Shell(props: ShellProps) {
           "fixed inset-y-0 left-0 z-50 flex w-[220px] min-h-0 flex-col gap-4 bg-sidebar-bg p-4 transition-transform lg:hidden",
           mobileNavOpen() ? "visible translate-x-0" : "invisible -translate-x-full",
         )}
-        aria-label="Primary navigation"
+        aria-label={t(() => m.nav_primary_aria())}
         onKeyDown={(event) => {
           if (event.key === "Escape") setMobileNavOpen(false);
         }}
@@ -649,7 +745,7 @@ export function Shell(props: ShellProps) {
           "hidden min-h-0 shrink-0 flex-col gap-4 border-r border-hairline bg-sidebar-bg p-2 lg:flex",
           collapsed() ? "w-[52px]" : "w-[220px]",
         )}
-        aria-label="Primary navigation"
+        aria-label={t(() => m.nav_primary_aria())}
       >
         <SidebarContent
           collapsed={collapsed()}
@@ -667,7 +763,7 @@ export function Shell(props: ShellProps) {
               <button
                 class="-ml-1 rounded-md p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
                 type="button"
-                aria-label="Open navigation"
+                aria-label={t(() => m.nav_open_aria())}
                 aria-expanded={mobileNavOpen() ? "true" : "false"}
                 onClick={() => setMobileNavOpen(true)}
               >
@@ -716,7 +812,7 @@ export function Shell(props: ShellProps) {
             }
           >
             <Show when={crumbItems(props).length > 0}>
-              <CrumbBar items={crumbItems(props)} />
+              <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
             </Show>
             {props.children}
           </div>
@@ -734,10 +830,48 @@ export function ScopeBreadcrumb(props: { scope: ScopeRef; screen: string }) {
   return <span>{props.screen}</span>;
 }
 
-function CrumbBar(props: { items: { label: string; params?: Record<string, string>; to?: string }[] }) {
+/** Texto copiado na faixa de breadcrumb de uma tela de escopo: só `workspace/project` (nomes reais, sem o rótulo da tela). */
+export function scopeCopyText(scope: ScopeRef): string {
+  return `${scope.workspace}/${scope.project}`;
+}
+
+/** Texto copiado na leitura de página: o `path` da página na wiki, como recebido (`notes/foo.md`). */
+export function pageCopyText(path: string): string {
+  return path;
+}
+
+function CopyPathButton(props: { text: string }) {
+  const feedback = useCopyFeedback();
+  const copyLabel = () =>
+    feedback.state() === "copied"
+      ? t(() => m.page_path_copied())
+      : feedback.state() === "failed"
+        ? t(() => m.copy_failed())
+        : t(() => m.page_copy_path());
+
+  return (
+    <Tooltip class="inline-flex" content={copyLabel()}>
+    <button
+      aria-label={copyLabel()}
+      class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      type="button"
+      onClick={() => void feedback.copy(props.text)}
+    >
+      <Show when={feedback.state() === "copied"} fallback={<Copy size={12} />}>
+        <Check size={12} />
+      </Show>
+    </button>
+    </Tooltip>
+  );
+}
+
+function CrumbBar(props: {
+  items: { label: string; params?: Record<string, string>; to?: string }[];
+  scope?: ScopeRef;
+}) {
   return (
     <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
-      <nav aria-label="breadcrumb" class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      <nav aria-label={t(() => m.nav_breadcrumb_aria())} class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
         <For each={props.items}>
           {(item, index) => {
             const last = () => index() === props.items.length - 1;
@@ -765,6 +899,9 @@ function CrumbBar(props: { items: { label: string; params?: Record<string, strin
             );
           }}
         </For>
+        <Show when={props.scope}>
+          {(scope) => <CopyPathButton text={scopeCopyText(scope())} />}
+        </Show>
       </nav>
     </div>
   );

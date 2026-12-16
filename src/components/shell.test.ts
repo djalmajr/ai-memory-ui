@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { scopeGroups, serverGroups } from "~/components/shell";
+import { crumbItems, pageCopyText, scopeCopyText, scopeGroups, serverGroups } from "~/components/shell";
 import type { NavGroup } from "~/components/shell";
 import type { Tier } from "~/lib/auth";
+import { shouldLoadAdminOverview } from "~/screens/server-overview";
 
 // A sidebar é a fronteira visível de capability: oferecer um item que o engine
 // vai recusar é mentira de UI. Por isso as asserções são a lista COMPLETA por
@@ -13,18 +14,20 @@ function targets(groups: NavGroup[]): string[] {
 
 const SCOPE = { workspace: "default", project: "scratch" };
 
-const SERVER_PUBLIC = ["/", "/workspaces", "/graph"];
+const SERVER_PUBLIC = ["/", "/workspaces", "/help", "/graph"];
 const SERVER_MONITORING = ["/sessions", "/activity", "/audit"];
 const SERVER_ADMIN = ["/ops", "/backups", "/config"];
+const SERVER_SELF_SERVICE = ["/access", "/my-sessions"];
 
 describe("sidebar de servidor", () => {
   it("root vê tudo, com Usuários", () => {
     expect(targets(serverGroups("root"))).toEqual([
       "/",
       "/workspaces",
+      "/help",
       ...SERVER_MONITORING,
       "/graph",
-      "/access",
+      ...SERVER_SELF_SERVICE,
       "/users",
       "/ops",
       "/backups",
@@ -37,6 +40,7 @@ describe("sidebar de servidor", () => {
     expect(targets(serverGroups("anonymous-admin"))).toEqual([
       "/",
       "/workspaces",
+      "/help",
       ...SERVER_MONITORING,
       "/graph",
       ...SERVER_ADMIN,
@@ -45,7 +49,17 @@ describe("sidebar de servidor", () => {
 
   // Sessões/Atividade/Auditoria e o grupo Administração são `/admin/*`: para
   // estes degraus o engine responde 401, então nada disso pode ser oferecido.
-  const readOnly: Tier[] = ["user", "anonymous", "unauthenticated", "unreachable"];
+  it("user vê o autoatendimento, sem monitoramento administrativo nem Administração", () => {
+    expect(targets(serverGroups("user"))).toEqual([
+      "/",
+      "/workspaces",
+      "/help",
+      "/graph",
+      ...SERVER_SELF_SERVICE,
+    ]);
+  });
+
+  const readOnly: Tier[] = ["anonymous", "must-change-password", "unauthenticated", "unreachable"];
   for (const current of readOnly) {
     it(`${current} só vê leitura pública`, () => {
       expect(targets(serverGroups(current))).toEqual(SERVER_PUBLIC);
@@ -54,7 +68,7 @@ describe("sidebar de servidor", () => {
 
   it("mantém o grupo de monitoramento titulado mesmo só com o grafo", () => {
     const groups = serverGroups("user");
-    expect(groups).toHaveLength(2);
+    expect(groups).toHaveLength(3);
     expect(groups[1].title?.()).toBeTruthy();
     expect(targets([groups[1]])).toEqual(["/graph"]);
   });
@@ -119,5 +133,68 @@ describe("sidebar de escopo", () => {
       groups[0].items.find((item) => item.to === "/s/$workspace/$project/pending");
     expect(find(scopeGroups(SCOPE, "root", 3))?.badge?.()).toBe(3);
     expect(find(scopeGroups(SCOPE, "root"))?.badge?.()).toBeUndefined();
+  });
+});
+
+describe("visão geral: chama /admin ou não, por tier", () => {
+  it("user não chama /admin (tela própria, sem os blocos 403)", () => {
+    expect(shouldLoadAdminOverview("user")).toBe(false);
+  });
+
+  it("root e anonymous-admin mantêm a tela administrativa", () => {
+    expect(shouldLoadAdminOverview("root")).toBe(true);
+    expect(shouldLoadAdminOverview("anonymous-admin")).toBe(true);
+  });
+});
+
+describe("breadcrumb: só escopo e detalhe de workspace têm faixa", () => {
+  type ShellArg = Parameters<typeof crumbItems>[0];
+  const server = (extra: Partial<ShellArg>): ShellArg =>
+    ({ children: "", heading: "", level: "server", ...extra }) as ShellArg;
+
+  it("tela de servidor não tem breadcrumb", () => {
+    expect(crumbItems(server({ screen: "Workspaces" }))).toEqual([]);
+    expect(crumbItems(server({ screen: "Acesso" }))).toEqual([]);
+    expect(crumbItems(server({}))).toEqual([]);
+  });
+
+  it("trilho de um item só (Visão geral) não vira faixa", () => {
+    expect(crumbItems(server({ crumb: [{ label: "Visão geral" }], screen: "Visão geral" }))).toEqual([]);
+  });
+
+  it("detalhe de workspace tem Workspaces / <workspace> (trilho explícito da tela)", () => {
+    const items = crumbItems(
+      server({
+        crumb: [{ label: "Workspaces", to: "/workspaces" }, { label: "centralit" }],
+      }),
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0].to).toBe("/workspaces");
+    expect(items[1].label).toBe("centralit");
+  });
+
+  it("escopo tem Workspaces / workspace / projeto / tela", () => {
+    const items = crumbItems({
+      children: "",
+      heading: "",
+      level: "scope",
+      scope: { workspace: "centralit", project: "agility-v2" },
+      screen: "Wiki",
+    } as ShellArg);
+    expect(items).toHaveLength(4);
+    expect(items[0].to).toBe("/workspaces");
+    expect(items[1]).toMatchObject({ label: "centralit", to: "/workspaces/$workspace" });
+    expect(items[2]).toMatchObject({ label: "agility-v2", to: "/s/$workspace/$project" });
+    expect(items[3].label).toBe("Wiki");
+  });
+});
+
+describe("texto copiado pelo botão de copiar caminho", () => {
+  it("escopo copia workspace/project (nomes reais, sem o rótulo da tela)", () => {
+    expect(scopeCopyText({ workspace: "default", project: "scratch" })).toBe("default/scratch");
+  });
+
+  it("página copia o path da página na wiki, sem prefixo de escopo", () => {
+    expect(pageCopyText("notes/foo.md")).toBe("notes/foo.md");
   });
 });

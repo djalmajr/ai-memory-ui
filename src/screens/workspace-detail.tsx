@@ -1,6 +1,7 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createSignal } from "solid-js";
+import { Show, createSignal, onSettled } from "solid-js";
+import { Portal } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/button";
@@ -109,6 +110,88 @@ function ForceCheck(props: { checked: boolean; disabled?: boolean; onChange: (va
   );
 }
 
+/**
+ * Purga de projeto em modal: mesmo padrão de foco do ConfirmDialog
+ * (foco ao abrir, Esc e clique fora fecham quando não está pendente).
+ * Em erro, o diálogo fica aberto com a mensagem — quem chama não fecha.
+ */
+export function PurgeProjectDialog(props: {
+  error: string | null;
+  force: boolean;
+  pending: boolean;
+  project: string;
+  onClose: () => void;
+  onConfirm: () => void;
+  onForceChange: (value: boolean) => void;
+}) {
+  let dialog: HTMLDivElement | undefined;
+  onSettled(() => {
+    dialog?.focus();
+  });
+  const title = () => `${t(() => m.workspaces_project_purge())} ${props.project}`;
+  return (
+    <Portal>
+      <div
+        class="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+        role="presentation"
+        onClick={() => {
+          if (!props.pending) props.onClose();
+        }}
+      >
+        <div
+          ref={dialog}
+          aria-label={title()}
+          aria-modal="true"
+          class="flex w-[420px] max-w-full flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          role="dialog"
+          tabindex="-1"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !props.pending) {
+              // O diálogo é dono do Esc: `preventDefault` marca isso para
+              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+              event.preventDefault();
+              props.onClose();
+            }
+          }}
+        >
+          <h2 class="text-sm font-medium">{title()}</h2>
+          <p class="text-sm text-muted-foreground">{t(() => m.confirm_irreversible())}</p>
+          <ForceCheck checked={props.force} disabled={props.pending} onChange={props.onForceChange} />
+          <Show when={props.error}>
+            {(message) => (
+              <p class="text-sm text-destructive" role="alert">
+                {message()}
+              </p>
+            )}
+          </Show>
+          <div class="flex justify-end gap-2">
+            <Button
+              class="font-normal"
+              disabled={props.pending}
+              type="button"
+              variant="outline"
+              onClick={props.onClose}
+            >
+              {t(() => m.confirm_cancel())}
+            </Button>
+            <Button
+              disabled={props.pending}
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                if (!props.pending) props.onConfirm();
+              }}
+            >
+              {props.pending ? t(() => m.state_loading()) : t(() => m.workspaces_confirm())}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </Portal>
+  );
+}
+
 export function WorkspaceDetailScreen(props: { workspace: string }) {
   const projectsQ = useQuery<ProjectSummary[]>(() => ({
     queryFn: () => listProjectsForWorkspace(props.workspace),
@@ -211,7 +294,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                 {
                   id: "project",
                   label: t(() => m.workspaces_col_project()),
-                  class: "w-48",
+                  class: "w-[45%] truncate",
                   search: (row) => row.project_name,
                   sortValue: (row) => row.project_name,
                   cell: (row) => (
@@ -227,14 +310,14 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                 {
                   id: "pages",
                   label: t(() => m.workspaces_col_pages()),
-                  class: "w-24 tabular-nums",
+                  class: "w-32 text-center tabular-nums",
                   sortValue: (row) => row.page_count,
                   cell: (row) => row.page_count,
                 },
                 {
                   id: "updated",
                   label: t(() => m.workspaces_col_updated()),
-                  class: "w-36",
+                  class: "w-44 truncate tabular-nums",
                   sortValue: (row) => row.last_updated ?? "",
                   cell: (row) => formatDateShort(row.last_updated),
                 },
@@ -243,6 +326,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                       {
                         id: "actions",
                         label: "",
+                        class: "w-32",
                         hideable: false,
                         cell: (row: (typeof projectsQ.data) extends (infer R)[] | undefined ? R : never) => (
                           <div class="flex justify-end gap-1">
@@ -302,14 +386,13 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
             />
           </Show>
         </Show>
-          <Show when={projectAction()}>
+          <Show when={projectAction()?.kind === "purge" ? null : projectAction()}>
             {(action) => (
               <div class="flex flex-col gap-4 rounded-lg border border-hairline p-4">
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-sm font-medium">
                     <Show when={action().kind === "rename"}>{t(() => m.workspaces_project_rename())}</Show>
                     <Show when={action().kind === "move"}>{t(() => m.workspaces_project_move())}</Show>
-                    <Show when={action().kind === "purge"}>{t(() => m.workspaces_project_purge())}</Show>
                     <span class="ml-2 text-xs text-muted-foreground">{action().project}</span>
                   </span>
                   <Button
@@ -387,28 +470,37 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                     <ForceCheck checked={moveForce()} disabled={busy()} onChange={setMoveForce} />
                   </TypedConfirm>
                 </Show>
-                <Show when={action().kind === "purge" ? action().project : false}>
-                  <TypedConfirm
-                    error={actionError()}
-                    label={t(() => m.workspaces_confirm())}
-                    pending={busy()}
-                    variant="destructive"
-                    onConfirm={() => {
-                      void run(
-                        () =>
-                          adminPurgeProject(
-                            { project: action().project, workspace: props.workspace },
-                            purgeForce(),
-                          ),
-                        { done: () => setProjectAction(null) },
-                      );
-                    }}
-                  >
-                    <ForceCheck checked={purgeForce()} disabled={busy()} onChange={setPurgeForce} />
-                  </TypedConfirm>
-                </Show>
               </div>
             )}
+          </Show>
+          <Show when={projectAction()?.kind === "purge" ? projectAction() : null}>
+            {(action) => {
+              const a = action() as Extract<ProjectAction, { kind: "purge" }>;
+              return (
+                <PurgeProjectDialog
+                  error={actionError()}
+                  force={purgeForce()}
+                  pending={busy()}
+                  project={a.project}
+                  onClose={() => {
+                    setProjectAction(null);
+                    setActionError(null);
+                  }}
+                  onConfirm={() => {
+                    if (busy()) return;
+                    void run(
+                      () =>
+                        adminPurgeProject(
+                          { project: a.project, workspace: props.workspace },
+                          purgeForce(),
+                        ),
+                      { done: () => setProjectAction(null) },
+                    );
+                  }}
+                  onForceChange={setPurgeForce}
+                />
+              );
+            }}
           </Show>
       </TabsContent>
 

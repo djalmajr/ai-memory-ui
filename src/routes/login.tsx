@@ -3,10 +3,10 @@ import { Brain, CheckCircle2, Eye, EyeOff, Loader2 } from "~/components/icons";
 import { Match, Show, Switch, createSignal, onSettled } from "solid-js";
 
 import { LanguageSwitcher, ThemeToggle } from "~/components/user-menu";
+import { PasswordChangeForm } from "~/components/password-change-form";
 import { ScrollArea } from "~/components/scroll-area";
 import {
   authMe,
-  changePassword,
   ensureTier,
   recovery,
   signIn,
@@ -31,16 +31,6 @@ function AuthFrame() {
   const [password, setPassword] = createSignal("");
   const [showPassword, setShowPassword] = createSignal(false);
   const [outcome, setOutcome] = createSignal<LoginOutcome>("idle");
-
-  // Forced password change form signals
-  const [currentPassword, setCurrentPassword] = createSignal("");
-  const [showCurrentPassword, setShowCurrentPassword] = createSignal(false);
-  const [newPassword, setNewPassword] = createSignal("");
-  const [showNewPassword, setShowNewPassword] = createSignal(false);
-  const [confirmPassword, setConfirmPassword] = createSignal("");
-  const [showConfirmPassword, setShowConfirmPassword] = createSignal(false);
-  const [changeError, setChangeError] = createSignal<string | null>(null);
-  const [changing, setChanging] = createSignal(false);
 
   // Recovery form signals
   const [recoveryToken, setRecoveryToken] = createSignal("");
@@ -99,40 +89,6 @@ function AuthFrame() {
       } else {
         setOutcome("unreachable");
       }
-    }
-  };
-
-  const handlePasswordChangeSubmit = async (event: SubmitEvent) => {
-    event.preventDefault();
-    const np = newPassword();
-    const cp = confirmPassword();
-    const curr = currentPassword();
-    if (!curr) return;
-
-
-    if (np.length < 12) {
-      setChangeError(t(() => m.login_password_too_short()));
-      return;
-    }
-    if (np !== cp) {
-      setChangeError(t(() => m.login_password_mismatch()));
-      return;
-    }
-
-    setChangeError(null);
-    setChanging(true);
-
-    try {
-      await changePassword({
-        current_password: curr,
-        new_password: np,
-        new_password_confirmation: cp,
-      });
-      navigate({ to: "/" });
-    } catch (err: unknown) {
-      setChangeError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setChanging(false);
     }
   };
 
@@ -222,128 +178,7 @@ function AuthFrame() {
 
               {/* Estado de troca obrigatória de senha */}
               <Match when={showPasswordChange()}>
-                <form class="flex flex-col gap-3.5" onSubmit={(e) => void handlePasswordChangeSubmit(e)}>
-                  <label class="flex flex-col gap-1.5" for="password-change-current">
-                    <span class="text-sm font-medium">
-                      {t(() => m.login_field_current_password())}
-                    </span>
-                    <div class="relative flex items-center">
-                      <input
-                        id="password-change-current"
-                        autocomplete="current-password"
-                        class="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                        type={showCurrentPassword() ? "text" : "password"}
-                        value={currentPassword()}
-                        onInput={(e) => {
-                          setCurrentPassword(e.currentTarget.value);
-                          setChangeError(null);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        aria-label={showCurrentPassword() ? t(() => m.login_toggle_password_hide()) : t(() => m.login_toggle_password_show())}
-                        class="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => setShowCurrentPassword((v) => !v)}
-                      >
-                        <Show when={showCurrentPassword()} fallback={<Eye size={16} />}>
-                          <EyeOff size={16} />
-                        </Show>
-                      </button>
-                    </div>
-                  </label>
-
-                  <label class="flex flex-col gap-1.5" for="password-change-new">
-                    <span class="text-sm font-medium">
-                      {t(() => m.login_field_new_password())}
-                    </span>
-                    <div class="relative flex items-center">
-                      <input
-                        id="password-change-new"
-                        autocomplete="new-password"
-                        class="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                        type={showNewPassword() ? "text" : "password"}
-                        value={newPassword()}
-                        onInput={(e) => {
-                          setNewPassword(e.currentTarget.value);
-                          setChangeError(null);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        aria-label={showNewPassword() ? t(() => m.login_toggle_password_hide()) : t(() => m.login_toggle_password_show())}
-                        class="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => setShowNewPassword((v) => !v)}
-                      >
-                        <Show when={showNewPassword()} fallback={<Eye size={16} />}>
-                          <EyeOff size={16} />
-                        </Show>
-                      </button>
-                    </div>
-                  <p class={cn("text-xs", newPassword().length > 0 && newPassword().length < 12 ? "text-destructive" : "text-muted-foreground")}>
-                      {t(() => m.login_password_hint())}
-                    </p>
-                  </label>
-
-                  <label class="flex flex-col gap-1.5" for="password-change-confirm">
-                    <span class="text-sm font-medium">
-                      {t(() => m.login_field_confirm_password())}
-                    </span>
-                    <div class="relative flex items-center">
-                      <input
-                        id="password-change-confirm"
-                        autocomplete="new-password"
-                        class="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                        type={showConfirmPassword() ? "text" : "password"}
-                        value={confirmPassword()}
-                        onInput={(e) => {
-                          setConfirmPassword(e.currentTarget.value);
-                          setChangeError(null);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        aria-label={showConfirmPassword() ? t(() => m.login_toggle_password_hide()) : t(() => m.login_toggle_password_show())}
-                        class="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => setShowConfirmPassword((v) => !v)}
-                      >
-                        <Show when={showConfirmPassword()} fallback={<Eye size={16} />}>
-                          <EyeOff size={16} />
-                        </Show>
-                      </button>
-                    </div>
-                  <Show when={confirmPassword().length > 0 && confirmPassword() !== newPassword()}>
-                      <p class="text-xs text-destructive" role="alert">
-                        {t(() => m.login_password_mismatch())}
-                      </p>
-                    </Show>
-                  </label>
-
-                  <Show when={changeError()}>
-                    {(err) => (
-                      <p class="text-xs text-destructive" role="alert">
-                        {err()}
-                      </p>
-                    )}
-                  </Show>
-
-                  <button
-                    class="mt-2 flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-                    disabled={
-                      changing() ||
-                      currentPassword().length === 0 ||
-                      newPassword().length < 12 ||
-                      confirmPassword() !== newPassword()
-                    }
-                    type="submit"
-                  >
-                    <Show when={changing()}>
-                      <Loader2 class="animate-spin" size={16} />
-                    </Show>
-                    <span>
-                      {changing() ? t(() => m.login_must_change_submitting()) : t(() => m.login_must_change_submit())}
-                    </span>
-                  </button>
-                </form>
+                <PasswordChangeForm onSuccess={() => navigate({ to: "/" })} />
               </Match>
 
               {/* Estado de recuperação break-glass */}

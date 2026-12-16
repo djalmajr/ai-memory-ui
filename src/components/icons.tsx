@@ -431,6 +431,16 @@ export function History(props: IconProps) {
   );
 }
 
+export function Info(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 16v-4" />
+      <path d="M12 8h.01" />
+    </IconBase>
+  );
+}
+
 export function Ellipsis(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -785,11 +795,43 @@ export function Waypoints(props: IconProps) {
   );
 }
 
+export function Scan(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+      <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+      <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+      <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+    </IconBase>
+  );
+}
+
 export function X(props: IconProps) {
   return (
     <IconBase {...props}>
       <path d="M18 6 6 18" />
       <path d="m6 6 12 12" />
+    </IconBase>
+  );
+}
+
+export function ZoomIn(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" x2="16.65" y1="21" y2="16.65" />
+      <line x1="11" x2="11" y1="8" y2="14" />
+      <line x1="8" x2="14" y1="11" y2="11" />
+    </IconBase>
+  );
+}
+
+export function ZoomOut(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" x2="16.65" y1="21" y2="16.65" />
+      <line x1="8" x2="14" y1="11" y2="11" />
     </IconBase>
   );
 }

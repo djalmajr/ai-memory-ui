@@ -49,6 +49,10 @@ export default defineConfig({
         target: process.env.AI_MEMORY_PROXY ?? 'http://127.0.0.1:49380',
         changeOrigin: true,
       },
+      '/management': {
+        target: process.env.AI_MEMORY_PROXY ?? 'http://127.0.0.1:49380',
+        changeOrigin: true,
+      },
     },
   },
 })

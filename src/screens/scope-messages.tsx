@@ -172,7 +172,7 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
         )}
       </Show>
       <Show when={cancelled() !== null}>
-        <p class="text-sm text-muted-foreground">{t(() => m.messages_cancelled_n({ n: cancelled() ?? 0 }))}</p>
+        <p class="text-sm text-muted-foreground">{t(() => ((cancelled() ?? 0) === 1 ? m.messages_cancelled_one({ n: cancelled() ?? 0 }) : m.messages_cancelled_n({ n: cancelled() ?? 0 })))}</p>
       </Show>
       <Show when={error()}>
         {(message) => (

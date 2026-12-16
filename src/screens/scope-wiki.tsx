@@ -12,7 +12,7 @@ import { adminPendingWrites } from "~/lib/admin-api";
 import { ApiError, listPages } from "~/lib/api";
 import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateShort } from "~/lib/datetime";
-import { t } from "~/lib/i18n";
+import { pagesText, t } from "~/lib/i18n";
 import type { PageSummary } from "~/lib/types";
 import * as m from "~/paraglide/messages";
 
@@ -127,7 +127,7 @@ function WikiTable(props: {
 }) {
   return (
     <DataGrid
-      countLabel={(total) => t(() => m.count_pages({ count: total }))}
+      countLabel={(total) => pagesText(total)}
       defaultQuery={props.query}
       empty={props.empty}
       items={props.pages}

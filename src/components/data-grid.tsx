@@ -1,17 +1,20 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { Accessibility, DragDropManager, Draggable, Feedback, PointerSensor } from "@dnd-kit/dom";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
 import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Button, buttonVariants } from "~/components/button";
 import { ArrowDownUp, Check, ChevronDown, ChevronsUpDown, ChevronUp, GripVertical, PlusCircle, Settings2, Trash2, X } from "~/components/icons";
 import { Input } from "~/components/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
+import { Tooltip } from "~/components/tooltip";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
 import { TablePager } from "~/components/table-pager";
 import { t } from "~/lib/i18n";
 import { DEFAULT_PAGE_SIZE, pageSlice, type PageSize } from "~/lib/pagination";
+import { moveCriterion, sortRows, type SortCriterion } from "~/lib/sort";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -24,6 +27,8 @@ export type GridColumn<T> = {
   cell: (item: T) => JSX.Element;
   class?: string;
   filter?: {
+    /** Mensagem do popover quando não há opção alguma (ex.: nenhum agente nas linhas carregadas). */
+    emptyLabel?: string;
     label: string;
     options?: GridOption[];
     value: (item: T) => string;
@@ -43,12 +48,8 @@ export type GridFilter = {
   value: string;
 };
 
-function compare(left: string | number, right: string | number): number {
-  if (typeof left === "number" && typeof right === "number") return left - right;
-  return String(left).localeCompare(String(right));
-}
-
 function FacetFilter(props: {
+  emptyLabel?: string;
   label: string;
   onChange: (selected: string[]) => void;
   options: GridOption[];
@@ -64,7 +65,7 @@ function FacetFilter(props: {
   };
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+      <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal")}>
         <PlusCircle class="text-muted-foreground" size={16} />
         {props.label}
         <Show when={chosen().length > 0}>
@@ -80,6 +81,14 @@ function FacetFilter(props: {
       </PopoverTrigger>
       <PopoverPortal>
         <PopoverContent class="w-52 gap-0 p-0">
+          <Show
+            when={props.options.length > 0}
+            fallback={
+              <p class="px-3 py-4 text-center text-xs text-muted-foreground">
+                {props.emptyLabel ?? t(() => m.table_no_options())}
+              </p>
+            }
+          >
           <ScrollArea class="max-h-72 p-1">
           <For each={props.options}>
             {(option) => {
@@ -106,6 +115,7 @@ function FacetFilter(props: {
             }}
           </For>
           </ScrollArea>
+          </Show>
         </PopoverContent>
       </PopoverPortal>
     </PopoverRoot>
@@ -117,7 +127,7 @@ function ChoiceFilter(props: GridFilter) {
   const current = () => props.options.find((option) => option.value === props.value);
   return (
     <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
-      <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+      <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal")}>
         <PlusCircle class="text-muted-foreground" size={16} />
         {props.label}
         <Show when={current()}>
@@ -171,10 +181,14 @@ export function DataGrid<T>(props: {
   leading?: JSX.Element;
   /** Slot immediately to the left of the Sort button. */
   beforeSort?: JSX.Element;
+  /** Slot in the right toolbar cluster, before Sort/Columns (like `leading`, on the right). */
+  trailing?: JSX.Element;
   columns: GridColumn<T>[];
   countLabel?: (total: number) => string;
   defaultQuery?: string;
   empty: string;
+  /** Vazio filtrado: há itens, mas busca/filtros não casam nenhum — diferente do vazio de verdade. */
+  emptyFiltered?: string;
   filters?: GridFilter[];
   items: readonly T[];
   onRow?: (item: T) => void;
@@ -193,7 +207,10 @@ export function DataGrid<T>(props: {
   );
   const [filters, setFilters] = createSignal<Record<string, string[]>>({});
   const [hidden, setHidden] = createSignal<Record<string, boolean>>({});
-  const [sort, setSort] = createSignal<{ desc: boolean; id: string } | null>(null);
+  // Ordenação por várias colunas: a lista vale de cima para baixo, o primeiro
+  // critério é o principal e os seguintes desempatam na ordem.
+  const [sort, setSort] = createSignal<SortCriterion[]>([]);
+  const [sortAnnouncement, setSortAnnouncement] = createSignal("");
   const [sortOpen, setSortOpen] = createSignal(false);
   const [columnsOpen, setColumnsOpen] = createSignal(false);
   const [page, setPage] = createSignal(1);
@@ -226,17 +243,11 @@ export function DataGrid<T>(props: {
   };
 
   const sorted = () => {
-    const spec = sort();
-    const rows = filtered().slice();
-    if (!spec) return rows;
-    const column = props.columns.find((item) => item.id === spec.id);
-    if (!column?.sortValue) return rows;
-    const valueOf = column.sortValue;
-    rows.sort((left, right) => {
-      const compared = compare(valueOf(left) ?? "", valueOf(right) ?? "");
-      return spec.desc ? -compared : compared;
-    });
-    return rows;
+    const criteria = sort();
+    if (criteria.length === 0) return filtered();
+    return sortRows(filtered(), criteria, (id) =>
+      props.columns.find((column) => column.id === id)?.sortValue,
+    );
   };
 
   const paged = () => props.pager !== false;
@@ -250,18 +261,218 @@ export function DataGrid<T>(props: {
     },
   );
 
-  const toggleSort = (id: string, desc?: boolean) => {
+  const usedSortIds = () => new Set(sort().map((criterion) => criterion.id));
+  const sortIndexOf = (id: string) => sort().findIndex((criterion) => criterion.id === id);
+  const addableColumns = () => sortable().filter((column) => !usedSortIds().has(column.id));
+  const columnLabel = (id: string) =>
+    props.columns.find((column) => column.id === id)?.label ?? id;
+
+  // Toda edição de critério zera a região aria-live: o texto de um anúncio
+  // antigo não pode sobreviver a Limpar, remover, adicionar ou troca de
+  // direção (o leitor de tela não deve reler nada obsoleto).
+  const resetSortAnnouncement = () => setSortAnnouncement("");
+
+  // O anúncio recebe a nova lista por argumento: no Solid 2, escrita de sinal
+  // dentro do handler é adiadada — reler `sort()` aqui daria o valor velho.
+  const announceSortMove = (position: number, criteria: readonly SortCriterion[]) => {
+    const criterion = criteria[position];
+    if (!criterion) return;
+    const text = t(() =>
+      m.table_sort_moved({
+        column: columnLabel(criterion.id),
+        position: position + 1,
+        total: criteria.length,
+      }),
+    );
+    // O sinal do Solid suprime escrita igual à atual: um movimento real cujo
+    // texto repete o anterior (ex.: depois de Limpar e recriar os critérios)
+    // não mutaria a região aria-live. Zera e escreve o texto novo depois do
+    // flush para garantir uma mutação a cada movimento real.
+    setSortAnnouncement("");
+    queueMicrotask(() => setSortAnnouncement(text));
+  };
+
+  // Clique simples no cabeçalho: a ordenação passa a ser só esta coluna,
+  // ciclando crescente → decrescente → sem quando ela já é o critério único.
+  const cycleColumnSort = (id: string) => {
     const current = sort();
-    if (desc === undefined) {
-      if (!current || current.id !== id) setSort({ desc: false, id });
-      else if (!current.desc) setSort({ desc: true, id });
-      else setSort(null);
+    if (current.length === 1 && current[0]?.id === id) {
+      setSort(current[0]?.desc ? [] : [{ desc: true, id }]);
       return;
     }
-    if (current?.id === id && current.desc === desc) setSort(null);
-    else setSort({ desc, id });
-    setSortOpen(false);
+    setSort([{ desc: false, id }]);
   };
+
+  // Shift+clique no cabeçalho: acrescenta a coluna no fim da lista ou cicla a
+  // direção dela sem mexer nos outros critérios (remove no terceiro clique).
+  const shiftCycleColumnSort = (id: string) => {
+    const current = sort();
+    const index = current.findIndex((criterion) => criterion.id === id);
+    if (index === -1) {
+      setSort([...current, { desc: false, id }]);
+      return;
+    }
+    if (!current[index]?.desc) {
+      const next = current.slice();
+      next[index] = { desc: true, id };
+      setSort(next);
+      return;
+    }
+    setSort(current.filter((_, position) => position !== index));
+  };
+
+  const addCriterion = () => {
+    const next = addableColumns()[0];
+    if (!next) return;
+    setSort([...sort(), { desc: false, id: next.id }]);
+    resetSortAnnouncement();
+  };
+
+  const changeCriterionColumn = (index: number, id: string) => {
+    setSort(
+      sort().map((criterion, position) =>
+        position === index ? { desc: criterion.desc, id } : criterion,
+      ),
+    );
+  };
+
+  const changeCriterionDirection = (index: number, desc: boolean) => {
+    setSort(
+      sort().map((criterion, position) => (position === index ? { desc, id: criterion.id } : criterion)),
+    );
+    resetSortAnnouncement();
+  };
+
+  const removeCriterion = (index: number) => {
+    setSort(sort().filter((_, position) => position !== index));
+    resetSortAnnouncement();
+  };
+
+  // Teclado na alça: ↑/↓ movem a linha; a nova posição é anunciada numa
+  // região aria-live e o foco segue a linha movida.
+  const moveCriterionByKeyboard = (from: number, delta: number) => {
+    const criteria = sort();
+    const to = from + delta;
+    if (to < 0 || to >= criteria.length) return;
+    const moved = criteria[from];
+    if (!moved) return;
+    const next = moveCriterion(criteria, from, to);
+    setSort(next);
+    announceSortMove(to, next);
+    queueMicrotask(() => {
+      // O foco segue a linha movida. Sem CSS.escape (não existe no jsdom):
+      // os ids de coluna são estáticos, mas a busca é por igualdade exata.
+      for (const handle of document.querySelectorAll<HTMLElement>("[data-sort-handle]")) {
+        if (handle.getAttribute("data-sort-handle") === moved.id) {
+          handle.focus();
+          break;
+        }
+      }
+    });
+  };
+
+  // Arrasto por ponteiro na alça com @dnd-kit/dom: a biblioteca ouve o
+  // ponteiro no documento e captura o ponteiro no document.body — que o <For>
+  // não move quando reordena a lista, ao contrário da alça capturada à mão
+  // (o Chrome disparava lostpointercapture e o arrasto travava). Ela filtra
+  // pelo pointerId e pelo botão primário, ignora um segundo ponteiro durante
+  // o arrasto e trata pointercancel. KeyboardSensor fica de fora: o teclado
+  // da alça (↑/↓) é nosso, direto. Accessibility também: o anúncio é o nosso,
+  // na região aria-live do popover (o plugin injetaria uma segunda região com
+  // textos padrão em inglês). O Feedback é "none": a reordenação visual do
+  // dnd-kit (plugin otimista / clone arrastado) moveria os nós da lista pelas
+  // costas do <For> — depois de uma reorder externa, o diff do Solid insere
+  // um nó antes dele mesmo e lança; quem dona o DOM é o Solid, e a
+  // reordenação é nossa, ao vivo, no dragmove.
+  const manager = new DragDropManager({
+    sensors: [PointerSensor],
+    plugins: (defaults) => [
+      ...defaults.filter((plugin) => plugin !== Accessibility),
+      Feedback.configure({ feedback: "none" }),
+    ],
+  });
+  onCleanup(() => manager.destroy());
+
+  // Estado do arrasto ao vivo: o sinal reordena conforme o ponteiro move (a
+  // lista reordena na hora); o snapshot do dragstart devolve a ordem no
+  // cancelamento (fechar o popover no meio do arrasto, pointercancel) — sem
+  // anúncio, porque para quem opera nada mudou.
+  let dragSourceId: string | null = null;
+  let dragSnapshot: SortCriterion[] | null = null;
+  let dragListEl: HTMLElement | null = null;
+  let dragMoved = false;
+
+  // Fechar o popover no meio do arrasto o cancela: o dragend cancelado
+  // devolve a ordem à de antes do arrasto.
+  createEffect(
+    () => sortOpen(),
+    (open) => {
+      if (!open && !manager.dragOperation.status.idle) {
+        manager.actions.stop({ canceled: true });
+      }
+    },
+  );
+
+  manager.monitor.addEventListener("dragstart", (event) => {
+    const source = event.operation.source;
+    const id = source?.id;
+    if (typeof id !== "string" || !source?.element) return;
+    dragSourceId = id;
+    dragListEl = source.element.closest<HTMLElement>("[data-sort-list]");
+    dragSnapshot = sort();
+    dragMoved = false;
+  });
+
+  // Reordena durante o arrasto: a linha mais próxima do centro do ponteiro
+  // vira a nova posição (a mesma regra do arrasto escrito à mão). Só o
+  // ponteiro que iniciou o arrasto chega aqui — o dnd-kit filtra por
+  // pointerId e botão primário antes de despachar.
+  manager.monitor.addEventListener("dragmove", (event) => {
+    if (dragSourceId === null || !dragListEl) return;
+    const y = event.to?.y;
+    if (y == null) return;
+    const rows = Array.from(dragListEl.querySelectorAll<HTMLElement>("[data-sort-row]"));
+    if (rows.length === 0) return;
+    let target = 0;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    rows.forEach((row, position) => {
+      const rect = row.getBoundingClientRect();
+      const distance = Math.abs(y - (rect.top + rect.height / 2));
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        target = position;
+      }
+    });
+    const criteria = sort();
+    const from = criteria.findIndex((criterion) => criterion.id === dragSourceId);
+    if (from === -1) return;
+    if (target !== from) {
+      setSort(moveCriterion(criteria, from, target));
+      dragMoved = true;
+    }
+  });
+
+  manager.monitor.addEventListener("dragend", (event) => {
+    const dragged = dragSourceId;
+    const snapshot = dragSnapshot;
+    const moved = dragMoved;
+    dragSourceId = null;
+    dragSnapshot = null;
+    dragListEl = null;
+    dragMoved = false;
+    if (event.canceled) {
+      // Cancelado (Esc, popover fechado, pointercancel): devolve a ordem de
+      // antes do arrasto. Nada é anunciado — nada mudou.
+      if (moved && snapshot) setSort(snapshot);
+      return;
+    }
+    if (dragged === null || snapshot === null) return;
+    // Anuncia só quando o arrasto mudou a posição de fato: soltar no mesmo
+    // lugar não muda nada, e anunciar seria falso para leitores de tela.
+    const position = sort().findIndex((criterion) => criterion.id === dragged);
+    const start = snapshot.findIndex((criterion) => criterion.id === dragged);
+    if (position >= 0 && position !== start) announceSortMove(position, sort());
+  });
 
   return (
     <div class="flex w-full flex-col gap-2.5">
@@ -280,6 +491,7 @@ export function DataGrid<T>(props: {
           <For each={props.columns.filter((column) => column.filter)}>
             {(column) => (
               <FacetFilter
+                emptyLabel={column.filter?.emptyLabel}
                 label={column.filter?.label ?? column.label}
                 options={
                   column.filter?.options ??
@@ -309,14 +521,15 @@ export function DataGrid<T>(props: {
           </Show>
         </div>
         <div class="flex items-center gap-2">
+          {props.trailing}
           {props.beforeSort}
           <PopoverRoot gutter={4} open={sortOpen()} placement="bottom-end" onOpenChange={setSortOpen}>
-            <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+            <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
               <ArrowDownUp class="text-muted-foreground" size={16} />
               {t(() => m.table_sort())}
-              <Show when={sort()}>
+              <Show when={sort().length > 0}>
                 <Badge class="h-[18px] rounded-[3px] px-1 text-[10px] font-normal" variant="secondary">
-                  1
+                  {sort().length}
                 </Badge>
               </Show>
             </PopoverTrigger>
@@ -324,76 +537,119 @@ export function DataGrid<T>(props: {
               <PopoverContent class="w-auto min-w-[380px] max-w-[calc(100vw-2rem)] gap-3.5 p-4">
                 <div class="flex flex-col gap-1">
                   <h4 class="leading-none font-medium">
-                    {sort() ? t(() => m.table_sort_by()) : t(() => m.table_sort_none())}
+                    {sort().length > 0 ? t(() => m.table_sort_by()) : t(() => m.table_sort_none())}
                   </h4>
-                  <p class={cn("text-sm text-muted-foreground", sort() && "sr-only")}>
-                    {sort() ? t(() => m.table_sort_modify_hint()) : t(() => m.table_sort_add_hint())}
+                  <p class={cn("text-sm text-muted-foreground", sort().length > 0 && "sr-only")}>
+                    {sort().length > 0 ? t(() => m.table_sort_modify_hint()) : t(() => m.table_sort_add_hint())}
                   </p>
-                  <p class="text-xs text-muted-foreground">{t(() => m.table_sort_single())}</p>
                 </div>
-                <Show when={sort()}>
-                  {(current) => (
-                    <div class="flex items-center gap-2">
-                      <Select
-                        class="w-40"
-                        options={sortable().map((column) => ({ label: column.label, value: column.id }))}
-                        value={current().id}
-                        onChange={(id) => setSort({ desc: current().desc, id })}
-                      />
-                      <Select
-                        class="w-36"
-                        options={[
-                          { label: t(() => m.table_sort_asc()), value: "asc" },
-                          { label: t(() => m.table_sort_desc()), value: "desc" },
-                        ]}
-                        value={current().desc ? "desc" : "asc"}
-                        onChange={(direction) => setSort({ desc: direction === "desc", id: current().id })}
-                      />
-                      <Button
-                        aria-label={t(() => m.table_sort_clear())}
-                        class="size-8 shrink-0 rounded-md"
-                        size="icon"
-                        type="button"
-                        variant="outline"
-                        onClick={() => setSort(null)}
+                <div class="flex flex-col gap-2" data-sort-list="">
+                  <For each={sort()}>
+                    {(criterion, index) => {
+                      // Entidade de ponteiro por linha: o dnd-kit escuta o
+                      // pointerdown na alça (ref) e ativa o arrasto; a
+                      // reordenação é ao vivo, no dragmove do componente.
+                      // A entidade vive com a linha (o <For> limpa o dono de
+                      // cada item ao removê-lo).
+                      const dragEntity = new Draggable({ id: criterion.id }, manager);
+                      onCleanup(() => dragEntity.destroy());
+                      return (
+                      <div
+                        class="flex items-center gap-2"
+                        data-sort-row=""
+                        ref={(element) => {
+                          if (element) dragEntity.element = element;
+                        }}
                       >
-                        <Trash2 />
-                      </Button>
-                      <Button
-                        class="size-8 shrink-0 rounded-md"
-                        size="icon"
-                        type="button"
-                        variant="outline"
-                        tabindex={-1}
-                      >
-                        <GripVertical />
-                      </Button>
-                    </div>
-                  )}
-                </Show>
-                <div class="flex items-center gap-2">
-                  <Button
-                    class="rounded-md"
-                    disabled={sortable().length === 0 || sort() !== null}
-                    type="button"
-                    onClick={() => {
-                      const first = sortable()[0];
-                      if (first) setSort({ desc: false, id: first.id });
+                        <button
+                          aria-label={t(() => m.table_sort_drag({ column: columnLabel(criterion.id) }))}
+                          class="flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                          data-sort-handle={criterion.id}
+                          ref={(element) => {
+                            if (element) dragEntity.handle = element;
+                          }}
+                          type="button"
+                          onKeyDown={(event) => {
+                            if (event.key === "ArrowUp") {
+                              event.preventDefault();
+                              moveCriterionByKeyboard(index(), -1);
+                            } else if (event.key === "ArrowDown") {
+                              event.preventDefault();
+                              moveCriterionByKeyboard(index(), 1);
+                            }
+                          }}
+                        >
+                          <GripVertical />
+                        </button>
+                        <Select
+                          class="w-40"
+                          options={sortable()
+                            .filter(
+                              (column) =>
+                                !usedSortIds().has(column.id) || column.id === criterion.id,
+                            )
+                            .map((column) => ({ label: column.label, value: column.id }))}
+                          value={criterion.id}
+                          onChange={(id) => changeCriterionColumn(index(), id)}
+                        />
+                        <Select
+                          class="w-36"
+                          options={[
+                            { label: t(() => m.table_sort_asc()), value: "asc" },
+                            { label: t(() => m.table_sort_desc()), value: "desc" },
+                          ]}
+                          value={criterion.desc ? "desc" : "asc"}
+                          onChange={(direction) => changeCriterionDirection(index(), direction === "desc")}
+                        />
+                        <Button
+                          aria-label={t(() => m.table_sort_remove({ column: columnLabel(criterion.id) }))}
+                          class="size-8 shrink-0 rounded-md"
+                          size="icon"
+                          type="button"
+                          variant="outline"
+                          onClick={() => removeCriterion(index())}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                      );
                     }}
+                  </For>
+                </div>
+                <div class="flex items-center gap-2">
+                  <Tooltip
+                    class="inline-flex"
+                    content={addableColumns().length === 0 ? t(() => m.table_sort_add_exhausted()) : undefined}
                   >
-                    {t(() => m.table_sort_add())}
-                  </Button>
-                  <Show when={sort()}>
-                    <Button class="rounded-md" type="button" variant="outline" onClick={() => setSort(null)}>
+                    <Button
+                      class="rounded-md"
+                      disabled={addableColumns().length === 0}
+                      type="button"
+                      onClick={addCriterion}
+                    >
+                      {t(() => m.table_sort_add())}
+                    </Button>
+                  </Tooltip>
+                  <Show when={sort().length > 0}>
+                    <Button
+                      class="rounded-md"
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setSort([]);
+                        resetSortAnnouncement();
+                      }}
+                    >
                       {t(() => m.table_sort_clear())}
                     </Button>
                   </Show>
                 </div>
+                <div aria-live="polite" class="sr-only">{sortAnnouncement()}</div>
               </PopoverContent>
             </PopoverPortal>
           </PopoverRoot>
           <PopoverRoot gutter={4} open={columnsOpen()} placement="bottom-end" onOpenChange={setColumnsOpen}>
-            <PopoverTrigger class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 text-sm font-normal hover:bg-muted">
+            <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
               <Settings2 class="text-muted-foreground" size={16} />
               {t(() => m.table_columns())}
             </PopoverTrigger>
@@ -426,25 +682,55 @@ export function DataGrid<T>(props: {
           <TableHeader class={props.scrollClass ? "sticky top-0 z-10 bg-content-bg [&_th]:bg-content-bg" : undefined}>
             <TableRow>
               <For each={shown()}>
-                {(column) => (
-                  <TableHead class={cn(column.class, "font-sans")}>
-                    <Show
-                      when={column.sortValue}
-                      fallback={<span class="-ml-1.5 inline-flex h-8 items-center px-2">{column.label}</span>}
-                    >
-                      <button
-                        class="-ml-1.5 inline-flex h-8 items-center gap-1.5 rounded-md px-2 hover:bg-accent"
-                        type="button"
-                        onClick={() => toggleSort(column.id)}
+                {(column) => {
+                  const criterionIndex = () => sortIndexOf(column.id);
+                  const criterion = () => {
+                    const index = criterionIndex();
+                    return index === -1 ? undefined : sort()[index];
+                  };
+                  return (
+                    <TableHead class={cn(column.class, "font-sans")}>
+                      <Show
+                        when={column.sortValue}
+                        fallback={
+                          <span class="-ml-1.5 inline-flex h-8 max-w-full items-center truncate px-2" title={column.label}>
+                            {column.label}
+                          </span>
+                        }
                       >
-                        {column.label}
-                        <Show when={sort()?.id === column.id && sort()?.desc} fallback={<Show when={sort()?.id === column.id} fallback={<ChevronsUpDown class="text-muted-foreground" size={14} />}><ChevronUp class="text-muted-foreground" size={14} /></Show>}>
-                          <ChevronDown class="text-muted-foreground" size={14} />
-                        </Show>
-                      </button>
-                    </Show>
-                  </TableHead>
-                )}
+                        <button
+                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md px-2 hover:bg-accent"
+                          title={column.label}
+                          type="button"
+                          onClick={(event) => {
+                            if (event.shiftKey) shiftCycleColumnSort(column.id);
+                            else cycleColumnSort(column.id);
+                          }}
+                        >
+                          <span class="truncate">{column.label}</span>
+                          <Show when={criterion() !== undefined && sort().length > 1}>
+                            <span class="text-xs text-muted-foreground tabular-nums">
+                              {criterionIndex() + 1}
+                            </span>
+                          </Show>
+                          <Show
+                            when={criterion()?.desc}
+                            fallback={
+                              <Show
+                                when={criterion() !== undefined}
+                                fallback={<ChevronsUpDown class="text-muted-foreground" size={14} />}
+                              >
+                                <ChevronUp class="text-muted-foreground" size={14} />
+                              </Show>
+                            }
+                          >
+                            <ChevronDown class="text-muted-foreground" size={14} />
+                          </Show>
+                        </button>
+                      </Show>
+                    </TableHead>
+                  );
+                }}
               </For>
             </TableRow>
           </TableHeader>
@@ -454,7 +740,9 @@ export function DataGrid<T>(props: {
               fallback={
                 <TableRow>
                   <TableCell class="h-24 text-center whitespace-normal text-muted-foreground" colspan={Math.max(shown().length, 1)}>
-                    {props.empty}
+                    {filtering() && props.items.length > 0
+                      ? (props.emptyFiltered ?? props.empty)
+                      : props.empty}
                   </TableCell>
                 </TableRow>
               }

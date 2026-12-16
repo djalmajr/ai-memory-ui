@@ -43,3 +43,9 @@ bun.lock
 
 # Snapshots locais de SQLite (não versionar)
 .tmp/
+
+# CLI e2e (resultados) e engine de E2E local
+.e2e/
+.tmp/e2e-engine/
+
+__pycache__/

@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "ux": {
+    "catalogRoot": "docs/e2e",
+    "walkthrough": {
+      "tool": "session-browser",
+      "requirement": "required"
+    },
+    "exploration": {
+      "tool": "e2e",
+      "requirement": "optional"
+    },
+    "regression": {
+      "tool": "e2e",
+      "root": "e2e-cli",
+      "heavyRuns": "local"
+    },
+    "races": {
+      "tool": "tear",
+      "requirement": "optional",
+      "heavyRuns": "local"
+    }
+  }
+}

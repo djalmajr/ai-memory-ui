@@ -2,10 +2,12 @@ import { useQuery } from "~/lib/query";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
+import { CopyButton } from "~/components/copy-button";
+import { Tooltip } from "~/components/tooltip";
+import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { CircleHelp } from "~/components/icons";
+import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
@@ -19,8 +21,16 @@ import {
   adminUsers,
 } from "~/lib/admin-api";
 import type { AdminUser, ApiCredential, CreatedApiCredential } from "~/lib/admin-types";
+import { BASE_PATH } from "~/lib/base-path";
+import {
+  createMyCredential,
+  isManagementRouteMissing,
+  myCredentials,
+  revokeMyCredential,
+  type MyCredential,
+} from "~/lib/management-api";
 import { ApiError } from "~/lib/api";
-import { canManageUsers, canMutate, tier } from "~/lib/auth";
+import { authMe, canManageUsers, canMutate, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -28,12 +38,50 @@ import * as m from "~/paraglide/messages";
 type Dialog =
   | { kind: "create" }
   | { kind: "rotate"; credential: ApiCredential }
-  | { kind: "revoke"; credential: ApiCredential }
+  | { kind: "delete"; credential: ApiCredential }
   | { kind: "secret"; label: string; token: string; source: "create" | "rotate" };
 
-export function AccessScreen() {
-  const allowed = () => canManageUsers(tier());
+/**
+ * Prévia exibida: o engine guarda só os quatro últimos caracteres com
+ * reticências (`…XXXX`) e todo segredo começa com `aim_`, então a prévia
+ * ganha o prefixo. Sem prévia, o fallback atual.
+ */
+export function credentialPreview(preview: string | null | undefined): string {
+  if (!preview) return "aim_…••••";
+  return preview.startsWith("…") ? `aim_${preview}` : preview;
+}
 
+/**
+ * Chave excluída sai da lista: o engine não apaga a linha, só carimba
+ * `revoked_at`. Excluir = revogar por baixo, e a revogada volta a ser
+ * invisível nas duas listas. O limite do engine conta só as ativas
+ * (`count_active_api_credentials_for_user`), então excluir libera vaga.
+ */
+export function visibleCredentials<T extends { revoked_at?: number | null }>(items: readonly T[]): T[] {
+  return items.filter((cred) => cred.revoked_at == null);
+}
+
+/**
+ * Rótulo duplicado entre as chaves ATIVAS: o engine aceita dois rótulos
+ * iguais (provado no explorador), então a recusa é do cliente — comparação
+ * do rótulo aparado, sem diferenciar caixa.
+ */
+export function isDuplicateActiveLabel(labels: readonly string[], candidate: string): boolean {
+  const wanted = candidate.trim().toLowerCase();
+  return wanted.length > 0 && labels.some((label) => label.trim().toLowerCase() === wanted);
+}
+
+/** Excluir a própria chave chama o revoke do self-service por baixo. */
+export async function excludeMyCredential(id: string): Promise<void> {
+  await revokeMyCredential(id);
+}
+
+/** Excluir uma credencial pelo admin chama o revoke administrativo. */
+export async function excludeApiCredential(id: string): Promise<void> {
+  await adminRevokeApiCredential(id);
+}
+
+export function AccessScreen() {
   return (
     <Shell
       description={<span>{t(() => m.access_subtitle())}</span>}
@@ -43,17 +91,281 @@ export function AccessScreen() {
       level="server"
     >
       <Show
-        when={allowed()}
+        when={canManageUsers(tier())}
         fallback={
-          <EmptyState
-            title={t(() => m.state_empty_title())}
-            body={t(() => m.ops_admin_only())}
-          />
+          <Show
+            when={tier() === "user"}
+            fallback={
+              <EmptyState title={t(() => m.state_empty_title())} body={t(() => m.ops_admin_only())} />
+            }
+          >
+            <MyKeysBody />
+          </Show>
         }
       >
         <AccessBody />
       </Show>
     </Shell>
+  );
+}
+
+type MyDialog =
+  | { kind: "create" }
+  | { kind: "delete"; credential: MyCredential }
+  | { kind: "secret"; label: string; token: string };
+
+function MyKeysBody() {
+  const credsQ = useQuery(() => ({
+    queryKey: ["management", "credentials"],
+    queryFn: myCredentials,
+  }));
+
+  const [dialog, setDialog] = createSignal<MyDialog | null>(null);
+  const [deletePending, setDeletePending] = createSignal(false);
+  const [deleteError, setDeleteError] = createSignal<string | null>(null);
+
+  const rows = () => visibleCredentials(credsQ.data ?? []);
+  // Só o 404 sem `error` de escopo é "desligado": o 404 de revogar
+  // (`credential not found`) nunca pode virar esse estado.
+  const disabled = () => isManagementRouteMissing(credsQ.error);
+
+  const confirmDelete = async () => {
+    const d = dialog();
+    if (!d || d.kind !== "delete" || deletePending()) return;
+    setDeletePending(true);
+    setDeleteError(null);
+    try {
+      await excludeMyCredential(d.credential.id);
+      setDialog(null);
+      void credsQ.refetch();
+    } catch (caught) {
+      setDeleteError(caught instanceof ApiError ? caught.message : String(caught));
+    } finally {
+      setDeletePending(false);
+    }
+  };
+
+  return (
+    <div class="flex flex-col gap-4">
+      <Show when={credsQ.isPending}>
+        <div class="flex flex-col gap-2">
+          <Skeleton class="h-4 w-1/3 rounded-md" />
+          <Skeleton class="h-8 w-full rounded-md" />
+          <Skeleton class="h-8 w-full rounded-md" />
+        </div>
+      </Show>
+
+      <Show when={credsQ.isError && disabled()}>
+        <EmptyState
+          title={t(() => m.access_self_disabled_title())}
+          body={t(() => m.access_self_disabled_body())}
+        />
+      </Show>
+
+      <Show when={credsQ.isError && !disabled()}>
+        <div class="flex flex-col items-center gap-2">
+          <EmptyState
+            title={t(() => m.state_error_title())}
+            body={credsQ.error instanceof ApiError ? credsQ.error.message : t(() => m.state_error_title())}
+          />
+          <Button variant="outline" onClick={() => void credsQ.refetch()}>
+            {t(() => m.state_retry())}
+          </Button>
+        </div>
+      </Show>
+
+      <Show when={!credsQ.isPending && !credsQ.isError}>
+        <DataGrid
+          action={
+            <Button
+              onClick={() => setDialog({ kind: "create" })}
+            >
+              {t(() => m.access_self_new())}
+            </Button>
+          }
+          empty={t(() => m.access_self_empty())}
+          emptyFiltered={t(() => m.access_no_results())}
+          items={rows()}
+          columns={[
+            { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
+            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => credentialPreview(cred.preview) },
+            { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
+            { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
+            {
+              id: "actions",
+              label: t(() => m.table_actions()),
+              class: "w-12 text-right",
+              hideable: false,
+              cell: (cred) => (
+                <div class="flex justify-end">
+                  <Tooltip content={t(() => m.access_action_delete())}>
+                  <Button
+                    aria-label={t(() => m.access_action_delete())}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      setDeleteError(null);
+                      setDialog({ kind: "delete", credential: cred });
+                    }}
+                  >
+                    <Trash2 />
+                  </Button>
+                  </Tooltip>
+                </div>
+              ),
+            },
+          ]}
+        />
+      </Show>
+
+      <Show when={dialog()?.kind === "create"}>
+        <CreateMyCredentialDialog
+          existingLabels={rows().map((cred) => cred.label)}
+          onClose={() => setDialog(null)}
+          onCreated={(result) => {
+            void credsQ.refetch();
+            setDialog({ kind: "secret", label: result.label, token: result.token });
+          }}
+        />
+      </Show>
+
+      <Show when={dialog()?.kind === "secret" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<MyDialog, { kind: "secret" }>;
+          return <MySecretDialog label={d.label} token={d.token} onClose={() => setDialog(null)} />;
+        }}
+      </Show>
+
+      <Show when={dialog()?.kind === "delete" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<MyDialog, { kind: "delete" }>;
+          return (
+            <ConfirmDialog
+              body={t(() => m.access_self_delete_body({ name: d.credential.label }))}
+              confirmLabel={t(() => m.access_action_delete())}
+              destructive
+              error={deleteError()}
+              pending={deletePending()}
+              title={t(() => m.access_action_delete())}
+              onClose={() => setDialog(null)}
+              onConfirm={() => void confirmDelete()}
+            />
+          );
+        }}
+      </Show>
+    </div>
+  );
+}
+
+export function CreateMyCredentialDialog(props: {
+  existingLabels: readonly string[];
+  onClose: () => void;
+  onCreated: (result: { id: string; token: string; label: string }) => void;
+}) {
+  const [label, setLabel] = createSignal("");
+  const [pending, setPending] = createSignal(false);
+  const [formError, setFormError] = createSignal<string | null>(null);
+  const tooLong = () => label().trim().length > 128;
+  const duplicate = () => isDuplicateActiveLabel(props.existingLabels, label());
+
+  const submit = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const l = label().trim();
+    if (!l || tooLong() || duplicate() || pending()) return;
+    setPending(true);
+    setFormError(null);
+    try {
+      const result = await createMyCredential(l);
+      props.onCreated({ ...result, label: l });
+    } catch (error) {
+      setFormError(error instanceof ApiError ? error.message : String(error));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
+          <Input
+            autofocus
+            autocomplete="off"
+            placeholder={t(() => m.access_label_placeholder())}
+            value={label()}
+            onInput={(event) => setLabel(event.currentTarget.value)}
+          />
+          <Show
+            when={tooLong()}
+            fallback={<span class="text-xs text-muted-foreground">{t(() => m.access_self_label_hint())}</span>}
+          >
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_self_label_too_long())}
+            </span>
+          </Show>
+          <Show when={duplicate()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_label_duplicate())}
+            </span>
+          </Show>
+        </label>
+        <Show when={formError()}>
+          {(message) => (
+            <p class="text-xs text-destructive" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="ghost" onClick={props.onClose}>
+            {t(() => m.users_cancel())}
+          </Button>
+          <Button type="submit" disabled={pending() || label().trim().length === 0 || tooLong() || duplicate()}>
+            {t(() => m.access_create_submit())}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function MySecretDialog(props: { label: string; token: string; onClose: () => void }) {
+  const origin = () => `${window.location.origin}${BASE_PATH}`;
+  const mcpExample = () =>
+    `claude mcp add --transport http --scope user ai-memory ${origin()}/mcp --header "Authorization: Bearer ${props.token}"`;
+  const hooksExample = () =>
+    `ai-memory install-hooks --agent claude-code --server-url ${origin()} --auth-token ${props.token} --apply`;
+
+
+  return (
+    <Modal title={t(() => m.access_secret_title({ name: props.label }))} onClose={props.onClose}>
+      <p class="text-xs text-muted-foreground">{t(() => m.access_secret_warning())}</p>
+      <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+        {props.token}
+      </code>
+      <div class="flex flex-col gap-2">
+        <p class="text-sm font-medium">{t(() => m.access_self_examples_title())}</p>
+        <p class="text-xs text-muted-foreground">{t(() => m.access_self_example_mcp())}</p>
+        <code class="whitespace-pre-wrap break-words rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+          {mcpExample()}
+        </code>
+        <p class="text-xs text-muted-foreground">{t(() => m.access_self_example_hooks())}</p>
+        <code class="whitespace-pre-wrap break-words rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
+          {hooksExample()}
+        </code>
+      </div>
+      <div class="flex justify-end gap-2">
+        <CopyButton
+          copiedLabel={t(() => m.users_secret_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.users_secret_copy())}
+          text={props.token}
+        />
+        <Button onClick={props.onClose}>{t(() => m.users_secret_done())}</Button>
+      </div>
+    </Modal>
   );
 }
 
@@ -82,6 +394,7 @@ function AccessHelp() {
         id={id}
         role="tooltip"
       >
+        <p>{t(() => m.access_help_body())}</p>
       </div>
     </div>
   );
@@ -102,7 +415,7 @@ export function AccessBody() {
   const [busy, setBusy] = createSignal<string | null>(null);
   const [rowError, setRowError] = createSignal<string | null>(null);
 
-  const rows = () => credsQ.data ?? [];
+  const rows = () => visibleCredentials(credsQ.data ?? []);
 
   const close = () => setDialog(null);
 
@@ -160,48 +473,58 @@ export function AccessBody() {
             </Button>
           }
           empty={t(() => m.access_empty())}
+          emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[
             { id: "label", label: t(() => m.access_col_label()), class: "w-[180px] font-medium", search: (cred) => cred.label, sortValue: (cred) => cred.label, cell: (cred) => cred.label },
-            { id: "user", label: t(() => m.access_col_user()), class: "w-[150px]", sortValue: (cred) => userMap().get(cred.user_id) || cred.user_id, cell: (cred) => userMap().get(cred.user_id) || cred.user_id },
-            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => cred.preview || "aim_…••••" },
+            {
+              id: "user",
+              label: t(() => m.access_col_user()),
+              class: "w-[150px]",
+              filter: {
+                label: t(() => m.access_field_user()),
+                value: (cred) => userMap().get(cred.user_id) || cred.user_id,
+              },
+              search: (cred) => userMap().get(cred.user_id) || cred.user_id,
+              sortValue: (cred) => userMap().get(cred.user_id) || cred.user_id,
+              cell: (cred) => userMap().get(cred.user_id) || cred.user_id,
+            },
+            { id: "preview", label: t(() => m.access_col_preview()), class: "w-[150px] font-mono text-xs", cell: (cred) => credentialPreview(cred.preview) },
             { id: "created", label: t(() => m.access_col_created()), class: "w-[130px]", sortValue: (cred) => cred.created_at, cell: (cred) => formatDateTime(fromMicros(cred.created_at)) },
             { id: "used", label: t(() => m.access_col_last_used()), class: "w-[120px]", cell: (cred) => (cred.last_used_at != null ? formatRelative(fromMicros(cred.last_used_at)) : "—") },
             { id: "expires", label: t(() => m.access_col_expires()), class: "w-[120px]", cell: (cred) => (cred.expires_at != null ? formatDateTime(fromMicros(cred.expires_at)) : "—") },
             {
-              id: "status",
-              label: t(() => m.access_col_status()),
-              class: "w-[100px]",
-              filter: {
-                label: t(() => m.access_col_status()),
-                value: (cred) => (cred.revoked_at != null ? "revoked" : "active"),
-                options: [
-                  { label: t(() => m.access_status_active()), value: "active" },
-                  { label: t(() => m.access_status_revoked()), value: "revoked" },
-                ],
-              },
-              cell: (cred) => (
-                <Badge variant={cred.revoked_at != null ? "error" : "success"}>
-                  {cred.revoked_at != null ? t(() => m.access_status_revoked()) : t(() => m.access_status_active())}
-                </Badge>
-              ),
-            },
-            {
               id: "actions",
-              label: "",
-              class: "w-[150px]",
+              label: t(() => m.table_actions()),
+              class: "w-[72px] text-right",
               hideable: false,
               cell: (cred) => (
-                <Show when={cred.revoked_at == null}>
-                  <div class="flex gap-1">
-                    <Button variant="ghost" disabled={busy() === cred.id || !canMutate(tier())} onClick={() => setDialog({ kind: "rotate", credential: cred })}>
-                      {t(() => m.access_action_rotate())}
-                    </Button>
-                    <Button variant="ghost" disabled={busy() === cred.id || !canMutate(tier())} onClick={() => setDialog({ kind: "revoke", credential: cred })}>
-                      {t(() => m.access_action_revoke())}
-                    </Button>
-                  </div>
-                </Show>
+                <div class="flex justify-end gap-1">
+                  <Tooltip content={t(() => m.access_action_rotate())}>
+                  <Button
+                    aria-label={t(() => m.access_action_rotate())}
+                    disabled={busy() === cred.id || !canMutate(tier())}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setDialog({ kind: "rotate", credential: cred })}
+                  >
+                    <RefreshCw />
+                  </Button>
+                  </Tooltip>
+                  <Tooltip content={t(() => m.access_action_delete())}>
+                  <Button
+                    aria-label={t(() => m.access_action_delete())}
+                    disabled={busy() === cred.id || !canMutate(tier())}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setDialog({ kind: "delete", credential: cred })}
+                  >
+                    <Trash2 />
+                  </Button>
+                  </Tooltip>
+                </div>
               ),
             },
           ]}
@@ -210,6 +533,8 @@ export function AccessBody() {
 
       <Show when={dialog()?.kind === "create"}>
         <CreateApiCredentialDialog
+          credentials={rows()}
+          initialUsername={authMe()?.username ?? undefined}
           users={usersQ.data ?? []}
           onClose={close}
           onCreated={(result) => {
@@ -255,22 +580,22 @@ export function AccessBody() {
         }}
       </Show>
 
-      <Show when={dialog()?.kind === "revoke" ? dialog() : null}>
+      <Show when={dialog()?.kind === "delete" ? dialog() : null}>
         {(current) => {
-          const d = current() as Extract<Dialog, { kind: "revoke" }>;
+          const d = current() as Extract<Dialog, { kind: "delete" }>;
           return (
             <ConfirmNameDialog
-              title={t(() => m.access_action_revoke())}
-              body={t(() => m.access_confirm_revoke_body({ name: d.credential.label }))}
+              title={t(() => m.access_action_delete())}
+              body={t(() => m.access_confirm_delete_body({ name: d.credential.label }))}
               target={d.credential.label}
-              confirmLabel={t(() => m.access_action_revoke())}
+              confirmLabel={t(() => m.access_action_delete())}
               destructive
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
                 setBusy(d.credential.id);
                 try {
-                  await adminRevokeApiCredential(d.credential.id);
+                  await excludeApiCredential(d.credential.id);
                   await credsQ.refetch();
                   close();
                 } finally {
@@ -323,6 +648,9 @@ function Modal(props: { title: string; onClose: () => void; children: JSX.Elemen
         tabindex="-1"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
+            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
+            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+            event.preventDefault();
             props.onClose();
             return;
           }
@@ -357,22 +685,34 @@ function Modal(props: { title: string; onClose: () => void; children: JSX.Elemen
   );
 }
 
-function CreateApiCredentialDialog(props: {
+export function CreateApiCredentialDialog(props: {
+  credentials: readonly ApiCredential[];
+  initialUsername?: string;
   users: AdminUser[];
   onClose: () => void;
   onCreated: (result: CreatedApiCredential) => void;
 }) {
   const [label, setLabel] = createSignal("");
-  const defaultUser = () => props.users[0]?.username || "";
+  const defaultUser = () => props.initialUsername || authMe()?.username || props.users[0]?.username || "";
   const [username, setUsername] = createSignal(defaultUser());
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
+  const selectedUserId = () =>
+    props.users.find((user) => user.username === (username() || defaultUser()))?.id;
+  const duplicate = () =>
+    isDuplicateActiveLabel(
+      props.credentials
+        .filter((cred) => cred.user_id === selectedUserId())
+        .map((cred) => cred.label),
+      label(),
+    );
+  const tooLong = () => label().trim().length > 128;
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     const l = label().trim();
     const u = username() || defaultUser();
-    if (!l || !u || pending()) return;
+    if (!l || !u || duplicate() || tooLong() || pending()) return;
 
     setPending(true);
     setFormError(null);
@@ -401,10 +741,20 @@ function CreateApiCredentialDialog(props: {
           <Input
             autofocus
             autocomplete="off"
-            placeholder="e.g. claude-code-local"
+            placeholder={t(() => m.access_label_placeholder())}
             value={label()}
             onInput={(event) => setLabel(event.currentTarget.value)}
           />
+          <Show when={tooLong()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_self_label_too_long())}
+            </span>
+          </Show>
+          <Show when={duplicate()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_label_duplicate())}
+            </span>
+          </Show>
         </label>
 
         <label class="flex flex-col gap-1.5">
@@ -434,7 +784,7 @@ function CreateApiCredentialDialog(props: {
           <Button type="button" variant="ghost" onClick={props.onClose}>
             {t(() => m.users_cancel())}
           </Button>
-          <Button type="submit" disabled={pending() || label().trim().length === 0}>
+          <Button type="submit" disabled={pending() || label().trim().length === 0 || duplicate() || tooLong()}>
             {t(() => m.access_create_submit())}
           </Button>
         </div>
@@ -494,22 +844,12 @@ function ConfirmNameDialog(props: {
   );
 }
 
-function SecretDialog(props: {
+export function SecretDialog(props: {
   label: string;
   token: string;
   source: "create" | "rotate";
   onClose: () => void;
 }) {
-  const [copied, setCopied] = createSignal(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.token);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   return (
     <Modal
@@ -525,9 +865,12 @@ function SecretDialog(props: {
         {props.token}
       </code>
       <div class="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => void copy()}>
-          {copied() ? t(() => m.users_secret_copied()) : t(() => m.users_secret_copy())}
-        </Button>
+        <CopyButton
+          copiedLabel={t(() => m.users_secret_copied())}
+          errorLabel={t(() => m.copy_failed())}
+          label={t(() => m.users_secret_copy())}
+          text={props.token}
+        />
         <Button onClick={props.onClose}>
           {t(() => m.users_secret_done())}
         </Button>

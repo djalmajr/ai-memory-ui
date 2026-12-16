@@ -107,7 +107,8 @@ capture and MCP — they don't scope what the UI can see.
 ## Tests
 
 ```bash
-npm run test:e2e   # Playwright (system Chrome), fixtures mode
+npx playwright install chromium   # browser gerenciado do Playwright (`npm ci` não baixa)
+npm run test:e2e   # Playwright (Chromium gerenciado), fixtures mode
 ```
 
 Regenerate the screenshots above against a running server with data:

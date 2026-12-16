@@ -32,7 +32,7 @@ export function LanguageSwitcher() {
   return (
     <PopoverPrimitive.Root gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
       <PopoverPrimitive.Trigger
-        aria-label="Idioma"
+        aria-label={t(() => m.language_switcher_aria())}
         class="grid size-9 place-items-center rounded-md text-xs font-semibold tracking-wide outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="language-switcher"
         type="button"
@@ -98,7 +98,7 @@ export function Avatar() {
     <div class="relative">
       <Tooltip content={name() || undefined}>
       <button
-        aria-label={name() || "Conta"}
+        aria-label={name() || t(() => m.user_account_aria())}
         class="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-primary outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -133,7 +133,7 @@ export function Avatar() {
 export function ThemeToggle() {
   return (
     <Button
-      aria-label="Toggle color theme" class="ml-auto shrink-0"
+      aria-label={t(() => m.theme_toggle_aria())} class="ml-auto shrink-0"
       data-testid="theme-toggle"
       size="icon"
       variant="ghost"

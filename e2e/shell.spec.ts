@@ -28,7 +28,10 @@ test("sidebar de servidor mostra os grupos e itens do protótipo", async ({ page
   await expect(nav.getByText("Monitoring")).toBeVisible();
   await expect(nav.getByText("Administration")).toBeVisible();
   await expect(nav.getByRole("link", { name: "Access" })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "Consumers" })).toBeVisible();
+  // O item "Consumers" saiu da navegação nesta branch: Access migrou para o
+  // grupo Account (com My sessions) e a tela de consumidores não é mais rota.
+  await expect(nav.getByText("Account")).toBeVisible();
+  await expect(nav.getByRole("link", { name: "My sessions" })).toBeVisible();
 });
 
 test("root oferece gerenciamento de Usuários", async ({ page }) => {
@@ -43,12 +46,13 @@ test("navega para uma tela administrativa pela sidebar", async ({ page }) => {
 });
 
 
-test("menu de troca de senha abre o formulário autenticado", async ({ page }) => {
+test("menu do avatar abre o diálogo de troca de senha", async ({ page }) => {
   await page.goto(app("/"));
   await page.getByRole("button", { name: /Root Operator/i }).click();
   await page.getByRole("button", { name: "Change password" }).click();
-  await expect(page).toHaveURL(appUrl("/login"));
+  await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByLabel("Current password")).toBeVisible();
+  await expect(page).toHaveURL(appUrl("/"));
 });
 
 test("mobile oferece navegação por drawer e fecha com Escape", async ({ page }) => {
@@ -69,10 +73,16 @@ test("entrar num escopo troca a sidebar e mostra a back row", async ({ page }) =
   const nav = page.getByRole("navigation");
   await expect(nav.getByRole("link", { name: "Wiki" })).toBeVisible();
   await expect(nav.getByRole("link", { name: "Handoffs" })).toBeVisible();
-  // back row com o escopo ativo
-  await expect(nav.getByText("centralit/smart-city")).toBeVisible();
-  // breadcrumb no header do card
-  await expect(page.getByRole("banner").getByText("smart-city")).toBeVisible();
+  // back row com o escopo ativo (o link da sidebar, não a faixa de breadcrumb)
+  await expect(nav.getByRole("link", { name: "centralit/smart-city" })).toBeVisible();
+  // breadcrumb: faixa própria do conteúdo em tela de escopo — não uma linha
+  // no banner/header (mudança intencional desta branch: só escopo tem faixa,
+  // e ela vive no miolo, com o botão de copiar o caminho do escopo).
+  const crumb = page.getByRole("navigation", { name: "breadcrumb" });
+  await expect(crumb.getByText("Workspaces")).toBeVisible();
+  await expect(crumb.getByText("centralit", { exact: true })).toBeVisible();
+  await expect(crumb.getByText("smart-city", { exact: true })).toBeVisible();
+  await expect(crumb.getByText("Wiki")).toBeVisible();
 });
 
 test("o gatilho de busca abre a paleta", async ({ page }) => {
