@@ -7,6 +7,7 @@ import { openAvatarMenu, seededCredentials, signIn, signOutViaAvatar } from "./h
 import type { App, Screen } from "e2e";
 
 const AVATAR = /e2e-pwchange/;
+const FIRSTLOGIN_AVATAR = /e2e-firstlogin/;
 
 async function openPasswordModal(screen: Screen): Promise<void> {
   await screen.getByRole("button", AVATAR).tap();
@@ -76,5 +77,13 @@ describe("forced-password-change-first-login", () => {
 
     await expect(screen.getByRole("link", "Minhas chaves de API")).toBeVisible();
     await expect(screen.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./)).toHaveCount(0);
+
+    // Critério do fluxo: não volta a ver o formulário no próximo login.
+    await signOutViaAvatar(screen, FIRSTLOGIN_AVATAR);
+    await signIn(app, screen, "firstlogin", newPassword);
+
+    await expect(screen.getByRole("link", "Minhas chaves de API")).toBeVisible();
+    await expect(screen.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./)).toHaveCount(0);
+    await expect(screen.getByLabel("Senha atual", { exact: false })).toHaveCount(0);
   });
 });

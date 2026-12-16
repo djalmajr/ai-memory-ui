@@ -29,6 +29,40 @@ describe("my-sessions-filter-and-delete", { session: "common" }, () => {
     ).toBeVisible();
   });
 
+  test("my-sessions-filter-and-delete: project filter shows only the chosen project's sessions", async ({
+    app,
+    screen,
+  }) => {
+    const seeded = seededCredentials();
+    const other = seeded.otherSession;
+    expect(other).toBeTruthy();
+    if (!other) return;
+
+    await app.open("/my-sessions");
+
+    // Controle: no outro projeto semeado, a sessão dele aparece — a
+    // ausência abaixo não é trivial.
+    await screen.getByRole("button", /Projeto/).tap();
+    await screen
+      .getByRole("option", `${seeded.workspace} / ${seeded.otherProject}`)
+      .tap();
+    await expect(
+      screen.getByRole("row").filter({ hasText: other.cwd }),
+    ).toBeVisible();
+
+    // Critério do fluxo: no projeto semeado, só as sessões dele aparecem.
+    await screen.getByRole("button", /Projeto/).tap();
+    await screen
+      .getByRole("option", `${seeded.workspace} / ${seeded.project}`)
+      .tap();
+    await expect(
+      screen.getByRole("row").filter({ hasText: seeded.sessions?.[0]?.cwd ?? "" }),
+    ).toBeVisible();
+    await expect(
+      screen.getByRole("row").filter({ hasText: other.cwd }),
+    ).toHaveCount(0);
+  });
+
   test("my-sessions-filter-and-delete: deleting the second shown session keeps the first", async ({
     app,
     screen,
@@ -36,6 +70,12 @@ describe("my-sessions-filter-and-delete", { session: "common" }, () => {
     const seeded = seededCredentials();
 
     await app.open("/my-sessions");
+    // Seleciona o projeto semeado explicitamente: a ordem da lista de
+    // projetos não é contrato (o outro projeto semeado pode vir primeiro).
+    await screen.getByRole("button", /Projeto/).tap();
+    await screen
+      .getByRole("option", `${seeded.workspace} / ${seeded.project}`)
+      .tap();
     const cwdCell = screen.getByText(/\/tmp\/e2e-sess-/);
     for (const s of seeded.sessions ?? []) {
       await screen.getByText(s.cwd).waitFor();

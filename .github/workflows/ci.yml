@@ -50,6 +50,10 @@ jobs:
       - name: Playwright fixtures suite
         run: npm run test:e2e
 
+      - name: Sanitize e2e reports (no secrets, no screenshots)
+        if: always()
+        run: python3 scripts/e2e-engine/sanitize-artifact.py .e2e test-results playwright-report
+
       - name: Upload e2e reports
         if: always()
         uses: actions/upload-artifact@v4

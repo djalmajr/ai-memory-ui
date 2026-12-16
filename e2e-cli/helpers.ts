@@ -11,6 +11,9 @@ export interface SeededFile {
   baseUrl: string;
   workspace: string;
   project: string;
+  otherProject?: string;
+  sessions?: Array<{ id: string; cwd: string; prompt: string }>;
+  otherSession?: { id: string; cwd: string; prompt: string };
   users: Record<string, { username: string; password: string; apiKey?: string }>;
 }
 

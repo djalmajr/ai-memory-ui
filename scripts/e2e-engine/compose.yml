@@ -2,7 +2,10 @@
 # Mesmo digest do compose de validação do self-service; a imagem é pública e
 # só amd64. A SPA vem de um build próprio (.tmp/e2e-dist, ou o dist/
 # quando o CI aponta AIMUI_E2E_DIST), montada em /web-ui.
-name: aimui-e2e
+# O nome vem de AIMUI_E2E_PROJECT (hash curto da árvore, ver e2e-engine.sh):
+# cada worktree tem projeto/volume próprios, sem dividir o `data` com
+# segredos de outra árvore. O default abaixo só vale sem o script.
+name: ${AIMUI_E2E_PROJECT:-aimui-e2e}
 services:
   engine:
     image: ghcr.io/djalmajr/ai-memory@sha256:c473f3424f9eba9bbc90d1cec77ab42e77d6d5b075ef1469276b758c19f145eb

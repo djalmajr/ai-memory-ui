@@ -37,6 +37,13 @@ describe("access", { session: "common" }, () => {
     const secret = browser.locator("code").first();
     const token = await secret.textContent();
 
+    // Passo 2 do fluxo: o modal do segredo traz os exemplos de configuração.
+    const dialog = screen.getByRole("dialog");
+    await expect(dialog.getByText("Configure suas ferramentas")).toBeVisible();
+    await expect(dialog.getByText("Claude Code (MCP)")).toBeVisible();
+    await expect(dialog.getByText("Hooks (terminal)")).toBeVisible();
+    await expect(dialog.getByText(/install-hooks/)).toBeVisible();
+
     await screen.getByRole("button", "Pronto").tap();
     await screen.getByRole("row").filter({ hasText: label }).waitFor();
 

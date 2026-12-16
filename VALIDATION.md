@@ -18,6 +18,18 @@ substitui o CI do PR nem a revisão: é o contrato local e do workflow.
 - Para a CLI e2e: engine real de pé pelo harness e seed fresco —
   `npm run e2e:engine -- up` e `npm run e2e:engine -- seed` (credenciais só
   em `.tmp/e2e-engine/credentials.json`, ignorado, modo 600).
+- O harness é isolado por árvore: o projeto compose (e o volume `data`)
+  deriva de um hash curto do diretório raiz (`AIMUI_E2E_PROJECT` força outro
+  nome), para duas worktrees não dividirem volume com `token_pepper`s
+  distintos; a porta continua fixa em 49410 (`AIMUI_E2E_PORT` troca). O `up`
+  reconstrói a SPA em `.tmp/e2e-dist` quando `src/`, `messages/` ou
+  `index.html` são mais novos que o dist. Reset total da árvore:
+  `npm run e2e:engine -- down -v` (ou `reset`) — derruba o container e
+  remove o volume do projeto desta árvore; `down` sem `-v` só derruba.
+- O artefato do CI passa por `scripts/e2e-engine/sanitize-artifact.py`
+  antes do upload: redige `aim_[A-Za-z0-9_-]+` e as senhas do seed nos
+  textos de `.e2e/`/`test-results/`/`playwright-report/`, remove capturas
+  de tela, traces e diretórios `sessions/`.
 
 ## Test layers
 

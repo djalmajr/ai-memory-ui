@@ -8,10 +8,14 @@ do container do engine, com o bearer de root), troca as senhas pela API
 credenciais geradas num arquivo ignorado (modo 600) que os testes leem.
 
 Idempotente: rodar de novo reseta as senhas temporárias (via
-`user reset-password`) e troca de novo, então cada suíte pode partir de um
-seed fresco. Nenhuma credencial é impressa.
+`user reset-password`) e troca de novo, apaga as sessões semeadas
+anteriores da usuária comum (`cwd` `/tmp/e2e-sess-*`, via
+`/management/v1/sessions` + purge) e revoga as chaves de hook antigas,
+então cada suíte pode partir de um seed fresco sem acumular sessões.
+Nenhuma credencial é impressa; só contagens e nomes de usuário.
 """
 
+import hashlib
 import http.cookiejar
 import json
 import os
@@ -29,6 +33,17 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 COMPOSE_FILE = os.path.join(ROOT_DIR, "scripts/e2e-engine/compose.yml")
 WORKSPACE = "e2e-ws"
 PROJECT = "e2e-proj"
+OTHER_PROJECT = "e2e-other"
+
+
+def compose_project() -> str:
+    """Projeto compose desta árvore: hash curto do ROOT_DIR, igual ao
+    `scripts/e2e-engine.sh` (que passa AIMUI_E2E_PROJECT explicitamente)."""
+    explicit = os.environ.get("AIMUI_E2E_PROJECT")
+    if explicit:
+        return explicit
+    digest = hashlib.sha256(ROOT_DIR.encode()).hexdigest()[:12]
+    return f"aimui-e2e-{digest}"
 
 
 def load_root_token() -> str:
@@ -50,7 +65,7 @@ def docker_cli(args, stdin_text=None):
     env["AI_MEMORY_SERVER_URL"] = "http://127.0.0.1:49374"
     env["AI_MEMORY_AUTH_TOKEN"] = ROOT_TOKEN
     cmd = [
-        "docker", "compose", "-p", "aimui-e2e", "-f", COMPOSE_FILE,
+        "docker", "compose", "-p", compose_project(), "-f", COMPOSE_FILE,
         "exec", "-T", "engine", "ai-memory", *args,
     ]
     return subprocess.run(
@@ -156,11 +171,80 @@ def new_password() -> str:
     return secrets.token_urlsafe(24) + "Aa1!"
 
 
+def purge_seeded_sessions(session: Session) -> int:
+    """Apaga as sessões de seeds anteriores da usuária comum nos dois
+    projetos semeados (cwd `/tmp/e2e-sess-*`), via API de management.
+    Devolve quantas foram apagadas; nenhuma credencial é impressa."""
+    removed = 0
+    for project in (PROJECT, OTHER_PROJECT):
+        ids = []
+        offset = 0
+        try:
+            while True:
+                page = session.request(
+                    "GET",
+                    f"/management/v1/sessions?workspace={WORKSPACE}&project={project}&offset={offset}",
+                )
+                rows = page.get("sessions", [])
+                if not rows:
+                    break
+                ids.extend(
+                    s["session_id"]
+                    for s in rows
+                    if str(s.get("cwd") or "").startswith("/tmp/e2e-sess-")
+                )
+                offset += len(rows)
+                if len(rows) < page.get("page_size", len(rows)):
+                    break
+        except urllib.error.HTTPError as exc:
+            # Projeto ainda inexistente neste volume (404 de escopo): nada
+            # semeado para apagar nele.
+            if exc.code != 404:
+                raise
+            continue
+        for session_id in ids:
+            session.request(
+                "POST",
+                f"/management/v1/sessions/{urllib.request.quote(session_id, safe='')}/purge",
+                {"workspace": WORKSPACE, "project": project, "confirm": True},
+            )
+            removed += 1
+    return removed
+
+
+def create_hook_session(token: str, project: str, cwd: str, prompt: str) -> dict:
+    """Cria uma sessão encerrada via hook com a chave da usuária comum."""
+    session_id = str(uuid.uuid4())
+    qs = (
+        f"agent=claude-code&cwd={urllib.request.quote(cwd)}"
+        f"&workspace={WORKSPACE}&project={project}"
+    )
+    for event, payload in (
+        ("session-start", {"session_id": session_id, "cwd": cwd, "source": "startup", "transcript_path": ""}),
+        ("user-prompt", {"session_id": session_id, "cwd": cwd, "prompt": prompt, "transcript_path": ""}),
+        ("session-end", {"session_id": session_id, "cwd": cwd, "reason": "clear", "transcript_path": ""}),
+    ):
+        req = urllib.request.Request(
+            f"{BASE}/hook?event={event}&{qs}",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {token}",
+                "X-AI-Memory-Client": "hook-sh",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            resp.read()
+    return {"id": session_id, "cwd": cwd, "prompt": prompt}
+
+
 def main() -> None:
     creds = {
         "baseUrl": f"{BASE}/web",
         "workspace": WORKSPACE,
         "project": PROJECT,
+        "otherProject": OTHER_PROJECT,
         "users": {},
     }
 
@@ -200,36 +284,30 @@ def main() -> None:
     creds["users"]["common"]["apiKey"] = created["token"]
     print("seed: chave de hook da usuária comum criada")
 
+    # Limpa as sessões semeadas por corridas anteriores antes de criar as
+    # novas: sem isto cada seed acumulava duas sessões a mais no projeto.
+    removed = purge_seeded_sessions(session)
+    print(f"seed: {removed} sessões semeadas anteriores apagadas")
+
     # Duas sessões da usuária comum no projeto semeado, via hook com a chave
     # dela: a posse da sessão vem da chave usada nos hooks (per_actor).
     run_id = secrets.token_hex(4)
     creds["sessions"] = []
     for suffix in ("a", "b"):
-        session_id = str(uuid.uuid4())
         cwd = f"/tmp/e2e-sess-{suffix}-{run_id}"
         prompt = f"Observação semeada sessão {suffix} {run_id}"
-        qs = (
-            f"agent=claude-code&cwd={urllib.request.quote(cwd)}"
-            f"&workspace={WORKSPACE}&project={PROJECT}"
+        creds["sessions"].append(
+            create_hook_session(created["token"], PROJECT, cwd, prompt)
         )
-        for event, payload in (
-            ("session-start", {"session_id": session_id, "cwd": cwd, "source": "startup", "transcript_path": ""}),
-            ("user-prompt", {"session_id": session_id, "cwd": cwd, "prompt": prompt, "transcript_path": ""}),
-            ("session-end", {"session_id": session_id, "cwd": cwd, "reason": "clear", "transcript_path": ""}),
-        ):
-            req = urllib.request.Request(
-                f"{BASE}/hook?event={event}&{qs}",
-                data=json.dumps(payload).encode(),
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {created['token']}",
-                    "X-AI-Memory-Client": "hook-sh",
-                },
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                resp.read()
-        creds["sessions"].append({"id": session_id, "cwd": cwd, "prompt": prompt})
+    # Uma sessão num segundo projeto, para o teste do filtro por projeto
+    # poder afirmar ausência (não só presença) fora do filtro escolhido.
+    other_cwd = f"/tmp/e2e-sess-other-{run_id}"
+    creds["otherSession"] = create_hook_session(
+        created["token"],
+        OTHER_PROJECT,
+        other_cwd,
+        f"Observação semeada outro projeto {run_id}",
+    )
     print("seed: sessões de hook da usuária comum criadas")
 
     # Projeto e página semeados com a CLI (POST /admin/write-page no server).
