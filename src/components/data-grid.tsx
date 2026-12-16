@@ -1,5 +1,6 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { Accessibility, DragDropManager, Draggable, Feedback, PointerSensor } from "@dnd-kit/dom";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button, buttonVariants } from "~/components/button";
@@ -370,53 +371,68 @@ export function DataGrid<T>(props: {
     });
   };
 
-  // Arrasto por ponteiro na alça: ponteiro capturado na alça, reordenação ao
-  // vivo conforme a linha sob o ponteiro e anúncio da posição ao soltar — só
-  // quando a posição de fato mudou.
-  let dragCriterion: SortCriterion | null = null;
-  let dragPointerId: number | null = null;
-  let dragStartIndex = -1;
+  // Arrasto por ponteiro na alça com @dnd-kit/dom: a biblioteca ouve o
+  // ponteiro no documento e captura o ponteiro no document.body — que o <For>
+  // não move quando reordena a lista, ao contrário da alça capturada à mão
+  // (o Chrome disparava lostpointercapture e o arrasto travava). Ela filtra
+  // pelo pointerId e pelo botão primário, ignora um segundo ponteiro durante
+  // o arrasto e trata pointercancel. KeyboardSensor fica de fora: o teclado
+  // da alça (↑/↓) é nosso, direto. Accessibility também: o anúncio é o nosso,
+  // na região aria-live do popover (o plugin injetaria uma segunda região com
+  // textos padrão em inglês). O Feedback é "none": a reordenação visual do
+  // dnd-kit (plugin otimista / clone arrastado) moveria os nós da lista pelas
+  // costas do <For> — depois de uma reorder externa, o diff do Solid insere
+  // um nó antes dele mesmo e lança; quem dona o DOM é o Solid, e a
+  // reordenação é nossa, ao vivo, no dragmove.
+  const manager = new DragDropManager({
+    sensors: [PointerSensor],
+    plugins: (defaults) => [
+      ...defaults.filter((plugin) => plugin !== Accessibility),
+      Feedback.configure({ feedback: "none" }),
+    ],
+  });
+  onCleanup(() => manager.destroy());
 
-  const clearCriterionDrag = () => {
-    dragCriterion = null;
-    dragPointerId = null;
-    dragStartIndex = -1;
-  };
+  // Estado do arrasto ao vivo: o sinal reordena conforme o ponteiro move (a
+  // lista reordena na hora); o snapshot do dragstart devolve a ordem no
+  // cancelamento (fechar o popover no meio do arrasto, pointercancel) — sem
+  // anúncio, porque para quem opera nada mudou.
+  let dragSourceId: string | null = null;
+  let dragSnapshot: SortCriterion[] | null = null;
+  let dragListEl: HTMLElement | null = null;
+  let dragMoved = false;
 
-  // Fechar o popover desmonta a alça no meio do arrasto (Escape, pointerdown
-  // fora): o pointerup nunca chega à alça. Sem limpar aqui, um ponteiro
-  // futuro reordenaria a lista sozinho — hover após reabrir ou outro toque
-  // ainda pressionado (o mesmo pointerId) moveria o critério preso.
+  // Fechar o popover no meio do arrasto o cancela: o dragend cancelado
+  // devolve a ordem à de antes do arrasto.
   createEffect(
     () => sortOpen(),
     (open) => {
-      if (!open) clearCriterionDrag();
+      if (!open && !manager.dragOperation.status.idle) {
+        manager.actions.stop({ canceled: true });
+      }
     },
   );
 
-  const startCriterionDrag = (event: PointerEvent, criterion: SortCriterion) => {
-    const target = event.currentTarget as HTMLElement | null;
-    if (!target) return;
-    // Um segundo ponteiro não sequestra o arrasto ativo: enquanto há
-    // critério em arrasto, um novo pointerdown (outra alça, outro toque) é
-    // ignorado — o estado de arrasto pertence a um só ponteiro.
-    if (dragCriterion !== null) return;
-    dragCriterion = criterion;
-    dragPointerId = event.pointerId;
-    dragStartIndex = sort().indexOf(criterion);
-    target.setPointerCapture(event.pointerId);
-  };
+  manager.monitor.addEventListener("dragstart", (event) => {
+    const source = event.operation.source;
+    const id = source?.id;
+    if (typeof id !== "string" || !source?.element) return;
+    dragSourceId = id;
+    dragListEl = source.element.closest<HTMLElement>("[data-sort-list]");
+    dragSnapshot = sort();
+    dragMoved = false;
+  });
 
-  const dragCriterionTo = (event: PointerEvent) => {
-    const dragged = dragCriterion;
-    if (!dragged) return;
-    // Só o ponteiro que iniciou o arrasto, com o botão primário pressionado,
-    // move a linha: hover sem botão (buttons 0) não reordena.
-    if (!(event.buttons & 1) || event.pointerId !== dragPointerId) return;
-    const list = (event.currentTarget as HTMLElement).closest("[data-sort-list]");
-    const rows = Array.from(list?.querySelectorAll<HTMLElement>("[data-sort-row]") ?? []);
+  // Reordena durante o arrasto: a linha mais próxima do centro do ponteiro
+  // vira a nova posição (a mesma regra do arrasto escrito à mão). Só o
+  // ponteiro que iniciou o arrasto chega aqui — o dnd-kit filtra por
+  // pointerId e botão primário antes de despachar.
+  manager.monitor.addEventListener("dragmove", (event) => {
+    if (dragSourceId === null || !dragListEl) return;
+    const y = event.to?.y;
+    if (y == null) return;
+    const rows = Array.from(dragListEl.querySelectorAll<HTMLElement>("[data-sort-row]"));
     if (rows.length === 0) return;
-    const y = event.clientY;
     let target = 0;
     let bestDistance = Number.POSITIVE_INFINITY;
     rows.forEach((row, position) => {
@@ -428,32 +444,35 @@ export function DataGrid<T>(props: {
       }
     });
     const criteria = sort();
-    const from = criteria.indexOf(dragged);
-    if (from === -1) {
-      dragCriterion = null;
+    const from = criteria.findIndex((criterion) => criterion.id === dragSourceId);
+    if (from === -1) return;
+    if (target !== from) {
+      setSort(moveCriterion(criteria, from, target));
+      dragMoved = true;
+    }
+  });
+
+  manager.monitor.addEventListener("dragend", (event) => {
+    const dragged = dragSourceId;
+    const snapshot = dragSnapshot;
+    const moved = dragMoved;
+    dragSourceId = null;
+    dragSnapshot = null;
+    dragListEl = null;
+    dragMoved = false;
+    if (event.canceled) {
+      // Cancelado (Esc, popover fechado, pointercancel): devolve a ordem de
+      // antes do arrasto. Nada é anunciado — nada mudou.
+      if (moved && snapshot) setSort(snapshot);
       return;
     }
-    if (target !== from) setSort(moveCriterion(criteria, from, target));
-  };
-
-  const endCriterionDrag = (event: PointerEvent) => {
-    // Só o ponteiro que iniciou o arrasto encerra: soltar com outro ponteiro
-    // (o segundo dedo de um toque) não pode limpar nem anunciar pelo primeiro.
-    if (!dragCriterion || event.pointerId !== dragPointerId) return;
-    // pointermove anteriores já deram flush; aqui a leitura é anterior a
-    // qualquer escrita deste handler.
-    const position = sort().indexOf(dragCriterion);
-    const start = dragStartIndex;
-    clearCriterionDrag();
-    const target = event.currentTarget as HTMLElement | null;
-    if (target?.hasPointerCapture?.(event.pointerId)) {
-      target.releasePointerCapture(event.pointerId);
-    }
-    // Anuncia só quando o arrasto mudou a posição de fato: press/release sem
-    // movimento (ou pointercancel antes de mover) não muda nada, e anunciar
-    // seria falso para leitores de tela.
+    if (dragged === null || snapshot === null) return;
+    // Anuncia só quando o arrasto mudou a posição de fato: soltar no mesmo
+    // lugar não muda nada, e anunciar seria falso para leitores de tela.
+    const position = sort().findIndex((criterion) => criterion.id === dragged);
+    const start = snapshot.findIndex((criterion) => criterion.id === dragged);
     if (position >= 0 && position !== start) announceSortMove(position, sort());
-  };
+  });
 
   return (
     <div class="flex w-full flex-col gap-2.5">
@@ -526,12 +545,29 @@ export function DataGrid<T>(props: {
                 </div>
                 <div class="flex flex-col gap-2" data-sort-list="">
                   <For each={sort()}>
-                    {(criterion, index) => (
-                      <div class="flex items-center gap-2" data-sort-row="">
+                    {(criterion, index) => {
+                      // Entidade de ponteiro por linha: o dnd-kit escuta o
+                      // pointerdown na alça (ref) e ativa o arrasto; a
+                      // reordenação é ao vivo, no dragmove do componente.
+                      // A entidade vive com a linha (o <For> limpa o dono de
+                      // cada item ao removê-lo).
+                      const dragEntity = new Draggable({ id: criterion.id }, manager);
+                      onCleanup(() => dragEntity.destroy());
+                      return (
+                      <div
+                        class="flex items-center gap-2"
+                        data-sort-row=""
+                        ref={(element) => {
+                          if (element) dragEntity.element = element;
+                        }}
+                      >
                         <button
                           aria-label={t(() => m.table_sort_drag({ column: columnLabel(criterion.id) }))}
                           class="flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
                           data-sort-handle={criterion.id}
+                          ref={(element) => {
+                            if (element) dragEntity.handle = element;
+                          }}
                           type="button"
                           onKeyDown={(event) => {
                             if (event.key === "ArrowUp") {
@@ -542,10 +578,6 @@ export function DataGrid<T>(props: {
                               moveCriterionByKeyboard(index(), 1);
                             }
                           }}
-                          onPointerDown={(event) => startCriterionDrag(event, criterion)}
-                          onPointerMove={dragCriterionTo}
-                          onPointerUp={endCriterionDrag}
-                          onPointerCancel={endCriterionDrag}
                         >
                           <GripVertical />
                         </button>
@@ -580,7 +612,8 @@ export function DataGrid<T>(props: {
                           <Trash2 />
                         </Button>
                       </div>
-                    )}
+                      );
+                    }}
                   </For>
                 </div>
                 <div class="flex items-center gap-2">

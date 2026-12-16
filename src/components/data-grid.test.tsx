@@ -13,12 +13,42 @@ globalThis.ResizeObserver ??= class {
   disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+// jsdom não tem IntersectionObserver, que o rastreador de posição do
+// @dnd-kit/dom usa durante o arrasto.
+globalThis.IntersectionObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+} as unknown as typeof IntersectionObserver;
+
+// jsdom não implementa elementFromPoint; o Scroller do @dnd-kit/dom o usa
+// para achar elementos roláveis durante o arrasto.
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () {
+  return null;
+};
+
 // jsdom (29) não implementa a API de captura de ponteiro; a alça de
 // ordenação chama setPointerCapture no pointerdown.
 Element.prototype.setPointerCapture ??= function () {};
 Element.prototype.releasePointerCapture ??= function () {};
 Element.prototype.hasPointerCapture ??= function () {
   return false;
+};
+
+// jsdom não tem Web Animations; o @dnd-kit/dom usa getAnimations/animate
+// nas transições de ordenação e na animação de drop (inclusive em
+// document.getAnimations, via forceFinishAnimations).
+Element.prototype.getAnimations ??= function () {
+  return [];
+};
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () {
+  return [];
+};
+Element.prototype.animate ??= function () {
+  return { finished: Promise.resolve(), cancel() {} } as unknown as Animation;
 };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -265,7 +295,11 @@ describe("DataGrid: ordenação por várias colunas", () => {
   };
 
   const sortRowsInPopover = () =>
-    Array.from(document.querySelectorAll("[data-sort-row]")) as HTMLElement[];
+    // O arrasto ativo cria um placeholder clonado da linha (feedback do
+    // dnd-kit); as asserções olham só as linhas reais.
+    Array.from(
+      document.querySelectorAll("[data-sort-row]:not([data-dnd-placeholder])"),
+    ) as HTMLElement[];
 
   const rowButtons = (row: HTMLElement) => Array.from(row.querySelectorAll("button"));
 
@@ -331,9 +365,77 @@ describe("DataGrid: ordenação por várias colunas", () => {
   const mockRowRects = (rows: HTMLElement[]) => {
     rows.forEach((row, position) => {
       const top = position * 40;
-      row.getBoundingClientRect = () => ({ top, height: 40, bottom: top + 40 }) as DOMRect;
+      row.getBoundingClientRect = () =>
+        ({ top, left: 0, right: 200, bottom: top + 40, width: 200, height: 40, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
     });
   };
+
+  // Arrasto sintético pelo @dnd-kit/dom: o PointerSensor escuta pointerdown
+  // na alça (pointerType "mouse" ativa sem restrição de distância), e
+  // pointermove/pointerup no documento, filtrando pelo pointerId. Entre os
+  // passos o dnd-kit agenda pelo requestAnimationFrame e espera o renderer;
+  // dragFlush denta frames e microtasks para o arrasto terminar cada passo.
+  const dragFlush = async () => {
+    for (let step = 0; step < 3; step++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (typeof requestAnimationFrame === "function") {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      }
+    }
+  };
+
+  const pressHandle = (handle: HTMLElement, clientY = 20, pointerId = 1) => {
+    handle.dispatchEvent(
+      pointer("pointerdown", {
+        button: 0,
+        buttons: 1,
+        clientX: 10,
+        clientY,
+        pointerId,
+        pointerType: "mouse",
+      }),
+    );
+  };
+
+  const moveTo = (clientY: number, pointerId = 1) => {
+    document.dispatchEvent(
+      pointer("pointermove", {
+        button: 0,
+        buttons: 1,
+        clientX: 10,
+        clientY,
+        pointerId,
+        pointerType: "mouse",
+      }),
+    );
+  };
+
+  // Arrasta em passos intermediários, como um ponteiro real: cada dragmove
+  // do dnd-kit reordena a lista ao vivo conforme a linha sob o ponteiro.
+  const dragTo = async (clientY: number, pointerId = 1) => {
+    const start = 20;
+    const steps = 5;
+    for (let step = 1; step <= steps; step++) {
+      moveTo(start + ((clientY - start) * step) / steps, pointerId);
+      await dragFlush();
+    }
+  };
+
+  const releasePointer = (type = "pointerup", pointerId = 1) => {
+    document.dispatchEvent(
+      pointer(type, {
+        button: 0,
+        buttons: 0,
+        clientX: 10,
+        clientY: 20,
+        pointerId,
+        pointerType: "mouse",
+      }),
+    );
+  };
+
+  const popoverOrder = () =>
+    sortRowsInPopover().map((row) => columnSelectTrigger(row).textContent);
 
   it("Adicionar acrescenta no fim até esgotar; o badge mostra a quantidade", async () => {
     const { dispose, host } = mountSortGrid();
@@ -553,92 +655,62 @@ describe("DataGrid: ordenação por várias colunas", () => {
     dispose();
   });
 
-  it("Esc no meio do arrasto limpa o estado: ponteiro após reabrir não reordena", async () => {
+  it("Esc no meio do arrasto já reordenado cancela: a ordem volta, nada é anunciado e o próximo arrasto funciona", async () => {
     const { dispose, host } = mountSortGrid();
     await tick();
     await openSortPopover(host);
     await clickButtonByText("Add"); // Name
     await clickButtonByText("Add"); // Agent
+    mockRowRects(sortRowsInPopover());
 
-    // Pressiona a alça com o ponteiro; Esc fecha o popover antes do
-    // pointerup, desmontando a alça no meio do arrasto.
+    // Arrasto real: Name desce para a segunda posição — a lista reordena ao
+    // vivo, sinal e tabela junto.
     const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
     expect(handle, "alça do primeiro critério").toBeTruthy();
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
+    pressHandle(handle);
+    await dragFlush();
+    await dragTo(60);
+    expect(popoverOrder(), "a reordenação é ao vivo").toEqual(["Agent", "Name"]);
+
+    // Esc fecha o popover com o ponteiro ainda pressionado: o fechamento
+    // cancela o arrasto (o pointerup seguinte não anuncia nada).
     const panel = document.querySelector('[role="dialog"]') as HTMLElement;
     expect(panel, "painel do popover").toBeTruthy();
     panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await tick();
     await tick();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    releasePointer();
+    await dragFlush();
 
-    // Reabre e pressiona o ponteiro sobre a segunda linha (mesmo pointerId,
-    // botão pressionado): o estado limpo no fechamento impede o arrasto
-    // fantasma do critério preso.
+    // Reabre: o arrasto cancelado devolveu a ordem à de antes — nada foi
+    // anunciado, porque para quem opera nada mudou.
     await openSortPopover(host);
-    mockRowRects(sortRowsInPopover());
-    const second = document.querySelector('[data-sort-handle="agent"]') as HTMLElement;
-    expect(second, "alça do segundo critério").toBeTruthy();
-    second.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Name",
-      "Agent",
-    ]);
-
-    // Hover puro (sem botão pressionado) também não reordena.
-    second.dispatchEvent(pointer("pointermove", { buttons: 0 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Name",
-      "Agent",
-    ]);
-    dispose();
-  });
-
-  it("press/release sem movimento não anuncia; arrasto real anuncia a posição final", async () => {
-    const { dispose, host } = mountSortGrid();
-    await tick();
-    await openSortPopover(host);
-    await clickButtonByText("Add"); // Name
-    await clickButtonByText("Add"); // Agent
-
-    // Press + release na alça sem nenhum movimento: a posição não muda e o
-    // anúncio continua vazio (o defeito anunciava "posição 1 de 2").
-    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointerup", {}));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Name",
-      "Agent",
-    ]);
+    expect(popoverOrder()).toEqual(["Name", "Agent"]);
     expect(announcement()).toBe("");
-
-    // pointercancel antes de mover também não anuncia.
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointercancel", {}));
-    await tick();
-    expect(announcement()).toBe("");
-
-    // Arrasto real: o pointermove leva Name para a segunda posição (a linha
-    // sob o ponteiro) e o anúncio traz a posição final.
-    mockRowRects(sortRowsInPopover());
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Agent",
-      "Name",
+    expect(rowTexts(host)).toEqual([
+      "alphacodex7",
+      "alphapi10",
+      "alphapi2",
+      "betacodex3",
     ]);
-    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved.dispatchEvent(pointer("pointerup", {}));
-    await tick();
+
+    // Um arrasto legítimo seguinte funciona: o cancelamento não prendeu
+    // estado nenhum.
+    mockRowRects(sortRowsInPopover());
+    const nextHandle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    expect(nextHandle, "alça do primeiro critério").toBeTruthy();
+    pressHandle(nextHandle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
+    expect(popoverOrder()).toEqual(["Agent", "Name"]);
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
     dispose();
   });
 
-  it("guarda do ponteiro: hover sem botão e pointerId estranho não reordena; o ponteiro ativo reordena", async () => {
+  it("pointercancel no meio do arrasto cancela: a ordem volta, nada é anunciado e o próximo arrasto funciona", async () => {
     const { dispose, host } = mountSortGrid();
     await tick();
     await openSortPopover(host);
@@ -646,37 +718,208 @@ describe("DataGrid: ordenação por várias colunas", () => {
     await clickButtonByText("Add"); // Agent
     mockRowRects(sortRowsInPopover());
 
-    // Arrasto ativo: ponteiro 1 pressiona a alça do Name.
+    // Arrasto real com reorder ao vivo no meio (Name desce para a posição 2
+    // no sinal e nos nós) e pointercancel: o dragend cancelado devolve a
+    // ordem à de antes e nada é anunciado.
     const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
     expect(handle, "alça do primeiro critério").toBeTruthy();
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
+    pressHandle(handle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer("pointercancel");
+    await dragFlush();
 
-    // Mesmo pointerId, mas sem botão pressionado (hover): não reordena.
-    // Sem a metade `buttons` da guarda, este passo reordenaria.
-    handle.dispatchEvent(pointer("pointermove", { buttons: 0, clientY: 60 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Name",
-      "Agent",
-    ]);
+    expect(popoverOrder()).toEqual(["Name", "Agent"]);
+    expect(announcement()).toBe("");
 
-    // Botão pressionado, mas ponteiro de outro id: não reordena. Sem a
-    // metade `pointerId` da guarda, este passo reordenaria.
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, pointerId: 2, clientY: 60 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Name",
-      "Agent",
-    ]);
+    // O arrasto seguinte inicia limpo e comita.
+    mockRowRects(sortRowsInPopover());
+    const nextHandle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    pressHandle(nextHandle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
+    expect(popoverOrder()).toEqual(["Agent", "Name"]);
+    expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
+    dispose();
+  });
 
-    // O ponteiro ativo, com botão, sobre a segunda linha: reordena — a
-    // guarda não bloqueia o arrasto legítimo.
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
+  it("press/release sem movimento não anuncia; pointercancel antes de mover também não", async () => {
+    const { dispose, host } = mountSortGrid();
     await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Agent",
-      "Name",
-    ]);
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    await clickButtonByText("Add"); // Agent
+    mockRowRects(sortRowsInPopover());
+
+    // Press + release na alça sem nenhum movimento: a posição não muda e o
+    // anúncio continua vazio (o defeito anunciava "posição 1 de 2").
+    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    expect(handle, "alça do primeiro critério").toBeTruthy();
+    pressHandle(handle);
+    await dragFlush();
+    releasePointer();
+    await dragFlush();
+    expect(popoverOrder()).toEqual(["Name", "Agent"]);
+    expect(announcement()).toBe("");
+
+    // pointercancel antes de mover também não anuncia.
+    pressHandle(handle);
+    await dragFlush();
+    releasePointer("pointercancel");
+    await dragFlush();
+    expect(popoverOrder()).toEqual(["Name", "Agent"]);
+    expect(announcement()).toBe("");
+    dispose();
+  });
+
+  it("teclado na fronteira da lista não reseta a página (página > 1 permanece)", async () => {
+    // 16 itens > DEFAULT_PAGE_SIZE (15): a página 2 existe e o reset de
+    // página é observável — um setSort com array novo volta para a 1.
+    const manyItems: SortRow[] = Array.from({ length: 16 }, (_, position) => ({
+      agent: `agent-${String(position).padStart(2, "0")}`,
+      name: `item-${String(position).padStart(2, "0")}`,
+      score: position,
+    }));
+    const { dispose, host } = mountSortGrid(manyItems);
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name — o setSort do Add zera a página
+    const nextPage = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.getAttribute("aria-label") === "Next page",
+    )!;
+    expect(nextPage, "botão próxima página").toBeTruthy();
+    nextPage.click();
+    await tick();
+    await tick();
+    expect(rowTexts(host).join("")).toContain("item-15");
+
+    // Com um critério, a única alça é ao mesmo tempo o topo e o fim: ↑/↓
+    // batem na fronteira e não podem chamar setSort (o array novo resetaria
+    // a página para 1).
+    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    expect(handle, "alça do critério").toBeTruthy();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await tick();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await tick();
+    expect(rowTexts(host).join("")).toContain("item-15");
+    expect(rowTexts(host).join("")).not.toContain("item-00");
+    dispose();
+  });
+
+  it("arrasto na própria linha não reseta a página (página > 1 permanece)", async () => {
+    // O mesmo critério arrastado sobre a própria linha não pode chamarse
+    // setSort: o array novo resetaria a página para 1 mesmo sem mudança.
+    const manyItems: SortRow[] = Array.from({ length: 16 }, (_, position) => ({
+      agent: `agent-${String(position).padStart(2, "0")}`,
+      name: `item-${String(position).padStart(2, "0")}`,
+      score: position,
+    }));
+    const { dispose, host } = mountSortGrid(manyItems);
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    const nextPage = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.getAttribute("aria-label") === "Next page",
+    )!;
+    expect(nextPage, "botão próxima página").toBeTruthy();
+    nextPage.click();
+    await tick();
+    await tick();
+    expect(rowTexts(host).join("")).toContain("item-15");
+
+    mockRowRects(sortRowsInPopover());
+    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    expect(handle, "alça do critério").toBeTruthy();
+    pressHandle(handle, 20); // centro da própria linha
+    await dragFlush();
+    moveTo(20); // mesmo alvo: target === from
+    await dragFlush();
+    releasePointer();
+    await dragFlush();
+
+    expect(rowTexts(host).join("")).toContain("item-15");
+    expect(rowTexts(host).join("")).not.toContain("item-00");
+    expect(announcement()).toBe("");
+    dispose();
+  });
+
+  it("trocar a ordenação na página 2 volta para a página 1", async () => {
+    // O efeito de reset de página acompanha o sinal de ordenação: um clique
+    // no cabeçalho (setSort com array novo) volta para a página 1.
+    const manyItems: SortRow[] = Array.from({ length: 16 }, (_, position) => ({
+      agent: `agent-${String(position).padStart(2, "0")}`,
+      name: `item-${String(position).padStart(2, "0")}`,
+      score: position,
+    }));
+    const { dispose, host } = mountSortGrid(manyItems);
+    await tick();
+    const nextPage = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.getAttribute("aria-label") === "Next page",
+    )!;
+    expect(nextPage, "botão próxima página").toBeTruthy();
+    nextPage.click();
+    await tick();
+    await tick();
+    expect(rowTexts(host).join("")).toContain("item-15");
+
+    headerButton(host, "Name").click();
+    await tick();
+    expect(rowTexts(host).join("")).toContain("item-00");
+    dispose();
+  });
+
+  it("anúncio repetido fora do Limpar: mover de novo com texto idêntico muta a região aria-live", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    await openSortPopover(host);
+    await clickButtonByText("Add"); // Name
+    await clickButtonByText("Add"); // Agent
+
+    // Anúncio via teclado: Name desce para a posição 2.
+    const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    handle.focus();
+    handle.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await tick();
+    expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
+
+    // Fecha e recria os critérios pelos cabeçalhos (clique simples +
+    // shift+clique) — esses caminhos não zeram o anúncio, então o sinal
+    // continua com o texto de antes.
+    const panel = document.querySelector('[role="dialog"]') as HTMLElement;
+    panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await tick();
+    await tick();
+    headerButton(host, "Name").click();
+    await tick();
+    await shiftClickHeader(host, "Agent");
+    await tick();
+    await openSortPopover(host);
+    expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
+
+    // O mesmo movimento pelo teclado produz o mesmo texto: a região
+    // aria-live precisa mutar de novo (o sinal do Solid suprime escrita
+    // igual à atual — sem o reset + microtask em announceSortMove, nada
+    // mutaria aqui).
+    const live = document.querySelector('[aria-live="polite"]') as HTMLElement;
+    expect(live, "região aria-live").toBeTruthy();
+    let mutations = 0;
+    const observer = new MutationObserver((records) => {
+      mutations += records.length;
+    });
+    observer.observe(live, { childList: true, characterData: true, subtree: true });
+
+    const handle2 = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
+    handle2.focus();
+    handle2.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await tick();
+    observer.disconnect();
+
+    expect(popoverOrder()).toEqual(["Agent", "Name"]);
+    expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
+    expect(mutations, "a região aria-live mutou no movimento repetido").toBeGreaterThan(0);
     dispose();
   });
 
@@ -690,12 +933,11 @@ describe("DataGrid: ordenação por várias colunas", () => {
     // Primeiro arrasto real: Name para a posição 2 e anuncia.
     mockRowRects(sortRowsInPopover());
     const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved.dispatchEvent(pointer("pointerup", {}));
-    await tick();
+    pressHandle(handle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
 
     // Limpar zera o anúncio: o texto velho não sobrevive à edição.
@@ -718,18 +960,14 @@ describe("DataGrid: ordenação por várias colunas", () => {
 
     mockRowRects(sortRowsInPopover());
     const handle2 = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    handle2.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle2.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    const moved2 = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved2.dispatchEvent(pointer("pointerup", {}));
-    await tick();
+    pressHandle(handle2);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
     observer.disconnect();
 
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Agent",
-      "Name",
-    ]);
+    expect(popoverOrder()).toEqual(["Agent", "Name"]);
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
     expect(mutations, "a região aria-live mutou no movimento repetido").toBeGreaterThan(0);
     dispose();
@@ -746,40 +984,33 @@ describe("DataGrid: ordenação por várias colunas", () => {
     // Ponteiro 1 pressiona a alça do Name: arrasto ativo, pointerId 1.
     const nameHandle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
     expect(nameHandle, "alça do primeiro critério").toBeTruthy();
-    nameHandle.dispatchEvent(pointer("pointerdown", { buttons: 1, pointerId: 1 }));
+    pressHandle(nameHandle, 20, 1);
+    await dragFlush();
 
-    // Ponteiro 2 pressiona a alça do Agent: ignorado — o estado de arrasto
-    // pertence ao ponteiro 1. Sem a guarda de start, o estado compartilhado
-    // seria sobrescrito e o ponteiro 2 passaria a arrastar o Agent.
+    // Ponteiro 2 pressiona a alça do Agent: ignorado — o dnd-kit rejeita um
+    // segundo ponteiro enquanto há operação ativa (e o segundo toque não é
+    // primário). O arrasto pertence ao ponteiro 1.
     const agentHandle = document.querySelector('[data-sort-handle="agent"]') as HTMLElement;
-    agentHandle.dispatchEvent(pointer("pointerdown", { buttons: 1, pointerId: 2 }));
+    pressHandle(agentHandle, 60, 2);
+    await dragFlush();
 
-    // Ponteiro 2 tenta arrastar o Agent para o topo: nada muda.
-    agentHandle.dispatchEvent(pointer("pointermove", { buttons: 1, pointerId: 2, clientY: 20 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Name",
-      "Agent",
-    ]);
+    // Ponteiro 2 tenta arrastar o Agent para o topo: o filtro de pointerId
+    // do dnd-kit ignora — nada muda.
+    moveTo(20, 2);
+    await dragFlush();
+    expect(popoverOrder()).toEqual(["Name", "Agent"]);
 
-    // Ponteiro 2 solta na alça do Agent: o arrasto do ponteiro 1 permanece
-    // (o release só limpa o estado do próprio ponteiro) e nada é anunciado.
-    agentHandle.dispatchEvent(pointer("pointerup", { pointerId: 2 }));
-    await tick();
+    // Ponteiro 2 solta: o arrasto do ponteiro 1 permanece (o release só
+    // trata o próprio ponteiro) e nada é anunciado.
+    releasePointer("pointerup", 2);
+    await dragFlush();
     expect(announcement()).toBe("");
 
     // Ponteiro 1 conclui o arrasto legítimo: Name vai para a posição 2.
-    // Sem a checagem de pointerId no end, o release do ponteiro 2 já teria
-    // limpado o estado e este passo não reordenaria.
-    nameHandle.dispatchEvent(pointer("pointermove", { buttons: 1, pointerId: 1, clientY: 60 }));
-    await tick();
-    expect(sortRowsInPopover().map(columnSelectTrigger).map((b) => b.textContent)).toEqual([
-      "Agent",
-      "Name",
-    ]);
-    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved.dispatchEvent(pointer("pointerup", { pointerId: 1 }));
-    await tick();
+    await dragTo(60, 1);
+    expect(popoverOrder()).toEqual(["Agent", "Name"]);
+    releasePointer("pointerup", 1);
+    await dragFlush();
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
     dispose();
   });
@@ -794,12 +1025,11 @@ describe("DataGrid: ordenação por várias colunas", () => {
 
     // Movimento real anuncia; o anúncio não pode sobreviver ao Add.
     const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved.dispatchEvent(pointer("pointerup", {}));
-    await tick();
+    pressHandle(handle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
 
     await clickButtonByText("Add"); // Score
@@ -816,12 +1046,11 @@ describe("DataGrid: ordenação por várias colunas", () => {
     mockRowRects(sortRowsInPopover());
 
     const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved.dispatchEvent(pointer("pointerup", {}));
-    await tick();
+    pressHandle(handle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
 
     directionSelectTrigger(sortRowsInPopover()[0]!).click();
@@ -841,12 +1070,11 @@ describe("DataGrid: ordenação por várias colunas", () => {
     mockRowRects(sortRowsInPopover());
 
     const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    handle.dispatchEvent(pointer("pointerdown", { buttons: 1 }));
-    handle.dispatchEvent(pointer("pointermove", { buttons: 1, clientY: 60 }));
-    await tick();
-    const moved = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
-    moved.dispatchEvent(pointer("pointerup", {}));
-    await tick();
+    pressHandle(handle);
+    await dragFlush();
+    await dragTo(60);
+    releasePointer();
+    await dragFlush();
     expect(announcement()).toBe("Sort by Name moved to position 2 of 2.");
 
     (sortRowsInPopover()[0]!.querySelector('button[aria-label^="Remove"]') as HTMLElement).click();

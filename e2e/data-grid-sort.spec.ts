@@ -55,7 +55,8 @@ test("popover de ordenação: adicionar, arrastar pelo ponteiro, teclado e limpa
   ]);
 
   // Arrasto pelo ponteiro: a alça da primeira linha desce uma posição.
-  // Ponteiro nativo (setPointerCapture), sem dependência nova de arrasto.
+  // O @dnd-kit/dom captura o ponteiro no body do documento (não na alça,
+  // que o <For> move) e reordena ao vivo; o comito chega no pointerup.
   const firstHandle = page.locator('[data-sort-handle="name"]');
   const handleBox = await firstHandle.boundingBox();
   const secondRow = await dialog.locator("[data-sort-row]").nth(1).boundingBox();
@@ -205,5 +206,148 @@ test("Esc no meio do arrasto: hover após reabrir não reordena e o arrasto real
   await expect.poll(async () => rowNames(page)).toEqual(PROJECTS_ASC);
   await expect(reopened.locator('[aria-live="polite"]')).toHaveText(
     "Sort by Name moved to position 2 of 2.",
+  );
+});
+
+// Matriz de arrasto por mouse (para cima e para baixo) em 2 e 3 critérios:
+// 0→1, 0→2, 1→0, 2→0 e 2→1, cada um com a ordem final, o anúncio e um
+// segundo arrasto que funciona (o estado não fica preso entre arrastos —
+// era o sintoma do F1 da revisão 3, o lostpointercapture na alça movida).
+// O placeholder do feedback do dnd-kit (clone da linha em arrasto) fica fora
+// das consultas de linha.
+
+const ROWS_SELECTOR = "[data-sort-row]:not([data-dnd-placeholder])";
+
+async function dragRow(
+  page: import("@playwright/test").Page,
+  dialog: import("@playwright/test").Locator,
+  from: number,
+  to: number,
+) {
+  const rows = dialog.locator(ROWS_SELECTOR);
+  const handleBox = await rows.nth(from).locator("[data-sort-handle]").boundingBox();
+  const toBox = await rows.nth(to).boundingBox();
+  expect(handleBox, `handle da linha ${from}`).not.toBeNull();
+  expect(toBox, `linha de destino ${to}`).not.toBeNull();
+  await page.mouse.move(handleBox!.x + handleBox!.width / 2, handleBox!.y + handleBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(toBox!.x + toBox!.width / 2, toBox!.y + toBox!.height / 2, { steps: 8 });
+  await page.mouse.up();
+  // A animação de drop do dnd-kit dura ~250ms; o próximo arrasto consulta a
+  // geometria depois dela.
+  await page.waitForTimeout(320);
+}
+
+test("matriz de arrasto em 2 critérios: 0→1 e 1→0 com ordem, anúncio e segundo arrasto", async ({
+  page,
+}) => {
+  await openWorkspaces(page);
+  await openSortPopover(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.locator(ROWS_SELECTOR)).toHaveCount(2);
+  // Name asc domina as linhas.
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+
+  // 0→1: Name desce para a posição 2; Projects passa a comandar.
+  await dragRow(page, dialog, 0, 1);
+  await expect.poll(async () => rowNames(page)).toEqual(PROJECTS_ASC);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Name moved to position 2 of 2.",
+  );
+  await expect(page.locator("th", { hasText: "Projects" })).toContainText("1");
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("2");
+
+  // Segundo arrasto que funciona: Projects volta para a posição 2.
+  await dragRow(page, dialog, 0, 1);
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Projects moved to position 2 of 2.",
+  );
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("1");
+
+  // 1→0: Projects (agora na linha 1) sobe ao topo — arrasto para cima.
+  await dragRow(page, dialog, 1, 0);
+  await expect.poll(async () => rowNames(page)).toEqual(PROJECTS_ASC);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Projects moved to position 1 of 2.",
+  );
+  await expect(page.locator("th", { hasText: "Projects" })).toContainText("1");
+
+  // Segundo arrasto que funciona: Projects desce de volta.
+  await dragRow(page, dialog, 0, 1);
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Projects moved to position 2 of 2.",
+  );
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("1");
+});
+
+test("matriz de arrasto em 3 critérios: 0→2, 2→0 e 2→1 com ordem, anúncio e segundo arrasto", async ({
+  page,
+}) => {
+  await openWorkspaces(page);
+  await openSortPopover(page);
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog.locator(ROWS_SELECTOR)).toHaveCount(3);
+  // Name asc domina as linhas (Projects e Pages asc dão a mesma ordem,
+  // então a prioridade se prova pelos números do cabeçalho e pelo anúncio).
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+
+  // 0→2: Name desce até o fim; Projects e Pages sobem.
+  await dragRow(page, dialog, 0, 2);
+  await expect.poll(async () => rowNames(page)).toEqual(PROJECTS_ASC);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Name moved to position 3 of 3.",
+  );
+  await expect(page.locator("th", { hasText: "Projects" })).toContainText("1");
+  await expect(page.locator("th", { hasText: "Pages" })).toContainText("2");
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("3");
+
+  // Segundo arrasto que funciona (também 2→0): Name volta ao topo.
+  await dragRow(page, dialog, 2, 0);
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Name moved to position 1 of 3.",
+  );
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("1");
+
+  // 2→0: Pages (linha 2) sobe ao topo — arrasto para cima de dois passos.
+  await dragRow(page, dialog, 2, 0);
+  // Pages asc: centralit 15, run2biz 41, zomme 214.
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Pages moved to position 1 of 3.",
+  );
+  await expect(page.locator("th", { hasText: "Pages" })).toContainText("1");
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("2");
+  await expect(page.locator("th", { hasText: "Projects" })).toContainText("3");
+
+  // Segundo arrasto que funciona: Pages desce até o fim.
+  await dragRow(page, dialog, 0, 2);
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Pages moved to position 3 of 3.",
+  );
+
+  // 2→1: Pages (linha 2) sobe uma posição — Name continua no topo.
+  await dragRow(page, dialog, 2, 1);
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Pages moved to position 2 of 3.",
+  );
+  await expect(page.locator("th", { hasText: "Name" })).toContainText("1");
+  await expect(page.locator("th", { hasText: "Pages" })).toContainText("2");
+  await expect(page.locator("th", { hasText: "Projects" })).toContainText("3");
+
+  // Segundo arrasto que funciona: Pages desce de volta ao fim.
+  await dragRow(page, dialog, 1, 2);
+  await expect.poll(async () => rowNames(page)).toEqual(["centralit", "run2biz", "zomme"]);
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    "Sort by Pages moved to position 3 of 3.",
   );
 });
