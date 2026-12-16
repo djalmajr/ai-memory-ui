@@ -4,7 +4,7 @@ import type { Core, CytoscapeOptions, ElementDefinition, StylesheetJsonBlock } f
 import { CircleHelp, Scan, ZoomIn, ZoomOut } from "~/components/icons";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button, buttonVariants } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
@@ -14,6 +14,7 @@ import { EmptyState } from "~/components/ui-bits";
 import { graph } from "~/lib/api";
 import { t, useLocale } from "~/lib/i18n";
 import { theme } from "~/lib/theme";
+import { cn } from "~/lib/utils";
 import type { CrossProjectEdge, GraphResponse } from "~/lib/types";
 import * as m from "~/paraglide/messages";
 
@@ -51,8 +52,6 @@ export function wheelZoomFactor(deltaY: number, deltaMode: number): number {
   const scale = deltaMode === 1 ? 33 : deltaMode === 2 ? 400 : 1;
   return Math.exp(-deltaY * scale * WHEEL_ZOOM_EXPONENT_PER_PX);
 }
-/** Um arrasto além disto (em px de tela) deixa de contar como clique no nó. */
-const DRAG_THRESHOLD_PX = 4;
 /** Cor sentinela do canvas de conversão: se o `fillStyle` não sai dela, a cor é inválida. */
 const PAINT_SENTINEL = "rgba(1, 2, 3, 0.5)";
 /** Espessura máxima da aresta, como no SVG anterior (1 + min(peso, 5)). */
@@ -430,6 +429,9 @@ export function buildCytoscapeOptions(args: {
     // anel de destaque — com `true` os elementos nascem não-selecionáveis
     // e o `select()` é no-op. O toque no fundo limpa à mão (`wireEvents`).
     autounselectify: false,
+    // Os nós não se arrastam (pedido do Djalma, 16/12): arrastar sobre um nó
+    // move a vista, como no fundo, e o toque abre o popover.
+    autoungrabify: true,
     boxSelectionEnabled: false,
     container: args.container,
     elements: args.elements,
@@ -722,7 +724,9 @@ function GraphNodePopover(props: {
         total={neighbours().incoming.length}
       />
       <a
-        class="mt-1 inline-flex items-center gap-1.5 self-start rounded-sm text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+        // Aparência de botão (pin do Djalma, 16/12), semântica de link: o
+        // `href` real mantém Ctrl/⌘/Shift/clique do meio com o navegador.
+        class={cn(buttonVariants({ size: "sm" }), "mt-1 self-start")}
         href={projectHref()}
         onClick={(event) => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
@@ -752,7 +756,6 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   let loading = false;
   let cancelled = false;
   let appliedModel: GraphModel | null = null;
-  let grab: { id: string; x: number; y: number } | null = null;
   // Popover do nó tocado: elemento absoluto dentro do quadro (o popover do
   // projeto ancora num botão real via `Trigger` e não aceita âncora virtual
   // em px de canvas), com a mesma superfície do `Content` dele.
@@ -926,21 +929,10 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
   };
 
   const wireEvents = (instance: Core) => {
-    instance.on("grab", "node", (event) => {
-      const p = event.target.position();
-      grab = { id: event.target.id(), x: p.x, y: p.y };
-    });
     instance.on("tap", "node", (event) => {
       const id = event.target.id();
       const node = props.model.nodes.find((n) => n.key === id);
       if (!node) return;
-      // Soltar depois de arrastar reposiciona o nó; não navega.
-      if (grab && grab.id === id) {
-        const p = event.target.position();
-        const movedPx = Math.hypot(p.x - grab.x, p.y - grab.y) * instance.zoom();
-        grab = null;
-        if (movedPx > DRAG_THRESHOLD_PX) return;
-      }
       openPopover(instance, event.target, node);
     });
     instance.on("tap", (event) => {
@@ -950,9 +942,9 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       }
     });
     // Pan/zoom movem o nó sob o popover: fecha em vez de reposicionar.
-    // (Resize/layoutstop/dragfree junto: o painel também não sobrevive a
-    // remontagens do modelo.)
-    instance.on("pan zoom resize layoutstop dragfree", () => {
+    // (Resize/layoutstop junto: o painel também não sobrevive a remontagens
+    // do modelo.)
+    instance.on("pan zoom resize layoutstop", () => {
       closePopover();
       drawMinimap();
     });

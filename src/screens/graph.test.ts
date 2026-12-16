@@ -295,6 +295,8 @@ describe("buildCytoscapeOptions", () => {
     // O destaque da tabela usa select() programático; com autounselectify os
     // elementos nascem não-selecionáveis e o select() vira no-op.
     expect(options.autounselectify).toBe(false);
+    // Nós não se arrastam: arrastar sobre um nó move a vista.
+    expect(options.autoungrabify).toBe(true);
     expect(options.boxSelectionEnabled).toBe(false);
     // F6: `preset` impede o grid síncrono do construtor no primeiro frame.
     expect(options.layout).toEqual({ name: "preset" });

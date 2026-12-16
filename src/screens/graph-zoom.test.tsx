@@ -463,17 +463,10 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
-  it("tap after dragging the node opens no popover", async () => {
-    const onSelect = vi.fn();
-    const { dispose, inst } = await setup(onSelect);
-    const target = (id: string, x: number, y: number) => ({
-      target: { id: () => id, position: () => ({ x, y }), renderedPosition: () => ({ x, y }) },
-    });
-    inst.handlers.get("grab:node")!(target("ws/beta", 0, 0));
-    inst.handlers.get("tap:node")!(target("ws/beta", 120, 0));
-    await ticks();
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  it("registers no grab or dragfree handler (nodes are not draggable)", async () => {
+    const { dispose, inst } = await setup();
+    expect(inst.handlers.has("grab:node")).toBe(false);
+    expect([...inst.handlers.keys()].some((key) => key.includes("dragfree"))).toBe(false);
     dispose();
   });
 
