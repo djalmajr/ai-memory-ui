@@ -1080,6 +1080,10 @@ export function GraphMapView(props: { model: GraphModel; onSelect: (node: Projec
       };
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key !== "Escape" || event.defaultPrevented) return;
+        // Um diálogo modal aberto por cima (Sobre, trocar senha, confirmação)
+        // é dono do Esc mesmo sem `preventDefault`; o popover do nó não é
+        // modal, então só fecha quando nenhum modal está aberto.
+        if (document.querySelector('[aria-modal="true"]')) return;
         closePopoverRefocusFrame();
       };
       document.addEventListener("pointerdown", onPointerDown, true);

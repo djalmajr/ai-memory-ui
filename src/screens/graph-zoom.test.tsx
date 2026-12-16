@@ -627,6 +627,53 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
+  it("rev3 F1: Escape with a modal dialog open over the map leaves the node popover open", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    // Diálogos como Sobre e Trocar senha tratam o Esc sem `preventDefault`.
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.appendChild(modal);
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await ticks();
+      expect(document.querySelector('[role="dialog"]:not([aria-modal])')).not.toBeNull();
+    } finally {
+      modal.remove();
+    }
+    // Sem o modal, o mesmo Esc fecha o popover.
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+
+  it("rev3 F2: once the popover is closed, Escape no longer moves focus from a page control to the map", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    try {
+      input.focus();
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await ticks();
+      expect(document.activeElement).toBe(input);
+    } finally {
+      input.remove();
+    }
+    dispose();
+  });
+
   // F3 (rev2): o ramo do `setTimeout(0)` do clique fora em alvo não-focável
   // (canvas/header): o mousedown joga o foco do quadro para o body depois do
   // pointerdown; o timeout devolve o foco ao quadro.
