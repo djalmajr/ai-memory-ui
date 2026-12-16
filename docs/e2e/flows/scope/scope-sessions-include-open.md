@@ -6,7 +6,7 @@ entry: "/web/"
 preconditions:
   - Engine real no ar pelo harness (`scripts/e2e-engine.sh up` + `seed`), com seed fresco.
   - Sessão root salva.
-  - A jornada cria duas sessões próprias via hook no engine descartável (uma aberta, sem `session-end`, e uma encerrada) — o engine não garante quais sessões semeadas ficam abertas, e a jornada `my-sessions-filter-and-delete` apaga uma das sessões `e2e-sess-*` a cada rodada. O prefixo `/tmp/e2e-scope-sess-` é apagado pelo purge do próximo seed.
+  - A jornada cria duas sessões próprias via hook no engine descartável (uma aberta, sem `session-end`, e uma encerrada) — o engine não garante quais sessões semeadas ficam abertas, e a jornada `my-sessions-filter-and-delete` apaga uma das sessões `e2e-sess-*` a cada rodada. O helper (`e2e-cli/helpers.ts`) só retorna quando a sessão existe e, encerrada, tem `ended_at` preenchido (reenviando o `session-end` se a fila assíncrona de hooks do engine o ignorar) — determinístico apesar da fila. O prefixo `/tmp/e2e-scope-sess-` é apagado pelo purge do próximo seed.
 ---
 
 ## User goal

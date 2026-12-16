@@ -66,15 +66,19 @@ describe("scope-handoffs-empty-filter", { session: "root" }, () => {
     await app.open(`/s/${seeded.workspace}/${seeded.project}/handoffs`);
 
     // Estado principal: sem handoffs do próprio root; o seed garante um
-    // handoff aberto da sessão encerrada (dono e2e-common — o motor o cria ao
-    // encerrar a sessão e o seed espera por ele), então o botão de expirar
-    // fica habilitado.
+    // handoff aberto de uma sessão EXCLUSIVA deste fixture (cwd
+    // `/tmp/e2e-handoff-sess-*`, encerrada pelo seed — dono e2e-common —,
+    // que nenhum outro teste apaga: o my-sessions só apaga sessões
+    // `/tmp/e2e-sess-*`). O seed espera por esse handoff antes de gravar as
+    // credenciais, então o botão de expirar fica habilitado.
     await expect(screen.getByText("Nenhum handoff neste escopo.")).toBeVisible();
     await expect(screen.getByRole("button", "Executar")).toBeEnabled();
 
     // Ação de leitura: “todos os donos (Root)” revela os handoffs das
     // sessões encerradas do seed (o handoff testado não depende de contagem:
-    // cada rodada pode ter sessões sobras de corridas anteriores).
+    // cada rodada pode ter sessões sobras de corridas anteriores). O handoff
+    // exclusivo do fixture (agente claude-code, estado aberto) está entre
+    // eles por construção — o seed o garante antes da suíte.
     await screen.getByRole("checkbox", "todos os donos (Root)").check();
     await expect(screen.getByText("Nenhum handoff neste escopo.")).toHaveCount(0);
     await expect(screen.getByText("claude-code").first()).toBeVisible();
@@ -194,7 +198,10 @@ describe("scope-sessions-include-open", { session: "root" }, () => {
     const seeded = seededCredentials();
 
     // Sessões próprias no engine descartável do harness (a mesma sequência de
-    // hooks do seed): uma aberta (sem session-end) e uma encerrada. O prefixo
+    // hooks do seed): uma aberta (sem session-end) e uma encerrada. O helper
+    // só retorna quando a sessão existe e, encerrada, tem ended_at
+    // preenchido (reenviando o session-end se a fila de hooks o ignorar) —
+    // determinístico apesar da fila assíncrona do engine. O prefixo
     // `/tmp/e2e-scope-sess-` é apagado pelo purge do próximo seed e não
     // interfere no teste de apagar de my-sessions (filtro `/tmp/e2e-sess-`).
     const run = randomUUID().slice(0, 8);

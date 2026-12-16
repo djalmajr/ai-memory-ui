@@ -9,7 +9,8 @@ credenciais geradas num arquivo ignorado (modo 600) que os testes leem.
 
 Idempotente: rodar de novo reseta as senhas temporárias (via
 `user reset-password`) e troca de novo, apaga as sessões semeadas
-anteriores da usuária comum (`cwd` `/tmp/e2e-sess-*`, via
+anteriores da usuária comum (`cwd` `/tmp/e2e-sess-*`,
+`/tmp/e2e-scope-sess-*` e `/tmp/e2e-handoff-sess-*`, via
 `/management/v1/sessions` + purge) e revoga as chaves de hook antigas,
 então cada suíte pode partir de um seed fresco sem acumular sessões.
 Nenhuma credencial é impressa; só contagens e nomes de usuário.
@@ -174,9 +175,9 @@ def new_password() -> str:
 
 def purge_seeded_sessions(session: Session) -> int:
     """Apaga as sessões de seeds anteriores da usuária comum nos dois
-    projetos semeados (cwd `/tmp/e2e-sess-*` e `/tmp/e2e-scope-sess-*`, via
-    API de management). Devolve quantas foram apagadas; nenhuma credencial é
-    impressa."""
+    projetos semeados (cwd `/tmp/e2e-sess-*`, `/tmp/e2e-scope-sess-*` e
+    `/tmp/e2e-handoff-sess-*`, via API de management). Devolve quantas foram
+    apagadas; nenhuma credencial é impressa."""
     removed = 0
     for project in (PROJECT, OTHER_PROJECT):
         ids = []
@@ -194,7 +195,11 @@ def purge_seeded_sessions(session: Session) -> int:
                     s["session_id"]
                     for s in rows
                     if str(s.get("cwd") or "").startswith(
-                        ("/tmp/e2e-sess-", "/tmp/e2e-scope-sess-")
+                        (
+                            "/tmp/e2e-sess-",
+                            "/tmp/e2e-scope-sess-",
+                            "/tmp/e2e-handoff-sess-",
+                        )
                     )
                 )
                 offset += len(rows)
@@ -216,49 +221,128 @@ def purge_seeded_sessions(session: Session) -> int:
     return removed
 
 
-def create_hook_session(token: str, project: str, cwd: str, prompt: str) -> dict:
-    """Cria uma sessão encerrada via hook com a chave da usuária comum."""
-    session_id = str(uuid.uuid4())
+def find_hook_session(token: str, project: str, session_id: str) -> dict | None:
+    """Linha da sessão na lista paginada `GET /api/v1/.../sessions
+    ?include_open=true` (mesmo endpoint que a UI usa; campos confirmados por
+    sonda: `session_id`, `cwd`, `ended_at`, `observation_count`, …), ou
+    `None` quando a sessão ainda não existe na lista."""
+    limit = 100
+    offset = 0
+    while True:
+        req = urllib.request.Request(
+            f"{BASE}/api/v1/workspaces/{WORKSPACE}/projects/{urllib.request.quote(project)}"
+            f"/sessions?include_open=true&limit={limit}&offset={offset}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                rows = json.loads(resp.read() or b"{}").get("sessions", [])
+        except (urllib.error.URLError, ValueError) as exc:
+            raise SystemExit(f"seed: consulta de sessões falhou: {exc}") from exc
+        for row in rows:
+            if row.get("session_id") == session_id:
+                return row
+        if len(rows) < limit:
+            return None
+        offset += limit
+
+
+def post_hook(token: str, project: str, cwd: str, event: str, payload: dict) -> None:
     qs = (
         f"agent=claude-code&cwd={urllib.request.quote(cwd)}"
-        f"&workspace={WORKSPACE}&project={project}"
+        f"&workspace={WORKSPACE}&project={urllib.request.quote(project)}"
     )
-    for event, payload in (
-        ("session-start", {"session_id": session_id, "cwd": cwd, "source": "startup", "transcript_path": ""}),
-        ("user-prompt", {"session_id": session_id, "cwd": cwd, "prompt": prompt, "transcript_path": ""}),
-        ("session-end", {"session_id": session_id, "cwd": cwd, "reason": "clear", "transcript_path": ""}),
-    ):
-        req = urllib.request.Request(
-            f"{BASE}/hook?event={event}&{qs}",
-            data=json.dumps(payload).encode(),
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {token}",
-                "X-AI-Memory-Client": "hook-sh",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            resp.read()
-    return {"id": session_id, "cwd": cwd, "prompt": prompt}
+    req = urllib.request.Request(
+        f"{BASE}/hook?event={event}&{qs}",
+        data=json.dumps(payload).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+            "X-AI-Memory-Client": "hook-sh",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        resp.read()
+
+
+def create_hook_session(
+    token: str,
+    project: str,
+    cwd: str,
+    prompt: str,
+    timeout: float = 60.0,
+    interval: float = 0.5,
+) -> dict:
+    """Cria uma sessão encerrada via hook com a chave da usuária comum.
+
+    Determinística apesar da fila assíncrona de hooks do engine (`POST
+    /hook` responde `202 queued` e um `session-end` processado antes da
+    sessão existir é ignorado — `ignoring missing SessionEnd`): antes do
+    `session-end` espera a sessão aparecer na lista (`include_open=true`,
+    mesmo endpoint da UI — `src/lib/scope-api.ts:46-52,212`); depois espera
+    o `ended_at` ser preenchido e reenvia o `session-end` se ela continuar
+    aberta. Só retorna com a sessão existente e encerrada; timeout gera erro
+    claro.
+    """
+    session_id = str(uuid.uuid4())
+    post_hook(token, project, cwd, "session-start", {
+        "session_id": session_id, "cwd": cwd, "source": "startup", "transcript_path": "",
+    })
+    post_hook(token, project, cwd, "user-prompt", {
+        "session_id": session_id, "cwd": cwd, "prompt": prompt, "transcript_path": "",
+    })
+
+    deadline = time.monotonic() + timeout
+    while True:
+        if find_hook_session(token, project, session_id) is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise SystemExit(
+                f"seed: a sessão {session_id} ({cwd}) não apareceu na lista de "
+                f"sessões em {timeout:.0f}s (fila de hooks do engine)"
+            )
+        time.sleep(interval)
+
+    post_hook(token, project, cwd, "session-end", {
+        "session_id": session_id, "cwd": cwd, "reason": "clear", "transcript_path": "",
+    })
+
+    deadline = time.monotonic() + timeout
+    last_sent = time.monotonic()
+    while True:
+        row = find_hook_session(token, project, session_id)
+        if row is not None and row.get("ended_at"):
+            return {"id": session_id, "cwd": cwd, "prompt": prompt}
+        now = time.monotonic()
+        if now >= deadline:
+            raise SystemExit(
+                f"seed: a sessão {session_id} ({cwd}) não encerrou em "
+                f"{timeout:.0f}s (ended_at vazio; a fila de hooks do engine "
+                f"pode ter ignorado o session-end)"
+            )
+        if row is not None and now - last_sent >= 3.0:
+            post_hook(token, project, cwd, "session-end", {
+                "session_id": session_id, "cwd": cwd, "reason": "clear", "transcript_path": "",
+            })
+            last_sent = now
+        time.sleep(interval)
 
 
 def wait_seeded_handoff(run_id: str, timeout: float = 60.0, interval: float = 2.0) -> dict:
-    """Aguarda o motor criar o handoff aberto das sessões semeadas.
+    """Aguarda o motor criar o handoff aberto da sessão EXCLUSIVA do fixture
+    de handoffs (`/tmp/e2e-handoff-sess-<run_id>`).
 
     O engine cria um handoff aberto quando uma sessão com prompt encerra
-    (efeito assíncrono do session-end; medido em <1s, mas a latência não é
-    garantida). A jornada `scope-handoffs-empty-filter` afirma esse handoff
-    como pré-condição, então o seed espera por ele antes de gravar as
-    credenciais: o fixture é determinístico para a suíte. Casa apenas handoffs
-    cujas sessões foram criadas por este seed (cwd do `run_id` corrente), para
-    não confundir com sobras de seeds anteriores.
+    (efeito assíncrono do session-end). A jornada `scope-handoffs-empty-filter`
+    afirma esse handoff como pré-condição, e ele precisa ser de uma sessão que
+    nenhum outro teste apaga — o teste antigo `my-sessions-filter-and-delete`
+    apaga uma das sessões semeadas `/tmp/e2e-sess-*` (e o purge junto),
+    levando o handoff dela. Por isso o seed cria uma sessão dedicada a este
+    fixture e espera pelo handoff DAQUELA sessão, não de qualquer uma; falha
+    com mensagem clara se o handoff não vier.
     """
-    expected = {
-        f"/tmp/e2e-sess-a-{run_id}",
-        f"/tmp/e2e-sess-b-{run_id}",
-        f"/tmp/e2e-sess-other-{run_id}",
-    }
+    expected_cwd = f"/tmp/e2e-handoff-sess-{run_id}"
     deadline = time.monotonic() + timeout
     while True:
         req = urllib.request.Request(
@@ -272,16 +356,16 @@ def wait_seeded_handoff(run_id: str, timeout: float = 60.0, interval: float = 2.
         except (urllib.error.URLError, ValueError) as exc:
             raise SystemExit(f"seed: consulta de handoffs falhou: {exc}") from exc
         for handoff in handoffs:
-            if handoff.get("cwd") in expected:
+            if handoff.get("cwd") == expected_cwd:
                 print(
-                    "seed: handoff aberto da sessão semeada garantido "
-                    f"({handoff.get('id', '')[:8]}…)"
+                    "seed: handoff aberto da sessão exclusiva do fixture "
+                    f"de handoffs garantido ({handoff.get('id', '')[:8]}…)"
                 )
                 return handoff
         if time.monotonic() >= deadline:
             raise SystemExit(
-                f"seed: o motor não criou handoff aberto das sessões semeadas "
-                f"em {timeout:.0f}s (cwds esperados: {sorted(expected)})"
+                f"seed: o motor não criou handoff aberto da sessão exclusiva "
+                f"do fixture de handoffs ({expected_cwd}) em {timeout:.0f}s"
             )
         time.sleep(interval)
 
@@ -390,11 +474,23 @@ def main() -> None:
         other_cwd,
         f"Observação semeada outro projeto {run_id}",
     )
-    print("seed: sessões de hook da usuária comum criadas")
+    # Sessão EXCLUSIVA do fixture de handoffs: a jornada
+    # scope-handoffs-empty-filter precisa de um handoff aberto que nenhum
+    # outro teste apaga (my-sessions apaga uma das sessões /tmp/e2e-sess-*).
+    # O cwd não casa com o filtro de apagamento de my-sessions e é purgado
+    # pelo próximo seed junto das outras sessões semeadas.
+    handoff_cwd = f"/tmp/e2e-handoff-sess-{run_id}"
+    creds["handoffSession"] = create_hook_session(
+        created["token"],
+        PROJECT,
+        handoff_cwd,
+        f"Observação semeada handoff {run_id}",
+    )
+    print("seed: sessões de hook da usuária comum criadas (a/b/other + exclusiva do handoff)")
 
     # Garante a pré-condição da jornada scope-handoffs-empty-filter: o motor
-    # cria o handoff aberto ao encerrar as sessões semeadas; sem a espera, o
-    # fixture chega na suíte por timing (intermitente).
+    # cria o handoff aberto ao encerrar a sessão exclusiva do fixture; sem a
+    # espera, o fixture chega na suíte por timing (intermitente).
     wait_seeded_handoff(run_id)
 
     # Projeto e página semeados com a CLI (POST /admin/write-page no server).
