@@ -643,7 +643,7 @@ function GraphHelp() {
         id={id}
         role="tooltip"
       >
-        <p>{t(() => m.graph_subtitle())}</p>
+        <p>{t(() => m.graph_help_body())}</p>
       </div>
     </div>
   );
