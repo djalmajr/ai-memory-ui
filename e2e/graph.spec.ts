@@ -508,7 +508,8 @@ async function clickGraphNode(page: Page, key: string): Promise<void> {
     return { x: rect.left + pos.x, y: rect.top + pos.y };
   }, key);
   await page.waitForTimeout(400);
-  await page.mouse.click(point.x, point.y);
+  // Um clique só destaca; o popover abre com dois (pin do Djalma, 16/12).
+  await page.mouse.dblclick(point.x, point.y);
   await page.waitForTimeout(500);
 }
 
@@ -570,7 +571,7 @@ async function expectGraphUi(
   const moved = Math.hypot(afterMinimap.pan.x - afterTinyWheel.pan.x, afterMinimap.pan.y - afterTinyWheel.pan.y);
   expect(moved, `clique no minimapa não moveu a vista (pan ${JSON.stringify(afterTinyWheel.pan)} -> ${JSON.stringify(afterMinimap.pan)})`).toBeGreaterThan(5);
 
-  // Pin 8: clique no nó abre o popover ancorado (nome, graus, ligados e o
+  // Pin 8: duplo clique no nó abre o popover ancorado (nome, ligados e o
   // link do projeto) sem navegar; Esc fecha e devolve o foco ao quadro; o
   // link leva à rota do projeto.
   const targetKey = "centralit/demo-grafo-01";

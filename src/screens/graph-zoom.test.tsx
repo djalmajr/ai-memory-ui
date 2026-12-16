@@ -372,7 +372,7 @@ describe("GraphMapView with mocked cytoscape", () => {
     const onSelect = vi.fn();
     const { dispose, inst } = await setup(onSelect);
     const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
+      inst.handlers.get("dbltap:node")!({
         target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
       });
 
@@ -408,7 +408,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   it("F1/F2: closing the popover by pan or zoom returns focus from the link to the map frame", async () => {
     const { dispose, inst } = await setup();
     const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
+      inst.handlers.get("dbltap:node")!({
         target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
       });
 
@@ -433,7 +433,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   it("F1/F2: switching nodes closes the old popover through the frame and focuses the new link", async () => {
     const { dispose, inst } = await setup();
     const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
+      inst.handlers.get("dbltap:node")!({
         target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
       });
 
@@ -458,7 +458,7 @@ describe("GraphMapView with mocked cytoscape", () => {
 
   it("F2: clicking an outside focusable control closes the popover without stealing its focus", async () => {
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -486,7 +486,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   it("Esc closes the popover and returns focus to the map frame; tap on background and pan also close", async () => {
     const { dispose, inst } = await setup();
     const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
+      inst.handlers.get("dbltap:node")!({
         target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
       });
 
@@ -522,7 +522,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   it("F1(rev2): plain anchor click navigates via onSelect and refocuses the frame; Ctrl/⌘/Shift/middle click leave it to the browser", async () => {
     const onSelect = vi.fn();
     const { dispose, inst } = await setup(onSelect);
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -554,7 +554,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   it("F1(rev2): the anchor href carries the router basepath under an engine subpath mount", async () => {
     routerMock.basepath = "/wiki/web";
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -569,7 +569,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   it("F2(rev2): Esc closes after a panel-text click or after Tab moved focus out of the dialog", async () => {
     const { dispose, inst } = await setup();
     const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
+      inst.handlers.get("dbltap:node")!({
         target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
       });
 
@@ -612,7 +612,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   // fecha o popover — dono único sem sequestrar o teclado alheio.
   it("F2(rev2): an Escape already handled elsewhere (defaultPrevented) does not close the popover", async () => {
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -636,7 +636,7 @@ describe("GraphMapView with mocked cytoscape", () => {
 
   it("rev3 F1: Escape with a modal dialog open over the map leaves the node popover open", async () => {
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -674,7 +674,7 @@ describe("GraphMapView with mocked cytoscape", () => {
 
   it("rev3 F2: once the popover is closed, Escape no longer moves focus from a page control to the map", async () => {
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -699,7 +699,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   // pointerdown; o timeout devolve o foco ao quadro.
   it("F3(rev2): pointerdown outside on a non-focusable target returns focus to the frame after the timeout", async () => {
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -724,7 +724,7 @@ describe("GraphMapView with mocked cytoscape", () => {
   // do controle focável que o tomou.
   it("F3(rev2): an outside focusable control keeps its focus when the panel still had it at pointerdown", async () => {
     const { dispose, inst } = await setup();
-    inst.handlers.get("tap:node")!({
+    inst.handlers.get("dbltap:node")!({
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
@@ -917,10 +917,22 @@ describe("GraphMapView with mocked cytoscape", () => {
     delete (document as { fonts?: unknown }).fonts;
   });
 
-  it("tapping a node colours its outgoing and incoming edges and fades the rest; background tap clears", async () => {
+  it("a single tap selects and highlights the node without opening the popover", async () => {
+    const { dispose, inst } = await setup();
+    inst.handlers.get("tap:node")!({
+      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
+    });
+    await ticks();
+    expect(inst.selectedId).toBe("ws/alpha");
+    expect(inst.classes.get("ws/alpha")).toBe("graph-near");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    dispose();
+  });
+
+  it("double tapping a node colours its outgoing and incoming edges, fades the rest and opens the popover; background tap clears", async () => {
     const { dispose, inst } = await setup();
     const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
+      inst.handlers.get("dbltap:node")!({
         target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
       });
     // Modelo do fake: alpha→beta, beta→gamma, gamma→alpha, alpha→delta.

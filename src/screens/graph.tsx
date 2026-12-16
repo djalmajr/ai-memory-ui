@@ -874,17 +874,24 @@ export function GraphMapView(props: {
     }
   };
 
-  const openPopover = (instance: Core, target: Parameters<typeof nodeAnchor>[1], node: ProjectNode) => {
-    // Trocar de nó também fecha o popover anterior por este ponto único.
+  // Um toque seleciona: anel no nó e destaque de entrada/saída, sem popover.
+  // Trocar de nó também fecha o popover anterior por este ponto único.
+  const selectNode = (instance: Core, node: ProjectNode) => {
     closePopover();
-    setPopoverAnchor(nodeAnchor(instance, target));
     try {
       instance.elements().unselect();
       instance.getElementById(node.key).select();
     } catch {
-      // Popover não depende do anel de seleção.
+      // O destaque abaixo não depende do anel de seleção.
     }
     applyHighlight(instance, node.key);
+  };
+
+  // Dois toques abrem o popover (pin do Djalma, 16/12): o primeiro toque já
+  // selecionou e destacou; aqui só ancora e mostra o painel.
+  const openPopover = (instance: Core, target: Parameters<typeof nodeAnchor>[1], node: ProjectNode) => {
+    selectNode(instance, node);
+    setPopoverAnchor(nodeAnchor(instance, target));
     setPopoverNode(node);
     setTimeout(() => popoverEl?.querySelector("a")?.focus({ preventScroll: true }), 0);
   };
@@ -984,10 +991,12 @@ export function GraphMapView(props: {
 
   const wireEvents = (instance: Core) => {
     instance.on("tap", "node", (event) => {
-      const id = event.target.id();
-      const node = props.model.nodes.find((n) => n.key === id);
-      if (!node) return;
-      openPopover(instance, event.target, node);
+      const node = props.model.nodes.find((n) => n.key === event.target.id());
+      if (node) selectNode(instance, node);
+    });
+    instance.on("dbltap", "node", (event) => {
+      const node = props.model.nodes.find((n) => n.key === event.target.id());
+      if (node) openPopover(instance, event.target, node);
     });
     instance.on("tap", (event) => {
       if (event.target === instance) {
