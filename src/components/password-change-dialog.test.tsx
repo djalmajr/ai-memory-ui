@@ -101,6 +101,12 @@ describe("erro da troca de senha: mensagens conhecidas viram i18n", () => {
   it("erro desconhecido passa como veio", () => {
     expect(passwordChangeErrorMessage(new Error("boom-rede"))).toBe("boom-rede");
   });
+
+  it("mensagem com nome de propriedade herdada passa como veio", () => {
+    for (const raw of ["constructor", "__proto__", "toString"]) {
+      expect(passwordChangeErrorMessage(new Error(raw))).toBe(raw);
+    }
+  });
 });
 
 describe("PasswordChangeDialog: foco e Esc", () => {

@@ -32,8 +32,10 @@ const PASSWORD_ERROR_MESSAGES: Record<string, () => string> = {
 
 export function passwordChangeErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
-  const known = PASSWORD_ERROR_MESSAGES[raw.trim().toLowerCase()];
-  return known ? t(known) : raw;
+  const key = raw.trim().toLowerCase();
+  // `Object.hasOwn`: "constructor" e "__proto__" não podem cair nas
+  // propriedades herdadas do objeto literal.
+  return Object.hasOwn(PASSWORD_ERROR_MESSAGES, key) ? t(PASSWORD_ERROR_MESSAGES[key]) : raw;
 }
 
 export function PasswordChangeForm(props: {
