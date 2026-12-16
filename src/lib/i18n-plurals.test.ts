@@ -92,15 +92,6 @@ describe("plurais: catálogos nos três idiomas", () => {
     );
   });
 
-  it("graph_popover_pages concorda em número nos três idiomas", () => {
-    expect(m.graph_popover_pages_one({ count: 1 }, { locale: "pt-BR" })).toBe("1 página");
-    expect(m.graph_popover_pages({ count: 3 }, { locale: "pt-BR" })).toBe("3 páginas");
-    expect(m.graph_popover_pages_one({ count: 1 }, { locale: "en" })).toBe("1 page");
-    expect(m.graph_popover_pages({ count: 3 }, { locale: "en" })).toBe("3 pages");
-    expect(m.graph_popover_pages_one({ count: 1 }, { locale: "es" })).toBe("1 página");
-    expect(m.graph_popover_pages({ count: 3 }, { locale: "es" })).toBe("3 páginas");
-  });
-
   it("graph_stats concorda os dois substantivos nos três idiomas", () => {
     const stats = [
       { locale: "en" as Locale, oneOne: "1 project · 1 link", oneProject: "1 project · 2 links", oneLink: "2 projects · 1 link", other: "2 projects · 3 links" },

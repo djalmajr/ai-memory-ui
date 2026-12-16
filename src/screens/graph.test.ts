@@ -23,7 +23,6 @@ import {
   wheelZoomFactor,
   toCytoscapeColor,
   toCytoscapeElements,
-  graphProjectInfo,
   wrapNodeKey,
 } from "./graph";
 
@@ -183,7 +182,7 @@ describe("toCytoscapeElements", () => {
     expect(longNode.data?.nodeHeight).toBe(52);
   });
 
-  it("emits one directed edge per pair, labelled only when the pair carries more than one link, with capped width", () => {
+  it("emits one directed edge per pair carrying the weight as label and capped width", () => {
     const model = layout([
       edge("djalmajr", "infra", "zommehq", "buntime"),
       edge("djalmajr", "infra", "zommehq", "buntime"),
@@ -205,8 +204,7 @@ describe("toCytoscapeElements", () => {
       target: "zommehq/buntime",
       weight: 7,
     });
-    // Peso 1 não ganha número (pin do Djalma, 16/12): a seta basta.
-    expect(edges[1]!.data).toMatchObject({ label: "", source: "zommehq/buntime", weight: 1 });
+    expect(edges[1]!.data).toMatchObject({ label: "1", source: "zommehq/buntime", weight: 1 });
   });
 });
 
@@ -622,11 +620,3 @@ describe("minimap geometry", () => {
   });
 });
 
-describe("graphProjectInfo", () => {
-  it("joins the page count and the relative update, singular at one page", () => {
-    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000).toISOString();
-    expect(graphProjectInfo({ last_updated: twoDaysAgo, page_count: 12 })).toBe("12 pages · updated 2 days ago");
-    expect(graphProjectInfo({ last_updated: twoDaysAgo, page_count: 1 })).toBe("1 page · updated 2 days ago");
-    expect(graphProjectInfo({ last_updated: null, page_count: 0 })).toBe("0 pages");
-  });
-});

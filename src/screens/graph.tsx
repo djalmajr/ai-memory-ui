@@ -11,12 +11,11 @@ import { Skeleton } from "~/components/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
-import { graph, listProjects } from "~/lib/api";
-import { formatRelative } from "~/lib/datetime";
+import { graph } from "~/lib/api";
 import { t, useLocale } from "~/lib/i18n";
 import { theme } from "~/lib/theme";
 import { cn } from "~/lib/utils";
-import type { CrossProjectEdge, GraphResponse, ProjectSummary } from "~/lib/types";
+import type { CrossProjectEdge, GraphResponse } from "~/lib/types";
 import * as m from "~/paraglide/messages";
 
 // Grafo de dependências entre projetos: o /api/v1/graph devolve arestas
@@ -243,9 +242,7 @@ export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
       data: {
         edgeWidth: 1 + Math.min(link.weight, MAX_EDGE_WEIGHT),
         id: `${link.from}${KEY_SEP}${link.to}`,
-        // Só o par com mais de uma página ligada mostra o número: "1" em toda
-        // seta era ruído (pin do Djalma, 16/12). A espessura segue o peso.
-        label: link.weight > 1 ? String(link.weight) : "",
+        label: String(link.weight),
         source: link.from,
         target: link.to,
         weight: link.weight,
@@ -635,16 +632,6 @@ async function loadCytoscape(): Promise<{ create: CytoscapeFactory; layoutName: 
   }
 }
 
-/** Linha do popover: "N páginas · atualizado há X" (sem a data se o engine não a tiver). */
-export function graphProjectInfo(project: Pick<ProjectSummary, "last_updated" | "page_count">): string {
-  const pages =
-    project.page_count === 1
-      ? t(() => m.graph_popover_pages_one({ count: project.page_count }))
-      : t(() => m.graph_popover_pages({ count: project.page_count }));
-  if (!project.last_updated) return pages;
-  return `${pages} · ${t(() => m.graph_popover_updated({ when: formatRelative(project.last_updated) }))}`;
-}
-
 /** Uma metade (saídas ou entradas) do popover do nó, com o teto de itens. */
 function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title: string; total: number }) {
   const shown = () => props.links.slice(0, GRAPH_POPOVER_LIMIT);
@@ -657,10 +644,7 @@ function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title
             {(link) => (
               <li class="flex items-baseline justify-between gap-2">
                 <span class="min-w-0 truncate">{props.side === "to" ? link.to : link.from}</span>
-                {/* Como na seta: o número só aparece com mais de uma página ligada. */}
-                <Show when={link.weight > 1}>
-                  <span class="shrink-0 tabular-nums">{link.weight}</span>
-                </Show>
+                <span class="shrink-0 tabular-nums">{link.weight}</span>
               </li>
             )}
           </For>
@@ -690,22 +674,10 @@ function GraphNodePopover(props: {
   model: GraphModel;
   node: ProjectNode;
   onOpenProject: () => void;
-  projects?: ProjectSummary[];
   setPanelRef: (el: HTMLDivElement | undefined) => void;
 }) {
   const neighbours = createMemo(() => nodeNeighbours(props.model, props.node.key));
   const router = useRouter();
-  // No lugar do grau (pin do Djalma, 16/12): o tamanho do projeto e quando
-  // mudou por último, da lista `/projects` que a tela carrega. Enquanto
-  // carrega, ou se falhar, a linha simplesmente não aparece.
-  const projectInfo = createMemo(() => {
-    // Resposta fora do formato (proxy, mock) não derruba o popover.
-    if (!Array.isArray(props.projects)) return null;
-    const found = props.projects.find(
-      (p) => p.workspace_name === props.node.workspace && p.project_name === props.node.project,
-    );
-    return found ? graphProjectInfo(found) : null;
-  });
   // Âncora comum, não o `Link` do router: o `Link` focado que desmonta na
   // navegação dispara `onBlur`→`handleLeave`, que lê `preload()` num effect e
   // emite `STRICT_READ_UNTRACKED` (F1 da revisão 2). O href é o mesmo que o
@@ -726,9 +698,6 @@ function GraphNodePopover(props: {
       style={props.anchorStyle}
     >
       <p class="font-medium break-all">{props.node.key}</p>
-      <Show when={projectInfo()}>
-        {(info) => <p class="text-xs text-muted-foreground">{info()}</p>}
-      </Show>
       <NeighbourList
         links={neighbours().outgoing}
         side="to"
@@ -769,7 +738,6 @@ function GraphNodePopover(props: {
 export function GraphMapView(props: {
   model: GraphModel;
   onSelect: (node: ProjectNode) => void;
-  projects?: ProjectSummary[];
 }) {
   const [loadState, setLoadState] = createSignal<"error" | "loading" | "ready">("loading");
   let host: HTMLDivElement | undefined;
@@ -1208,7 +1176,6 @@ export function GraphMapView(props: {
                 anchorStyle={popoverStyleMemo()}
                 model={props.model}
                 node={node()}
-                projects={props.projects}
                 setPanelRef={(el) => {
                   popoverEl = el;
                 }}
@@ -1234,12 +1201,6 @@ export function GraphScreen() {
   const graphQ = useQuery<GraphResponse>(() => ({
     queryFn: graph,
     queryKey: ["graph"],
-  }));
-
-  // Para a linha "N páginas · atualizado há X" do popover do nó.
-  const projectsQ = useQuery<ProjectSummary[]>(() => ({
-    queryFn: listProjects,
-    queryKey: ["graph", "projects"],
   }));
 
   const model = createMemo(() => layout(graphQ.data?.edges ?? []));
@@ -1300,7 +1261,7 @@ export function GraphScreen() {
               </div>
               <TabsContent value="map" class="flex min-h-0 flex-1 flex-col gap-1.5">
               <div class="flex min-h-0 flex-1 flex-col rounded-lg border border-hairline p-4">
-                <GraphMapView model={model()} projects={projectsQ.data} onSelect={goToProject} />
+                <GraphMapView model={model()} onSelect={goToProject} />
               </div>
               <p class="text-right text-xs text-muted-foreground">
                 {graphStatsText(model().nodes.length, data().edges.length)}

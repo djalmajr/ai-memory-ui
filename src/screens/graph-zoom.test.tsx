@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { switchLocale } from "~/lib/i18n";
 import { setTheme } from "~/lib/theme";
-import type { CrossProjectEdge, ProjectSummary } from "~/lib/types";
+import type { CrossProjectEdge } from "~/lib/types";
 
 import {
   GraphMapView,
@@ -236,14 +236,14 @@ const model = () =>
 const modelA = () => layout([edge("alpha", "beta"), edge("beta", "gamma")]);
 const modelB = () => layout([edge("alpha", "delta"), edge("delta", "gamma")]);
 
-async function setup(onSelect = vi.fn(), projects?: ProjectSummary[]) {
+async function setup(onSelect = vi.fn()) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   // Objeto fixo: o getter da prop reavalia a expressão a cada leitura, então
   // `model={model()}` trocaria a identidade a cada acesso e o ramo de
   // modelo do efeito entraria em toda rodada, mascarando tema/idioma.
   const fixed = model();
-  const dispose = render(() => <GraphMapView model={fixed} projects={projects} onSelect={onSelect} />, host);
+  const dispose = render(() => <GraphMapView model={fixed} onSelect={onSelect} />, host);
   // Drena os imports dinâmicos mockados e os efeitos assíncronos.
   await ticks();
   return { dispose, host, inst: instances.at(-1)!, onSelect };
@@ -372,10 +372,8 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(panel, "popover aberto").not.toBeNull();
     expect(panel!.getAttribute("aria-label")).toContain("ws/alpha");
     expect(panel!.textContent).toContain("ws/alpha");
-    // O grau saiu do popover (pin do Djalma, 16/12); sem `projects`, nenhuma
-    // linha de projeto aparece.
+    // O grau saiu do popover (pin do Djalma, 16/12).
     expect(panel!.textContent).not.toContain(" out · ");
-    expect(panel!.textContent).not.toContain("pages");
     expect(panel!.textContent).toContain("Links to");
     expect(panel!.textContent).toContain("ws/beta");
     expect(panel!.textContent).toContain("ws/delta");
@@ -904,42 +902,6 @@ describe("GraphMapView with mocked cytoscape", () => {
     expect(instances.length).toBe(before + 1);
     dispose();
     delete (document as { fonts?: unknown }).fonts;
-  });
-
-  it("ignores a non-array projects payload in the popover without throwing", async () => {
-    const { dispose, inst } = await setup(vi.fn(), {} as unknown as ProjectSummary[]);
-    inst.handlers.get("tap:node")!({
-      target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
-    });
-    await ticks();
-    const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    expect(dialog!.textContent).toContain("ws/alpha");
-    expect(dialog!.textContent).not.toContain("page");
-    dispose();
-  });
-
-  it("popover shows the project's page count and last update instead of the degree", async () => {
-    const { dispose, inst } = await setup(vi.fn(), [
-      { last_updated: new Date(Date.now() - 2 * 86_400_000).toISOString(), page_count: 12, project_name: "alpha", workspace_name: "ws" },
-      { last_updated: null, page_count: 1, project_name: "beta", workspace_name: "ws" },
-    ]);
-    const tapNode = (id: string) =>
-      inst.handlers.get("tap:node")!({
-        target: { id: () => id, position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
-      });
-    tapNode("ws/alpha");
-    await ticks();
-    expect(document.querySelector('[role="dialog"]')!.textContent).toContain("12 pages · updated 2 days ago");
-    tapNode("ws/beta");
-    await ticks();
-    const beta = document.querySelector('[role="dialog"]')!.textContent!;
-    expect(beta).toContain("1 page");
-    expect(beta).not.toContain("updated");
-    tapNode("ws/gamma");
-    await ticks();
-    expect(document.querySelector('[role="dialog"]')!.textContent).not.toContain("page");
-    dispose();
   });
 
   // F7: a chave longa entra no rótulo já quebrada em linhas explícitas ≤44

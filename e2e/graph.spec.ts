@@ -51,8 +51,7 @@ const EDGES = [
   ...PROJECTS.slice(0, -1).map((p, i) => edge(p, PROJECTS[i + 1]!.project, PROJECTS[i + 1]!.workspace)),
   edge(PROJECTS[17]!, "demo-grafo-01", "centralit"),
   edge(PROJECTS[2]!, "proj-12", "zomme"),
-  // Segunda página no mesmo par: peso 2, a única seta com número no mapa
-  // (peso 1 não ganha rótulo — pin do Djalma, 16/12).
+  // Segunda página no mesmo par: peso 2 (a espessura e o número crescem).
   edge(PROJECTS[2]!, "proj-12", "zomme"),
   edge(PROJECTS[6]!, "demo-grafo-02", "centralit"),
   // Recíproco do primeiro elo da cadeia (demo-01 → demo-02): fecha o par
@@ -170,7 +169,6 @@ interface CyNodeLike {
 
 interface CyLike {
   center: (arg: unknown) => void;
-  fit: () => void;
   container: () => HTMLElement;
   edges: () => CyEdgeLike[];
   nodes: () => CyNodeLike[];
@@ -187,20 +185,16 @@ interface CyLike {
 // pílula escura; a mancha do F1 (texto preto herdado sobre pílula preta) tem
 // núcleo claro zero. A instância vem do registro que o próprio Cytoscape
 // grava no container (`_cyreg.cy`) — é onde mora `renderedMidpoint()`.
-async function edgeLabelProbe(page: Page, labelled: boolean): Promise<EdgeLabelProbe> {
-  const target = await page.evaluate((wantLabel: boolean) => {
+async function edgeLabelProbe(page: Page): Promise<EdgeLabelProbe> {
+  const target = await page.evaluate(() => {
     const host = [...document.querySelectorAll("div")].find(
       (el) => (el as unknown as { _cyreg?: { cy?: unknown } })._cyreg?.cy,
     );
     if (!host) throw new Error("instância do Cytoscape não encontrada no container");
     const cy = (host as unknown as { _cyreg: { cy: CyLike } })._cyreg.cy;
-    // Uma sonda anterior deixou o zoom em 3 noutro ponto: volta ao fit para
-    // o ponto médio escolhido estar dentro do canvas.
-    cy.fit();
     let chosen: CyEdgeLike | null = null;
     let bestClearance = -1;
     for (const edge of cy.edges()) {
-      if ((String(edge.data("label")) !== "") !== wantLabel) continue;
       const mid = edge.renderedMidpoint();
       const from = edge.source().renderedPosition();
       const to = edge.target().renderedPosition();
@@ -213,7 +207,7 @@ async function edgeLabelProbe(page: Page, labelled: boolean): Promise<EdgeLabelP
     if (!chosen) throw new Error("nenhuma aresta para amostrar");
     cy.zoom({ level: 3, renderedPosition: chosen.renderedMidpoint() });
     return { id: chosen.id(), label: String(chosen.data("label")) };
-  }, labelled);
+  });
   // O zoom redesenha no frame seguinte; amostrar o bitmap velho leria o fit.
   await page.waitForTimeout(400);
   return page.evaluate(
@@ -396,9 +390,6 @@ async function openGraph(page: Page, theme: "dark" | "light", edges: typeof EDGE
     if (url.pathname.endsWith("/graph")) {
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ edges }) });
     }
-    if (url.pathname.endsWith("/projects")) {
-      return route.fulfill({ contentType: "application/json", body: "[]" });
-    }
     return route.fulfill({ contentType: "application/json", body: "{}" });
   });
   await page.goto(`${origin}/graph`, { waitUntil: "load" });
@@ -429,10 +420,10 @@ async function expectMapDrawn(page: Page, warnings: string[], testInfo: { output
   // F5/F1: o peso da aresta precisa ler-se — traços do texto sobre a pílula.
   // Escuro: núcleo claro (a cor do texto) sobre núcleo escuro (a pílula); a
   // mancha do F1 tem núcleo claro zero. Claro: o par invertido.
-  const edgeProbe = await edgeLabelProbe(page, true);
+  const edgeProbe = await edgeLabelProbe(page);
   await page.screenshot({ path: testInfo.outputPath(`graph-${theme}-edge.png`) });
   const probeText = JSON.stringify(edgeProbe);
-  expect(edgeProbe.label, probeText).toBe("2");
+  expect(edgeProbe.label, probeText).toMatch(/^\d+$/);
   if (theme === "dark") {
     expect(edgeProbe.veryLight, probeText).toBeGreaterThanOrEqual(8);
     expect(edgeProbe.veryDark, probeText).toBeGreaterThanOrEqual(100);
@@ -440,17 +431,6 @@ async function expectMapDrawn(page: Page, warnings: string[], testInfo: { output
     expect(edgeProbe.veryDark, probeText).toBeGreaterThanOrEqual(8);
     expect(edgeProbe.veryLight, probeText).toBeGreaterThanOrEqual(100);
   }
-  // Seta de peso 1: sem numeral e sem pílula. A pílula é o núcleo da cor do
-  // fundo (escuro no tema escuro, claro no claro) e passa de 100 px com
-  // rótulo; sem ela fica perto de zero. (O traço da seta e a ponta somam
-  // alguns px escuros no tema claro, por isso a medida é a pílula e não o
-  // texto.)
-  const bare = await edgeLabelProbe(page, false);
-  await page.screenshot({ path: testInfo.outputPath(`graph-${theme}-edge-bare.png`) });
-  const bareText = JSON.stringify(bare);
-  expect(bare.label, bareText).toBe("");
-  if (theme === "dark") expect(bare.veryDark, bareText).toBeLessThan(20);
-  else expect(bare.veryLight, bareText).toBeLessThan(20);
   // Qualquer aviso reprova — sem exceções. O par recíproco de nomes longos
   // da fixture faz este portão cair sem o `preset`+posições (F6); o
   // `animate: false` sozinho só cuidava dos frames animados do fcose.
