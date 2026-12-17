@@ -109,11 +109,14 @@ export function ProjectFilter(props: {
   });
 
   createEffect(
-    () => open(),
-    (isOpen) => {
-      if (!isOpen) return;
+    () => (open() ? { projects: props.projects, value: props.value } : null),
+    (state) => {
+      if (!state) return;
+      // F4 (rodada 2, mesma classe): os props são lidos no `compute` — lidos
+      // no `apply` disparavam `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada
+      // abertura do seletor.
       setQuery("");
-      const idx = props.projects.findIndex((p) => projectKey(p) === props.value);
+      const idx = state.projects.findIndex((p) => projectKey(p) === state.value);
       setHighlight(idx >= 0 ? idx : 0);
     },
   );
@@ -336,10 +339,13 @@ export function MySessionsScreen(props: {
   const [heldSessions, setHeldSessions] = createSignal<
     { key: string; rows: readonly MySessionSummary[] } | undefined
   >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (projeto reativo rastreado);
+  // o `apply` só grava — ler `selectedKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
   createEffect(
-    () => sessionsQ.data?.sessions,
-    (sessions) => {
-      if (sessions !== undefined) setHeldSessions({ key: selectedKey() ?? "", rows: sessions });
+    () => ({ key: selectedKey() ?? "", rows: sessionsQ.data?.sessions }),
+    (held) => {
+      if (held.rows !== undefined) setHeldSessions(held);
     },
   );
   const heldForProject = () => {
@@ -665,13 +671,16 @@ export function MySessionsScreen(props: {
         </Show>
       </div>
 
-      <Show when={viewing()}>
+      {/* Regression do e2e-cli (rodada 2): `keyed` remonta o painel quando a
+          sessão observada muda sem passar por `null` (mesmo mecanismo do
+          cartão de propostas em scope-pending). */}
+      <Show when={viewing()} keyed>
         {(session) => (
           <Show when={scope()}>
             {(s) => (
               <ObservationsDrawer
                 project={s().project}
-                session={session()}
+                session={session}
                 workspace={s().workspace}
                 onClose={closeObservations}
               />

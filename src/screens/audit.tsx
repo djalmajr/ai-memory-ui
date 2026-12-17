@@ -165,13 +165,28 @@ function ContaminationBlock() {
   // nada — o equivalente é segurar aqui o último dado confirmado: a grade
   // permanece montada com os dados anteriores enquanto a chave nova carrega
   // (a visão não zera na troca de escopo — decisão 1 do brief A1).
-  const [heldReport, setHeldReport] = createSignal<ContaminationReport | undefined>(undefined);
+  // F7 (rodada 2): a retenção vale só para o MESMO escopo aplicado — o dado
+  // fica guardado com a chave do escopo e só é usado quando a chave guardada
+  // é igual à atual (o mecanismo do A-F2 nas telas de escopo). Aplicar outro
+  // escopo não mostra mais os achados do escopo anterior sob o filtro novo
+  // enquanto a nova carga não chega.
+  const heldKey = (): string => {
+    const scope = applied();
+    return scope ? `${scope.workspace}/${scope.project}` : "";
+  };
+  const [heldReport, setHeldReport] = createSignal<
+    { key: string; report: ContaminationReport } | undefined
+  >(undefined);
   createEffect(
-    () => q.data,
-    (report) => {
-      if (report !== undefined) setHeldReport(report);
+    () => ({ key: heldKey(), report: q.data }),
+    (held) => {
+      if (held.report !== undefined) setHeldReport(held);
     },
   );
+  const heldForScope = (): ContaminationReport | undefined => {
+    const held = heldReport();
+    return held !== undefined && held.key === heldKey() ? held.report : undefined;
+  };
 
   const applyScope = () => {
     const ws = workspace().trim();
@@ -193,12 +208,12 @@ function ContaminationBlock() {
     setApplied(undefined);
   };
 
-  const findings = () => (q.data ?? heldReport())?.findings ?? [];
+  const findings = () => (q.data ?? heldForScope())?.findings ?? [];
 
   return (
     <section class="flex flex-col gap-4">
       <Show
-        when={!(q.isPending && q.data === undefined && heldReport() === undefined)}
+        when={!(q.isPending && q.data === undefined && heldForScope() === undefined)}
         fallback={<LoadingBlock />}
       >
         <Show

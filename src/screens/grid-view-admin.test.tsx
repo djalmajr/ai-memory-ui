@@ -4,18 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Regressões da classe A1 em duas telas de servidor:
 //
-// - `/sessions` (admin/sessions-by-agent-period; IDs J1-F4/J7-F4/J10-F8):
-//   trocar o Período não pode apagar a busca nem a ordenação — a grade
-//   permanece montada com `placeholderData: keepPreviousData`.
+// - `/sessions` (admin/sessions-by-agent-period; IDs J1-F4/J7-F4/J10-F8 +
+//   F7 da rodada 2): a retenção da grade é keyed por período — trocar o
+//   Período NÃO mostra as linhas do período anterior sob o período novo
+//   enquanto a nova carga voa (a grade troca pelo esqueleto até o dado
+//   novo chegar). Em produção a busca vive na URL (`?q=`, glue das rotas)
+//   e a visão persistida da grade é ordenação/colunas/página (`persistKey`).
 // - `/users` (tables/multi-sort-by-priority; IDs J10-F3/F4): a ordenação
 //   sobrevive a desmontar e montar de novo a tela — a visão persiste no
 //   sessionStorage sob `persistKey` (decisão 2 do brief).
 //
-// Mutantes cobertos: (1) remover o `keepPreviousData` de `/sessions` faz o
-// primeiro teste falhar; (2) desligar a persistência do DataGrid faz o
+// Mutantes cobertos: (1) devolver a retenção de `/sessions` ao comportamento
+// sem chave (F7) faz o primeiro teste falhar (as linhas velhas apareceriam
+// sob o período novo); (2) desligar a persistência do DataGrid faz o
 // segundo falhar.
 
 const state = vi.hoisted(() => ({
+  gate: null as null | Promise<void>,
   projects: [] as Array<Record<string, unknown>>,
   sessionsByAgent: [] as Array<Record<string, unknown>>,
   users: [] as Array<Record<string, unknown>>,
@@ -41,7 +46,12 @@ vi.mock("~/lib/admin-api", () => ({
   adminReviveUser: vi.fn(async () => {
     throw new Error("not used");
   }),
-  adminSessionsByAgent: vi.fn(async () => state.sessionsByAgent),
+  adminSessionsByAgent: vi.fn(async () => {
+    // F7 (rodada 2): o gate segura a consulta do período novo em voo para o
+    // teste afirmar a janela da retenção keyed.
+    if (state.gate) await state.gate;
+    return state.sessionsByAgent;
+  }),
   adminUpdateUser: vi.fn(async () => {
     throw new Error("not used");
   }),
@@ -145,16 +155,6 @@ async function clickHeader(host: HTMLElement, title: string) {
   await flush();
 }
 
-function setSearch(host: HTMLElement, value: string) {
-  const input = host.querySelector<HTMLInputElement>('input[placeholder="Search…"]');
-  expect(input, "campo de busca").toBeTruthy();
-  input!.value = value;
-  input!.dispatchEvent(new Event("input", { bubbles: true }));
-}
-
-const searchValue = (host: HTMLElement) =>
-  host.querySelector<HTMLInputElement>('input[placeholder="Search…"]')?.value ?? null;
-
 async function clickChoice(host: HTMLElement, label: string, option: string) {
   const trigger = Array.from(toolbar(host).querySelectorAll("button")).find((b) =>
     b.textContent?.includes(label),
@@ -196,8 +196,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("admin/sessions-by-agent-period: trocar o Período mantém busca e ordenação", () => {
-  it("7→30 dias preserva a busca ativa e o critério de ordenação", async () => {
+describe("admin/sessions-by-agent-period: a retenção keyed vale por período (F7 rodada 2)", () => {
+  it("trocar 7→30 dias não mostra as linhas do período anterior em voo; a ordenação persiste", async () => {
     state.projects = [{ project_name: "proj-1", workspace_name: "ws-1" }];
     state.sessionsByAgent = [
       { agent: "zeta-agent", sessions: 1 },
@@ -211,18 +211,34 @@ describe("admin/sessions-by-agent-period: trocar o Período mantém busca e orde
     await clickHeader(host, "Sessions");
     expect(firstRowText(host)).toContain("zeta-agent");
     expect(sortBadge(host)).toBe("1");
-    setSearch(host, "alpha");
-    await flush();
-    expect(rowCount(host), "busca filtra").toBe(1);
 
-    // O controle da barra que muda a queryKey (J1-F4/J7-F4/J10-F8).
+    // O controle da barra que muda a queryKey (J1-F4/J7-F4/J10-F8), com a
+    // consulta do período novo em voo (gate). F7 (rodada 2): a retenção é
+    // keyed por período — as linhas do período anterior NÃO podem aparecer
+    // sob o período novo enquanto a nova carga não chega (o mesmo mecanismo
+    // do A-F2 nas telas de escopo: a grade troca pelo esqueleto).
+    let release: (() => void) | undefined;
+    state.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     await clickChoice(host, "Period", "30 days");
+
+    expect(
+      rowCount(host),
+      "as linhas do período anterior saem enquanto a nova carga voa",
+    ).toBe(0);
+
+    // O dado novo chega: a grade remonta com a visão persistida (ordenação
+    // pelo `persistKey`). Em produção a busca vive na URL (`?q=`, glue das
+    // rotas — `fixr1-url-params`/`url-period-tab`); o que a grade persiste é
+    // ordenação/colunas/página.
+    release!();
+    state.gate = null;
     await flush();
 
-    expect(rowCount(host), "a grade continua montada e filtrada").toBe(1);
-    expect(searchValue(host), "busca preservada").toBe("alpha");
-    expect(sortBadge(host), "ordenação preservada").toBe("1");
-    expect(firstRowText(host), "ordenação aplicada").toContain("alpha-agent");
+    expect(rowCount(host), "grade remontada com o dado do período novo").toBe(2);
+    expect(sortBadge(host), "ordenação restaurada do persistKey").toBe("1");
+    expect(firstRowText(host), "ordenação aplicada").toContain("zeta-agent");
     dispose();
   });
 });

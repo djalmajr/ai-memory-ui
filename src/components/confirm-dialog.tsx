@@ -69,7 +69,7 @@ export function ConfirmDialog(props: {
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && !props.pending) {
+            if (event.key === "Escape") {
               // O diálogo é dono do Esc: `preventDefault` marca isso para
               // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx)
               // e `stopPropagation` impede que o Esc suba até um painel que
@@ -77,9 +77,15 @@ export function ConfirmDialog(props: {
               // num Portal dentro do painel de sessões; sem isto, cancelar a
               // confirmação fechava também o painel e perdia o destino
               // digitado).
+              //
+              // F8 (rodada 2): o `stopPropagation` roda também quando o
+              // diálogo está `pending` — um Esc durante a restauração em voo
+              // não pode subir até o RestoreDialog que o contém (a restauração
+              // segue, o resultado sumiria com o diálogo de histórico). O
+              // fechamento em si continua só quando não há operação em voo.
               event.preventDefault();
               event.stopPropagation();
-              props.onClose();
+              if (!props.pending) props.onClose();
               return;
             }
             // F5: o diálogo prende o foco — Tab/Shift+Tab circulam dentro dele.

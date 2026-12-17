@@ -109,4 +109,12 @@ describe("scope-handoffs-empty-filter: as chaves citadas não ficam em inglês n
     expect(pt.page_restore_hint).not.toContain("literalmente");
     expect(pt.page_restore_hint).toContain("detalhe");
   });
+
+  it("F9 (rodada 2): audit_col_check é o substantivo 'Verificação' em pt-BR", () => {
+    // A coluna lista o NOME da verificação (substantivo); "Verificar" é o
+    // verbo e lê como botão. Fonte canônica: o uso em `src/screens/audit.tsx`
+    // (a coluna `row.check`).
+    expect(pt.audit_col_check).not.toBe("Verificar");
+    expect(pt.audit_col_check).toBe("Verificação");
+  });
 });

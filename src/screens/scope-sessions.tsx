@@ -89,10 +89,13 @@ export function ScopeSessionsScreen(props: {
   const [heldSessions, setHeldSessions] = createSignal<
     { key: string; rows: readonly SessionSummary[] } | undefined
   >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo reativo rastreado);
+  // o `apply` só grava — ler `scopeKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
   createEffect(
-    () => list$.data?.sessions,
-    (sessions) => {
-      if (sessions !== undefined) setHeldSessions({ key: scopeKey(), rows: sessions });
+    () => ({ key: scopeKey(), rows: list$.data?.sessions }),
+    (held) => {
+      if (held.rows !== undefined) setHeldSessions(held);
     },
   );
   const heldForScope = () => {
@@ -231,12 +234,16 @@ export function ScopeSessionsScreen(props: {
     >
       <RecordedSessions />
 
-      <Show when={selected()}>
+      {/* Regression do e2e-cli (rodada 2): `keyed` remonta o painel quando a
+          sessão selecionada muda sem passar por `null` — o painel não herda
+          ordenação/busca/paginação da sessão anterior (mesmo mecanismo do
+          cartão de propostas em scope-pending). */}
+      <Show when={selected()} keyed>
         {(session) => (
           <ObservationsDrawer
             workspace={props.workspace}
             project={props.project}
-            session={session()}
+            session={session}
             onClose={closeObservations}
             onListRefetch={() => void list$.refetch()}
           />

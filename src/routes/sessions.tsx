@@ -31,8 +31,8 @@ function Screen() {
 export const Route = createFileRoute("/sessions")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { period?: string; q?: string } => {
-    // A-F1: o parser do roteador faz JSON.parse por valor — `?period=30` e
-    // `?q=123` chegam como number; `searchText` normaliza com String.
+    // F1 (rodada 2): o parseSearch próprio do roteador mantém texto como
+    // string; `searchText` é a normalização defensiva compartilhada.
     const q = searchText(search.q);
     const period = searchText(search.period);
     return {

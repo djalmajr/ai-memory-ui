@@ -2,19 +2,19 @@ import { render } from "@solidjs/web";
 import { createComponent } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// A-F1 + A-F4 (revisão A): a cola das rotas com a URL.
+// A-F1 + A-F4 (revisão A) + F1 (rodada 2): a cola das rotas com a URL.
 //
-// A-F1: o parser de busca padrão do TanStack Router faz `JSON.parse` por
-// valor — `?period=30` e `?q=123` chegam ao `validateSearch` como number e o
-// código antigo (`typeof === "string"`) os descartava: sintoma J7-F6 para
-// qualquer URL digitada/colada/de favorito. Os testes abaixo percorrem o
-// parser REAL (`defaultParseSearch`) com `?period=30`, `?q=123` e `?q=abc`
-// (e os demais parâmetros das rotas) e afirmam a normalização com String.
-// A escrita também troca de lado: `searchSerializer` (usado no `createRouter`
-// de `src/index.tsx`) escreve strings sem aspas — `?period=30`, não
-// `?period=%2230%22` — e o par serialize→parse→validateSearch devolve o
-// texto original.
-//
+// A-F1: URL digitada, colada ou de favorito não pode descartar o valor. O
+// parser próprio do roteador (`parseSearch` de `~/lib/search-params`, usado
+// pelo `createAppRouter`) só interpreta JSON quando o valor começa por `{`
+// ou `[`; todo o resto fica string — `?period=30`, `?q=123` e `?q=true`
+// chegam ao `validateSearch` como texto, e a normalização `searchText`
+// continua a defesa compartilhada (string vazia sai). Os testes abaixo
+// percorrem o parser REAL do roteador com esses valores e afirmam a
+// normalização.
+// F1 (rodada 2): a escrita (`searchSerializer`) e a volta têm de ser a
+// identidade para texto que parece número (`2.0`, `1e3`, `null`…) — a sonda
+// da revisão virou teste.
 // A-F4: a ligação de cada rota — `validateSearch` (leitura) + `navigate`
 // (escrita com `replace`, omissão do valor padrão, remoção do parâmetro ao
 // limpar) — num teste por rota. O componente da rota é executado com o
@@ -149,11 +149,10 @@ vi.mock("~/screens/scope-page", () => ({
   },
 }));
 
-import { defaultParseSearch } from "@tanstack/solid-router";
+import { searchSerializer, parseSearch, searchText } from "~/lib/search-params";
 
-// o parser real vem do módulo real do roteador (o mock preserva os exports)
-
-import { searchSerializer, searchText } from "~/lib/search-params";
+// o parser real é o do `createAppRouter` (`src/router.ts`) — o mesmo módulo
+// que o roteador de produção usa.
 
 import { Route as ActivityRoute } from "~/routes/activity";
 import { Route as BackupsRoute } from "~/routes/backups";
@@ -172,9 +171,9 @@ import { Route as SessionsRoute } from "~/routes/sessions";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-/** O parser real do roteador (`defaultParseSearch`) sobre uma query string. */
+/** O parser real do roteador (`parseSearch` do `createAppRouter`) sobre uma query string. */
 function parse(query: string): Record<string, unknown> {
-  return defaultParseSearch(query) as Record<string, unknown>;
+  return parseSearch(query) as Record<string, unknown>;
 }
 
 /** O `validateSearch` declarado na rota (o tipo do roteador é uma união de
@@ -211,17 +210,18 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe("A-F1: o parser real do roteador com valores numéricos/booleanos", () => {
-  it("defaultParseSearch entrega number/boolean — o validateSearch normaliza com String", () => {
-    // O parser real: `?period=30` vira o número 30, `?q=123` o número 123,
-    // `?q=true` o booleano true (JSON.parse por valor).
+describe("F1 (rodada 2): o parser próprio do roteador mantém texto como string", () => {
+  it("parseSearch não faz JSON.parse em escalares — o valor volta string", () => {
+    // O parser próprio (createAppRouter): só `{`/`[` viram JSON; o resto fica
+    // string — `?period=30` e `?q=123` chegam ao `validateSearch` como texto.
     const parsedPeriod = parse("?period=30");
-    expect(parsedPeriod.period).toBe(30);
-    expect(parse("?q=123").q).toBe(123);
-    expect(parse("?q=true").q).toBe(true);
+    expect(parsedPeriod.period).toBe("30");
+    expect(parse("?q=123").q).toBe("123");
+    expect(parse("?q=true").q).toBe("true");
     expect(parse("?q=abc").q).toBe("abc");
 
-    // As rotas de período normalizam: o número 30 vira o texto "30".
+    // Os parâmetros lidos como número antes (`period`) continuam aceitando a
+    // string — o conjunto de períodos é o mesmo.
     expect(validate(SessionsRoute, parsedPeriod)).toEqual({ period: "30" });
     expect(validate(ActivityRoute, parsedPeriod)).toEqual({ period: "30" });
     expect(validate(SessionsRoute, parse("?period=0"))).toEqual({
@@ -230,14 +230,14 @@ describe("A-F1: o parser real do roteador com valores numéricos/booleanos", () 
     // Fora do conjunto de períodos: descartado (comportamento antigo mantido).
     expect(validate(SessionsRoute, parse("?period=14"))).toEqual({});
 
-    // As rotas de busca normalizam: `?q=123` e `?q=true` voltam como texto.
+    // As rotas de busca: `?q=123` e `?q=true` voltam como texto.
     expect(validate(UsersRoute, parse("?q=123"))).toEqual({
       q: "123",
     });
     expect(validate(BackupsRoute, parse("?q=true"))).toEqual({
       q: "true",
     });
-    // `?q=abc` (não-JSON) já passava como string — continua passando.
+    // `?q=abc` já passava como string — continua passando.
     expect(validate(WikiRoute, parse("?q=abc"))).toEqual({
       q: "abc",
     });
@@ -259,20 +259,60 @@ describe("A-F1: o parser real do roteador com valores numéricos/booleanos", () 
   });
 
   it("a URL escrita sem aspas volta pelo parser real e o validateSearch devolve o texto", () => {
-    // Escrita (searchSerializer do createRouter): strings sem aspas.
+    // Escrita (searchSerializer do createAppRouter): strings sem aspas.
     expect(searchSerializer({ period: "30", q: "abc" })).toBe("?period=30&q=abc");
     expect(searchSerializer({ q: "123" })).toBe("?q=123");
     expect(searchSerializer({})).toBe("");
     expect(searchSerializer({ q: undefined })).toBe("");
 
-    // Simetria: o parser padrão lê `?q=123` como number — o validateSearch
-    // normaliza de volta para "123" (antes da correção o valor sumia).
+    // Simetria: o parser próprio lê `?q=123` como a string "123" — a ida e
+    // volta é a identidade (com o parser padrão o valor voltava number e o
+    // `validateSearch` normalizava; texto como `2.0` se perdia — F1r2).
     const reparsed = parse(searchSerializer({ q: "123" }));
-    expect(reparsed.q).toBe(123);
+    expect(reparsed.q).toBe("123");
     expect(validate(UsersRoute, reparsed)).toEqual({ q: "123" });
 
     // Objetos continuam JSON (o serializer só troca o comportamento das strings).
     expect(searchSerializer({ filter: { a: 1 } })).toBe("?filter=%7B%22a%22%3A1%7D");
+    expect(parse(searchSerializer({ filter: { a: 1 } }))).toEqual({ filter: { a: 1 } });
+  });
+
+  it("F1 (rodada 2): a sonda da revisão dá identidade em todos os casos", () => {
+    // A sonda da revisão da rodada 2: texto que parece número não pode se
+    // perder na ida e volta (escrita sem aspas → parse próprio →
+    // `validateSearch`). Antes do parser próprio: `1.0`→`1`, `1.10`→`1.1`,
+    // `2.0`→`2`, `1e3`→`1000`, `null`→undefined, o id longo arredondava.
+    const PROBES = [
+      "1.0",
+      "1.10",
+      "2.0",
+      "1e3",
+      "null",
+      "12345678901234567890",
+      "007",
+      "1.",
+      "-0",
+      "0.50",
+      "true",
+      "abc",
+    ];
+    for (const typed of PROBES) {
+      const url = searchSerializer({ q: typed });
+      const reparsed = parse(url);
+      expect(reparsed.q, `parse de ${JSON.stringify(typed)}`).toBe(typed);
+      const validated = validate(UsersRoute, reparsed) as { q?: string };
+      expect(validated, `validate de ${JSON.stringify(typed)}`).toEqual({ q: typed });
+      // Identidade completa: serialize → parse → validate devolve o texto.
+      expect(validated.q).toBe(typed);
+    }
+  });
+
+  it("JSON inválido começando com `{`/`[` permanece string (entrada hostil)", () => {
+    expect(parse("?q=%7Babc").q).toBe("{abc");
+    expect(parse("?q=%5B1%2C").q).toBe("[1,");
+    // JSON válido de objeto/vetor continua interpretado.
+    expect(parse("?filter=%7B%22a%22%3A1%7D")).toEqual({ filter: { a: 1 } });
+    expect(parse("?tags=%5B%22a%22%5D")).toEqual({ tags: ["a"] });
   });
 });
 

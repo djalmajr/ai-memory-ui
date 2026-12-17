@@ -73,7 +73,8 @@ export const Route = createFileRoute("/workspaces/$workspace")({
     );
   },
   validateSearch: (search: Record<string, unknown>): { tab?: WorkspaceTab } => {
-    // A-F1: normaliza com String — `?tab=` numérico/booleano não descarta.
+    // F1 (rodada 2): o parseSearch próprio mantém texto como string;
+    // `searchText` é a normalização defensiva compartilhada.
     const tab = searchText(search.tab);
     return tab === "overview" || tab === "danger" ? { tab } : {};
   },

@@ -1,0 +1,261 @@
+import { render } from "@solidjs/web";
+import type { JSX } from "@solidjs/web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Regression achada pelo e2e-cli (rodada 2): em `scope-pending.tsx`, aprovar
+// uma proposta e depois abrir outra deixa o cartão com o "aprovada" da
+// anterior, e o Rejeitar some. A A1 manteve a grade montada, e o
+// `<Show when={selected()}>` não remonta o `ProposalCard` ao trocar de
+// proposta — o estado local do cartão (outcome, reason, ask, busy) persiste
+// sobre a proposta nova. A correção é o `keyed` do Show (remonta por
+// proposta); o mesmo vale para o `ObservationsDrawer` de `scope-sessions`
+// (estado local: busca/ordenação/tipo).
+//
+// O teste aprova A, abre B SEM passar por `null` (a seleção vai de A direto
+// para B) e afirma que o campo de motivo e o Rejeitar aparecem — antes do
+// `keyed`, o cartão de B herdava o `outcome` aprovado de A: sem motivo, sem
+// Rejeitar, com a mensagem de "aprovada" de A.
+
+const state = vi.hoisted(() => ({
+  proposals: [] as Array<Record<string, unknown>>,
+  sessions: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("~/lib/query", () => ({
+  useQuery: (factory: () => { queryKey: unknown[] }) => {
+    const cfg = factory();
+    const key = (cfg.queryKey ?? []) as string[];
+    const base = {
+      error: null,
+      isError: false,
+      isPending: false,
+      refetch: vi.fn(async () => undefined),
+    };
+    if (key[0] === "admin" && key[1] === "pending-writes") {
+      return { ...base, data: state.proposals };
+    }
+    if (key[0] === "api" && key[1] === "sessions") {
+      return { ...base, data: { sessions: state.sessions, total: state.sessions.length } };
+    }
+    return { ...base, data: undefined };
+  },
+  useInvalidate: () => vi.fn(),
+}));
+
+vi.mock("~/lib/admin-api", () => ({
+  adminApprovePendingWrite: vi.fn(async (_scope: unknown, id: string) => ({
+    page_id: `p-${id}`,
+    status: "approved",
+  })),
+  adminPendingWrite: vi.fn(async () => {
+    throw new Error("not used");
+  }),
+  adminPendingWriteDiff: vi.fn(async () => {
+    throw new Error("not used");
+  }),
+  adminPendingWrites: vi.fn(async () => state.proposals),
+  adminRejectPendingWrite: vi.fn(async () => {
+    throw new Error("not used");
+  }),
+}));
+
+vi.mock("~/lib/scope-api", () => ({
+  OBSERVATION_KINDS: [],
+  labelIdentityKey: (value: string | null | undefined) => value ?? "",
+  listSessionObservations: vi.fn(async () => ({
+    elided_other_scope: 0,
+    page_size: 50,
+    records: [],
+    total: 0,
+  })),
+  listSessions: vi.fn(async () => ({ sessions: [] })),
+}));
+
+vi.mock("~/lib/auth", () => ({
+  canAdminWrite: () => true,
+  canMutate: () => true,
+  isAdminTier: () => true,
+  tier: () => "root",
+}));
+
+vi.mock("~/components/shell", () => ({
+  ScopeBreadcrumb: () => <div />,
+  Shell: (props: { children?: unknown }) => <div>{props.children as never}</div>,
+}));
+
+import { ScopePendingScreen } from "./scope-pending";
+import { ScopeSessionsScreen } from "./scope-sessions";
+
+// jsdom não tem ResizeObserver, que a ScrollArea/grade usa.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+globalThis.IntersectionObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() {
+    return [];
+  }
+} as unknown as typeof IntersectionObserver;
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () {
+  return null;
+};
+Element.prototype.setPointerCapture ??= function () {};
+Element.prototype.releasePointerCapture ??= function () {};
+Element.prototype.hasPointerCapture ??= function () {
+  return false;
+};
+Element.prototype.getAnimations ??= function () {
+  return [];
+};
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () {
+  return [];
+};
+Element.prototype.animate ??= function () {
+  return { finished: Promise.resolve(), cancel() {} } as unknown as Animation;
+};
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function flush(times = 8): Promise<void> {
+  for (let i = 0; i < times; i += 1) await tick();
+}
+
+async function mount(make: () => JSX.Element): Promise<void> {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  render(make, host);
+  await flush();
+}
+
+const text = () => document.body.textContent ?? "";
+
+function rowByTitle(title: string): HTMLElement {
+  const row = Array.from(document.querySelectorAll("tr")).find((element) =>
+    element.textContent?.includes(title),
+  );
+  expect(row, `linha ${title}`).toBeTruthy();
+  return row!;
+}
+
+function buttonByExactText(label: string, root: ParentNode = document): HTMLElement {
+  const button = Array.from(root.querySelectorAll("button")).find(
+    (element) => element.textContent?.trim() === label,
+  );
+  expect(button, `botão ${label}`).toBeTruthy();
+  return button!;
+}
+
+const PROPOSAL_A = {
+  confidence: 0.9,
+  decided_at: null,
+  id: "prop-A",
+  kind: "semantic",
+  operation: "update",
+  project_id: "pA",
+  run_id: "runA",
+  staged_at: 1,
+  status: "pending",
+  target_path: "notes/a.md",
+  title: "Proposta A",
+  workspace_id: "wsA",
+};
+
+const PROPOSAL_B = {
+  ...PROPOSAL_A,
+  id: "prop-B",
+  target_path: "notes/b.md",
+  title: "Proposta B",
+};
+
+const SESSION_A = {
+  actor_user: "user:root",
+  agent_kind: "claude-code",
+  cwd: "/tmp/a",
+  ended_at: null,
+  observation_count: 0,
+  session_id: "sessaaaa000000000000000000000000000000000000000000000000000000000",
+  started_at: "2026-12-01T07:00:00Z",
+};
+
+const SESSION_B = {
+  ...SESSION_A,
+  cwd: "/tmp/b",
+  session_id: "sessbbbb000000000000000000000000000000000000000000000000000000000",
+};
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  state.proposals = [];
+  state.sessions = [];
+  vi.clearAllMocks();
+});
+
+describe("Regression e2e-cli (rodada 2): o cartão de detalhe remonta por proposta", () => {
+  it("scope-pending: aprovar A e abrir B sem passar por null traz motivo e Rejeitar", async () => {
+    state.proposals = [PROPOSAL_A, PROPOSAL_B];
+    await mount(() => <ScopePendingScreen project="projA" workspace="wsA" />);
+
+    // Cartão de A: aprovar (diálogo de confirmação → confirm).
+    rowByTitle("Proposta A").click();
+    await flush();
+    buttonByExactText("Approve").click();
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog, "diálogo de aprovação").not.toBeNull();
+    buttonByExactText("Approve", dialog!).click();
+    await flush();
+    // A proposta A ficou aprovada: o cartão mostra o resultado e a linha de
+    // ação (motivo + Reject) some — é o estado esperado de A.
+    expect(text()).toContain("Approved · page p-prop-A");
+    expect(document.querySelector('input[placeholder="optional"]')).toBeNull();
+
+    // Abrir B SEM passar por null: a seleção vai de A direto para B.
+    rowByTitle("Proposta B").click();
+    await flush();
+
+    // O cartão de B é fresco: o campo de motivo e o Rejeitar aparecem e a
+    // mensagem de "aprovada" de A não ficou. Sem o `keyed` do Show, o cartão
+    // mantinha o `outcome` de A: sem motivo, sem Rejeitar.
+    expect(text()).toContain("Proposta B");
+    expect(document.querySelector('input[placeholder="optional"]'), "campo de motivo").not.toBeNull();
+    expect(buttonByExactText("Reject").textContent, "botão Rejeitar").toBe("Reject");
+    expect(text()).not.toContain("Approved · page p-prop-A");
+  });
+});
+
+describe("Regression e2e-cli (rodada 2): o painel de observações remonta por sessão", () => {
+  it("scope-sessions: trocar de sessão sem passar por null zera a busca do painel", async () => {
+    state.sessions = [SESSION_A, SESSION_B];
+    await mount(() => <ScopeSessionsScreen project="projA" workspace="wsA" />);
+
+    // Painel de A: digita na busca do painel.
+    rowByTitle("sessaaaa").click();
+    await flush();
+    const search = document.querySelector<HTMLInputElement>(
+      'input[placeholder="filter text"]',
+    );
+    expect(search, "campo de busca do painel").not.toBeNull();
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(search!, "abc");
+    search!.dispatchEvent(new Event("input", { bubbles: true }));
+    await flush();
+    expect(search!.value).toBe("abc");
+
+    // Trocar para B sem fechar o painel (a seleção vai de A direto para B —
+    // em browser o overlay bloqueia o clique; o mecanismo provado é a troca
+    // de seleção sem `null`, a mesma do cartão de propostas).
+    rowByTitle("sessbbbb").click();
+    await flush();
+
+    // O painel de B é fresco: a busca voltou ao vazio (sem o `keyed`, o
+    // campo mantinha "abc" da sessão anterior).
+    const searchB = document.querySelector<HTMLInputElement>(
+      'input[placeholder="filter text"]',
+    );
+    expect(searchB, "campo de busca do painel de B").not.toBeNull();
+    expect(searchB!.value).toBe("");
+  });
+});

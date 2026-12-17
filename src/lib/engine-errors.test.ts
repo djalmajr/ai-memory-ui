@@ -48,16 +48,25 @@ describe("scope-page-reader: o mapeamento de erros do engine cobre conhecido e d
     expect(classifyEngineError(new TypeError("Failed to fetch")).key).toBe("engine_error_unknown");
   });
 
-  it("engineErrorText: conhecida vira texto do catálogo; desconhecida de ApiError vira a recusa genérica", () => {
+  it("engineErrorText: conhecida vira texto do catálogo; desconhecida de ApiError vira a recusa genérica (4xx anexa o original)", () => {
     // Locale padrão dos testes é o base (en).
     expect(engineErrorText(new ApiError(404, "page not found"))).toBe("Page not found.");
     expect(engineErrorText(new ApiError(403, "admin operation is root-only in multi-user mode"))).toBe(
       "Admin operation is root-only in multi-user mode.",
     );
     expect(engineErrorText(new ApiError(401, "invalid credentials"))).toBe("Invalid credentials.");
-    // Desconhecida: o rótulo genérico, não o texto cru.
+    // Desconhecida 5xx: o rótulo genérico, não o texto cru.
     expect(engineErrorText(new ApiError(500, "walrus exceeded capacity"))).toBe(
       "The server rejected the operation.",
+    );
+    // F5 (rodada 2): 4xx fora do mapa anexa o original ao rótulo — a causa
+    // da recusa (validação, permissão) não se perde nos slots de string.
+    expect(engineErrorText(new ApiError(400, "name is required"))).toBe(
+      "The server rejected the operation. (name is required)",
+    );
+    // 403 fora do mapa (não root-only): o mesmo anexo.
+    expect(engineErrorText(new ApiError(403, "credential too young"))).toBe(
+      "The server rejected the operation. (credential too young)",
     );
     // Erro não-ApiError sem padrão conhecido mantém o texto original — não
     // é recusa do servidor (pode ser falha de rede/programação).

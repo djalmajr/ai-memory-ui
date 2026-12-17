@@ -23,7 +23,8 @@ function Screen() {
 export const Route = createFileRoute("/config")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { tab?: string } => {
-    // A-F1: normaliza com String — `?tab=` numérico/booleano não descarta.
+    // F1 (rodada 2): o parseSearch próprio mantém texto como string;
+    // `searchText` é a normalização defensiva compartilhada.
     const tab = searchText(search.tab);
     return tab === "derived" ? { tab } : {};
   },

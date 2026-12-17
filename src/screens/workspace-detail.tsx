@@ -273,7 +273,10 @@ export function WorkspaceDetailScreen(props: {
   createEffect(
     () => props.tab,
     (next) => {
-      if (next) setTab(next);
+      // F6 (rodada 2): `?tab=` ausente (navegação sem busca — paleta de
+      // comandos, link) volta para a aba padrão; o mesmo tratamento do
+      // `undefined` em scope-messages.tsx (volta a inbox).
+      setTab(next ?? "projects");
     },
   );
   // `?tab=danger` com perfil `user`: a aba não existe (gate `canAdminWrite`)

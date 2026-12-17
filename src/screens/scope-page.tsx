@@ -569,6 +569,11 @@ function RestoreDialog(props: {
         tabindex="-1"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
+          // F8 (rodada 2): a mesma checagem de alvo do painel de sessões —
+          // o diálogo só age em eventos cujo alvo está dentro dele (o
+          // ConfirmDialog de restaurar é portado para fora e dono do seu Esc;
+          // nada sobe por engano para cá).
+          if (dialog !== undefined && !dialog.contains(event.target as Node)) return;
           if (event.key === "Escape") {
             // O diálogo é dono do Esc: `preventDefault` marca isso para quem
             // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).

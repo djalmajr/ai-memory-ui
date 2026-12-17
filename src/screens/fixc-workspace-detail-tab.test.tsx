@@ -1,4 +1,5 @@
 import { render } from "@solidjs/web";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Fatia C, item 6 — detalhe do workspace:
@@ -252,5 +253,28 @@ describe("workspace-detail-projects: a coluna Ações tem nome acessível e a ab
     expect(options.validateSearch!({ tab: "projects" })).toEqual({});
     expect(options.validateSearch!({ tab: "bogus" })).toEqual({});
     expect(options.validateSearch!({})).toEqual({});
+  });
+
+  it("F6 (rodada 2): ?tab= ausente volta a Projects (navegação sem busca)", async () => {
+    const [tab, setTab] = createSignal<"danger" | "overview" | undefined>("overview");
+    const { dispose, host } = await mount(() => (
+      <WorkspaceDetailScreen tab={tab()} workspace="e2e-ws" />
+    ));
+    const overview = host.querySelector<HTMLButtonElement>('button[data-value="overview"]');
+    expect(overview?.getAttribute("aria-selected")).toBe("true");
+
+    // Navegação para a tela sem `?tab=` (paleta de comandos, link): a prop
+    // vira `undefined` e a tela volta para a aba padrão — o mesmo tratamento
+    // do `undefined` em scope-messages (volta a inbox). Sem o `?? "projects"`,
+    // a tela ficaria na aba antiga com a URL no padrão.
+    setTab(undefined);
+    await flush();
+
+    const projects = host.querySelector<HTMLButtonElement>('button[data-value="projects"]');
+    expect(
+      projects?.getAttribute("aria-selected"),
+      "a tela cai em Projects quando ?tab= some",
+    ).toBe("true");
+    dispose();
   });
 });

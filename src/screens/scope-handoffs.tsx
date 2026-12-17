@@ -74,10 +74,13 @@ export function ScopeHandoffsScreen(props: {
   const [heldRows, setHeldRows] = createSignal<
     { key: string; rows: readonly ApiHandoffEntry[] } | undefined
   >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo reativo rastreado);
+  // o `apply` só grava — ler `scopeKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
   createEffect(
-    () => list$.data?.handoffs,
-    (rows) => {
-      if (rows !== undefined) setHeldRows({ key: scopeKey(), rows });
+    () => ({ key: scopeKey(), rows: list$.data?.handoffs }),
+    (held) => {
+      if (held.rows !== undefined) setHeldRows(held);
     },
   );
   const heldForScope = () => {

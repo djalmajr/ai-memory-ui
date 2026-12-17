@@ -57,15 +57,7 @@ export function classifyEngineError(error: unknown): EngineErrorMapping {
   return { key: "engine_error_unknown", original };
 }
 
-/**
- * Mensagem localize da recusa: conhecida → texto do catálogo no idioma
- * ativo; desconhecida e `ApiError` → "O servidor recusou a operação." (o
- * texto original fica no `<details>` do `EngineError`, que é o caminho com
- * JSX; slots de string não têm como mostrar o detalhe). Outros erros sem
- * padrão conhecido (rede, TypeError…) mantêm o texto original — não são
- * recusa do servidor. A classificação é pelo texto: `signIn`/`recovery` de
- * `~/lib/auth` lançam `Error` puro com a mensagem do engine (r12-F10).
- */
+/** Texto localize de uma chave do catálogo no idioma ativo. */
 export function localizeEngineErrorKey(key: EngineErrorKey): string {
   switch (key) {
     case "engine_error_page_not_found":
@@ -83,9 +75,31 @@ export function localizeEngineErrorKey(key: EngineErrorKey): string {
   }
 }
 
+/**
+ * Mensagem localize da recusa: conhecida → texto do catálogo no idioma
+ * ativo; desconhecida e `ApiError` → "O servidor recusou a operação." — e,
+ * num 4xx fora do mapa (F5 da rodada 2), o texto original anexado ao rótulo
+ * (`O servidor recusou a operação. (<original>)`): um 400/403 de validação
+ * costuma dizer o que corrigir, e os slots de string (diálogos, alertas) não
+ * têm o `<details>` do `EngineError` para mostrar o detalhe. 5xx mantêm só o
+ * rótulo genérico (causa de infraestrutura, não acionável pelo usuário). Outros
+ * erros sem padrão conhecido (rede, TypeError…) mantêm o texto original — não
+ * são recusa do servidor. A classificação é pelo texto:
+ * `signIn`/`recovery` de `~/lib/auth` lançam `Error` puro com a mensagem do
+ * engine (r12-F10).
+ */
 export function engineErrorText(error: unknown): string {
   const mapped = classifyEngineError(error);
   if (mapped.key !== "engine_error_unknown") return localizeEngineErrorKey(mapped.key);
-  if (error instanceof ApiError) return t(() => m.engine_error_unknown());
+  if (error instanceof ApiError) {
+    const generic = t(() => m.engine_error_unknown());
+    // F5 (rodada 2): 4xx fora do mapa anexa o original ao rótulo genérico —
+    // a causa da recusa (validação, permissão) não se perde nos slots de
+    // string. O `EngineError` (JSX) continua com o original no `<details>`.
+    if (error.status >= 400 && error.status < 500) {
+      return `${generic} (${mapped.original})`;
+    }
+    return generic;
+  }
   return mapped.original;
 }

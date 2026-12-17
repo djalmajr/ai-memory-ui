@@ -70,6 +70,8 @@ vi.mock("~/components/shell", () => ({
   Shell: (props: { children?: unknown }) => <div>{props.children as never}</div>,
 }));
 
+import { ActivityScreen } from "./activity";
+import { AuditScreen } from "./audit";
 import { ScopeHandoffsScreen } from "./scope-handoffs";
 import { ScopeMessagesScreen } from "./scope-messages";
 import { ScopePendingScreen } from "./scope-pending";
@@ -340,5 +342,106 @@ describe("A-F2: o dado retido só vale para a mesma chave", () => {
     await tick();
     await tick();
     expect(text()).not.toContain("/tmp/projA-cwd-marker");
+  });
+
+  // F7 (rodada 2): o mesmo { key, rows } vale para as telas que a rodada 1
+  // não varreu — audit (escopo aplicado) e activity (período). Antes da
+  // correção, aplicar outro escopo/trocar o período mostrava os dados do
+  // estado anterior sob o filtro novo até a resposta chegar.
+
+  const FINDING_A = {
+    check: "stale-cwd",
+    confidence: "high",
+    cwd: "/tmp/projA",
+    entity_id: "ent-a",
+    entity_kind: "page",
+    landed_project: "projA",
+    landed_workspace: "wsA",
+  };
+
+  const CLIENT_A = { client: "cli-a", reads: 3, writes: 1 };
+
+  /** Valor nativo + evento de input (o caminho do jsdom para campos Solid). */
+  function fillInput(input: HTMLInputElement, value: string): void {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  it("audit: aplicar outro escopo não mostra os achados do escopo anterior", async () => {
+    h.responder = (key) => {
+      const k = key.map(String);
+      if (k[0] === "admin" && k[1] === "audit-contamination") {
+        if (k[2] === "wsB" && k[3] === "projB") return { pending: true };
+        if (k[2] === "" && k[3] === "") {
+          return { data: { findings: [FINDING_A], summary: { sessions_misbucketed: 1 } } };
+        }
+        return { data: { findings: [], summary: { sessions_misbucketed: 0 } } };
+      }
+      return { data: [] };
+    };
+    await mount(() => <AuditScreen />);
+    expect(text()).toContain("ent-a");
+
+    // O filtro de escopo (popover): wsB/projB + Aplicar — a consulta do novo
+    // escopo fica em voo.
+    const trigger = Array.from(document.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Scope"),
+    );
+    expect(trigger, "gatilho do filtro de escopo").toBeTruthy();
+    trigger!.click();
+    await flush();
+    const popover = document.querySelector('[data-slot="popover-content"]');
+    expect(popover, "popover do filtro").toBeTruthy();
+    const inputs = popover!.querySelectorAll<HTMLInputElement>("input");
+    expect(inputs.length).toBeGreaterThanOrEqual(2);
+    fillInput(inputs[0]!, "wsB");
+    fillInput(inputs[1]!, "projB");
+    // O `applyScope` lê os sinais `workspace()`/`project()` — a escrita do
+    // input é escalonada (Solid 2): sem o flush, o Apply leria o valor vazio
+    // e cairia no estado parcial.
+    await flush();
+    const apply = Array.from(popover!.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Apply",
+    );
+    expect(apply, "botão Aplicar").toBeTruthy();
+    apply!.click();
+    await flush();
+
+    // A consulta do escopo novo está em voo: os achados do escopo anterior
+    // saíram (a retenção keyed não os mostra sob o filtro novo).
+    expect(text()).not.toContain("ent-a");
+  });
+
+  it("activity: trocar o Período não mostra as linhas do período anterior", async () => {
+    h.responder = (key) => {
+      const k = key.map(String);
+      if (k[0] === "admin" && k[1] === "activity-by-client") {
+        return k[2] === "7" ? { data: [CLIENT_A] } : { pending: true };
+      }
+      return { data: [] };
+    };
+    await mount(() => <ActivityScreen onQueryChange={() => {}} />);
+    expect(text()).toContain("cli-a");
+
+    // O controle da barra que muda a queryKey (período).
+    const trigger = Array.from(
+      document.querySelectorAll('[role="toolbar"] button'),
+    ).find((b) => b.textContent?.includes("Period")) as HTMLButtonElement | undefined;
+    expect(trigger, "gatilho do Período").toBeTruthy();
+    trigger!.click();
+    await flush();
+    const popover = document.querySelector('[data-slot="popover-content"]');
+    expect(popover, "popover do Período").toBeTruthy();
+    const option = Array.from(popover!.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "30 days",
+    );
+    expect(option, "opção 30 dias").toBeTruthy();
+    option!.click();
+    await flush();
+
+    // A consulta do período novo está em voo: as linhas do período anterior
+    // saíram (a retenção keyed não as mostra sob o período novo).
+    expect(text()).not.toContain("cli-a");
   });
 });

@@ -101,10 +101,13 @@ export function ScopeMessagesScreen(props: {
   const [heldMessages, setHeldMessages] = createSignal<
     { key: string; rows: readonly AgentMessageView[] } | undefined
   >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo e aba reativos
+  // rastreados); o `apply` só grava — ler `heldKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
   createEffect(
-    () => list$.data,
-    (messages) => {
-      if (messages !== undefined) setHeldMessages({ key: heldKey(), rows: messages });
+    () => ({ key: heldKey(), rows: list$.data }),
+    (held) => {
+      if (held.rows !== undefined) setHeldMessages(held);
     },
   );
   const heldForScope = () => {

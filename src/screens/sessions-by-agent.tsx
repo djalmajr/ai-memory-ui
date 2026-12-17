@@ -173,15 +173,26 @@ export function SessionsByAgentScreen(props: {
   // permanece montada com as linhas anteriores enquanto a chave nova
   // carrega (a busca e a ordenação não zeram na troca — decisão 1 do brief
   // A1; IDs J1-F4/J7-F4).
-  const [heldRows, setHeldRows] = createSignal<readonly AgentAggregate[] | undefined>(undefined);
+  // F7 (rodada 2): a retenção vale só para o MESMO período (a chave da
+  // consulta) — o dado fica guardado com a chave do período e só é usado
+  // quando a chave guardada é igual à atual. Trocar o período não mostra mais
+  // as linhas do período anterior sob o seletor novo enquanto a nova carga não
+  // chega.
+  const [heldRows, setHeldRows] = createSignal<
+    { key: string; rows: readonly AgentAggregate[] } | undefined
+  >(undefined);
   createEffect(
-    () => q.data,
-    (rows) => {
-      if (rows !== undefined) setHeldRows(rows);
+    () => ({ key: String(sinceDays()), rows: q.data }),
+    (held) => {
+      if (held.rows !== undefined) setHeldRows(held);
     },
   );
+  const heldForPeriod = (): readonly AgentAggregate[] | undefined => {
+    const held = heldRows();
+    return held !== undefined && held.key === String(sinceDays()) ? held.rows : undefined;
+  };
 
-  const rows = () => q.data ?? heldRows() ?? [];
+  const rows = () => q.data ?? heldForPeriod() ?? [];
 
   return (
     <Shell
@@ -192,7 +203,7 @@ export function SessionsByAgentScreen(props: {
       level="server"
     >
       <Show
-        when={!(q.isPending && q.data === undefined && heldRows() === undefined)}
+        when={!(q.isPending && q.data === undefined && heldForPeriod() === undefined)}
         fallback={<LoadingBlock />}
       >
         <Show

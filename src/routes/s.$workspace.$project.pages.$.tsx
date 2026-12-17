@@ -20,7 +20,8 @@ function Screen() {
 export const Route = createFileRoute("/s/$workspace/$project/pages/$")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { mode?: "edit" } => ({
-    // A-F1: normaliza com String — o parser do roteador faz JSON.parse.
+    // F1 (rodada 2): o parseSearch próprio mantém texto como string; `searchText`
+    // é a normalização defensiva compartilhada.
     mode: searchText(search.mode) === "edit" ? "edit" : undefined,
   }),
 });

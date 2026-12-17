@@ -27,8 +27,8 @@ function Screen() {
 export const Route = createFileRoute("/s/$workspace/$project/")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { q?: string } => {
-    // A-F1: o parser do roteador faz JSON.parse por valor — `?q=123` chega
-    // como number; `searchText` normaliza com String.
+    // F1 (rodada 2): o parseSearch próprio do roteador mantém texto como
+    // string; `searchText` é a normalização defensiva compartilhada.
     const q = searchText(search.q);
     return q !== undefined ? { q } : {};
   },

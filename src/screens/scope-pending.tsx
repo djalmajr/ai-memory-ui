@@ -84,10 +84,13 @@ export function ScopePendingScreen(props: {
   const [heldProposals, setHeldProposals] = createSignal<
     { key: string; rows: readonly ProposalSummary[] } | undefined
   >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo reativo rastreado);
+  // o `apply` só grava — ler `scopeKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
   createEffect(
-    () => list$.data,
-    (proposals) => {
-      if (proposals !== undefined) setHeldProposals({ key: scopeKey(), rows: proposals });
+    () => ({ key: scopeKey(), rows: list$.data }),
+    (held) => {
+      if (held.rows !== undefined) setHeldProposals(held);
     },
   );
   const heldForScope = () => {
@@ -199,12 +202,17 @@ export function ScopePendingScreen(props: {
           />
           {/* O engine devolve um array puro, clamp 1..200, sem cursor. */}
           <p class="text-xs text-muted-foreground">{t(() => m.pending_no_cursor())}</p>
-          <Show when={selected()}>
+          {/* Regression do e2e-cli (rodada 2): `keyed` remonta o cartão quando
+              a proposta selecionada muda sem passar por `null` (aprovar A e
+              abrir B direto). Sem isto o cartão mantinha o estado local de A
+              (`outcome` aprovado, motivo, botões) sobre a proposta B — o
+              "aprovada" da anterior e o Rejeitar sumindo. */}
+          <Show when={selected()} keyed>
             {(proposal) => (
               <ProposalCard
                 expanded
                 project={props.project}
-                proposal={proposal()}
+                proposal={proposal}
                 workspace={props.workspace}
                 onSettled={() => {
                   void list$.refetch();
