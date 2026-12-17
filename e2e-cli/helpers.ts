@@ -203,3 +203,103 @@ export async function createHookSession(
     await sleep(SESSION_POLL_INTERVAL_MS);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Sessão root fora do browser (jornadas de escrita do admin): os testes
+// criam e apagam os próprios dados na API do engine descartável do harness.
+// O login usa a conta root do seed (arquivo ignorado, modo 600); nenhum
+// segredo é impresso — os helpers só devolvem nomes/ids e descartam senhas.
+//
+// Superfície confirmada por sonda no engine descartável (porta 49413):
+// - criação de usuário humano é `POST /admin/human-users` (a UI ainda chama
+//   `POST /admin/users`, que devolve 405 — defeito registrado no relatório);
+// - `POST /admin/write-page` cria workspace+projeto se não existirem;
+// - mutações exigem o cookie `ai_memory_csrf` espelhado em `X-CSRF-Token`.
+
+export interface EngineAdmin {
+  /** Chamada autenticada em `/admin/*` (cookie de sessão + CSRF). Lança fora de 2xx. */
+  call<T>(method: string, path: string, body?: unknown): Promise<T>;
+  /** Cria usuário humano no endpoint real do engine; a senha temporária é descartada. */
+  createHumanUser(username: string): Promise<void>;
+  /** Escreve uma página; `write-page` cria o workspace+projeto se ainda não existirem. */
+  writePage(workspace: string, project: string, path: string, body: string): Promise<void>;
+  /** Apaga um workspace com `force`; usado na limpeza dos dados criados pelo teste. */
+  deleteWorkspace(workspace: string): Promise<void>;
+}
+
+export async function engineAdmin(): Promise<EngineAdmin> {
+  const seeded = seededCredentials();
+  const base = seeded.baseUrl.replace(/\/?web\/?$/, "");
+  const root = seeded.users.root;
+  const jar = new Map<string, string>();
+  const absorb = (response: Response): void => {
+    for (const raw of response.headers.getSetCookie()) {
+      const [pair] = raw.split(";");
+      const idx = pair.indexOf("=");
+      if (idx > 0) jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+    }
+  };
+  const request = async (method: string, path: string, body?: unknown): Promise<Response> => {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      Cookie: [...jar].map(([key, value]) => `${key}=${value}`).join("; "),
+    };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const csrf = jar.get("ai_memory_csrf");
+    if (csrf !== undefined && method !== "GET") headers["X-CSRF-Token"] = csrf;
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    absorb(response);
+    return response;
+  };
+
+  const login = await request("POST", "/auth/login", {
+    username: root.username,
+    password: root.password,
+  });
+  if (!login.ok) {
+    throw new Error(`engineAdmin: login root falhou: ${login.status}`);
+  }
+  await login.arrayBuffer();
+
+  const call = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    const response = await request(method, path, body);
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(
+        `engineAdmin: ${method} ${path} falhou: ${response.status} ${text.slice(0, 200)}`,
+      );
+    }
+    const text = await response.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  };
+
+  return {
+    call,
+    createHumanUser: async (username: string): Promise<void> => {
+      await call("POST", "/admin/human-users", { username, role: "user" });
+    },
+    writePage: async (
+      workspace: string,
+      project: string,
+      path: string,
+      body: string,
+    ): Promise<void> => {
+      await call("POST", "/admin/write-page", {
+        workspace,
+        project,
+        path,
+        body,
+        tier: "semantic",
+        tags: [],
+        pinned: false,
+      });
+    },
+    deleteWorkspace: async (workspace: string): Promise<void> => {
+      await call("POST", "/admin/delete-workspace", { workspace, force: true });
+    },
+  };
+}

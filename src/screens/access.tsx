@@ -6,6 +6,7 @@ import { Button } from "~/components/button";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
@@ -789,57 +790,6 @@ export function CreateApiCredentialDialog(props: {
           </Button>
         </div>
       </form>
-    </Modal>
-  );
-}
-
-function ConfirmNameDialog(props: {
-  title: string;
-  body: string;
-  target: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  pending?: boolean;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [error, setError] = createSignal<string | null>(null);
-
-  const submit = async () => {
-    if (props.pending) return;
-    setError(null);
-    try {
-      await props.onConfirm();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
-    }
-  };
-
-  return (
-    <Modal title={props.title} onClose={props.onClose}>
-      <div class="flex flex-col gap-4">
-        <p class="text-xs text-muted-foreground">{props.body}</p>
-        <Show when={error()}>
-          {(message) => (
-            <p class="text-xs text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={props.onClose}>
-            {t(() => m.users_cancel())}
-          </Button>
-          <Button
-            type="button"
-            variant={props.destructive ? "destructive" : "default"}
-            disabled={props.pending}
-            onClick={() => void submit()}
-          >
-            {props.confirmLabel}
-          </Button>
-        </div>
-      </div>
     </Modal>
   );
 }

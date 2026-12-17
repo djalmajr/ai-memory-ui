@@ -26,10 +26,15 @@ describe("multi-sort-by-priority", () => {
     await screen.getByText("e2e-root").waitFor();
 
     // Ordem dos usernames lida do DOM: a primeira célula de cada linha do corpo.
+    // A fatia #32a rodada 2 cria contas próprias (o engine não apaga usuários);
+    // a prova da ordenação continua forte: a ordem RELATIVA das contas semeadas
+    // tem de bater exatamente — um mutante na ordenação inverte essa ordem e
+    // mata este teste (contas de fora da semente são filtradas, não ordenadas).
+    const seededAccounts = ["e2e-root", "e2e-common", "e2e-firstlogin", "e2e-pwchange"];
     const usernamesInOrder = async (): Promise<string[]> =>
-      (await browser.locator("tbody tr td:first-child").allTextContents()).map((text) =>
-        text.trim(),
-      );
+      (await browser.locator("tbody tr td:first-child").allTextContents())
+        .map((text) => text.trim())
+        .filter((name) => seededAccounts.includes(name));
 
     // Passo 1: sem ordenação aplicada.
     await screen.getByRole("button", /Ordenar/).tap();

@@ -99,6 +99,11 @@ describe("backups-checkpoints", { session: "root" }, () => {
     // página semeadas, não o prompt de uma sessão.
     const seeded = seededCredentials();
     const seededPageCommit = `write-page ${seeded.workspace}/${seeded.project}: notes/e2e-seed.md`;
+    // Os commits acumulam a cada seed e a grade pagina 15 por página: em vez
+    // de fixar a posição, busca o caminho na grade (a busca é client-side
+    // sobre os 100 checkpoints carregados) — acha o commit em qualquer
+    // página (decisão 5 da fatia #32a rodada 2).
+    await screen.getByPlaceholder("Buscar…").fill("notes/e2e-seed.md");
     await expect(
       screen.getByRole("row").filter({ hasText: seededPageCommit }).first(),
     ).toBeVisible();
@@ -127,9 +132,18 @@ describe("config-general-derived-tabs", { session: "root" }, () => {
     await expect(screen.getByText("Bind")).toBeVisible();
     await expect(screen.getByText("Provedores")).toBeVisible();
 
-    // Ação de leitura: aba dos índices derivados (vazia para o seed).
+    // Ação de leitura: aba dos índices derivados. Os contadores aparecem
+    // sempre; a grade de triples fica vazia num volume novo e ganha linhas
+    // quando o engine termina o backfill de embeddings, então o teste aceita
+    // os dois estados da grade.
     await screen.getByRole("tab", "Índices derivados").tap();
-    await expect(screen.getByText("Nenhum triple armazenado.")).toBeVisible();
+    await expect(screen.getByText("FTS de páginas")).toBeVisible();
+    await expect(screen.getByText("Embeddings")).toBeVisible();
+    await expect(
+      screen
+        .getByText("Nenhum triple armazenado.")
+        .or(screen.getByRole("columnheader", "Modelo")),
+    ).toBeVisible();
 
     await screen.getByRole("tab", "Geral").tap();
     await expect(screen.getByText("Identidade")).toBeVisible();
@@ -179,6 +193,10 @@ describe("server-ops-checkpoints", { session: "root" }, () => {
     const seededPageCommit = `write-page ${seeded.workspace}/${seeded.project}: notes/e2e-seed.md`;
     const card = browser.locator('section:has(h2:text-is("Checkpoints"))');
     await card.getByRole("button", "Executar").tap();
+    // Busca na tabela do cartão em vez de posição: o cartão carrega os 100
+    // commits mais recentes (a mesma janela da grade de Backups) e a tabela
+    // pagina; a busca acha o commit da página semeada sem depender da posição.
+    await card.getByPlaceholder("Buscar…").fill("notes/e2e-seed.md");
     await expect(
       card.getByRole("row").filter({ hasText: seededPageCommit }).first(),
     ).toBeVisible();
