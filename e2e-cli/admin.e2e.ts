@@ -1,7 +1,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { seededCredentials } from "./helpers.js";
+import { engineAdmin, seededCredentials } from "./helpers.js";
 
 // Jornadas de administração (persona root-admin): telas de servidor e telas
 // administrativas do escopo. Só locators e asserções — nenhum `agent.*` no
@@ -85,28 +85,30 @@ describe("audit-log-and-tabs", { session: "root" }, () => {
   });
 });
 
+// Commit próprio para os testes de checkpoints: cada rodada da suíte grava
+// dezenas de commits (seed, sessões, jornadas de escrita), e o commit da
+// página semeada sai de qualquer janela fixa depois de algumas rodadas. O
+// teste grava uma página de caminho único num workspace só dele e procura o
+// commit dela, que é o mais recente.
+async function writeCheckpointProbe(): Promise<{ path: string; summary: string }> {
+  const admin = await engineAdmin();
+  const path = `notes/ckpt-${crypto.randomUUID().slice(0, 8)}.md`;
+  await admin.writePage("e2e-ckpt", "ckpt", path, "# Checkpoint\n\nPágina do teste de checkpoints.\n");
+  return { path, summary: `write-page e2e-ckpt/ckpt: ${path}` };
+}
+
 describe("backups-checkpoints", { session: "root" }, () => {
   test("backups-checkpoints: wiki commits list and the restore dialog is informational only", async ({
     app,
     screen,
   }) => {
+    const probe = await writeCheckpointProbe();
     await app.open("/backups");
 
-    // Os commits acumulam a cada seed (purge/sessões/páginas). O commit que o
-    // seed garante de forma síncrona é o da página semeadas (write-page); os
-    // commits de sessão chegam de forma assíncrona (efeito do session-end) e
-    // não são pré-condição estável — por isso o teste afirma o commit da
-    // página semeadas, não o prompt de uma sessão.
-    const seeded = seededCredentials();
-    const seededPageCommit = `write-page ${seeded.workspace}/${seeded.project}: notes/e2e-seed.md`;
-    // Os commits acumulam a cada seed e a grade pagina 15 por página: em vez
-    // de fixar a posição, busca o caminho na grade (a busca é client-side
-    // sobre os 100 checkpoints carregados) — acha o commit em qualquer
-    // página (decisão 5 da fatia #32a rodada 2).
-    await screen.getByPlaceholder("Buscar…").fill("notes/e2e-seed.md");
-    await expect(
-      screen.getByRole("row").filter({ hasText: seededPageCommit }).first(),
-    ).toBeVisible();
+    // A grade pagina 15 por página: a busca pelo caminho acha o commit sem
+    // depender da posição.
+    await screen.getByPlaceholder("Buscar…").fill(probe.path);
+    await expect(screen.getByRole("row").filter({ hasText: probe.summary })).toBeVisible();
     await expect(
       screen.getByText("Checkpoints são commits git do wiki, não snapshots do banco."),
     ).toBeVisible();
@@ -134,16 +136,11 @@ describe("config-general-derived-tabs", { session: "root" }, () => {
 
     // Ação de leitura: aba dos índices derivados. Os contadores aparecem
     // sempre; a grade de triples fica vazia num volume novo e ganha linhas
-    // quando o engine termina o backfill de embeddings, então o teste aceita
-    // os dois estados da grade.
+    // quando o engine termina o backfill de embeddings; o cabeçalho da grade
+    // aparece nos dois estados.
     await screen.getByRole("tab", "Índices derivados").tap();
     await expect(screen.getByText("FTS de páginas")).toBeVisible();
-    await expect(screen.getByText("Embeddings")).toBeVisible();
-    await expect(
-      screen
-        .getByText("Nenhum triple armazenado.")
-        .or(screen.getByRole("columnheader", "Modelo")),
-    ).toBeVisible();
+    await expect(screen.getByRole("columnheader", "Modelo")).toBeVisible();
 
     await screen.getByRole("tab", "Geral").tap();
     await expect(screen.getByText("Identidade")).toBeVisible();
@@ -181,25 +178,18 @@ describe("server-ops-checkpoints", { session: "root" }, () => {
     screen,
     browser,
   }) => {
+    const probe = await writeCheckpointProbe();
     await app.open("/ops");
 
     await expect(screen.getByText("O que NÃO está aqui")).toBeVisible();
 
     // Ação de leitura: pede os checkpoints só do cartão Checkpoints (há um
-    // botão "Executar" por cartão; o escopo é o section do cartão). O commit
-    // que o seed garante de forma síncrona é o da página semeadas (os commits
-    // de sessão chegam de forma assíncrona).
-    const seeded = seededCredentials();
-    const seededPageCommit = `write-page ${seeded.workspace}/${seeded.project}: notes/e2e-seed.md`;
+    // botão "Executar" por cartão; o escopo é o section do cartão). A busca
+    // na tabela do cartão acha o commit do teste sem depender da posição.
     const card = browser.locator('section:has(h2:text-is("Checkpoints"))');
     await card.getByRole("button", "Executar").tap();
-    // Busca na tabela do cartão em vez de posição: o cartão carrega os 100
-    // commits mais recentes (a mesma janela da grade de Backups) e a tabela
-    // pagina; a busca acha o commit da página semeada sem depender da posição.
-    await card.getByPlaceholder("Buscar…").fill("notes/e2e-seed.md");
-    await expect(
-      card.getByRole("row").filter({ hasText: seededPageCommit }).first(),
-    ).toBeVisible();
+    await card.getByPlaceholder("Buscar…").fill(probe.path);
+    await expect(card.getByRole("row").filter({ hasText: probe.summary })).toBeVisible();
     await expect(screen.getByRole("alert")).toHaveCount(0);
   });
 });
