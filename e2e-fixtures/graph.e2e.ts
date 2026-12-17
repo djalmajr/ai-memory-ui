@@ -27,13 +27,18 @@ import type { Browser } from "@e2e-dev/web";
 //   config `e2e.graph.config.ts` (porta 5202, `--strictPort`, sem
 //   `VITE_FIXTURES`). `server-lifecycle.ts`/`.spec.ts` saíram junto.
 // - Portão de avisos: `page.on("console")` vira `browser.addInitScript`
-//   gravando `console.warn`, `console.error` e erros de página (`window`
-//   `error`) num array em `window`, persistido por evento no sessionStorage
-//   da aba (mesma sobrevivência entre cargas do `page.on` do Playwright;
-//   storage com try/catch — o init script roda em documento sem storage).
-//   A coleta é lida com `browser.evaluate` a cada carga; a subtração do
-//   baseline por navegação fica igual. Um teste próprio prova que o coletor
-//   vê um `console.warn` emitido na página.
+//   gravando `console.warn`, `console.error`, erros de página (`window`
+//   `error`) e promessas rejeitadas sem tratamento (`unhandledrejection`,
+//   gravados como `pageerror: <reason>`) num array em `window`, persistido
+//   por evento no sessionStorage da aba (mesma sobrevivência entre cargas do
+//   `page.on` do Playwright; storage com try/catch — o init script roda em
+//   documento sem storage). As falhas de rede/recurso da carga (status
+//   ≥ 400 ou status 0 sem bytes transferidos — a faixa que o console do
+//   browser reportava como `Failed to load resource` no Playwright original)
+//   entram pela Resource Timing na mesma leitura. A coleta é lida com
+//   `browser.evaluate` a cada carga; a subtração do baseline por navegação
+//   fica igual. Um teste próprio prova que o coletor vê as quatro sondas
+//   emitidas na página.
 // - Sem `waitForTimeout` (os 14 pontos viraram espera de estado): `expect.poll`
 //   sobre a sonda de pixels, sobre o estado do Cytoscape (`browser.evaluate`)
 //   ou asserção de locator; a espera da animação/zoom do Cytoscape vira poll
@@ -213,20 +218,44 @@ const graphLogCollector = () => {
         // idem.
       }
     });
+    // O `pageerror` do Playwright original via também promessas rejeitadas
+    // sem tratamento; o evento `error` da janela não pega isso.
+    window.addEventListener("unhandledrejection", (event) => {
+      try {
+        push("pageerror", String(event.reason));
+      } catch {
+        // idem.
+      }
+    });
   } catch {
     // Documento hostil ao init script: o coletor fica inert.
   }
 };
 
 // Todos os avisos registrados nesta aba (acumula entre cargas, como o
-// `page.on` do original), lidos com `browser.evaluate`.
+// `page.on` do original), lidos com `browser.evaluate`. A leitura junta as
+// duas fontes do portão numa só: o array do coletor (console.warn/error,
+// erros de página e promessas rejeitadas) e as falhas de rede da Resource
+// Timing — status ≥ 400 ou status 0 sem bytes transferidos, a faixa que o
+// Chrome reportava ao console como `Failed to load resource` (o portão do
+// Playwright original via essas falhas; o init script sozinho, não).
 async function readAllLogs(browser: Browser): Promise<string[]> {
   return browser.evaluate((key: string) => {
+    let logs: string[] = [];
     try {
-      return JSON.parse(sessionStorage.getItem(key) ?? "[]") as string[];
+      logs = JSON.parse(sessionStorage.getItem(key) ?? "[]") as string[];
     } catch {
-      return [];
+      // Storage indisponível: as falhas de rede valem sozinhas nesta leitura.
     }
+    const failed = performance
+      .getEntriesByType("resource")
+      .filter(
+        (entry) =>
+          entry.responseStatus >= 400 ||
+          (entry.responseStatus === 0 && entry.transferSize === 0 && entry.decodedBodySize === 0),
+      )
+      .map((entry) => `network: ${entry.responseStatus} ${entry.name}`);
+    return [...logs, ...failed];
   }, GRAPH_LOGS_KEY);
 }
 
@@ -1092,15 +1121,51 @@ test("graph: chave longa sem espaços quebra dentro da caixa (tema escuro), sem 
 });
 
 // O portão `warnings == []` de todos os testes acima depende do coletor do
-// init script: este teste prova o mecanismo isoladamente — emite um
-// `console.warn` na página e afirma que o coletor o vê (o aviso não pode ser
-// um aviso real do app: é emitido depois da carga, pelo teste).
-test("graph: o portão de avisos vê um console.warn emitido na página", async ({ app, browser }) => {
+// init script: este teste prova o mecanismo isoladamente — emite na página
+// uma sonda de cada ramo (console.warn, console.error, erro não capturado e
+// promessa rejeitada) e afirma as quatro no coletor (as sondas não podem ser
+// avisos reais do app: são emitidas depois da carga, pelo teste).
+test("graph: o portão de avisos vê console.warn, console.error, erro não capturado e promessa rejeitada", async ({
+  app,
+  browser,
+}) => {
   await openGraph(app, browser, "light");
   await browser.evaluate(() => {
     console.warn("gate probe warning");
+    console.error("gate probe error");
+    setTimeout(() => {
+      throw new Error("gate probe pageerror");
+    }, 0);
+    void Promise.reject(new Error("gate probe rejection"));
     return "ok";
   });
-  const logs = await readAllLogs(browser);
-  expect(logs.some((line) => line.includes("gate probe warning"))).toBe(true);
+  // O erro não capturado e a rejeição chegam de forma assíncrona (o throw do
+  // setTimeout é macrotask; a rejeição sem tratamento dispara a partir da
+  // microtask): espera o coletor os ver em vez de ler uma única vez.
+  await expect
+    .poll(
+      async () => {
+        const logs = (await readAllLogs(browser)).join("\n");
+        return (
+          logs.includes("warn: gate probe warning") &&
+          logs.includes("error: gate probe error") &&
+          logs.includes("pageerror: Uncaught Error: gate probe pageerror") &&
+          logs.includes("pageerror: Error: gate probe rejection")
+        );
+      },
+      { timeout: 10_000, intervals: [200] },
+    )
+    .toBe(true);
+  // O formato de cada ramo, sem ambiguidade: `event.message` do erro não
+  // capturado leva o prefixo `Uncaught`; `String(reason)` da rejeição leva a
+  // classe do erro.
+  const probes = (await readAllLogs(browser)).filter((line) => line.includes("gate probe"));
+  expect(probes.sort()).toEqual(
+    [
+      "error: gate probe error",
+      "pageerror: Error: gate probe rejection",
+      "pageerror: Uncaught Error: gate probe pageerror",
+      "warn: gate probe warning",
+    ].sort(),
+  );
 });

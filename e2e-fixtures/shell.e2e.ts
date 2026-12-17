@@ -1,4 +1,5 @@
 import { test } from "@e2e-dev/web";
+import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 
 // A6 — shell da IA v2 contra dados de fixture (workspace "centralit").
@@ -18,7 +19,12 @@ import { expect } from "e2e";
 // - `page.on("pageerror")` vira `browser.addInitScript` gravando num array em
 //   `window` + `browser.evaluate`; a coleta é por carga de página (o init
 //   script zera o array a cada navegação, como o array do Playwright por
-//   página) e o acesso a storage leva try/catch.
+//   página) e o acesso a storage leva try/catch. O coletor também vê as
+//   promessas rejeitadas sem tratamento (`unhandledrejection`, gravadas como
+//   `pageerror: <reason>`) — o `pageerror` do Playwright original via as duas.
+//   A leitura do portão junta o array com as falhas de rede da Resource
+//   Timing (status ≥ 400 ou status 0 sem bytes), a faixa que o console do
+//   browser reportava como `Failed to load resource`.
 // - `ControlOrMeta+KeyK` vira `ControlOrMeta+k`: a gramática de teclas do e2e
 //   (`KEY_NAMES` + um caractere imprimível) não tem os códigos físicos
 //   `Key*`; o listener da app compara `event.key.toLowerCase() === "k"`
@@ -35,6 +41,26 @@ declare global {
   interface Window {
     __pageErrors?: string[];
   }
+}
+
+// Leitura do portão do teste do `%` numa função só: a fila do coletor (erro
+// não capturado e promessa rejeitada) + as falhas de rede da carga pela
+// Resource Timing — status ≥ 400 ou status 0 sem bytes transferidos, a faixa
+// que o console do browser reportava como `Failed to load resource` no
+// Playwright original.
+async function readGateLogs(browser: Browser): Promise<string[]> {
+  return browser.evaluate(() => {
+    const errors = window.__pageErrors ?? [];
+    const failed = performance
+      .getEntriesByType("resource")
+      .filter(
+        (entry) =>
+          entry.responseStatus >= 400 ||
+          (entry.responseStatus === 0 && entry.transferSize === 0 && entry.decodedBodySize === 0),
+      )
+      .map((entry) => `network: ${entry.responseStatus} ${entry.name}`);
+    return [...errors, ...failed];
+  });
 }
 
 test("shell: sidebar de servidor mostra os grupos e itens do protótipo", async ({ app, screen }) => {
@@ -177,9 +203,14 @@ test("legacy-project-url-cutover: redirect não estoura com percent solto no cam
     window.addEventListener("error", (event) => {
       window.__pageErrors!.push(event.message);
     });
+    // O `pageerror` do Playwright original via também promessas rejeitadas
+    // sem tratamento; o evento `error` da janela não pega isso.
+    window.addEventListener("unhandledrejection", (event) => {
+      window.__pageErrors!.push(`pageerror: ${String(event.reason)}`);
+    });
   });
   await app.open("/projects/centralit/smart-city/pages/notes/100%25.md");
   await expect(browser).toHaveURL(/\/s\/centralit\/smart-city\/pages\/notes\//);
-  const errors = await browser.evaluate(() => window.__pageErrors ?? []);
+  const errors = await readGateLogs(browser);
   expect(errors).toEqual([]);
 });

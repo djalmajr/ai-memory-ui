@@ -22,6 +22,12 @@ const PORT = 5201;
 
 export default {
   tests: ["e2e-fixtures/**/*.e2e.ts", "!e2e-fixtures/graph.e2e.ts"],
+  // `output` próprio: as duas configs do `npm run test:e2e:fixtures` senão
+  // escrevem no mesmo `.e2e/` padrão e a segunda apaga o `report.json` e os
+  // traces da primeira (o `--last-failed` lê o relatório errado). O
+  // `.e2e/*` do `.gitignore` já cobre a subpasta; `.e2e/cache/` continua
+  // fora do ignore (a exceção reinclude o replay versionado).
+  output: ".e2e/fixtures",
   targets: [
     {
       name: "fixtures",

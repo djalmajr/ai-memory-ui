@@ -25,6 +25,10 @@ const PORT = 5202;
 
 export default {
   tests: ["e2e-fixtures/graph.e2e.ts"],
+  // `output` próprio: ver a nota em `e2e.fixtures.config.ts` — sem ele, as
+  // duas configs do `npm run test:e2e:fixtures` dividem o `.e2e/` padrão e a
+  // segunda run apaga o report e os traces da primeira.
+  output: ".e2e/graph",
   timeout: 180_000,
   targets: [
     {

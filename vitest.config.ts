@@ -6,7 +6,7 @@ import { defineConfig } from "vitest/config";
 // Config dedicada aos testes unitários (lib/* puros + componentes Solid).
 // Separada do vite.config.ts de propósito: não carrega tailwind/router/paraglide,
 // que são irrelevantes p/ os testes de unidade e só adicionam custo/ruído.
-// Os e2e (Playwright, e2e/*.spec.ts) são excluídos — rodam via `npm run test:e2e`.
+// Os e2e (`e2e-cli/` e `e2e-fixtures/`, `*.e2e.ts`) ficam fora do `include` — rodam via `npm run test:e2e:cli` e `npm run test:e2e:fixtures`.
 export default defineConfig({
   plugins: [solid()],
   resolve: {

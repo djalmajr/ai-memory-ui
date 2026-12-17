@@ -31,10 +31,10 @@ toda a validação roda localmente, antes do PR.
   `index.html` são mais novos que o dist. Reset total da árvore:
   `npm run e2e:engine -- down -v` (ou `reset`) — derruba o container e
   remove o volume do projeto desta árvore; `down` sem `-v` só derruba.
-- Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`,
-  `playwright-report/`), rode `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as senhas do seed nos
-  textos de `.e2e/`/`test-results/`/`playwright-report/`, remove capturas
-  de tela, traces e diretórios `sessions/`.
+- Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`), rode
+  `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as
+  senhas do seed nos textos de `.e2e/`/`test-results/`, remove capturas de
+  tela, traces e diretórios `sessions/`.
 
 ## Test layers
 
