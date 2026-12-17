@@ -144,9 +144,9 @@ describe("scope-pending-approve-reject", { session: "root" }, () => {
       await app.open(`/s/${seeded.workspace}/${project}/pending`);
       await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
       await stageCuratorProposal(api, project);
-      await screen.getByRole("button", /^status /).tap();
+      await screen.getByRole("button", /^Status /).tap();
       await screen.getByRole("button", "todos").tap();
-      await expect(screen.getByRole("button", /^status /)).toContainText("todos");
+      await expect(screen.getByRole("button", /^Status /)).toContainText("todos");
 
       // Rejeitar com motivo (a linha da segunda é a operação "update"): a
       // confirmação e a proposta sai da fila.
@@ -309,15 +309,23 @@ describe("scope-sessions-purge-move", { session: "root" }, () => {
 
       // Mover: projeto destino, pré-visualização (dry-run) e confirmação.
       await moveRow.tap();
-      const drawer = screen.getByRole("complementary");
+      const drawer = screen.getByRole("dialog", "Observações");
       await drawer.getByRole("heading", "Observações").waitFor();
       await drawer.getByPlaceholder("Projeto destino").fill(dest);
       await drawer.getByRole("button", "Pré-visualizar").tap();
-      // O relatório do dry-run é o <pre> dentro da seção de operações do painel
-      // (o <pre> das observações fica fora dela).
-      await browser.locator("aside section pre").waitFor();
+      // O resumo legível da prévia (r3-F8): de → para e contagens; o JSON do
+      // relatório fica no detalhe "Detalhes técnicos" (fechado).
+      await expect(
+        drawer.getByText(
+          new RegExp(`${seeded.workspace}/${project} → ${seeded.workspace}/${dest}: \\d+ observações`),
+        ),
+      ).toBeVisible();
+      await drawer.getByText("Detalhes técnicos").tap();
+      await expect(browser.locator("aside section pre")).toContainText("dry_run");
       await drawer.getByRole("button", "Mover").tap();
-      await screen.getByRole("dialog").getByRole("button", "Mover").tap();
+      // O painel e o diálogo de confirmação são ambos dialogs: o diálogo
+      // (portal) é o último do DOM.
+      await screen.getByRole("dialog").last().getByRole("button", "Mover").tap();
       // O diálogo fecha só quando o move responde com sucesso (erro mantém a
       // janela aberta). Sem esperar, a navegação seguinte aborta a requisição
       // em voo e a sessão nunca muda de projeto.
@@ -339,11 +347,12 @@ describe("scope-sessions-purge-move", { session: "root" }, () => {
       await app.open(`/s/${seeded.workspace}/${project}/sessions`);
       const row = screen.getByRole("row").filter({ hasText: toPurge.id.slice(0, 8) });
       await row.tap();
-      const drawer2 = screen.getByRole("complementary");
+      const drawer2 = screen.getByRole("dialog", "Observações");
       await drawer2.getByRole("heading", "Observações").waitFor();
       await drawer2.getByRole("button", "Purgar sessão").tap();
-      await screen.getByRole("dialog").getByRole("button", "Purgar sessão").tap();
-      await expect(screen.getByRole("complementary")).toHaveCount(0);
+      // O diálogo de confirmação (portal) é o último diálogo do DOM.
+      await screen.getByRole("dialog").last().getByRole("button", "Purgar sessão").tap();
+      await expect(screen.getByRole("dialog", "Observações")).toHaveCount(0);
       await expect(row).toHaveCount(0);
       await expect(screen.getByText("Nenhuma sessão neste escopo.")).toBeVisible();
     } finally {
@@ -375,20 +384,25 @@ describe("scope-ops-actions", { session: "root" }, () => {
       await app.open(`/s/${seeded.workspace}/${project}/ops`);
 
       // Embed: o harness não tem embedder — a tela mostra o erro tratado do
-      // engine (dry-run ligado por padrão; o caminho real devolve o mesmo 503).
-      const embed = browser.locator('section:has(h2:text-is("Embed"))');
+      // engine (dry-run ligado por padrão; o caminho real devolve o mesmo
+      // 503): a mensagem do catálogo + o texto original no detalhe "Mensagem
+      // original do servidor" (fatia C, r3-F8).
+      const embed = browser.locator('section:has(h2:text-is("Gerar embeddings"))');
       await embed.getByRole("button", "Executar").tap();
+      await expect(embed.getByRole("alert")).toContainText("O servidor recusou a operação.");
+      await embed.getByRole("alert").getByText("Mensagem original do servidor").tap();
       await expect(embed.getByRole("alert")).toContainText("embedder not configured on server");
 
       // Sweep: dry-run (padrão da tela) informa os candidatos avaliados.
-      const sweep = browser.locator('section:has(h2:text-is("Forget sweep"))');
+      const sweep = browser.locator('section:has(h2:text-is("Varredura de esquecimento"))');
       await sweep.getByRole("button", "Executar").tap();
       await expect(sweep.getByText("candidatos")).toBeVisible();
       await expect(sweep.getByText("dry_run=true")).toBeVisible();
 
       // Auto-improve: sessão selecionada no seletor; sem provedor de modelo o
-      // engine recusa com 503 e a tela mostra o erro tratado.
-      const improve = browser.locator('section:has(h2:text-is("Auto-improve"))');
+      // engine recusa com 503 e a tela mostra o erro tratado (mensagem do
+      // catálogo + original no detalhe, fatia C).
+      const improve = browser.locator('section:has(h2:text-is("Melhoria automática"))');
       // O gatilho do seletor anuncia o rótulo e o valor (correção do defeito
       // 4): o nome acessível completo é “sessão <valor>”.
       await improve.getByRole("button", /sessão.*Escolha uma sessão/).tap();
@@ -398,6 +412,8 @@ describe("scope-ops-actions", { session: "root" }, () => {
         improve.getByRole("button", new RegExp(`sessão.*${session.id.slice(0, 8)}`)),
       ).toBeVisible();
       await improve.getByRole("button", "Executar").tap();
+      await expect(improve.getByRole("alert")).toContainText("O servidor recusou a operação.");
+      await improve.getByRole("alert").getByText("Mensagem original do servidor").tap();
       await expect(improve.getByRole("alert")).toContainText(
         "LLM provider not configured on server",
       );

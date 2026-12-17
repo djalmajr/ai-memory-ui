@@ -13,6 +13,7 @@ import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
 import { graph } from "~/lib/api";
 import { t, useLocale } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { theme } from "~/lib/theme";
 import { cn } from "~/lib/utils";
 import type { CrossProjectEdge, GraphResponse } from "~/lib/types";
@@ -1330,7 +1331,7 @@ export function GraphScreen() {
           >
             <div class="flex flex-col items-start gap-2" role="alert">
               <strong class="text-sm">{t(() => m.state_error_title())}</strong>
-              <p class="text-sm text-destructive">{graphQ.error?.message}</p>
+              <p class="text-sm text-destructive">{graphQ.error ? engineErrorText(graphQ.error) : null}</p>
               <Button onClick={() => void graphQ.refetch()} type="button" variant="outline">
                 {t(() => m.state_retry())}
               </Button>

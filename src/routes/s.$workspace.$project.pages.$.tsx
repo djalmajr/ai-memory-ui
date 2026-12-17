@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/solid-router";
 
+import { searchText } from "~/lib/search-params";
+
 import { ScopePageScreen } from "~/screens/scope-page";
 
 function Screen() {
@@ -18,6 +20,7 @@ function Screen() {
 export const Route = createFileRoute("/s/$workspace/$project/pages/$")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { mode?: "edit" } => ({
-    mode: search.mode === "edit" ? "edit" : undefined,
+    // A-F1: normaliza com String — o parser do roteador faz JSON.parse.
+    mode: searchText(search.mode) === "edit" ? "edit" : undefined,
   }),
 });

@@ -71,8 +71,14 @@ export function ConfirmDialog(props: {
           onKeyDown={(event) => {
             if (event.key === "Escape" && !props.pending) {
               // O diálogo é dono do Esc: `preventDefault` marca isso para
-              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx)
+              // e `stopPropagation` impede que o Esc suba até um painel que
+              // contém o diálogo (A-F3: o ConfirmDialog de Purgar/Mover fica
+              // num Portal dentro do painel de sessões; sem isto, cancelar a
+              // confirmação fechava também o painel e perdia o destino
+              // digitado).
               event.preventDefault();
+              event.stopPropagation();
               props.onClose();
               return;
             }

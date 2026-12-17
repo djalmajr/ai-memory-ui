@@ -48,9 +48,8 @@ toda a validação roda localmente, antes do PR.
   `src/**/*.tear.tsx` + `src/components/data-grid.system.ts` sobre o build de
   fixtures; runtime Bun + `chromium-headless-shell` do `test:tear:install`).
   A busca longa (`npm run test:tear`, 200 rodadas) é sob demanda, não gate.
-  Se um teste sair com `0 steps` ou `finalizing build cache`, a entrada do
-  cache de build do Tear corrompeu: apague `node_modules/.cache/tear` e rode de
-  novo (ou rode com `TEAR_NO_BUILD_CACHE=1`).
+  Os scripts rodam com `TEAR_NO_BUILD_CACHE=1`: o cache de build do Tear 0.4.0
+  corrompeu quatro vezes sob carga (`0 steps`, `finalizing build cache`).
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.

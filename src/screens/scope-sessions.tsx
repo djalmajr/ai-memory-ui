@@ -16,9 +16,9 @@ import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { adminMoveSession, adminPendingWrites, adminPurgeSession } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
 import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   OBSERVATION_KINDS,
@@ -79,20 +79,33 @@ export function ScopeSessionsScreen(props: {
   // anteriores enquanto a chave nova carrega, em vez de trocar pelo
   // esqueleto (o reset de ordenação, colunas e busca era o desmonte —
   // decisão 1 do brief A1).
-  const [heldSessions, setHeldSessions] = createSignal<readonly SessionSummary[] | undefined>(undefined);
+  //
+  // A-F2: a retenção vale só para a MESMA chave de escopo — o dado fica
+  // guardado com a chave e só é usado quando a chave guardada é igual à
+  // atual. Trocar de projeto na mesma instância não mostra mais as sessões
+  // do projeto anterior enquanto a nova carga não chega (o painel de
+  // observações oferece Purgar/Mover nessas linhas).
+  const scopeKey = () => `${props.workspace}/${props.project}`;
+  const [heldSessions, setHeldSessions] = createSignal<
+    { key: string; rows: readonly SessionSummary[] } | undefined
+  >(undefined);
   createEffect(
     () => list$.data?.sessions,
     (sessions) => {
-      if (sessions !== undefined) setHeldSessions(sessions);
+      if (sessions !== undefined) setHeldSessions({ key: scopeKey(), rows: sessions });
     },
   );
+  const heldForScope = () => {
+    const held = heldSessions();
+    return held !== undefined && held.key === scopeKey() ? held.rows : undefined;
+  };
 
-  const rows = () => list$.data?.sessions ?? heldSessions() ?? [];
+  const rows = () => list$.data?.sessions ?? heldForScope() ?? [];
   const page = () => Math.floor(offset() / limit()) + 1;
 
   const RecordedSessions = () => (
     <>
-      <Show when={list$.isPending && list$.data === undefined && heldSessions() === undefined}>
+      <Show when={list$.isPending && list$.data === undefined && heldForScope() === undefined}>
         <div class="flex flex-col gap-2">
           <Skeleton class="h-4 w-1/2 rounded-md" />
           <Skeleton class="h-24 w-full rounded-md" />
@@ -101,7 +114,7 @@ export function ScopeSessionsScreen(props: {
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      <Show when={(list$.data !== undefined || heldSessions() !== undefined) && !list$.isError}>
+      <Show when={(list$.data !== undefined || heldForScope() !== undefined) && !list$.isError}>
         <div class="flex flex-col gap-2">
           <DataGrid
             busy={list$.isPending}
@@ -272,7 +285,9 @@ function SessionOps(props: {
   );
 
   const fail = (caught: unknown) => {
-    setError(caught instanceof ApiError ? caught.message : String(caught));
+    // B-F6 (r6b-F5): a recusa do Mover/purge chega localizada
+    // (`engineErrorText`), não em inglês cru do engine.
+    setError(engineErrorText(caught));
   };
 
   // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
@@ -469,6 +484,10 @@ function ObservationsDrawer(props: {
         aria-modal="true"
         class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card"
         onKeyDown={(event) => {
+          // A-F3: o evento que vem de fora do painel (o Esc do ConfirmDialog,
+          // renderizado em Portal dentro de `SessionOps`) não fecha o painel —
+          // cada dono do Esc cuida do seu; o diálogo também para a propagação.
+          if (drawer !== undefined && !drawer.contains(event.target as Node)) return;
           if (event.key === "Escape") {
             // O painel é dono do Esc (mesmo padrão do ConfirmDialog):
             // `preventDefault` marca isso para quem ouve o Esc no documento.
@@ -606,10 +625,10 @@ function ObservationsDrawer(props: {
 }
 
 function QueryError(props: { error: Error | null; onRetry: () => void }) {
+  // B-F6 (r6b-F5): a recusa do engine sai localizada (mesmo padrão do
+  // QueryError de scope-handoffs/messages/pending).
   const message = () =>
-    props.error instanceof ApiError
-      ? props.error.message
-      : (props.error?.message ?? t(() => m.state_error_title()));
+    props.error ? engineErrorText(props.error) : t(() => m.state_error_title());
   return (
     <div class="flex flex-col items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{message()}</p>

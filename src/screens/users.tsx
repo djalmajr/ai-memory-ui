@@ -30,6 +30,7 @@ import type { AdminUser, UserWithPassword } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { canManageUsers, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -212,7 +213,8 @@ export function UsersBody(props: {
         await adminEnableUser(user.username);
         await q.refetch();
       } catch (error) {
-        setRowError(error instanceof ApiError ? error.message : String(error));
+        // B-F6: a recusa do engine sai localizada (engineErrorText).
+        setRowError(engineErrorText(error));
       } finally {
         clearBusy(user.username);
       }
@@ -294,7 +296,7 @@ export function UsersBody(props: {
         <div class="flex flex-col items-center gap-2">
           <EmptyState
             title={t(() => m.state_error_title())}
-            body={q.error instanceof ApiError ? q.error.message : t(() => m.state_error_title())}
+            body={q.error ? engineErrorText(q.error) : t(() => m.state_error_title())}
           />
           <Button variant="outline" onClick={() => void q.refetch()}>
             {t(() => m.state_retry())}
@@ -700,7 +702,8 @@ function CreateUserDialog(props: {
         setDuplicate(true);
         return;
       }
-      setFormError(error instanceof ApiError ? error.message : String(error));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setFormError(engineErrorText(error));
     } finally {
       setPending(false);
     }
@@ -808,7 +811,8 @@ function EditUserDialog(props: {
       });
       props.onUpdated();
     } catch (error) {
-      setFormError(error instanceof ApiError ? error.message : String(error));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setFormError(engineErrorText(error));
     } finally {
       setPending(false);
     }

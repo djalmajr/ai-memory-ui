@@ -6,17 +6,12 @@ import { Button } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
-import { ApiError, listWorkspaces } from "~/lib/api";
+import { listWorkspaces } from "~/lib/api";
 import { formatDateShort } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import type { WorkspaceSummary } from "~/lib/types";
 import * as m from "~/paraglide/messages";
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
 
 export function WorkspacesScreen(props: {
   onQueryChange?: (q: string) => void;
@@ -47,7 +42,7 @@ export function WorkspacesScreen(props: {
           fallback={
             <div class="flex flex-col items-start gap-2" role="alert">
               <strong class="text-sm">{t(() => m.state_error_title())}</strong>
-              <p class="text-sm text-destructive">{errorText(workspacesQ.error)}</p>
+              <p class="text-sm text-destructive">{engineErrorText(workspacesQ.error)}</p>
               <Button onClick={() => void workspacesQ.refetch()} type="button" variant="outline">
                 {t(() => m.state_retry())}
               </Button>

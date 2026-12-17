@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/solid-router";
 
+import { searchText } from "~/lib/search-params";
+
 import { WorkspacesScreen } from "~/screens/workspaces";
 
 // `?q=` na URL com o mesmo mecanismo da A2: a rota declara o parâmetro no
@@ -24,7 +26,9 @@ function Screen() {
 export const Route = createFileRoute("/workspaces/")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { q?: string } => {
-    const q = search.q;
-    return typeof q === "string" && q.length > 0 ? { q } : {};
+    // A-F1: o parser do roteador faz JSON.parse por valor — `?q=123` chega
+    // como number; `searchText` normaliza com String.
+    const q = searchText(search.q);
+    return q !== undefined ? { q } : {};
   },
 });

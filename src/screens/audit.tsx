@@ -23,9 +23,9 @@ import {
   type ScopeArgs,
 } from "~/lib/admin-api";
 import type { ContaminationReport, CuratorReport, LintReport } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
 import { formatDateTime, fromMicros, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -43,9 +43,8 @@ const DEFAULT_PROJECT = "scratch";
 const DASH = "—";
 
 function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText).
+  return engineErrorText(error);
 }
 
 export function ScopeFilter(props: {

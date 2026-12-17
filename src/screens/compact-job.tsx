@@ -24,6 +24,7 @@ import {
 import type { StorageStatus } from "~/lib/admin-types";
 import { canAdminWrite, tier } from "~/lib/auth";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatBytes } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -48,7 +49,8 @@ function blockCompact(): void {
 }
 
 function failMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText).
+  return engineErrorText(error);
 }
 
 function ResultLine(props: { report: CompactReport }) {

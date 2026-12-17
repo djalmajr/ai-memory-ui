@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { RouterProvider, createRouter } from '@tanstack/solid-router'
 import './index.css'
 import { clearLegacyCredential } from './lib/auth'
+import { searchSerializer } from './lib/search-params'
 import { stripLegacyWebPrefix } from './lib/web-prefix'
 import { Errored, Loading } from 'solid-js'
 import { render } from '@solidjs/web'
@@ -55,6 +56,10 @@ if (basepath === undefined) {
 const router = createRouter({
   basepath,
   defaultPreload: 'intent',
+  // A-F1: escreve os parâmetros de busca sem aspas JSON (`?period=30`, não
+  // `?period=%2230%22`); só objetos/vetores viram JSON. O parse continua o
+  // padrão — as rotas normalizam com `searchText` no `validateSearch`.
+  stringifySearch: searchSerializer,
   // Scroll restoration keyed by pathname so F5/refresh (or a soft back) lands at
   // the position the reader was at, not the top. TanStack Router persists the
   // y-offset under this key in sessionStorage and replays it on hydration.

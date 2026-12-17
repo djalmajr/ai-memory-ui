@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 // Grupo 9 da fatia B1 (r9-F8, r9-F12, r9-F3): as subtelas legadas caíam na
 // Wiki e os segmentos extras se perdiam. A tabela cobre o mapeamento completo
-// de `/projects/...` (decisão B1-10) — inclusive os casos recusados
-// (r9-F2/r9-F4, maiúsculas não são normalizadas: o engine é case-sensitive).
+// de `/projects/...` (decisão B1-10, atualizada pela decisão B-F8 do
+// orquestrador: `ops` entra na tabela; um único segmento desconhecido vai
+// para a Wiki; dois segmentos ou mais abrem o leitor) — inclusive os casos
+// recusados (r9-F2/r9-F4, maiúsculas não são normalizadas: o engine é
+// case-sensitive).
 
 import { legacyProjectTarget } from "~/routes/projects.$.tsx";
 
@@ -29,7 +32,9 @@ describe("legacy-project-url-cutover: o mapeamento das URLs antigas (tabela de c
   });
 
   // r9-F8/r9-F12: subtelas legadas perdiam o segmento e caíam na Wiki.
-  it.each(["handoffs", "messages", "overview", "pending", "sessions"])(
+  // B-F8: a tabela cobre todas as subtelas que existem hoje em
+  // `src/routes/s.$workspace.$project.*`, incluindo `ops`.
+  it.each(["handoffs", "messages", "ops", "overview", "pending", "sessions"])(
     "/projects/{ws}/{proj}/%s → subtela equivalente em /s/",
     (sub) => {
       expect(legacyProjectTarget([WS, PROJ, sub])).toEqual({
@@ -60,14 +65,14 @@ describe("legacy-project-url-cutover: o mapeamento das URLs antigas (tabela de c
     });
   });
 
-  // r9-F3: segmentos extras não se perdem — viram o caminho da página no
-  // leitor (o caso citado era /projects/e2e-ws/e2e-ws/e2e-proj, um segmento
-  // extra sozinho).
-  it("/projects/{ws}/{proj}/{segmento-extra} → caminho da página no leitor", () => {
+  // B-F8: um único segmento desconhecido não é caminho de página — vai para
+  // a Wiki do escopo (a regra anterior, r9-F3, mandava para o leitor, que
+  // devolvia "Página não encontrada" para um bookmark antigo).
+  it("/projects/{ws}/{proj}/{segmento-único-desconhecido} → Wiki do escopo", () => {
     expect(legacyProjectTarget([WS, PROJ, "e2e-proj"])).toEqual({
-      params: { _splat: "e2e-proj", ...SCOPE },
+      params: SCOPE,
       replace: true,
-      to: "/s/$workspace/$project/pages/$",
+      to: "/s/$workspace/$project",
     });
   });
 
@@ -79,7 +84,7 @@ describe("legacy-project-url-cutover: o mapeamento das URLs antigas (tabela de c
     });
   });
 
-  it("segmento extra após subtela mapeada também é preservado (não descartado)", () => {
+  it("segmento extra após subtela mapeada (dois segmentos) também é preservado no leitor", () => {
     expect(legacyProjectTarget([WS, PROJ, "sessions", "xyz"])).toEqual({
       params: { _splat: "sessions/xyz", ...SCOPE },
       replace: true,

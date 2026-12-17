@@ -64,13 +64,26 @@ export function ScopeHandoffsScreen(props: {
   // anteriores enquanto a chave nova carrega, em vez de trocar pelo
   // esqueleto (o reset de ordenação, colunas, busca e tamanho de página era
   // o desmonte — decisão 1 do brief A1).
-  const [heldRows, setHeldRows] = createSignal<readonly ApiHandoffEntry[] | undefined>(undefined);
+  //
+  // A-F2: a retenção vale só para a MESMA chave de escopo — o dado fica
+  // guardado com a chave e só é usado quando a chave guardada é igual à
+  // atual. Trocar de projeto na mesma instância não mostra mais as linhas do
+  // projeto anterior enquanto a nova carga não chega (antes da correção a
+  // tela oferecia Aprovar/Rejeitar/Expirar em handoffs de outro projeto).
+  const scopeKey = () => `${props.workspace}/${props.project}`;
+  const [heldRows, setHeldRows] = createSignal<
+    { key: string; rows: readonly ApiHandoffEntry[] } | undefined
+  >(undefined);
   createEffect(
     () => list$.data?.handoffs,
     (rows) => {
-      if (rows !== undefined) setHeldRows(rows);
+      if (rows !== undefined) setHeldRows({ key: scopeKey(), rows });
     },
   );
+  const heldForScope = () => {
+    const held = heldRows();
+    return held !== undefined && held.key === scopeKey() ? held.rows : undefined;
+  };
 
   // O botão de expirar só habilita com handoff aberto do PRÓPRIO usuário: o
   // engine (`/admin/handoffs/expire`) só expira handoffs do chamador, e a
@@ -87,7 +100,7 @@ export function ScopeHandoffsScreen(props: {
   }));
   const hasOpen = () => (open$.data?.handoffs.length ?? 0) > 0;
 
-  const rows = () => list$.data?.handoffs ?? heldRows() ?? [];
+  const rows = () => list$.data?.handoffs ?? heldForScope() ?? [];
   const [expireOpen, setExpireOpen] = createSignal(false);
   const [expirePending, setExpirePending] = createSignal(false);
   const [expireError, setExpireError] = createSignal<string | null>(null);
@@ -170,7 +183,7 @@ export function ScopeHandoffsScreen(props: {
         </section>
       </Show>
 
-      <Show when={list$.isPending && list$.data === undefined && heldRows() === undefined}>
+      <Show when={list$.isPending && list$.data === undefined && heldForScope() === undefined}>
         <div class="flex flex-col gap-2">
           <Skeleton class="h-4 w-1/2 rounded-md" />
           <Skeleton class="h-24 w-full rounded-md" />
@@ -179,7 +192,7 @@ export function ScopeHandoffsScreen(props: {
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      <Show when={(list$.data !== undefined || heldRows() !== undefined) && !list$.isError}>
+      <Show when={(list$.data !== undefined || heldForScope() !== undefined) && !list$.isError}>
         <DataGrid
           busy={list$.isPending}
           defaultQuery={props.query}

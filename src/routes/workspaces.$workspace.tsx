@@ -4,6 +4,7 @@ import { Show } from "solid-js";
 import { Skeleton } from "~/components/skeleton";
 import { listWorkspaces } from "~/lib/api";
 import { useQuery } from "~/lib/query";
+import { searchText } from "~/lib/search-params";
 import { NotFoundScreen } from "~/screens/not-found";
 import { WorkspaceDetailScreen } from "~/screens/workspace-detail";
 
@@ -72,7 +73,8 @@ export const Route = createFileRoute("/workspaces/$workspace")({
     );
   },
   validateSearch: (search: Record<string, unknown>): { tab?: WorkspaceTab } => {
-    const tab = search.tab;
+    // A-F1: normaliza com String — `?tab=` numérico/booleano não descarta.
+    const tab = searchText(search.tab);
     return tab === "overview" || tab === "danger" ? { tab } : {};
   },
 });

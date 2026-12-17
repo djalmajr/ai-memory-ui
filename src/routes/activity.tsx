@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/solid-router";
 
+import { searchText } from "~/lib/search-params";
 import { ActivityScreen } from "~/screens/activity";
 
 const PERIODS = new Set(["0", "30", "7"]);
@@ -30,11 +31,13 @@ function Screen() {
 export const Route = createFileRoute("/activity")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { period?: string; q?: string } => {
-    const q = search.q;
-    const period = search.period;
+    // A-F1: o parser do roteador faz JSON.parse por valor — `?period=30` e
+    // `?q=123` chegam como number; `searchText` normaliza com String.
+    const q = searchText(search.q);
+    const period = searchText(search.period);
     return {
-      ...(typeof q === "string" && q.length > 0 ? { q } : {}),
-      ...(typeof period === "string" && PERIODS.has(period) ? { period } : {}),
+      ...(q !== undefined ? { q } : {}),
+      ...(period !== undefined && PERIODS.has(period) ? { period } : {}),
     };
   },
 });

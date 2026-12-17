@@ -2,7 +2,7 @@ import { Outlet, createFileRoute } from "@tanstack/solid-router";
 import { Show } from "solid-js";
 
 import { Skeleton } from "~/components/skeleton";
-import { ApiError, listPages } from "~/lib/api";
+import { ApiError, recentPages } from "~/lib/api";
 import { useQuery } from "~/lib/query";
 import { NotFoundScreen } from "~/screens/not-found";
 
@@ -18,21 +18,27 @@ import { NotFoundScreen } from "~/screens/not-found";
  * Escopo inexistente → estado de não encontrado (decisão B1-9; r8-F6/r9-F1):
  * a rota antes montava breadcrumb e detalhe vazio a partir dos params, sem
  * checar se o engine conhece o workspace/projeto. O gate reage ao 404 do
- * engine na listagem de páginas; erro transitório (rede/5xx) não bloqueia —
- * a tela mostra o próprio estado de erro.
+ * engine; erro transitório (rede/5xx) não bloqueia — a tela mostra o próprio
+ * estado de erro.
  *
- * A consulta usa a mesma chave da Wiki (`["pages", ws, proj]`): aquece o
- * cache que a tela consome em vez de adicionar uma segunda requisição.
+ * B-F7: a existência é checada pela chamada mais leve da API que responde
+ * 404 para escopo inexistente — `GET …/recent?limit=1` (o engine rodiza o
+ * mesmo `lookup_project` do `/pages` e limita o `limit` a 1..100). Antes o
+ * guard baixava a lista COMPLETA de páginas — o layout de todo `/pending`,
+ * `/handoffs`, `/messages`, `/sessions`, `/ops` e `/overview` esperava a
+ * lista inteira antes de montar qualquer tela, mesmo as que não usam a
+ * lista. O não encontrado não espera o retry do client (`retry: false`).
  */
 export function ScopeExistsGuard(props: { project: string; workspace: string }) {
-  const pagesQ = useQuery(() => ({
-    queryFn: () => listPages({ project: props.project, workspace: props.workspace }),
-    queryKey: ["pages", props.workspace, props.project],
+  const existsQ = useQuery(() => ({
+    queryFn: () => recentPages({ project: props.project, workspace: props.workspace }, 1),
+    queryKey: ["recent", props.workspace, props.project, 1],
+    retry: false,
   }));
-  const missing = () => pagesQ.error instanceof ApiError && pagesQ.error.status === 404;
+  const missing = () => existsQ.error instanceof ApiError && existsQ.error.status === 404;
   return (
     <Show fallback={<NotFoundScreen />} when={!missing()}>
-      <Show fallback={<Skeleton class="h-24 w-full rounded-md" />} when={!pagesQ.isPending}>
+      <Show fallback={<Skeleton class="h-24 w-full rounded-md" />} when={!existsQ.isPending}>
         <Outlet />
       </Show>
     </Show>

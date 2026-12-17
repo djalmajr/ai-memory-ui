@@ -1,4 +1,5 @@
 import type { JSX } from "@solidjs/web";
+import { Show, createMemo } from "solid-js";
 
 import { ApiError } from "~/lib/api";
 import { classifyEngineError, localizeEngineErrorKey } from "~/lib/engine-errors";
@@ -14,22 +15,35 @@ import * as m from "~/paraglide/messages";
 // rótulo genérico.
 
 export function EngineError(props: { error: unknown }): JSX.Element {
-  const mapped = classifyEngineError(props.error);
-  if (mapped.key !== "engine_error_unknown") {
-    return <p class="text-sm text-destructive">{localizeEngineErrorKey(mapped.key)}</p>;
-  }
-  if (props.error instanceof ApiError) {
-    return (
-      <>
-        <p class="text-sm text-destructive">{t(() => m.engine_error_unknown())}</p>
-        <details class="max-w-full text-xs text-muted-foreground">
-          <summary class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            {t(() => m.engine_error_details())}
-          </summary>
-          <pre class="mt-1 max-w-full whitespace-pre-wrap break-all font-mono">{mapped.original}</pre>
-        </details>
-      </>
-    );
-  }
-  return <p class="text-sm text-destructive">{mapped.original}</p>;
+  // B-F5: o mapeamento é derivado (memo) e lido dentro dos bindings — o
+  // componente acompanha a troca do `error` (a segunda falha de um retry é de
+  // outra classe: 404 → 403/5xx). Lido uma vez no corpo do componente, fora
+  // de contexto reativo, o alerta ficava com o texto do primeiro erro.
+  const mapped = createMemo(() => classifyEngineError(props.error));
+  const isApiError = () => props.error instanceof ApiError;
+  return (
+    <Show
+      when={mapped().key !== "engine_error_unknown"}
+      fallback={
+        <Show
+          when={isApiError()}
+          fallback={<p class="text-sm text-destructive">{mapped().original}</p>}
+        >
+          <>
+            <p class="text-sm text-destructive">{t(() => m.engine_error_unknown())}</p>
+            <details class="max-w-full text-xs text-muted-foreground">
+              <summary class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                {t(() => m.engine_error_details())}
+              </summary>
+              <pre class="mt-1 max-w-full whitespace-pre-wrap break-all font-mono">
+                {mapped().original}
+              </pre>
+            </details>
+          </>
+        </Show>
+      }
+    >
+      <p class="text-sm text-destructive">{localizeEngineErrorKey(mapped().key)}</p>
+    </Show>
+  );
 }

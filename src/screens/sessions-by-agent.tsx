@@ -13,6 +13,7 @@ import {
 import type { AdminProjectSummary, AgentSessionCount } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import * as m from "~/paraglide/messages";
 // Sessões por agente (nível servidor).
 //
@@ -34,9 +35,8 @@ function periodToDays(period: string | undefined): SinceDays {
 }
 
 function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText).
+  return engineErrorText(error);
 }
 
 function SessionsHelp() {

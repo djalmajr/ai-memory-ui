@@ -13,8 +13,8 @@ import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
-import { ApiError } from "~/lib/api";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   isManagementRouteMissing,
@@ -327,15 +327,27 @@ export function MySessionsScreen(props: {
   // último dado confirmado: a grade permanece montada com as linhas
   // anteriores enquanto a chave nova carrega (a visão não zera na troca —
   // decisão 1 do brief A1; ID J7-F3).
-  const [heldSessions, setHeldSessions] = createSignal<readonly MySessionSummary[] | undefined>(undefined);
+  //
+  // A-F2: a retenção vale só para o MESMO projeto — o dado fica guardado
+  // com a chave e só é usado quando a chave guardada é igual à atual. Trocar
+  // o projeto seletor não mostra mais as sessões do projeto anterior
+  // enquanto a nova carga não chega (as linhas oferecem Ver observações e
+  // Apagar sessão).
+  const [heldSessions, setHeldSessions] = createSignal<
+    { key: string; rows: readonly MySessionSummary[] } | undefined
+  >(undefined);
   createEffect(
     () => sessionsQ.data?.sessions,
     (sessions) => {
-      if (sessions !== undefined) setHeldSessions(sessions);
+      if (sessions !== undefined) setHeldSessions({ key: selectedKey() ?? "", rows: sessions });
     },
   );
+  const heldForProject = () => {
+    const held = heldSessions();
+    return held !== undefined && held.key === (selectedKey() ?? "") ? held.rows : undefined;
+  };
 
-  const rows = () => sessionsQ.data?.sessions ?? heldSessions() ?? [];
+  const rows = () => sessionsQ.data?.sessions ?? heldForProject() ?? [];
   const page = () => Math.floor(offset() / PAGE_SIZE) + 1;
 
   // Fecha o painel e devolve o foco ao controle da linha que o abriu. Quando
@@ -373,7 +385,8 @@ export function MySessionsScreen(props: {
       });
       setPurgeTarget({ session, report });
     } catch (caught) {
-      setRowError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setRowError(engineErrorText(caught));
     }
   };
 
@@ -400,7 +413,8 @@ export function MySessionsScreen(props: {
       void sessionsQ.refetch();
       void projectsQ.refetch();
     } catch (caught) {
-      setPurgeError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setPurgeError(engineErrorText(caught));
     } finally {
       setPurgePending(false);
     }
@@ -464,8 +478,8 @@ export function MySessionsScreen(props: {
             <EmptyState
               title={t(() => m.state_error_title())}
               body={
-                projectsQ.error instanceof ApiError
-                  ? projectsQ.error.message
+                projectsQ.error
+                  ? engineErrorText(projectsQ.error)
                   : t(() => m.state_error_title())
               }
             />
@@ -499,7 +513,7 @@ export function MySessionsScreen(props: {
               scope() &&
               sessionsQ.isPending &&
               sessionsQ.data === undefined &&
-              heldSessions() === undefined
+              heldForProject() === undefined
             }
           >
             <div class="flex flex-col gap-2">
@@ -521,8 +535,8 @@ export function MySessionsScreen(props: {
               </div>
               <div class="flex flex-col items-start gap-2" role="alert">
                 <p class="text-sm text-destructive">
-                  {sessionsQ.error instanceof ApiError
-                    ? sessionsQ.error.message
+                  {sessionsQ.error
+                    ? engineErrorText(sessionsQ.error)
                     : t(() => m.state_error_title())}
                 </p>
                 <Button variant="outline" onClick={() => void sessionsQ.refetch()}>
@@ -535,7 +549,7 @@ export function MySessionsScreen(props: {
           <Show
             when={
               scope() &&
-              (sessionsQ.data !== undefined || heldSessions() !== undefined) &&
+              (sessionsQ.data !== undefined || heldForProject() !== undefined) &&
               !sessionsQ.isError
             }
           >
@@ -771,9 +785,7 @@ function ObservationsDrawer(props: {
         <Show when={obsQ.isError}>
           <div class="flex flex-col items-start gap-2" role="alert">
             <p class="text-sm text-destructive">
-              {obsQ.error instanceof ApiError
-                ? obsQ.error.message
-                : t(() => m.state_error_title())}
+              {obsQ.error ? engineErrorText(obsQ.error) : t(() => m.state_error_title())}
             </p>
             <Button type="button" variant="outline" onClick={() => void obsQ.refetch()}>
               {t(() => m.state_retry())}

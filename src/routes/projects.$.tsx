@@ -8,13 +8,17 @@ import { createFileRoute, redirect } from "@tanstack/solid-router";
 // não casa com rota nenhuma: cai no notFound e o redirect nunca roda.
 // O splat casa qualquer profundidade e decide o destino pelos segmentos.
 //
-// Regras (decisão B1-10):
+// Regras (decisão B1-10, atualizada pela decisão B-F8 do orquestrador):
 // - subtelas conhecidas levam à subtela equivalente em `/s/<ws>/<proj>/`
-//   (r9-F8/r9-F12: antes caíam na Wiki e perdiam o segmento);
+//   (r9-F8/r9-F12: antes caíam na Wiki e perdiam o segmento). A tabela cobre
+//   TODAS as subtelas que existem hoje em `src/routes/s.$workspace.$project.*`,
+//   incluindo `ops` (B-F8);
 // - `graph` não tem variante de escopo: o equivalente é a rota global `/graph`;
 // - `pages/<caminho>` preserva o caminho do documento (como antes);
-// - demais segmentos, sozinhos ou em caminho, viram o caminho da página no
-//   leitor (r9-F3: segmentos extras não se perdem mais);
+// - um único segmento desconhecido vai para a Wiki do escopo (B-F8: um
+//   bookmark antigo não deve abrir o leitor em "página não encontrada");
+// - dois segmentos ou mais abrem o leitor com o caminho (r9-F3: segmentos
+//   extras não se perdem mais);
 // - `/projects` e `/projects/<ws>` seguem para lista e detalhe do workspace.
 //
 // Recusado (decisão B1-11): URL/slug com maiúsculas (r9-F2/r9-F4) não são
@@ -30,6 +34,7 @@ export type LegacyProjectTarget =
   | { params: ScopeParams; replace: true; to: "/s/$workspace/$project" }
   | { params: ScopeParams; replace: true; to: "/s/$workspace/$project/handoffs" }
   | { params: ScopeParams; replace: true; to: "/s/$workspace/$project/messages" }
+  | { params: ScopeParams; replace: true; to: "/s/$workspace/$project/ops" }
   | { params: ScopeParams; replace: true; to: "/s/$workspace/$project/overview" }
   | { params: ScopeParams; replace: true; to: "/s/$workspace/$project/pending" }
   | { params: ScopeParams; replace: true; to: "/s/$workspace/$project/sessions" }
@@ -60,23 +65,31 @@ export function legacyProjectTarget(segments: string[]): LegacyProjectTarget {
 
   // Subtelas legadas com rota equivalente em `/s/` (uma subtela é um único
   // segmento; `graph` não tem variante de escopo — o equivalente é a rota
-  // global `/graph`).
+  // global `/graph`). B-F8: a tabela cobre todas as subtelas que existem hoje
+  // em `src/routes/s.$workspace.$project.*`, incluindo `ops`.
   if (rest.length === 1) {
     const sub = rest[0];
     if (sub === "graph") return { to: "/graph", replace: true };
     if (sub === "handoffs") return { to: "/s/$workspace/$project/handoffs", params: scope, replace: true };
     if (sub === "messages") return { to: "/s/$workspace/$project/messages", params: scope, replace: true };
+    if (sub === "ops") return { to: "/s/$workspace/$project/ops", params: scope, replace: true };
     if (sub === "overview") return { to: "/s/$workspace/$project/overview", params: scope, replace: true };
     if (sub === "pending") return { to: "/s/$workspace/$project/pending", params: scope, replace: true };
     if (sub === "sessions") return { to: "/s/$workspace/$project/sessions", params: scope, replace: true };
-  }
-
-  // Demais segmentos — sozinhos ou em caminho — não são subtela: viram o
-  // caminho da página no leitor, preservando o que o bookmark trazia
-  // (r9-F3). `/pages` sem caminho segue para a Wiki do escopo.
-  if (rest.length === 0 || (rest.length === 1 && rest[0] === "pages")) {
+    // Um único segmento desconhecido não é caminho de página: vai para a Wiki
+    // do escopo (B-F8 — a regra anterior mandava para o leitor, que devolvia
+    // "Página não encontrada" para um bookmark antigo).
     return { to: "/s/$workspace/$project", params: scope, replace: true };
   }
+
+  // `/projects/{ws}/{proj}` sem subtelas → a Wiki do escopo.
+  if (rest.length === 0) {
+    return { to: "/s/$workspace/$project", params: scope, replace: true };
+  }
+
+  // Dois segmentos ou mais que não são subtela viram o caminho da página no
+  // leitor, preservando o que o bookmark trazia (r9-F3). `/pages` sem caminho
+  // é um único segmento e segue para a Wiki (ramo acima).
   return { to: "/s/$workspace/$project/pages/$", params: { _splat: rest.join("/"), ...scope }, replace: true };
 }
 

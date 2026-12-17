@@ -93,19 +93,30 @@ export function ScopeMessagesScreen(props: {
   // anteriores enquanto a chave nova carrega, em vez de trocar pelo
   // esqueleto (a busca/ordenação/colunas não zeram na troca — decisão 1 do
   // brief A1).
-  const [heldMessages, setHeldMessages] = createSignal<readonly AgentMessageView[] | undefined>(undefined);
+  //
+  // A-F2: a retenção vale só para a MESMA chave — escopo E aba. A troca de
+  // aba não mostra mais as linhas da caixa anterior (com os botões da aba
+  // nova) até o dado da aba nova chegar; a troca de projeto também não.
+  const heldKey = () => `${props.workspace}/${props.project}/${box()}`;
+  const [heldMessages, setHeldMessages] = createSignal<
+    { key: string; rows: readonly AgentMessageView[] } | undefined
+  >(undefined);
   createEffect(
     () => list$.data,
     (messages) => {
-      if (messages !== undefined) setHeldMessages(messages);
+      if (messages !== undefined) setHeldMessages({ key: heldKey(), rows: messages });
     },
   );
+  const heldForScope = () => {
+    const held = heldMessages();
+    return held !== undefined && held.key === heldKey() ? held.rows : undefined;
+  };
 
   const fail = (caught: unknown) => {
     setError(engineErrorText(caught));
   };
 
-  const rows = (): readonly AgentMessageView[] => list$.data ?? heldMessages() ?? [];
+  const rows = (): readonly AgentMessageView[] => list$.data ?? heldForScope() ?? [];
 
   // O facet da coluna Assunto filtra pelo estado (r2-F3): ganha o rótulo do
   // que filtra de fato ("Estado") e opções traduzidas dos estados presentes.
@@ -243,13 +254,13 @@ export function ScopeMessagesScreen(props: {
         )}
       </Show>
 
-      <Show when={list$.isPending && list$.data === undefined && heldMessages() === undefined}>
+      <Show when={list$.isPending && list$.data === undefined && heldForScope() === undefined}>
         <Skeleton class="h-24 w-full rounded-md" />
       </Show>
       <Show when={list$.isError}>
         <p class="text-sm text-destructive">{engineErrorText(list$.error)}</p>
       </Show>
-      <Show when={(list$.data !== undefined || heldMessages() !== undefined) && !list$.isError}>
+      <Show when={(list$.data !== undefined || heldForScope() !== undefined) && !list$.isError}>
         <DataGrid
           busy={list$.isPending}
           defaultQuery={props.query}

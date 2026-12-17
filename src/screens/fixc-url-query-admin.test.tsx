@@ -67,7 +67,14 @@ vi.mock("~/components/shell", () => ({
 
 // Os módulos de rota usam `createFileRoute` — mock mínimo que devolve o
 // objeto com `options`, por onde o teste lê o `validateSearch` declarado.
-vi.mock("@tanstack/solid-router", () => ({
+vi.mock("@tanstack/solid-router", async (importOriginal) => {
+  // A-F1: o módulo da rota importa `~/lib/search-params`, que usa
+  // `stringifySearchWith` do roteador real — o mock preserva os
+  // exports reais e sobrescreve só o que o jsdom não precisa.
+  const actual = await importOriginal<typeof import("@tanstack/solid-router")>();
+  return {
+    ...actual,
+
   Link: (props: { children?: unknown; class?: string; params?: unknown; to?: unknown }) => (
     <a class={props.class}>{props.children as never}</a>
   ),
@@ -75,7 +82,8 @@ vi.mock("@tanstack/solid-router", () => ({
     (path: string) => (options: Record<string, unknown>) => ({
       options: { ...options, id: path },
     }),
-}));
+  };
+});
 
 import { Route as UsersRoute } from "~/routes/users";
 import { Route as WorkspacesRoute } from "~/routes/workspaces.index";

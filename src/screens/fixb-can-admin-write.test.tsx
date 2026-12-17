@@ -11,10 +11,34 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // (Executar), backups (Baixar backup), access (Nova credencial de API) e
 // compact-job (Executar). As telas scope-handoffs/messages/pending/ops ficam
 // de fora (a A2 está mexendo nelas — relatadas no relatório).
+//
+// B-F2 (revisão B): os quatro sítios que voltaram para `canAdminWrite` e
+// ficaram sem teste entram aqui também — ações da linha de workspace-detail,
+// consulta de checkpoints no 404 do scope-page (o gate é a própria consulta,
+// provada pelo registro do mock), Rotacionar/Excluir da linha de access e
+// Exportar OKF de server-ops.
 
-const h = vi.hoisted(() => ({
-  tier: "user" as string,
-}));
+const h = vi.hoisted(() => {
+  // A classe vive no hoisted: as fábricas de `vi.mock` rodam antes das
+  // declarações de módulo (hoisting) e não podem tocar uma classe em TDZ.
+  class ApiErrorStub extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+      super(message);
+      this.status = status;
+      this.name = "ApiError";
+    }
+  }
+  return {
+    ApiErrorStub,
+    // B-F2: página em 404 (o checkpoint de histórico só roda nesse estado) e o
+    // registro do `enabled` da consulta de checkpoints (o gate do user é a
+    // própria consulta — a UI é duplamente gateada e não discrimina).
+    checkpointsEnabled: null as null | boolean,
+    page404: false,
+    tier: "user" as string,
+  };
+});
 
 const navigate = vi.fn();
 
@@ -37,7 +61,7 @@ vi.mock("~/lib/auth", () => ({
 }));
 
 vi.mock("~/lib/query", () => ({
-  useQuery: (factory: () => { queryKey: unknown[] }) => {
+  useQuery: (factory: () => { enabled?: boolean; queryKey: unknown[] }) => {
     const cfg = factory();
     const base = {
       error: null,
@@ -46,6 +70,30 @@ vi.mock("~/lib/query", () => ({
       refetch: vi.fn(async () => undefined),
     };
     const key = (cfg.queryKey ?? []) as unknown[];
+    // B-F2: consulta desabilitada (o gate `canAdminWrite` do history$ no
+    // scope-page) não tem dado — o teste do gate lê o registro abaixo.
+    if (key[0] === "admin" && key[1] === "checkpoints") {
+      h.checkpointsEnabled = cfg.enabled !== false;
+    }
+    if (cfg.enabled === false) {
+      return { ...base, data: undefined };
+    }
+    if (key[0] === "page" && h.page404) {
+      return {
+        ...base,
+        data: undefined,
+        error: new h.ApiErrorStub(404, "page not found"),
+        isError: true,
+      };
+    }
+    if (key[0] === "admin" && key[1] === "checkpoints") {
+      return {
+        ...base,
+        data: [
+          { oid: "oid-1", short_oid: "oid1234", summary: "e2e-ws/e2e-proj: notes/a.md", time: 1 },
+        ],
+      };
+    }
     if (key[0] === "page") {
       return {
         ...base,
@@ -66,7 +114,24 @@ vi.mock("~/lib/query", () => ({
         },
       };
     }
-    if (key[0] === "admin" && key[1] === "api-credentials") return { ...base, data: [] };
+    if (key[0] === "admin" && key[1] === "api-credentials") {
+      // B-F2: uma credencial semeada — as ações da linha (Rotacionar/Excluir)
+      // são o sítio testado abaixo.
+      return {
+        ...base,
+        data: [
+          {
+            created_at: 1,
+            expires_at: null,
+            id: "c1",
+            label: "key-1",
+            last_used_at: null,
+            preview: "…1234",
+            revoked_at: null,
+          },
+        ],
+      };
+    }
     if (key[0] === "admin" && key[1] === "users") return { ...base, data: [] };
     if (key[0] === "api" && key[1] === "overview") return { ...base, data: null };
     if (key.includes("projects")) {
@@ -83,14 +148,7 @@ vi.mock("~/lib/query", () => ({
 }));
 
 vi.mock("~/lib/api", () => ({
-  ApiError: class ApiError extends Error {
-    status: number;
-    constructor(status: number, message: string) {
-      super(message);
-      this.status = status;
-      this.name = "ApiError";
-    }
-  },
+  ApiError: h.ApiErrorStub,
   listProjectsForWorkspace: vi.fn(async () => []),
   listWorkspaces: vi.fn(async () => []),
   readPage: vi.fn(async () => ({
@@ -207,6 +265,8 @@ function buttonsByText(text: string): HTMLButtonElement[] {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  h.checkpointsEnabled = null;
+  h.page404 = false;
   h.tier = "user";
   vi.clearAllMocks();
 });
@@ -327,6 +387,121 @@ describe("legacy-project-url-cutover: canAdminWrite esconde as ações /admin/* 
     run = buttonsByText("Run");
     expect(run.length).toBe(1);
     expect(run[0]?.disabled).toBe(false);
+    dispose();
+  });
+
+  // B-F2: os quatro sítios que voltaram para `canAdminWrite` e não tinham
+  // teste (mutantes `B1-gate-rowactions`, `B1-gate-checkpoints`,
+  // `B2-canadmin-access-rotate` e `B2-canadmin-serverops-export`
+  // sobreviventes na revisão B).
+
+  it("workspace-detail: as ações da linha (renomear/mover/apagar) somem do user e voltam ao anonymous-admin", async () => {
+    h.tier = "user";
+    let dispose = await mount(() => <WorkspaceDetailScreen workspace="e2e-ws" />);
+    for (const label of ["Rename", "Move", "Purge"]) {
+      expect(
+        document.querySelector(`button[aria-label="${label}"]`),
+        `user não vê a ação ${label}`,
+      ).toBeNull();
+    }
+    dispose();
+
+    document.body.innerHTML = "";
+    h.tier = "anonymous-admin";
+    dispose = await mount(() => <WorkspaceDetailScreen workspace="e2e-ws" />);
+    for (const label of ["Rename", "Move", "Purge"]) {
+      expect(
+        document.querySelector(`button[aria-label="${label}"]`),
+        `anonymous-admin vê a ação ${label}`,
+      ).not.toBeNull();
+    }
+    dispose();
+  });
+
+  it("scope-page: a consulta de checkpoints no 404 só roda com canAdminWrite", async () => {
+    // O gate do site é a própria consulta (`enabled`): a UI do restore é
+    // duplamente gateada (Show + consulta) e não discrimina o mutante — o
+    // registro do mock prova que a requisição não sai para o user.
+    h.page404 = true;
+    h.tier = "user";
+    let dispose = await mount(() => (
+      <ScopePageScreen editing={false} path="notes/a.md" project="e2e-proj" workspace="e2e-ws" />
+    ));
+    expect(h.checkpointsEnabled, "user não dispara a consulta de checkpoints").toBe(false);
+    dispose();
+
+    document.body.innerHTML = "";
+    h.tier = "anonymous-admin";
+    dispose = await mount(() => (
+      <ScopePageScreen editing={false} path="notes/a.md" project="e2e-proj" workspace="e2e-ws" />
+    ));
+    expect(h.checkpointsEnabled, "anonymous-admin dispara a consulta (o engine só recusa o user)").toBe(true);
+    dispose();
+  });
+
+  it("access: Rotacionar/Excluir da linha ficam desabilitados para o user e habilitam para o anonymous-admin", async () => {
+    h.tier = "user";
+    let dispose = await mount(() => <AccessBody />);
+    for (const label of ["Rotate", "Delete"]) {
+      const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      expect(button, `a ação ${label} existe na linha`).not.toBeNull();
+      expect(button!.disabled, `user não pode ${label}`).toBe(true);
+    }
+    dispose();
+
+    document.body.innerHTML = "";
+    h.tier = "anonymous-admin";
+    dispose = await mount(() => <AccessBody />);
+    for (const label of ["Rotate", "Delete"]) {
+      const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      expect(button, `a ação ${label} existe na linha`).not.toBeNull();
+      expect(button!.disabled, `anonymous-admin pode ${label}`).toBe(false);
+    }
+    dispose();
+  });
+
+  it("server-ops: o Exportar OKF fica desabilitado para o user e habilita para o anonymous-admin (projeto escolhido)", async () => {
+    // O botão só habilita com projeto escolhido — o teste escolhe pelo
+    // Select (o mesmo caminho do usuário) antes de afirmar o gate.
+    const selectExportProject = async (): Promise<void> => {
+      const trigger = document.querySelector<HTMLElement>('button[aria-haspopup="listbox"]');
+      expect(trigger, "o Select do Exportar existe").not.toBeNull();
+      trigger!.click();
+      await tick();
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+        (element) => element.textContent?.includes("e2e-ws / e2e-proj"),
+      );
+      expect(option, "a opção do projeto semeado").not.toBeNull();
+      option!.click();
+      await tick();
+    };
+    const exportRunButton = (): HTMLButtonElement => {
+      const heading = Array.from(document.querySelectorAll("h2")).find(
+        (element) => element.textContent?.trim() === "Export OKF",
+      );
+      expect(heading, "o cartão Exportar OKF existe").not.toBeNull();
+      const section = heading!.closest("section")!;
+      const button = Array.from(section.querySelectorAll("button")).find(
+        (candidate) => candidate.textContent?.trim() === "Run",
+      );
+      expect(button, "o botão Run do cartão existe").not.toBeNull();
+      return button as HTMLButtonElement;
+    };
+
+    h.tier = "user";
+    let dispose = await mount(() => <ServerOpsScreen />);
+    await selectExportProject();
+    expect(exportRunButton().disabled, "user não pode Exportar OKF").toBe(true);
+    dispose();
+
+    document.body.innerHTML = "";
+    h.tier = "anonymous-admin";
+    dispose = await mount(() => <ServerOpsScreen />);
+    await selectExportProject();
+    expect(
+      exportRunButton().disabled,
+      "anonymous-admin pode Exportar OKF (o engine só recusa o user no multiusuário)",
+    ).toBe(false);
     dispose();
   });
 });

@@ -22,17 +22,21 @@ const h = vi.hoisted(() => {
     // Estado por chave de consulta: "error404" | "pages" | "missing" | "exists" | "pending" | "error"
     ApiErrorStub,
     existsState: "exists" as string,
+    guardCfgs: [] as Array<Record<string, unknown>>,
     pagesState: "pages" as string,
   };
 });
 
 vi.mock("~/lib/query", () => ({
   useQuery: (factory: () => { queryKey: unknown[] }) => {
-    const cfg = factory();
-    const key = JSON.stringify(cfg.queryKey);
+    const cfg = factory() as Record<string, unknown>;
+    // B-F7: o teste da chamada leve do guard lê a config gravada (retry).
+    h.guardCfgs.push(cfg);
+    const queryKey = cfg.queryKey as unknown[];
+    const key = JSON.stringify(queryKey);
     const refetch = vi.fn(async () => undefined);
     const base = { error: null, isError: false, refetch };
-    if (cfg.queryKey[0] === "pages") {
+    if (queryKey[0] === "recent") {
       if (h.pagesState === "error404") {
         return { ...base, data: undefined, error: new h.ApiErrorStub(404, "workspace not found"), isError: true, isPending: false };
       }
@@ -44,7 +48,7 @@ vi.mock("~/lib/query", () => ({
       }
       return { ...base, data: [], isError: false, isPending: false };
     }
-    if (cfg.queryKey[0] === "workspace-exists") {
+    if (queryKey[0] === "workspace-exists") {
       if (h.existsState === "pending") {
         return { ...base, data: undefined, isError: false, isFetching: true, isPending: true };
       }
@@ -73,6 +77,7 @@ vi.mock("~/lib/api", () => ({
   ApiError: h.ApiErrorStub,
   listPages: vi.fn(async () => []),
   listWorkspaces: vi.fn(async () => []),
+  recentPages: vi.fn(async () => []),
 }));
 
 vi.mock("@tanstack/solid-router", async (importOriginal) => {
@@ -97,6 +102,7 @@ vi.mock("~/screens/workspace-detail", () => ({
 
 import { ScopeExistsGuard } from "~/routes/s.$workspace.$project.route";
 import { WorkspaceExistsGuard } from "~/routes/workspaces.$workspace";
+import { listPages, recentPages } from "~/lib/api";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -113,6 +119,7 @@ const marker = (id: string) => document.querySelector(`[data-testid="${id}"]`);
 afterEach(() => {
   document.body.innerHTML = "";
   vi.clearAllMocks();
+  h.guardCfgs = [];
   h.pagesState = "pages";
   h.existsState = "exists";
 });
@@ -144,6 +151,19 @@ describe("legacy-project-url-cutover: o escopo inexistente mostra o não encontr
     await mount(() => <ScopeExistsGuard project="e2e-proj" workspace="e2e-ws" />);
     expect(marker("outlet-marker")).not.toBeNull();
     expect(marker("not-found-marker")).toBeNull();
+  });
+
+  it("escopo: a existência é checada pela chamada leve (recent, limit 1) e sem retry (B-F7)", async () => {
+    h.pagesState = "pages";
+    await mount(() => <ScopeExistsGuard project="e2e-proj" workspace="e2e-ws" />);
+    const guardCfg = h.guardCfgs.find((cfg) => (cfg.queryKey as unknown[])[0] === "recent");
+    expect(guardCfg, "o guard consulta a chamada leve").toBeDefined();
+    // O não encontrado não espera o retry do client (QueryClient retry: 1).
+    expect(guardCfg?.retry).toBe(false);
+    // A chamada leve é `recent` com limit 1 — não a lista completa de páginas.
+    await (guardCfg?.queryFn as () => Promise<unknown>)();
+    expect(recentPages).toHaveBeenCalledWith({ project: "e2e-proj", workspace: "e2e-ws" }, 1);
+    expect(listPages).not.toHaveBeenCalled();
   });
 
   it("workspace: ausente da lista → não encontrado (r9-F1: sem detalhe fake vazio)", async () => {

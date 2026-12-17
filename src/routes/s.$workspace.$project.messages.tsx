@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/solid-router";
 
+import { searchText } from "~/lib/search-params";
+
 import { ScopeMessagesScreen } from "~/screens/scope-messages";
 
 type Search = { q?: string; tab?: "inbox" | "outbox" };
@@ -35,10 +37,12 @@ function Screen() {
 export const Route = createFileRoute("/s/$workspace/$project/messages")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): Search => {
-    const q = search.q;
-    const tab = search.tab;
+    // A-F1: o parser do roteador faz JSON.parse por valor — `?q=123` chega
+    // como number; `searchText` normaliza com String.
+    const q = searchText(search.q);
+    const tab = searchText(search.tab);
     return {
-      ...(typeof q === "string" && q.length > 0 ? { q } : {}),
+      ...(q !== undefined ? { q } : {}),
       ...(tab === "outbox" ? { tab } : {}),
     };
   },

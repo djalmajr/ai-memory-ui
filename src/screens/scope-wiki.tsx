@@ -9,8 +9,9 @@ import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { KindBadge } from "~/components/ui-bits";
 import { adminPendingWrites } from "~/lib/admin-api";
-import { ApiError, listPages } from "~/lib/api";
+import { listPages } from "~/lib/api";
 import { isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateShort } from "~/lib/datetime";
 import { pagesText, t } from "~/lib/i18n";
 import type { PageSummary } from "~/lib/types";
@@ -74,7 +75,7 @@ export function ScopeWikiScreen(props: {
       <Show when={pages$.isError}>
         <div class="flex flex-col items-start gap-2 text-sm" role="alert">
           <strong>{t(() => m.state_error_title())}</strong>
-          <span class="text-destructive">{errorText(pages$.error)}</span>
+          <span class="text-destructive">{engineErrorText(pages$.error)}</span>
           <Button type="button" variant="outline" onClick={() => void pages$.refetch()}>
             {t(() => m.state_retry())}
           </Button>
@@ -178,10 +179,4 @@ function WikiTable(props: {
       ]}
     />
   );
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
 }
