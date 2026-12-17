@@ -65,7 +65,7 @@
       "provider": "ai-01.chat",
       "model": "qwen4-35b-a3b"
     },
-    "summary": "Created API key \"e2e-agent-variant\" on the Access screen: clicked \"Nova chave\", typed the label, clicked \"Emitir credencial\"; the one-time secret dialog appeared (key aim_-TQQl…WIfI) and was closed via \"Pronto\". Then opened \"Visão geral\" from the left nav; now at / showing overview content.",
+    "summary": "Created API key \"e2e-agent-variant\" on the Access screen: clicked \"Nova chave\", typed the label, clicked \"Emitir credencial\"; the one-time secret dialog appeared (key aim_…WIfI) and was closed via \"Pronto\". Then opened \"Visão geral\" from the left nav; now at / showing overview content.",
     "startPath": "/access",
     "endPath": "/",
     "endAnchors": [

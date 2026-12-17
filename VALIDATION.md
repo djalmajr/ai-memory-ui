@@ -62,7 +62,8 @@ toda a validação roda localmente, antes do PR.
    localmente antes do PR.
 6. `npm run test:e2e` (required) — suíte Playwright em modo fixtures verde.
 7. `npm run test:e2e:cli:browsers` (required quando a mudança toca a interface) — a suíte da CLI verde nos três browsers, com `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` apontando para o harness.
-8. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
+8. `! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache` (required quando o cache do agente muda) — nenhum trecho de chave real no cache versionado; a prévia mascarada `aim_…XXXX` não casa.
+9. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
    `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
 
 ## Evidence
