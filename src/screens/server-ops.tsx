@@ -37,6 +37,32 @@ function saveBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
+// O contrato de `POST /admin/reorg` é `unknown` (`adminReorg`): a prévia lê só
+// o que consegue confirmar — `dry_run` e `sessions_moved`, na raiz ou dentro
+// de `summary` — e monta o resumo legível; o JSON inteiro fica no `<details>`
+// (mesmo tratamento da prévia do Mover em scope-sessions.tsx, r3-F8).
+function reorgPreview(report: unknown): { dryRun: boolean | null; moved: number | null } {
+  if (typeof report !== "object" || report === null) return { dryRun: null, moved: null };
+  const record = report as Record<string, unknown>;
+  const summary =
+    typeof record.summary === "object" && record.summary !== null
+      ? (record.summary as Record<string, unknown>)
+      : {};
+  const dryRun =
+    typeof record.dry_run === "boolean"
+      ? record.dry_run
+      : typeof summary.dry_run === "boolean"
+        ? summary.dry_run
+        : null;
+  const movedRaw =
+    typeof record.sessions_moved === "number"
+      ? record.sessions_moved
+      : typeof summary.sessions_moved === "number"
+        ? summary.sessions_moved
+        : null;
+  return { dryRun, moved: movedRaw };
+}
+
 function OpCard(props: {
   title: string;
   description: string;
@@ -71,6 +97,7 @@ function CheckpointTable(props: { items: Checkpoint[] }) {
   return (
     <DataGrid
       empty={t(() => m.ops_checkpoints_empty())}
+      emptyFiltered={t(() => m.table_no_results())}
       persistKey="ops-checkpoints"
       items={props.items}
       columns={[
@@ -122,6 +149,10 @@ export function ServerOpsScreen() {
   const [reorgReport, setReorgReport] = createSignal<unknown>(null);
 
   const [reorgOpen, setReorgOpen] = createSignal(false);
+  // Resumo legível da prévia do reorg: lê o relatório no momento da leitura
+  // (chamado dentro dos bindings de JSX — reativo; o callback do <Show>
+  // avaliaria o preview uma única vez, com o valor booleano do `when`).
+  const reorgSummary = () => reorgPreview(reorgReport());
 
   const [exportWs, setExportWs] = createSignal("");
   const [exportProject, setExportProject] = createSignal("");
@@ -325,11 +356,48 @@ export function ServerOpsScreen() {
             )}
           </Show>
           <Show when={reorgReport() !== null}>
-            {/* Relatório cru: ReorgReport tem plan/summary, mas rotular
-                campos inventaria uma UI que o contrato não pede. */}
-            <ScrollArea class="rounded-md border border-hairline bg-sidebar-bg">
-              <pre class="whitespace-pre-wrap p-4 font-mono text-xs">{JSON.stringify(reorgReport(), null, 2)}</pre>
-            </ScrollArea>
+            {/* Resumo legível + JSON no <details> (r3-F8): antes o relatório
+                aparecia como `JSON.stringify` cru. O contrato é `unknown` —
+                `reorgPreview` lê só dry_run/sessions_moved quando existem. */}
+            <div class="flex flex-col gap-1.5 rounded-md border border-hairline p-3 text-sm">
+              <Show when={reorgSummary().dryRun !== null || reorgSummary().moved !== null}>
+                <p>
+                  {reorgSummary().dryRun === true
+                    ? t(() => m.ops_reorg_preview_dry())
+                    : reorgSummary().dryRun === false
+                      ? t(() => m.ops_reorg_preview_real())
+                      : null}
+                  <Show when={reorgSummary().moved !== null}>
+                    {" "}
+                    {reorgSummary().dryRun === false
+                      ? (reorgSummary().moved === 1
+                          ? t(() =>
+                              m.ops_reorg_preview_moved_one({ moved: reorgSummary().moved ?? 0 })
+                            )
+                          : t(() =>
+                              m.ops_reorg_preview_moved_n({ moved: reorgSummary().moved ?? 0 })
+                            ))
+                      : (reorgSummary().moved === 1
+                          ? t(() =>
+                              m.ops_reorg_preview_plan_one({ moved: reorgSummary().moved ?? 0 })
+                            )
+                          : t(() =>
+                              m.ops_reorg_preview_plan_n({ moved: reorgSummary().moved ?? 0 })
+                            ))}
+                  </Show>
+                </p>
+              </Show>
+              <details class="text-xs text-muted-foreground">
+                <summary class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                  {t(() => m.sessions_move_details())}
+                </summary>
+                <ScrollArea class="mt-1.5 max-h-80">
+                  <pre class="whitespace-pre-wrap p-4 font-mono text-xs">
+                    {JSON.stringify(reorgReport(), null, 2)}
+                  </pre>
+                </ScrollArea>
+              </details>
+            </div>
           </Show>
         </OpCard>
 

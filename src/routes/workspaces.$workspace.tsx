@@ -10,6 +10,10 @@ import { WorkspaceDetailScreen } from "~/screens/workspace-detail";
 // A tela recebe o workspace por prop; o componente de rota lê o param e
 // repassa, mantendo a tela livre de dependência do router.
 
+// A aba vai para a URL (`?tab=`, padrão de /config — A2): o default
+// "projects" não aparece; "overview" e "danger" são os valores aceitos.
+type WorkspaceTab = "overview" | "danger";
+
 /**
  * Workspace que o engine não conhece → estado de não encontrado (decisão
  * B1-9; r9-F1): antes a rota renderizava o slug dos params sem verificação e
@@ -19,7 +23,11 @@ import { WorkspaceDetailScreen } from "~/screens/workspace-detail";
  * em cache mostraria not-found para um workspace recém-renomeado. Erro de
  * consulta não bloqueia: a tela mostra o próprio estado de erro.
  */
-export function WorkspaceExistsGuard(props: { workspace: string }) {
+export function WorkspaceExistsGuard(props: {
+  onTabChange?: (tab: "projects" | "overview" | "danger") => void;
+  tab?: "projects" | "overview" | "danger";
+  workspace: string;
+}) {
   const existsQ = useQuery(() => ({
     queryFn: async () =>
       (await listWorkspaces()).some((row) => row.workspace_name === props.workspace),
@@ -34,7 +42,11 @@ export function WorkspaceExistsGuard(props: { workspace: string }) {
   return (
     <Show fallback={<NotFoundScreen />} when={!missing()}>
       <Show fallback={<Skeleton class="h-24 w-full rounded-md" />} when={settled()}>
-        <WorkspaceDetailScreen workspace={props.workspace} />
+        <WorkspaceDetailScreen
+          onTabChange={props.onTabChange}
+          tab={props.tab}
+          workspace={props.workspace}
+        />
       </Show>
     </Show>
   );
@@ -43,6 +55,24 @@ export function WorkspaceExistsGuard(props: { workspace: string }) {
 export const Route = createFileRoute("/workspaces/$workspace")({
   component: () => {
     const params = Route.useParams();
-    return <WorkspaceExistsGuard workspace={params().workspace} />;
+    const search = Route.useSearch();
+    const navigate = Route.useNavigate();
+    return (
+      <WorkspaceExistsGuard
+        onTabChange={(tab) =>
+          void navigate({
+            params: params(),
+            replace: true,
+            search: (prev) => ({ ...prev, tab: tab === "projects" ? undefined : tab }),
+          })
+        }
+        tab={search().tab}
+        workspace={params().workspace}
+      />
+    );
+  },
+  validateSearch: (search: Record<string, unknown>): { tab?: WorkspaceTab } => {
+    const tab = search.tab;
+    return tab === "overview" || tab === "danger" ? { tab } : {};
   },
 });

@@ -32,10 +32,10 @@ describe("scope-handoffs-empty-filter: as chaves citadas não ficam em inglês n
     expect(pt.ops_improve).toBe("Melhoria automática");
   });
 
-  it("pt-BR/en/es: 'status' vira 'Status' capitalizado (r1-F3, r5-F11, J11-F12)", () => {
+  it("pt-BR/en/es: 'status' vira 'Status' capitalizado; o ES decide 'Estado' (r1-F3, r5-F11, J11-F12; brief C)", () => {
     expect(pt.pending_filter).toBe("Status");
     expect(en.pending_filter).toBe("Status");
-    expect(es.pending_filter).toBe("Status");
+    expect(es.pending_filter).toBe("Estado");
   });
 
   it("es: 'Aceptado por/en' e 'Workspace de destino' (r1-F14, r2-F2)", () => {

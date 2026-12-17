@@ -20,8 +20,8 @@ purgar a outra, pelas ações do painel de observações da tela de Sessões.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. Abre **Sessões** do projeto de origem → as duas sessões listam (coluna Sessão trunca o id em 8 chars).
-2. (lista) **clica na linha da sessão a mover** → o painel de observações abre (drawer) com as ações de root: "Purgar sessão" e "Mover sessão".
-3. (painel) **preenche "Projeto destino" com o projeto de destino e clica em "Pré-visualizar"** → o relatório dry-run (`session_moved: true`) aparece no painel.
+2. (lista) **clica na linha da sessão a mover** → o painel de observações abre (diálogo modal — Esc fecha e devolve o foco à linha) com as ações de root: "Purgar sessão" e "Mover sessão".
+3. (painel) **preenche "Projeto destino" com o projeto de destino e clica em "Pré-visualizar"** → o painel mostra o resumo legível da prévia (`<origem> → <destino>: N observações, N handoffs, N versões de página`); o JSON do relatório fica no detalhe "Detalhes técnicos" (r3-F8).
 4. (painel) **clica em "Mover"** → o diálogo "Mover sessão" ("Move esta sessão para e2e-ws/<destino>.") abre.
 5. (diálogo) **confirma com "Mover"** → o diálogo fecha quando o engine responde; a linha da sessão movida sai da lista na hora (a lista recarrega sem recarregar a página), e a outra continua.
 6. Abre **Sessões** do projeto de destino → a sessão movida está na lista.
@@ -35,6 +35,8 @@ hora, painel fecha) — cada um com confirmação. O reflexo imediato na lista �
 que a correção do defeito 1 instalou (`SessionOps` recarrega a lista após
 purgar/mover confirmado, como `my-sessions.tsx` já faz).
 
-Observação remanescente (fora do escopo desta correção): o diálogo de
-confirmação do apagar de página cita "Digite o caminho para confirmar." sem
-campo de digitação (defeito 3 — adiado para outra fatia).
+Observação: o diálogo de confirmação do apagar de página pede o caminho
+digitado (o `ConfirmNameDialog` só habilita com o caminho exato) — a observação
+antiga (defeito 3: o diálogo citava "Digite o caminho para confirmar." sem
+campo de digitação) foi corrigida (fatia do card "apagar página pede o caminho
+digitado").

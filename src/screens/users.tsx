@@ -42,7 +42,10 @@ type Dialog =
   | { kind: "expire"; user: AdminUser }
   | { kind: "secret"; username: string; password: string };
 
-export function UsersScreen() {
+export function UsersScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const allowed = () => canManageUsers(tier());
 
   return (
@@ -54,7 +57,7 @@ export function UsersScreen() {
       level="server"
     >
       <Show when={allowed()} fallback={<Forbidden />}>
-        <UsersBody />
+        <UsersBody {...props} />
       </Show>
     </Shell>
   );
@@ -163,7 +166,10 @@ function UserRowActions(props: {
   );
 }
 
-export function UsersBody() {
+export function UsersBody(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const q = useQuery(() => ({
     queryKey: ["admin", "users"],
     queryFn: adminUsers,
@@ -309,6 +315,8 @@ export function UsersBody() {
             </Button>
           }
           empty={t(() => m.users_empty_body())}
+          defaultQuery={props.query}
+          onQueryChange={props.onQueryChange}
           persistKey="users"
           emptyFiltered={t(() => m.table_no_results())}
           items={rows()}

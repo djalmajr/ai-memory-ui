@@ -18,7 +18,10 @@ function errorText(error: unknown): string {
   return String(error);
 }
 
-export function WorkspacesScreen() {
+export function WorkspacesScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const workspacesQ = useQuery<WorkspaceSummary[]>(() => ({
     queryFn: listWorkspaces,
     queryKey: ["api", "workspaces"],
@@ -55,6 +58,8 @@ export function WorkspacesScreen() {
           <DataGrid
             empty={t(() => m.workspaces_empty_body())}
             persistKey="workspaces"
+            defaultQuery={props.query}
+            onQueryChange={props.onQueryChange}
             emptyFiltered={t(() => m.table_no_results())}
             items={workspacesQ.data ?? []}
             tableClass="table-fixed"

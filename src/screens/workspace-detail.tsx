@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createSignal, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled } from "solid-js";
 import { Portal } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
@@ -35,6 +35,8 @@ import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import * as m from "~/paraglide/messages";
 
 type ConflictMode = "block" | "duplicate" | "overwrite";
+
+type TabValue = "projects" | "overview" | "danger";
 
 type ProjectAction =
   | { kind: "move"; project: string }
@@ -194,7 +196,11 @@ export function PurgeProjectDialog(props: {
   );
 }
 
-export function WorkspaceDetailScreen(props: { workspace: string }) {
+export function WorkspaceDetailScreen(props: {
+  onTabChange?: (tab: "projects" | "overview" | "danger") => void;
+  tab?: "projects" | "overview" | "danger";
+  workspace: string;
+}) {
   const projectsQ = useQuery<ProjectSummary[]>(() => ({
     queryFn: () => listProjectsForWorkspace(props.workspace),
     queryKey: ["api", "projects", props.workspace],
@@ -260,12 +266,29 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
     }
   };
 
-  // Aba ativa controlada: o subtítulo do cabeçalho acompanha a aba (J8-F4/J8-F5).
-  const [tab, setTab] = createSignal("projects");
+  // Aba ativa: a URL é a fonte quando chega de fora (`?tab=`, padrão de
+  // /config — A2); o clique na aba espelha para ela. O subtítulo do cabeçalho
+  // acompanha a aba (J8-F4/J8-F5).
+  const [tab, setTab] = createSignal<TabValue>(props.tab ?? "projects");
+  createEffect(
+    () => props.tab,
+    (next) => {
+      if (next) setTab(next);
+    },
+  );
+  // `?tab=danger` com perfil `user`: a aba não existe (gate `canAdminWrite`)
+  // — a tela cai em Projects em vez de renderizar conteúdo vazio.
+  const effectiveTab = (): TabValue =>
+    tab() === "danger" && !canAdminWrite(tier()) ? "projects" : tab();
+  const changeTab = (value: string) => {
+    const next: TabValue = value === "overview" || value === "danger" ? value : "projects";
+    setTab(next);
+    props.onTabChange?.(next);
+  };
   const tabSubtitle = () =>
-    tab() === "overview"
+    effectiveTab() === "overview"
       ? t(() => m.ws_metrics_subtitle())
-      : tab() === "danger"
+      : effectiveTab() === "danger"
         ? t(() => m.ws_danger_subtitle())
         : t(() => m.workspace_subtitle());
 
@@ -279,7 +302,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
       heading={<span>{props.workspace}</span>}
       level="server"
     >
-      <Tabs defaultValue="projects" onChange={setTab} value={tab()}>
+      <Tabs defaultValue="projects" onChange={changeTab} value={effectiveTab()}>
       <TabsList>
         <TabsTrigger value="projects">{t(() => m.home_projects())}</TabsTrigger>
         <TabsTrigger value="overview">{t(() => m.ws_metrics())}</TabsTrigger>
@@ -351,7 +374,11 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                   ? [
                       {
                         id: "actions",
-                        label: "",
+                        // Nome acessível só para leitores de tela (r1-F5, como
+                        // a coluna de ações de messages); a coluna não entra no
+                        // seletor (hideable: false).
+                        label: t(() => m.table_actions()),
+                        headerHidden: true,
                         class: "w-32",
                         hideable: false,
                         cell: (row: (typeof projectsQ.data) extends (infer R)[] | undefined ? R : never) => (

@@ -12,8 +12,8 @@ import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { Skeleton } from "~/components/skeleton";
 import { adminPendingWrites, adminExpireHandoffs } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import {
@@ -105,7 +105,7 @@ export function ScopeHandoffsScreen(props: {
       await Promise.all([list$.refetch(), open$.refetch()]);
       return true;
     } catch (error) {
-      setExpireError(error instanceof ApiError ? error.message : String(error));
+      setExpireError(engineErrorText(error));
       return false;
     } finally {
       setExpirePending(false);
@@ -121,7 +121,7 @@ export function ScopeHandoffsScreen(props: {
       heading={<ScopeBreadcrumb scope={scope()} screen={t(() => m.nav_handoffs())} />}
       screen={t(() => m.nav_handoffs())}
     >
-      <Show when={canMutate(tier())}>
+      <Show when={canAdminWrite(tier())}>
         <section class="flex flex-col gap-4 rounded-lg border border-hairline p-4">
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0 flex-1">
@@ -318,9 +318,7 @@ function HandoffStateBadge(props: { state: string }) {
 
 function QueryError(props: { error: Error | null; onRetry: () => void }) {
   const message = () =>
-    props.error instanceof ApiError
-      ? props.error.message
-      : (props.error?.message ?? t(() => m.state_error_title()));
+    props.error ? engineErrorText(props.error) : t(() => m.state_error_title());
   return (
     <div class="flex flex-col items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{message()}</p>

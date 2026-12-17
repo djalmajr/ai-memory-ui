@@ -20,8 +20,8 @@ import {
   adminSendMessage,
   type AgentMessageView,
 } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -102,7 +102,7 @@ export function ScopeMessagesScreen(props: {
   );
 
   const fail = (caught: unknown) => {
-    setError(caught instanceof ApiError ? caught.message : String(caught));
+    setError(engineErrorText(caught));
   };
 
   const rows = (): readonly AgentMessageView[] => list$.data ?? heldMessages() ?? [];
@@ -189,7 +189,7 @@ export function ScopeMessagesScreen(props: {
         </TabsList>
         <TabsContent value="inbox" />
         <TabsContent value="outbox">
-      <Show when={canMutate(tier())}>
+      <Show when={canAdminWrite(tier())}>
         <section class="flex flex-col gap-2 rounded-lg border border-hairline p-4">
           <div class="flex flex-wrap gap-2">
             <Input
@@ -247,7 +247,7 @@ export function ScopeMessagesScreen(props: {
         <Skeleton class="h-24 w-full rounded-md" />
       </Show>
       <Show when={list$.isError}>
-        <p class="text-sm text-destructive">{list$.error instanceof ApiError ? list$.error.message : String(list$.error)}</p>
+        <p class="text-sm text-destructive">{engineErrorText(list$.error)}</p>
       </Show>
       <Show when={(list$.data !== undefined || heldMessages() !== undefined) && !list$.isError}>
         <DataGrid
@@ -292,7 +292,7 @@ export function ScopeMessagesScreen(props: {
               hideable: false,
               cell: (row) => (
                 <div class="flex justify-end gap-1">
-                  <Show when={canMutate(tier()) && box() === "inbox"}>
+                  <Show when={canAdminWrite(tier()) && box() === "inbox"}>
                     <Tooltip content={t(() => m.messages_pop())}>
                       <Button
                         aria-label={t(() => m.messages_pop())}
@@ -306,7 +306,7 @@ export function ScopeMessagesScreen(props: {
                       </Button>
                     </Tooltip>
                   </Show>
-                  <Show when={canMutate(tier()) && box() === "outbox"}>
+                  <Show when={canAdminWrite(tier()) && box() === "outbox"}>
                     <Tooltip content={t(() => m.messages_cancel())}>
                       <Button
                         aria-label={t(() => m.messages_cancel())}

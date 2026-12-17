@@ -20,7 +20,8 @@ import {
 } from "~/lib/admin-api";
 import type { DecisionOutcome, ProposalStatus, ProposalSummary } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import { labelIdentityKey } from "~/lib/scope-api";
@@ -244,8 +245,7 @@ function ProposalCard(props: {
       // Approve/reject de proposta ausente ou não-pendente volta 500, não 404.
       return t(() => m.pending_missing());
     }
-    if (error instanceof ApiError) return error.message;
-    return error instanceof Error ? error.message : t(() => m.state_error_title());
+    return engineErrorText(error);
   };
 
   // Travas compartilhadas (`exclusive`): o sinal `busy` só desabilita os
@@ -372,7 +372,7 @@ function ProposalCard(props: {
               type="button"
              
               variant="destructive"
-              disabled={busy() || !canMutate(tier())}
+              disabled={busy() || !canAdminWrite(tier())}
               onClick={() => setAsk("regen")}
             >
               {t(() => m.pending_conflict_regen())}
@@ -400,7 +400,7 @@ function ProposalCard(props: {
 
       <Show when={props.proposal.status === "pending" && !decided() && !isConflict()}>
         <div class="flex flex-wrap items-end gap-2">
-          <Button type="button" disabled={busy() || !canMutate(tier())} onClick={() => setAsk("approve")}>
+          <Button type="button" disabled={busy() || !canAdminWrite(tier())} onClick={() => setAsk("approve")}>
             {t(() => m.pending_approve())}
           </Button>
           <label class="flex min-w-48 flex-1 flex-col gap-1.5 text-sm font-medium">
@@ -415,7 +415,7 @@ function ProposalCard(props: {
             type="button"
            
             variant="outline"
-            disabled={busy() || !canMutate(tier())}
+            disabled={busy() || !canAdminWrite(tier())}
             onClick={() => setAsk("reject")}
           >
             {t(() => m.pending_reject())}
@@ -486,9 +486,7 @@ function opLabel(operation: "create" | "update"): string {
 
 function QueryError(props: { error: Error | null; onRetry: () => void }) {
   const message = () =>
-    props.error instanceof ApiError
-      ? props.error.message
-      : (props.error?.message ?? t(() => m.state_error_title()));
+    props.error ? engineErrorText(props.error) : t(() => m.state_error_title());
   return (
     <div class="flex flex-col items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{message()}</p>
