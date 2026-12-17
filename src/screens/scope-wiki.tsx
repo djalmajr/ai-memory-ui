@@ -128,6 +128,7 @@ function WikiTable(props: {
   return (
     <DataGrid
       countLabel={(total) => pagesText(total)}
+      persistKey={`scope-wiki:${props.scope.workspace}/${props.scope.project}`}
       defaultQuery={props.query}
       empty={props.empty}
       items={props.pages}

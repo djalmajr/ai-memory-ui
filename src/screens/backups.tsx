@@ -148,6 +148,7 @@ export function BackupsScreen() {
               </>
             }
             empty={t(() => m.backups_empty_body())}
+            persistKey="backups"
             items={items()}
             columns={[
               {

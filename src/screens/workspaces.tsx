@@ -54,6 +54,7 @@ export function WorkspacesScreen() {
         >
           <DataGrid
             empty={t(() => m.workspaces_empty_body())}
+            persistKey="workspaces"
             emptyFiltered={t(() => m.table_no_results())}
             items={workspacesQ.data ?? []}
             tableClass="table-fixed"

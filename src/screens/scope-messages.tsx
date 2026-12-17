@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
@@ -53,6 +53,21 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
     queryFn: () => adminMessages(scope(), box()),
     queryKey: ["admin", "messages", props.workspace, props.project, box()],
   }));
+
+  // Trocar a aba (Caixa de entrada/Enviadas) muda a chave da consulta. Em
+  // solid-query v6-rc o `placeholderData` na forma de função
+  // (`keepPreviousData`) computa do nada — o equivalente é segurar aqui o
+  // último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega, em vez de trocar pelo
+  // esqueleto (a busca/ordenação/colunas não zeram na troca — decisão 1 do
+  // brief A1).
+  const [heldMessages, setHeldMessages] = createSignal<readonly AgentMessageView[] | undefined>(undefined);
+  createEffect(
+    () => list$.data,
+    (messages) => {
+      if (messages !== undefined) setHeldMessages(messages);
+    },
+  );
 
   const fail = (caught: unknown) => {
     setError(caught instanceof ApiError ? caught.message : String(caught));
@@ -186,16 +201,18 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
         )}
       </Show>
 
-      <Show when={list$.isPending}>
+      <Show when={list$.isPending && list$.data === undefined && heldMessages() === undefined}>
         <Skeleton class="h-24 w-full rounded-md" />
       </Show>
       <Show when={list$.isError}>
         <p class="text-sm text-destructive">{list$.error instanceof ApiError ? list$.error.message : String(list$.error)}</p>
       </Show>
-      <Show when={!list$.isPending && !list$.isError}>
+      <Show when={(list$.data !== undefined || heldMessages() !== undefined) && !list$.isError}>
         <DataGrid
+          busy={list$.isPending}
           empty={t(() => m.messages_empty())}
-          items={list$.data ?? []}
+          items={list$.data ?? heldMessages() ?? []}
+          persistKey={`scope-messages:${props.workspace}/${props.project}`}
           columns={[
             {
               id: "subject",

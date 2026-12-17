@@ -318,7 +318,21 @@ export function MySessionsScreen() {
     queryKey: ["management", "sessions", selectedKey(), offset()],
   }));
 
-  const rows = () => sessionsQ.data?.sessions ?? [];
+  // Trocar o projeto (ou a página do OffsetPager) muda a chave da consulta.
+  // Em solid-query v6-rc o `placeholderData` na forma de função
+  // (`keepPreviousData`) computa do nada — o equivalente é segurar aqui o
+  // último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega (a visão não zera na troca —
+  // decisão 1 do brief A1; ID J7-F3).
+  const [heldSessions, setHeldSessions] = createSignal<readonly MySessionSummary[] | undefined>(undefined);
+  createEffect(
+    () => sessionsQ.data?.sessions,
+    (sessions) => {
+      if (sessions !== undefined) setHeldSessions(sessions);
+    },
+  );
+
+  const rows = () => sessionsQ.data?.sessions ?? heldSessions() ?? [];
   const page = () => Math.floor(offset() / PAGE_SIZE) + 1;
 
   // Fecha o painel e devolve o foco ao controle da linha que o abriu. Quando
@@ -477,7 +491,14 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && sessionsQ.isPending}>
+          <Show
+            when={
+              scope() &&
+              sessionsQ.isPending &&
+              sessionsQ.data === undefined &&
+              heldSessions() === undefined
+            }
+          >
             <div class="flex flex-col gap-2">
               <div class="flex flex-wrap items-center justify-end gap-2 p-1">
                 <ProjectChip />
@@ -508,12 +529,20 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && !sessionsQ.isPending && !sessionsQ.isError}>
+          <Show
+            when={
+              scope() &&
+              (sessionsQ.data !== undefined || heldSessions() !== undefined) &&
+              !sessionsQ.isError
+            }
+          >
             <div class="flex flex-col gap-2">
               <DataGrid
+                busy={sessionsQ.isPending}
                 empty={t(() => m.sessions_empty())}
                 trailing={<ProjectChip />}
                 pager={false}
+                persistKey="my-sessions"
                 tableClass="table-fixed min-w-[820px]"
                 items={rows()}
                 onVisibleItemsChange={(items) => setGridVisible(items)}

@@ -1,10 +1,10 @@
 import type { JSX } from "@solidjs/web";
 import { Accessibility, DragDropManager, Draggable, Feedback, PointerSensor } from "@dnd-kit/dom";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button, buttonVariants } from "~/components/button";
-import { ArrowDownUp, Check, ChevronDown, ChevronsUpDown, ChevronUp, GripVertical, PlusCircle, Settings2, Trash2, X } from "~/components/icons";
+import { ArrowDownUp, Check, ChevronDown, ChevronsUpDown, ChevronUp, GripVertical, Loader2, PlusCircle, Settings2, Trash2, X } from "~/components/icons";
 import { Input } from "~/components/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
@@ -13,7 +13,7 @@ import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
 import { TablePager } from "~/components/table-pager";
 import { t } from "~/lib/i18n";
-import { DEFAULT_PAGE_SIZE, pageSlice, type PageSize } from "~/lib/pagination";
+import { DEFAULT_PAGE_SIZE, normalizePageSize, pageSlice, type PageSize } from "~/lib/pagination";
 import { moveCriterion, sortRows, type SortCriterion } from "~/lib/sort";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -47,6 +47,90 @@ export type GridFilter = {
   options: GridOption[];
   value: string;
 };
+
+// Persistência da visão (sessionStorage, uma chave por tabela via
+// `persistKey`). A visão é a ordenação, as colunas ocultas e o tamanho de
+// página — a busca não entra (é assunto da URL). Valor inválido é ignorado
+// sem lançar erro: JSON quebrado, coluna que não existe mais, tamanho fora
+// das opções.
+const VIEW_KEY_PREFIX = "ai-memory-ui.grid-view.";
+
+type PersistedView = {
+  hidden: Record<string, boolean>;
+  pageSize: PageSize;
+  sort: SortCriterion[];
+};
+
+function readPersistedView<T>(
+  persistKey: string | undefined,
+  columns: readonly GridColumn<T>[],
+): PersistedView {
+  const fallback: PersistedView = { hidden: {}, pageSize: DEFAULT_PAGE_SIZE, sort: [] };
+  if (!persistKey) return fallback;
+  let raw: string | null;
+  try {
+    raw = sessionStorage.getItem(VIEW_KEY_PREFIX + persistKey);
+  } catch {
+    return fallback;
+  }
+  if (!raw) return fallback;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return fallback;
+  const record = parsed as Record<string, unknown>;
+
+  const pageSize = normalizePageSize(
+    typeof record.pageSize === "number" ? record.pageSize : Number.NaN,
+  );
+
+  // Ordenação: só critérios de colunas ordenáveis que ainda existem.
+  const sortableIds = new Set(
+    columns.filter((column) => column.sortValue).map((column) => column.id),
+  );
+  const sort: SortCriterion[] = [];
+  if (Array.isArray(record.sort)) {
+    for (const entry of record.sort) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const candidate = entry as Record<string, unknown>;
+      if (typeof candidate.id !== "string" || typeof candidate.desc !== "boolean") continue;
+      if (!sortableIds.has(candidate.id)) continue;
+      sort.push({ desc: candidate.desc, id: candidate.id });
+    }
+  }
+
+  // Colunas ocultas: só colunas ocultáveis que ainda existem. Se todas as
+  // ocultáveis ficarem ocultas, a tabela ficaria sem coluna de dados — o
+  // popover "Colunas" não permite esse estado (F11), então o registro é
+  // ignorado.
+  const hideableIds = columns
+    .filter((column) => column.hideable !== false && column.label)
+    .map((column) => column.id);
+  const hidden: Record<string, boolean> = {};
+  if (typeof record.hidden === "object" && record.hidden !== null && !Array.isArray(record.hidden)) {
+    for (const [id, value] of Object.entries(record.hidden as Record<string, unknown>)) {
+      if (typeof value === "boolean" && hideableIds.includes(id)) hidden[id] = value;
+    }
+  }
+  if (hideableIds.length > 0 && hideableIds.every((id) => hidden[id] === true)) {
+    return { hidden: {}, pageSize, sort };
+  }
+  return { hidden, pageSize, sort };
+}
+
+function writePersistedView(persistKey: string, view: PersistedView): void {
+  try {
+    sessionStorage.setItem(
+      VIEW_KEY_PREFIX + persistKey,
+      JSON.stringify({ hidden: view.hidden, pageSize: view.pageSize, sort: view.sort }),
+    );
+  } catch {
+    // Storage indisponível ou cheio: a visão não persiste, a grade segue.
+  }
+}
 
 function FacetFilter(props: {
   emptyLabel?: string;
@@ -177,6 +261,10 @@ function ChoiceFilter(props: GridFilter) {
 
 export function DataGrid<T>(props: {
   action?: JSX.Element;
+  /** Indicador discreto de carregamento: a grade permanece montada com os
+   *  dados anteriores enquanto a consulta nova não chega (troca de chave com
+   *  `placeholderData: keepPreviousData` nas telas). */
+  busy?: boolean;
   /** Slot in the left toolbar cluster, with the filters. */
   leading?: JSX.Element;
   /** Slot immediately to the left of the Sort button. */
@@ -195,6 +283,11 @@ export function DataGrid<T>(props: {
   onVisibleItemsChange?: (items: readonly T[]) => void;
   onRow?: (item: T) => void;
   pager?: boolean;
+  /** Chave estável da tabela no sessionStorage: a visão (ordenação, colunas
+   *  ocultas e tamanho de página) sobrevive a desmontar/montar, navegação e
+   *  reload. A busca não entra (é assunto da URL). Sem a prop, a grade não
+   *  persiste nada. */
+  persistKey?: string;
   searchPlaceholder?: string;
   /** Caps the table. It grows with the rows, then the ScrollArea scrolls the body. */
   scrollClass?: string;
@@ -208,15 +301,55 @@ export function DataGrid<T>(props: {
     },
   );
   const [filters, setFilters] = createSignal<Record<string, string[]>>({});
-  const [hidden, setHidden] = createSignal<Record<string, boolean>>({});
+  // A visão entra pelo storage quando há `persistKey` (valor inválido é
+  // ignorado — `readPersistedView`). A leitura inicial é um snapshot de uma
+  // só vez: props é reativo e ler no corpo do componente sem rastreio avisa
+  // (STRICT_READ_UNTRACKED) — `untrack` marca a intenção; trocas futuras de
+  // `persistKey` são rastreadas pelo efeito abaixo.
+  const initialView = untrack(() => readPersistedView(props.persistKey, props.columns));
+  const [hidden, setHidden] = createSignal<Record<string, boolean>>(initialView.hidden);
   // Ordenação por várias colunas: a lista vale de cima para baixo, o primeiro
   // critério é o principal e os seguintes desempatam na ordem.
-  const [sort, setSort] = createSignal<SortCriterion[]>([]);
+  const [sort, setSort] = createSignal<SortCriterion[]>(initialView.sort);
   const [sortAnnouncement, setSortAnnouncement] = createSignal("");
   const [sortOpen, setSortOpen] = createSignal(false);
   const [columnsOpen, setColumnsOpen] = createSignal(false);
   const [page, setPage] = createSignal(1);
-  const [pageSize, setPageSize] = createSignal<PageSize>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = createSignal<PageSize>(initialView.pageSize);
+
+  // Persistência da visão: grava a cada mudança (inclusive a inicial). Na
+  // troca de `persistKey` (navegação entre escopos com a grade ainda
+  // montada), a visão do destino é lida do storage — a visão antiga já foi
+  // gravada a cada mudança sua.
+  let viewKey = untrack(() => props.persistKey);
+  let skipWriteAfterKeyChange = false;
+  createEffect(
+    () => ({ columns: props.columns, key: props.persistKey }),
+    ({ columns, key }) => {
+      if (key === viewKey) return;
+      viewKey = key;
+      // Escrita de sinal é escalonada: o efeito de gravação abaixo, no mesmo
+      // flush, ainda leria a visão velha — pula essa corrida e grava a visão
+      // nova quando o reset valer.
+      skipWriteAfterKeyChange = true;
+      const view = readPersistedView(key, columns);
+      setHidden(view.hidden);
+      setSort(view.sort);
+      setPageSize(view.pageSize);
+    },
+  );
+
+  createEffect(
+    () => ({ hidden: hidden(), key: props.persistKey, pageSize: pageSize(), sort: sort() }),
+    (view) => {
+      if (!view.key) return;
+      if (skipWriteAfterKeyChange) {
+        skipWriteAfterKeyChange = false;
+        return;
+      }
+      writePersistedView(view.key, view);
+    },
+  );
 
   const searchable = () => props.columns.some((column) => column.search);
   const sortable = () => props.columns.filter((column) => column.sortValue);
@@ -537,6 +670,11 @@ export function DataGrid<T>(props: {
           </Show>
         </div>
         <div class="flex items-center gap-2">
+          <Show when={props.busy}>
+            <span aria-hidden="true" class="inline-flex items-center text-muted-foreground">
+              <Loader2 class="animate-spin" size={14} />
+            </span>
+          </Show>
           {props.trailing}
           {props.beforeSort}
           <PopoverRoot gutter={4} open={sortOpen()} placement="bottom-end" onOpenChange={setSortOpen}>
@@ -697,7 +835,7 @@ export function DataGrid<T>(props: {
           {props.action}
         </div>
       </div>
-      <div class="overflow-hidden rounded-md border border-hairline">
+      <div aria-busy={props.busy ? "true" : undefined} class="overflow-hidden rounded-md border border-hairline">
         <Table class={props.tableClass} scrollClass={props.scrollClass}>
           <TableHeader class={props.scrollClass ? "sticky top-0 z-10 bg-content-bg [&_th]:bg-content-bg" : undefined}>
             <TableRow>

@@ -57,12 +57,27 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
     queryKey: ["api", "sessions", props.workspace, props.project, includeOpen(), limit(), offset()],
   }));
 
-  const rows = () => list$.data?.sessions ?? [];
+  // Trocar "incluir abertas"/limite/página muda a chave da consulta. Em
+  // solid-query v6-rc o `placeholderData` na forma de função
+  // (`keepPreviousData`) computa do nada — o equivalente é segurar aqui o
+  // último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega, em vez de trocar pelo
+  // esqueleto (o reset de ordenação, colunas e busca era o desmonte —
+  // decisão 1 do brief A1).
+  const [heldSessions, setHeldSessions] = createSignal<readonly SessionSummary[] | undefined>(undefined);
+  createEffect(
+    () => list$.data?.sessions,
+    (sessions) => {
+      if (sessions !== undefined) setHeldSessions(sessions);
+    },
+  );
+
+  const rows = () => list$.data?.sessions ?? heldSessions() ?? [];
   const page = () => Math.floor(offset() / limit()) + 1;
 
   const RecordedSessions = () => (
     <>
-      <Show when={list$.isPending}>
+      <Show when={list$.isPending && list$.data === undefined && heldSessions() === undefined}>
         <div class="flex flex-col gap-2">
           <Skeleton class="h-4 w-1/2 rounded-md" />
           <Skeleton class="h-24 w-full rounded-md" />
@@ -71,9 +86,10 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      <Show when={!list$.isPending && !list$.isError}>
+      <Show when={(list$.data !== undefined || heldSessions() !== undefined) && !list$.isError}>
         <div class="flex flex-col gap-2">
           <DataGrid
+            busy={list$.isPending}
             empty={t(() => m.sessions_empty())}
             filters={[
               {
@@ -104,6 +120,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
               </label>
             }
             pager={false}
+            persistKey={`scope-sessions:${props.workspace}/${props.project}`}
             tableClass="table-fixed"
             onRow={setSelected}
             columns={[

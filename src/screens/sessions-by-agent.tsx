@@ -1,5 +1,5 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
 import { CircleHelp } from "~/components/icons";
@@ -146,7 +146,21 @@ export function SessionsByAgentScreen() {
     queryFn: () => loadAgentAggregates(sinceDays()),
   }));
 
-  const rows = () => q.data ?? [];
+  // Trocar o Período muda a chave da consulta. Em solid-query v6-rc o
+  // `placeholderData` na forma de função (`keepPreviousData`) computa do
+  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
+  // permanece montada com as linhas anteriores enquanto a chave nova
+  // carrega (a busca e a ordenação não zeram na troca — decisão 1 do brief
+  // A1; IDs J1-F4/J7-F4).
+  const [heldRows, setHeldRows] = createSignal<readonly AgentAggregate[] | undefined>(undefined);
+  createEffect(
+    () => q.data,
+    (rows) => {
+      if (rows !== undefined) setHeldRows(rows);
+    },
+  );
+
+  const rows = () => q.data ?? heldRows() ?? [];
 
   return (
     <Shell
@@ -156,7 +170,10 @@ export function SessionsByAgentScreen() {
       help={<SessionsHelp />}
       level="server"
     >
-      <Show when={!q.isPending} fallback={<LoadingBlock />}>
+      <Show
+        when={!(q.isPending && q.data === undefined && heldRows() === undefined)}
+        fallback={<LoadingBlock />}
+      >
         <Show
           when={!(q.isError && q.data === undefined)}
           fallback={
@@ -167,6 +184,7 @@ export function SessionsByAgentScreen() {
           }
         >
           <DataGrid
+            busy={q.isPending}
             empty={t(() => m.sessions_empty_body())}
             filters={[
               {
@@ -181,6 +199,7 @@ export function SessionsByAgentScreen() {
               },
             ]}
             items={rows()}
+            persistKey="sessions"
             columns={[
               {
                 id: "agent",

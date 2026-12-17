@@ -288,6 +288,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
           >
             <DataGrid
               empty={t(() => m.home_no_projects_body())}
+              persistKey={`workspace-projects:${props.workspace}`}
               items={projectsQ.data ?? []}
               tableClass="table-fixed"
               columns={[

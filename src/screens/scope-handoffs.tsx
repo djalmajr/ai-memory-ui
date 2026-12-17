@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Tooltip } from "~/components/tooltip";
@@ -20,6 +20,7 @@ import {
   HANDOFF_STATES,
   labelIdentityKey,
   listHandoffs,
+  type ApiHandoffEntry,
   type HandoffState,
 } from "~/lib/scope-api";
 import * as m from "~/paraglide/messages";
@@ -51,6 +52,21 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
     queryKey: ["api", "handoffs", props.workspace, props.project, state(), allOwners(), limit()],
   }));
 
+  // Trocar um controle da barra (Estado, limite, todos os donos) muda a
+  // chave da consulta. Em solid-query v6-rc o `placeholderData` na forma de
+  // função (`keepPreviousData`) computa do nada — o equivalente é segurar
+  // aqui o último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega, em vez de trocar pelo
+  // esqueleto (o reset de ordenação, colunas, busca e tamanho de página era
+  // o desmonte — decisão 1 do brief A1).
+  const [heldRows, setHeldRows] = createSignal<readonly ApiHandoffEntry[] | undefined>(undefined);
+  createEffect(
+    () => list$.data?.handoffs,
+    (rows) => {
+      if (rows !== undefined) setHeldRows(rows);
+    },
+  );
+
   // O botão de expirar só habilita com handoff aberto do PRÓPRIO usuário: o
   // engine (`/admin/handoffs/expire`) só expira handoffs do chamador, e a
   // lista sem `all_owners` é justamente o recorte por dono do chamador —
@@ -66,7 +82,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
   }));
   const hasOpen = () => (open$.data?.handoffs.length ?? 0) > 0;
 
-  const rows = () => list$.data?.handoffs ?? [];
+  const rows = () => list$.data?.handoffs ?? heldRows() ?? [];
   const [expireOpen, setExpireOpen] = createSignal(false);
   const [expirePending, setExpirePending] = createSignal(false);
   const [expireError, setExpireError] = createSignal<string | null>(null);
@@ -149,7 +165,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
         </section>
       </Show>
 
-      <Show when={list$.isPending}>
+      <Show when={list$.isPending && list$.data === undefined && heldRows() === undefined}>
         <div class="flex flex-col gap-2">
           <Skeleton class="h-4 w-1/2 rounded-md" />
           <Skeleton class="h-24 w-full rounded-md" />
@@ -158,8 +174,9 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      <Show when={!list$.isPending && !list$.isError}>
+      <Show when={(list$.data !== undefined || heldRows() !== undefined) && !list$.isError}>
         <DataGrid
+          busy={list$.isPending}
           empty={t(() => m.handoffs_empty())}
           filters={[
             {
@@ -183,6 +200,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
             },
           ]}
           items={rows()}
+          persistKey={`scope-handoffs:${props.workspace}/${props.project}`}
           leading={
             // all_owners=true exige Root; 403 `all_owners requires root authorization`.
             // Sem offset neste endpoint.

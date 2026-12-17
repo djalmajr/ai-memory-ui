@@ -587,6 +587,7 @@ function RestoreDialog(props: {
         <Show when={!checkpoints$.isPending && !checkpoints$.isError}>
           <DataGrid
             empty={t(() => m.page_restore_empty())}
+            persistKey={`scope-checkpoints:${props.workspace}/${props.project}`}
             items={checkpoints$.data ?? []}
             scrollClass="max-h-[calc(85vh-16rem)]"
             columns={[

@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
@@ -63,6 +63,19 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
     ],
   }));
 
+  // Trocar status/limite muda a chave da consulta. Em solid-query v6-rc o
+  // `placeholderData` na forma de função (`keepPreviousData`) computa do
+  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
+  // permanece montada com as linhas anteriores enquanto a chave nova
+  // carrega, em vez de trocar pelo esqueleto (decisão 1 do brief A1).
+  const [heldProposals, setHeldProposals] = createSignal<readonly ProposalSummary[] | undefined>(undefined);
+  createEffect(
+    () => list$.data,
+    (proposals) => {
+      if (proposals !== undefined) setHeldProposals(proposals);
+    },
+  );
+
   const pendingCount$ = useQuery(() => ({
     enabled: isAdminTier(tier()),
     queryFn: () => adminPendingWrites(scope(), { status: "pending", limit: 200 }),
@@ -84,7 +97,7 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
           <EmptyState title={t(() => m.state_empty_title())} body={t(() => m.pending_admin_only())} />
         }
       >
-        <Show when={list$.isPending}>
+        <Show when={list$.isPending && list$.data === undefined && heldProposals() === undefined}>
           <div class="flex flex-col gap-2">
             <Skeleton class="h-24 w-full rounded-md" />
             <Skeleton class="h-24 w-full rounded-md" />
@@ -93,8 +106,9 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
         <Show when={list$.isError}>
           <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
         </Show>
-        <Show when={!list$.isPending && !list$.isError}>
+        <Show when={(list$.data !== undefined || heldProposals() !== undefined) && !list$.isError}>
           <DataGrid
+            busy={list$.isPending}
             empty={t(() => m.pending_empty())}
             filters={[
               {
@@ -120,8 +134,9 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
                 value: String(limit()),
               },
             ]}
-            items={list$.data ?? []}
+            items={list$.data ?? heldProposals() ?? []}
             pager={false}
+            persistKey={`scope-pending:${props.workspace}/${props.project}`}
             tableClass="table-fixed"
             onRow={setSelected}
             columns={[

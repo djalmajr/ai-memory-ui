@@ -77,6 +77,7 @@ function CheckpointTable(props: { items: Checkpoint[] }) {
   return (
     <DataGrid
       empty={t(() => m.ops_checkpoints_empty())}
+      persistKey="ops-checkpoints"
       items={props.items}
       columns={[
         {

@@ -237,6 +237,7 @@ export function ConfigBody(props: { status: StatusReport }) {
         </StatStrip>
         <DataGrid
           empty={t(() => m.config_empty_triples())}
+          persistKey="config-triples"
           items={derived().triples}
           columns={[
             {

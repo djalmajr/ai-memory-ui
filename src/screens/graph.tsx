@@ -1369,6 +1369,7 @@ export function GraphScreen() {
               <TabsContent value="links" class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
                 <DataGrid
                   empty={t(() => m.graph_filter_no_match())}
+                  persistKey="graph-links"
                   items={data().edges}
                   searchPlaceholder={t(() => m.graph_filter_placeholder())}
                   columns={[

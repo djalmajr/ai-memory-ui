@@ -191,6 +191,7 @@ function MyKeysBody() {
             </Button>
           }
           empty={t(() => m.access_self_empty())}
+          persistKey="access-my-keys"
           emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[
@@ -514,6 +515,7 @@ export function AccessBody() {
             </Button>
           }
           empty={t(() => m.access_empty())}
+          persistKey="access-keys"
           emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[

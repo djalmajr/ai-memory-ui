@@ -1,5 +1,5 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
 import { CircleHelp } from "~/components/icons";
@@ -7,6 +7,7 @@ import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { adminActivityByClient } from "~/lib/admin-api";
+import type { ClientActivityCount } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -67,7 +68,20 @@ export function ActivityScreen() {
     queryFn: () => adminActivityByClient(sinceDays()),
   }));
 
-  const rows = () => q.data ?? [];
+  // Trocar o Período muda a chave da consulta. Em solid-query v6-rc o
+  // `placeholderData` na forma de função (`keepPreviousData`) computa do
+  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
+  // permanece montada com as linhas anteriores enquanto a chave nova
+  // carrega (a busca/ordenação não zeram na troca — decisão 1 do brief A1).
+  const [heldRows, setHeldRows] = createSignal<readonly ClientActivityCount[] | undefined>(undefined);
+  createEffect(
+    () => q.data,
+    (rows) => {
+      if (rows !== undefined) setHeldRows(rows);
+    },
+  );
+
+  const rows = () => q.data ?? heldRows() ?? [];
 
   return (
     <Shell
@@ -77,7 +91,10 @@ export function ActivityScreen() {
       help={<ActivityHelp />}
       level="server"
     >
-      <Show when={!q.isPending} fallback={<LoadingBlock />}>
+      <Show
+        when={!(q.isPending && q.data === undefined && heldRows() === undefined)}
+        fallback={<LoadingBlock />}
+      >
         <Show
           when={!(q.isError && q.data === undefined)}
           fallback={
@@ -88,6 +105,7 @@ export function ActivityScreen() {
           }
         >
           <DataGrid
+            busy={q.isPending}
             empty={t(() => m.activity_empty_body())}
             filters={[
               {
@@ -102,6 +120,7 @@ export function ActivityScreen() {
               },
             ]}
             items={rows()}
+            persistKey="activity"
             searchPlaceholder={t(() => m.activity_col_client())}
             columns={[
               {
