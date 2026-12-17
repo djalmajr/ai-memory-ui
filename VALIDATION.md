@@ -41,11 +41,15 @@ toda a validação roda localmente, antes do PR.
 - unit: `npm test`
 - build: `npm run build` (inclui `npm run i18n` antes do `tsc -b`)
 - design: `npm run design:lint`
-- e2e: `npm run test:e2e:cli` (CLI e2e, engine real pelo harness)
+- e2e: `npm run test:e2e:cli` (CLI e2e no Chromium, engine real pelo harness)
+- e2e-browsers: `npm run test:e2e:cli:browsers` (a mesma suíte em Chromium, Firefox e WebKit, com um seed antes de cada browser, porque as jornadas de senha e de sessões consomem o estado semeado)
 - e2e-playwright-fixtures: `npm run test:e2e` (modo fixtures, sem engine)
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.
+- decisionFilter (`@e2e-dev/decision`): não instalado — decisão do dono
+  (card C2): sem CI, o filtro de decisão não tem gate automático onde
+  agir; a validação é toda local (seção Scope).
 
 ## Items
 
@@ -57,7 +61,8 @@ toda a validação roda localmente, antes do PR.
    contra o engine real do harness, após `up` + `seed` frescos, rodada
    localmente antes do PR.
 6. `npm run test:e2e` (required) — suíte Playwright em modo fixtures verde.
-7. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
+7. `npm run test:e2e:cli:browsers` (required quando a mudança toca a interface) — a suíte da CLI verde nos três browsers, com `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` apontando para o harness.
+8. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
    `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
 
 ## Evidence

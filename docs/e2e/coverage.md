@@ -53,3 +53,18 @@ Camadas: **CLI e2e** = `e2e-cli/` (gate, sem `agent.*`); **fixtures** =
   senha trocam senhas e a de my-sessions apaga uma sessão semeadas.
 - **Engine**: `AIMUI_E2E_PORT` troca a porta do harness (nunca 49390);
   `AIMUI_E2E_BASE_URL` aponta a suíte CLI para o alvo.
+- **Browsers, agente, relatório e contrato**: a suíte determinística tem três
+  alvos (`chromium`, `firefox` e `webkit` em `e2e.config.ts`). `npm run
+  test:e2e:cli` roda só o Chromium; `npm run test:e2e:cli:browsers` roda os
+  três, um por vez, com um seed antes de cada um (as jornadas consomem o
+  estado semeado, então um alvo estragaria o seguinte no mesmo engine). As
+  duas usam `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` da porta da vez. A variante agentic da
+  jornada `own-key-lifecycle` fica em `e2e-cli/agent/` (fora do gate) e roda
+  por `npm run test:e2e:cli:agent` — a primeira rodada grava o cache de
+  replay versionado em `.e2e/cache/`; a segunda, com `npm run
+  test:e2e:cli:agent -- --strict-cache`, reproduz sem chamar o modelo. Cada
+  rodada também grava o relatório HTML em `.e2e/report.html` (ignorado pelo
+  git; abre com `npx e2e report`). O contrato engine↔SPA das telas cobertas
+  está em `e2e-cli/contract.e2e.ts` (títulos `contract:`, schema escrito a
+  partir dos tipos que a SPA lê). Skill e MCP da CLI registrados em
+  `.agents/skills/e2e/` e `.mcp.json`.

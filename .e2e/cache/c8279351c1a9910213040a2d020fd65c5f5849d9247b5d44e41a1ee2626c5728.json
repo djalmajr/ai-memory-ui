@@ -1,0 +1,69 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-12-17T16:38:46.575Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap button \"Excluir\" in \"e2e-agent-variant\"",
+        "target": {
+          "role": "button",
+          "name": "Excluir",
+          "within": "e2e-agent-variant"
+        }
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Excluir\" (3 of 3)",
+        "target": {
+          "role": "button",
+          "name": "Excluir",
+          "position": {
+            "index": 2,
+            "of": 3
+          }
+        }
+      }
+    ],
+    "executor": {
+      "name": "e2e-default-agent",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "e2e-cli/agent/own-key-lifecycle.agent.e2e.ts::access%20agent::own-key-lifecycle%3A%20agent%20creates%20the%20key%2C%20the%20secret%20shows%20once%2C%20and%20deleting%20removes%20the%20row",
+      "targetId": "chromium",
+      "instructionDigest": "5f670d8bcd1ad3d2a8f36147134a814819e915c592806e700f065db9c0f16ad6",
+      "paramsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "ai-01.chat",
+      "model": "qwen4-35b-a3b"
+    },
+    "summary": "Clicked \"Excluir\" on the e2e-agent-variant row in the \"Minhas chaves de API\" list, confirmed via \"Excluir\" in the dialog. The confirmation dialog closed and the e2e-agent-variant row was removed from the table, which now shows only e2e-seed-hook.",
+    "startPath": "/access",
+    "endPath": "/access",
+    "goneAnchors": [
+      {
+        "role": "cell",
+        "name": "aim_…WIfI"
+      },
+      {
+        "role": "cell",
+        "name": "—"
+      }
+    ],
+    "endWaitMs": 11403,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "5d6402ddc6afae9c6bf2cc9b8507c9b3eb338671c43c5bf74fea0f7450638f87",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "1756ce2b09eff6c73fa9977ba6fb954fea17a4a4da436dac5716de36fcc7b4d1",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}
