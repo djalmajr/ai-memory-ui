@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/solid-router";
-import { useQuery } from "~/lib/query";
+import { useInvalidate, useQuery } from "~/lib/query";
 import { Archive, Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
 import { Show, createSignal, onSettled, untrack } from "solid-js";
@@ -40,6 +40,11 @@ export function ScopePageScreen(props: {
 }) {
   const navigate = useNavigate();
   const [restoreOpen, setRestoreOpen] = createSignal(false);
+  // Escrita de página invalida a lista da Wiki do escopo (a página mesma é
+  // recarregada pelo `refetch` dos callbacks) — sem isso, a lista vizinha só
+  // refletiria a mudança quando o `staleTime` de 15 s expirasse.
+  const invalidate = useInvalidate();
+  const pagesKey = ["pages", props.workspace, props.project] as const;
   const scope = () => ({ project: props.project, workspace: props.workspace });
   const pageParams = () => ({
     _splat: props.path,
@@ -76,6 +81,18 @@ export function ScopePageScreen(props: {
     queryFn: () => readPage({ project: props.project, workspace: props.workspace }, props.path),
     queryKey: ["page", props.workspace, props.project, props.path],
   }));
+
+  // Página apagada (404): o motor ainda tem histórico deste caminho? Os
+  // checkpoints são os commits do wiki inteiro — o que indica histórico é o
+  // resumo de algum commit citar o caminho da página.
+  const notFound = () => page$.error instanceof ApiError && page$.error.status === 404;
+  const history$ = useQuery(() => ({
+    enabled: notFound() && canMutate(tier()),
+    queryFn: () => adminCheckpoints(100),
+    queryKey: ["admin", "checkpoints", 100],
+  }));
+  const hasHistory = () =>
+    (history$.data ?? []).some((checkpoint) => checkpoint.summary.includes(props.path));
 
   const pending$ = useQuery(() => ({
     enabled: isAdminTier(tier()),
@@ -160,7 +177,10 @@ export function ScopePageScreen(props: {
           workspace={props.workspace}
           onBack={closeEdit}
           onDeleted={closeEdit}
-          onSaved={openWritten}
+          onSaved={(path) => {
+            openWritten(path);
+            invalidate(pagesKey);
+          }}
         />
       </Show>
 
@@ -180,6 +200,31 @@ export function ScopePageScreen(props: {
             {t(() => m.state_retry())}
           </Button>
         </div>
+        {/* 404 com histórico no wiki: o mesmo RestoreDialog do leitor oferece
+            a volta da página. Sem histórico, o estado de erro fica como está. */}
+        <Show when={notFound() && canMutate(tier()) && hasHistory()}>
+          <div class="flex flex-col items-start gap-2 text-sm">
+            <p class="text-muted-foreground">{t(() => m.page_restore_404_hint())}</p>
+            <Button type="button" variant="outline" onClick={() => setRestoreOpen(true)}>
+              {t(() => m.page_restore_404_action())}
+            </Button>
+          </div>
+          <Show when={restoreOpen()}>
+            <RestoreDialog
+              onClose={() => setRestoreOpen(false)}
+              onRestored={() => {
+                // O restore bem-sucedido troca o estado do 404 por página
+                // carregada; fechar aqui evita remontar o diálogo sobre o leitor.
+                setRestoreOpen(false);
+                void page$.refetch();
+                invalidate(pagesKey);
+              }}
+              path={props.path}
+              project={props.project}
+              workspace={props.workspace}
+            />
+          </Show>
+        </Show>
       </Show>
 
       <Show when={page$.data}>
@@ -205,7 +250,10 @@ export function ScopePageScreen(props: {
                 <Show when={restoreOpen() && canMutate(tier())}>
                   <RestoreDialog
                     onClose={() => setRestoreOpen(false)}
-                    onRestored={() => void page$.refetch()}
+                    onRestored={() => {
+                      void page$.refetch();
+                      invalidate(pagesKey);
+                    }}
                     path={props.path}
                     project={props.project}
                     workspace={props.workspace}
@@ -226,6 +274,7 @@ export function ScopePageScreen(props: {
               workspace={props.workspace}
               onBack={closeEdit}
               onDeleted={() => {
+                invalidate(pagesKey);
                 void navigate({
                   params: { project: props.project, workspace: props.workspace },
                   to: "/s/$workspace/$project",
@@ -234,6 +283,7 @@ export function ScopePageScreen(props: {
               onSaved={(path) => {
                 openWritten(path);
                 void page$.refetch();
+                invalidate(pagesKey);
               }}
             />
           </Show>
