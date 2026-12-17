@@ -863,9 +863,11 @@ describe("GraphMapView with mocked cytoscape", () => {
     const { dispose, inst } = await setup();
     // jsdom 31 implementa `setPointerCapture` e lança para eventos sintéticos
     // (não há ponteiro ativo registrado); no navegador a chamada dentro do
-    // pointerdown sempre funciona. O stub mantém o handler vivo — a asserção
-    // do teste é o pan calculado, não a captura de ponteiro.
-    vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation(() => {});
+    // pointerdown sempre funciona. O stub mantém o handler vivo e prova que o
+    // minimapa captura o ponteiro (o arrasto continua fora dele).
+    const capture = vi
+      .spyOn(Element.prototype, "setPointerCapture")
+      .mockImplementation(() => {});
     const mini = document.querySelector<HTMLElement>('[data-testid="graph-minimap"]')!;
     expect(mini).not.toBeNull();
     const canvas = mini.querySelector("canvas")!;
@@ -882,6 +884,8 @@ describe("GraphMapView with mocked cytoscape", () => {
       }) as DOMRect;
     mini.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 140, clientY: 56 }));
     await tick();
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture.mock.contexts[0]).toBe(mini);
     expect(inst.pan).toHaveBeenCalled();
     const items = [
       { height: 52, width: 110, x: 0, y: 0 },
