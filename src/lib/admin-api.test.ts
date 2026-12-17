@@ -148,7 +148,7 @@ describe("montagem de URL", () => {
 });
 
 describe("operações de usuários humanos", () => {
-  it("adminCreateUser envia POST /admin/users com papel e dados", async () => {
+  it("adminCreateUser envia POST /admin/human-users com papel e dados", async () => {
     const mockUser = {
       user: {
         id: "u1",
@@ -174,7 +174,9 @@ describe("operações de usuários humanos", () => {
     });
 
     expect(result.temporary_password).toBe("temp_password_xyz_123456");
-    expect(lastUrl()).toBe("/admin/users");
+    // D1 da fatia #32a: o engine cria usuários humanos em /admin/human-users;
+    // POST /admin/users devolve 405 (medido na imagem do harness).
+    expect(lastUrl()).toBe("/admin/human-users");
     expect(lastInit().method).toBe("POST");
     expect(JSON.parse(lastInit().body as string)).toEqual({
       username: "alice",

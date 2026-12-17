@@ -1,11 +1,12 @@
 import { useNavigate } from "@tanstack/solid-router";
-import { useQuery } from "~/lib/query";
+import { useInvalidate, useQuery } from "~/lib/query";
 import { Archive, Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
 import { Show, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Input } from "~/components/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
@@ -40,6 +41,11 @@ export function ScopePageScreen(props: {
 }) {
   const navigate = useNavigate();
   const [restoreOpen, setRestoreOpen] = createSignal(false);
+  // Escrita de página invalida a lista da Wiki do escopo (a página mesma é
+  // recarregada pelo `refetch` dos callbacks) — sem isso, a lista vizinha só
+  // refletiria a mudança quando o `staleTime` de 15 s expirasse.
+  const invalidate = useInvalidate();
+  const pagesKey = ["pages", props.workspace, props.project] as const;
   const scope = () => ({ project: props.project, workspace: props.workspace });
   const pageParams = () => ({
     _splat: props.path,
@@ -76,6 +82,23 @@ export function ScopePageScreen(props: {
     queryFn: () => readPage({ project: props.project, workspace: props.workspace }, props.path),
     queryKey: ["page", props.workspace, props.project, props.path],
   }));
+
+  // Página apagada (404): o motor ainda tem histórico deste caminho? Os
+  // checkpoints são os commits do wiki inteiro — o que indica histórico é o
+  // resumo de algum commit citar o caminho da página.
+  const notFound = () => page$.error instanceof ApiError && page$.error.status === 404;
+  const history$ = useQuery(() => ({
+    enabled: notFound() && canMutate(tier()),
+    queryFn: () => adminCheckpoints(100),
+    queryKey: ["admin", "checkpoints", 100],
+  }));
+  // Os checkpoints são do wiki inteiro: o resumo termina em
+  // `<workspace>/<projeto>: <caminho>`, e só esse fim exato vale (um
+  // `includes` casaria `notes/a.md.bak` ou o mesmo caminho em outro escopo).
+  const hasHistory = () =>
+    (history$.data ?? []).some((checkpoint) =>
+      checkpoint.summary.endsWith(`${props.workspace}/${props.project}: ${props.path}`),
+    );
 
   const pending$ = useQuery(() => ({
     enabled: isAdminTier(tier()),
@@ -160,7 +183,10 @@ export function ScopePageScreen(props: {
           workspace={props.workspace}
           onBack={closeEdit}
           onDeleted={closeEdit}
-          onSaved={openWritten}
+          onSaved={(path) => {
+            openWritten(path);
+            invalidate(pagesKey);
+          }}
         />
       </Show>
 
@@ -180,6 +206,31 @@ export function ScopePageScreen(props: {
             {t(() => m.state_retry())}
           </Button>
         </div>
+        {/* 404 com histórico no wiki: o mesmo RestoreDialog do leitor oferece
+            a volta da página. Sem histórico, o estado de erro fica como está. */}
+        <Show when={notFound() && canMutate(tier()) && hasHistory()}>
+          <div class="flex flex-col items-start gap-2 text-sm">
+            <p class="text-muted-foreground">{t(() => m.page_restore_404_hint())}</p>
+            <Button type="button" variant="outline" onClick={() => setRestoreOpen(true)}>
+              {t(() => m.page_restore_404_action())}
+            </Button>
+          </div>
+          <Show when={restoreOpen()}>
+            <RestoreDialog
+              onClose={() => setRestoreOpen(false)}
+              onRestored={() => {
+                // O restore bem-sucedido troca o estado do 404 por página
+                // carregada; fechar aqui evita remontar o diálogo sobre o leitor.
+                setRestoreOpen(false);
+                void page$.refetch();
+                invalidate(pagesKey);
+              }}
+              path={props.path}
+              project={props.project}
+              workspace={props.workspace}
+            />
+          </Show>
+        </Show>
       </Show>
 
       <Show when={page$.data}>
@@ -205,7 +256,10 @@ export function ScopePageScreen(props: {
                 <Show when={restoreOpen() && canMutate(tier())}>
                   <RestoreDialog
                     onClose={() => setRestoreOpen(false)}
-                    onRestored={() => void page$.refetch()}
+                    onRestored={() => {
+                      void page$.refetch();
+                      invalidate(pagesKey);
+                    }}
                     path={props.path}
                     project={props.project}
                     workspace={props.workspace}
@@ -226,6 +280,7 @@ export function ScopePageScreen(props: {
               workspace={props.workspace}
               onBack={closeEdit}
               onDeleted={() => {
+                invalidate(pagesKey);
                 void navigate({
                   params: { project: props.project, workspace: props.workspace },
                   to: "/s/$workspace/$project",
@@ -234,6 +289,7 @@ export function ScopePageScreen(props: {
               onSaved={(path) => {
                 openWritten(path);
                 void page$.refetch();
+                invalidate(pagesKey);
               }}
             />
           </Show>
@@ -322,6 +378,8 @@ function PageEditor(props: {
     }
   };
 
+  // O erro do apagar aparece dentro do diálogo: `ConfirmNameDialog` captura a
+  // rejeição e mostra a mensagem.
   const remove = async () => {
     setPending(true);
     setError(null);
@@ -329,8 +387,6 @@ function PageEditor(props: {
       await adminDeletePage({ project: props.project, workspace: props.workspace }, path());
       setDeleteOpen(false);
       props.onDeleted();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
     } finally {
       setPending(false);
     }
@@ -405,15 +461,15 @@ function PageEditor(props: {
       </Show>
       <MarkdownEditor initial={stripFrontmatter(initial.body)} onChange={setMarkdown} />
       <Show when={deleteOpen()}>
-        <ConfirmDialog
+        <ConfirmNameDialog
           body={t(() => m.page_delete_hint())}
           confirmLabel={t(() => m.page_delete_confirm())}
           destructive
-          error={error()}
           pending={pending()}
+          target={path()}
           title={t(() => m.page_delete())}
           onClose={() => setDeleteOpen(false)}
-          onConfirm={() => void remove()}
+          onConfirm={remove}
         />
       </Show>
       <Show when={error()}>

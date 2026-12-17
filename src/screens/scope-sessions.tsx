@@ -184,6 +184,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
             project={props.project}
             session={session()}
             onClose={() => setSelected(null)}
+            onListRefetch={() => void list$.refetch()}
           />
         )}
       </Show>
@@ -193,6 +194,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
 
 function SessionOps(props: {
   onPurged: () => void;
+  onListRefetch: () => void;
   project: string;
   sessionId: string;
   workspace: string;
@@ -225,6 +227,9 @@ function SessionOps(props: {
         props.sessionId,
       );
       props.onPurged();
+      // A lista recarrega sem recarregar a página: a linha da sessão purgada
+      // sai na hora (como o delete de my-sessions).
+      props.onListRefetch();
       return true;
     } catch (caught) {
       fail(caught);
@@ -248,6 +253,9 @@ function SessionOps(props: {
           workspace: destWorkspace().trim() || undefined,
         }),
       );
+      // Move confirmado muda o dono da sessão: a lista deste projeto recarrega
+      // e a linha sai na hora (o dry-run não muda estado e não recarrega).
+      if (confirm) props.onListRefetch();
       return true;
     } catch (caught) {
       fail(caught);
@@ -331,6 +339,7 @@ function ObservationsDrawer(props: {
   project: string;
   session: SessionSummary;
   onClose: () => void;
+  onListRefetch: () => void;
 }) {
   const [order, setOrder] = createSignal<ObservationOrder>("asc");
   const [kind, setKind] = createSignal("");
@@ -392,6 +401,7 @@ function ObservationsDrawer(props: {
             sessionId={props.session.session_id}
             workspace={props.workspace}
             onPurged={props.onClose}
+            onListRefetch={props.onListRefetch}
           />
         </Show>
 

@@ -156,7 +156,7 @@ export function ServerOpsScreen() {
     setCheckPending(true);
     setCheckError(null);
     try {
-      setCheckpoints(await adminCheckpoints(20));
+      setCheckpoints(await adminCheckpoints(100));
     } catch (error) {
       setCheckError(failMessage(error));
     } finally {
@@ -173,7 +173,7 @@ export function ServerOpsScreen() {
       const result = await adminCommit(message);
       setCommitResult(result);
       if (checkpoints() !== null) {
-        setCheckpoints(await adminCheckpoints(20));
+        setCheckpoints(await adminCheckpoints(100));
       }
     } catch (error) {
       setCommitError(failMessage(error));
