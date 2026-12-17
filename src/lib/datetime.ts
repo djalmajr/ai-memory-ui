@@ -69,7 +69,10 @@ export function formatRelative(value: Date | string | number | null | undefined)
       : typeof value === "number"
         ? value
         : new Date(value).valueOf();
-  if (Number.isNaN(ms)) return String(value);
+  // NaN e ±Infinity: Intl.RelativeTimeFormat lança RangeError para os dois
+  // (achado pelas propriedades C5; o guard do NaN já existia, Infinity
+  // vazava). Devolve o texto cru como o ramo do NaN já fazia.
+  if (!Number.isFinite(ms)) return String(value);
 
   const diff = ms - Date.now();
   const abs = Math.abs(diff);

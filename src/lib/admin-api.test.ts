@@ -50,6 +50,8 @@ import {
   type CompactPollState,
 } from "~/lib/admin-api";
 import { ApiError } from "~/lib/api";
+import { gen, property } from "@anomaly/tear/pbt";
+import { propTest } from "@anomaly/tear/pbt/vitest";
 
 function response(
   data: unknown,
@@ -761,3 +763,187 @@ describe("autenticação e CSRF", () => {
     expect(headers["X-CSRF-Token"]).toBeUndefined();
   });
 });
+
+// --- Propriedades Tear (/pbt): agendador do polling da compactação ----------
+// Sequências aleatórias de eventos (pedido de poll, partida do GET, resposta,
+// falha, decisão do POST, dispose) dirigindo a máquina de estados pura. Os
+// invariantes vêm do contrato do agendador: depois do dispose nada mais
+// agenda/aplica; job terminal encerra a cadeia (salvo pedido na fila);
+// resultado de geração velha não escreve.
+
+// Só o campo `state` participa de shouldKeepPolling; o resto do job herda o
+// fixture realista JOB_RUNNING. `null` = engine sem a rota (404/405).
+const pollJobGen = gen.option(
+  gen
+    .record({ state: gen.constantFrom("idle", "running", "succeeded", "failed") })
+    .map((row) => ({ ...JOB_RUNNING, state: row.state })),
+  { nil: null },
+);
+
+const pollEventGen = gen.oneOf(
+  gen.constant({ kind: "request" }),
+  pollJobGen.map((job) => ({ kind: "settle-ok", job })),
+  gen.constant({ kind: "settle-fail" }),
+  pollJobGen.map((job) => ({ kind: "decide", job })),
+  gen.constant({ kind: "dispose" }),
+);
+
+propTest(
+  "agendador: depois do dispose nada mais agenda, aplica ou continua",
+  { seed: 20261217 },
+  property(gen.array(pollEventGen, { minLength: 1, maxLength: 12 }), (events) => {
+    let s = createCompactPoll();
+    let token = -1;
+    let disposed = false;
+    for (const ev of events) {
+      switch (ev.kind) {
+        case "request": {
+          const req = pollRequested(s);
+          if (disposed) expect(req.run, "request.run após dispose").toBe(false);
+          s = req.state;
+          if (req.run) {
+            const started = pollStarted(s);
+            s = started.state;
+            token = started.token;
+          }
+          break;
+        }
+        case "settle-ok": {
+          const settled = pollSucceeded(s, token, ev.job);
+          if (disposed) {
+            expect(settled.apply, "apply após dispose").toBe(false);
+            expect(settled.next, "next após dispose").toBe(false);
+          }
+          s = settled.state;
+          break;
+        }
+        case "settle-fail": {
+          const settled = pollFailed(s, token);
+          if (disposed) {
+            expect(settled.apply, "apply após dispose").toBe(false);
+            expect(settled.next, "next após dispose").toBe(false);
+          }
+          s = settled.state;
+          break;
+        }
+        case "decide":
+          s = pollJobDecided(s, ev.job);
+          break;
+        case "dispose":
+          s = pollDisposed(s);
+          disposed = true;
+          break;
+      }
+      if (disposed) expect(s.disposed, "disposed é absorvente").toBe(true);
+    }
+    if (disposed) {
+      // Sonda final sobre o estado descartado: qualquer pedido/resultado é
+      // inerte. O token da sonda é a geração atual — sem o guard de dispose,
+      // um resultado "da geração atual" aplicaria/agnetaria mesmo descartado.
+      expect(pollRequested(s).run).toBe(false);
+      const probe = pollSucceeded(s, s.generation, { ...JOB_RUNNING, state: "running" });
+      expect(probe.apply).toBe(false);
+      expect(probe.next).toBe(false);
+      expect(pollFailed(s, s.generation).next).toBe(false);
+    }
+  }),
+);
+
+propTest(
+  "agendador: job terminal encerra a cadeia; running a mantém viva",
+  { seed: 20261217 },
+  property(gen.array(pollEventGen, { minLength: 1, maxLength: 12 }), (events) => {
+    let s = createCompactPoll();
+    let token = -1;
+    for (const ev of events) {
+      if (ev.kind === "request") {
+        const req = pollRequested(s);
+        s = req.state;
+        if (req.run) {
+          const started = pollStarted(s);
+          s = started.state;
+          token = started.token;
+        }
+      } else if (ev.kind === "settle-ok") {
+        const terminal = ev.job === null || ev.job.state !== "running";
+        const settled = pollSucceeded(s, token, ev.job);
+        if (settled.apply) {
+          if (terminal) {
+            // Sem pedido na fila, resultado terminal encerra; com fila, o
+            // próximo poll roda mesmo assim.
+            expect(settled.next, `terminal com queued=${s.queued}`).toBe(s.queued);
+            expect(settled.state.running).toBe(false);
+          } else {
+            expect(settled.next, "running mantém o poll vivo").toBe(true);
+            expect(settled.state.running).toBe(true);
+          }
+        }
+        s = settled.state;
+      } else if (ev.kind === "settle-fail") {
+        const settled = pollFailed(s, token);
+        if (settled.apply) {
+          // Falha com job running a cadeia segue; terminal sem fila encerra.
+          expect(settled.next).toBe(s.queued || s.running);
+        }
+        s = settled.state;
+      } else if (ev.kind === "decide") {
+        s = pollJobDecided(s, ev.job);
+      } else {
+        s = pollDisposed(s);
+      }
+    }
+  }),
+);
+
+propTest(
+  "agendador: GET de geração velha é descartado; o POST decide o estado",
+  { seed: 20261217 },
+  property(pollJobGen, pollJobGen, (before, after) => {
+    const req = pollRequested(createCompactPoll());
+    expect(req.run).toBe(true);
+    const started = pollStarted(req.state);
+    const staleToken = started.token;
+
+    const decided = pollJobDecided(started.state, after);
+    expect(decided.generation).toBe(staleToken + 1);
+    expect(decided.running).toBe(after !== null && after.state === "running");
+
+    const stale = pollSucceeded(decided, staleToken, before);
+    expect(stale.apply, "token velho não aplica").toBe(false);
+    expect(stale.state.running, "resultado velho não escreve").toBe(decided.running);
+
+    const fresh = pollSucceeded(decided, decided.generation, after);
+    expect(fresh.apply).toBe(true);
+    expect(fresh.state.running).toBe(after !== null && after.state === "running");
+  }),
+);
+
+propTest(
+  "agendador: pedido em voo fila o poll; partida e dispose consomem a fila",
+  { seed: 20261217 },
+  property(pollJobGen, (job) => {
+    const first = pollRequested(createCompactPoll());
+    expect(first.run).toBe(true);
+    const started = pollStarted(first.state);
+    expect(started.state.inFlight).toBe(true);
+    expect(started.state.queued).toBe(false);
+
+    const during = pollRequested(started.state);
+    expect(during.run).toBe(false);
+    expect(during.state.queued).toBe(true);
+
+    const settled = pollSucceeded(during.state, started.token, job);
+    // A fila garante o próximo poll mesmo com resultado terminal.
+    expect(settled.next).toBe(true);
+
+    const again = pollRequested(settled.state);
+    expect(again.run).toBe(true);
+    const restarted = pollStarted(again.state);
+    expect(restarted.state.queued, "partida consome a fila").toBe(false);
+
+    const disposed = pollDisposed(restarted.state);
+    expect(disposed.disposed).toBe(true);
+    expect(disposed.queued).toBe(false);
+    expect(pollRequested(disposed).run).toBe(false);
+  }),
+);
