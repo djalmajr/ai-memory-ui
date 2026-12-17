@@ -297,4 +297,30 @@ describe("ProjectFilter: gatilho de select na barra da grade", () => {
     expect(document.activeElement).toBe(next);
     dispose();
   });
+
+  // F3: o rótulo do gatilho tem de acompanhar o projeto selecionado mesmo
+  // quando o chip NÃO é remontado (a consulta do projeto destino já vem do
+  // cache e a grade não troca de estado). O bug original: o `value` era
+  // ligado uma única vez na montagem, então o rótulo ficava para trás
+  // ("grade troca, rótulo fica para trás" — R2-F1).
+  it("o rótulo do gatilho acompanha o projeto quando o value muda sem remontar o chip", async () => {
+    const projects = [
+      project(0, { workspace_name: "ws", project_name: "alpha" }),
+      project(1, { workspace_name: "ws", project_name: "beta" }),
+    ];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [value, setValue] = createSignal<string | null>(keyOf(projects[0]));
+    // Chip inline como na tela: lê o sinal no render do chip.
+    const Chip = () => <ProjectFilter projects={projects} value={value()} onChange={() => {}} />;
+    const dispose = render(() => <Chip />, host);
+    await tick();
+    const trigger = () => document.querySelector<HTMLElement>("#my-sessions-project")!;
+    expect(trigger().textContent).toContain("alpha");
+    setValue(keyOf(projects[1]));
+    await tick();
+    await tick();
+    expect(trigger().textContent).toContain("beta");
+    dispose();
+  });
 });

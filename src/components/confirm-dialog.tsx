@@ -6,6 +6,36 @@ import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
 // Confirmação de ação irreversível. O portal fica acima dos outros diálogos.
+
+/**
+ * Tab/Shift+Tab circulam dentro do container (focus trap). Mesmo mecanismo do
+ * diálogo de usuário em `users.tsx` — um só padrão, sem um terceiro. Quando o
+ * foco está no primeiro (ou no próprio container, tabindex=-1) e Shift+Tab, volta
+ * ao último; no último sem Shift, volta ao primeiro. Sem nada focável, segura o
+ * Tab no lugar.
+ */
+export function trapTabFocus(event: KeyboardEvent, container: HTMLElement | undefined): void {
+  if (event.key !== "Tab" || !container) return;
+  const focusable = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+  if (focusable.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === container)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 export function ConfirmDialog(props: {
   body: string;
   confirmLabel: string;
@@ -44,7 +74,10 @@ export function ConfirmDialog(props: {
               // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
               event.preventDefault();
               props.onClose();
+              return;
             }
+            // F5: o diálogo prende o foco — Tab/Shift+Tab circulam dentro dele.
+            trapTabFocus(event, dialog);
           }}
         >
           <h2 class="text-sm font-medium">{props.title}</h2>

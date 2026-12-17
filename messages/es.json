@@ -871,6 +871,7 @@
   "sessions_elided_one": "{n} línea de esta sesión está en otro alcance.",
   "sessions_total_one": "{n} observación",
   "table_no_options": "Sin opciones disponibles.",
+  "table_no_results": "Sin resultados para el filtro.",
   "theme_toggle_aria": "Alternar tema de colores",
   "user_account_aria": "Cuenta",
   "config_status_unknown": "Sin embedding actual",

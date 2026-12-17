@@ -191,6 +191,8 @@ export function DataGrid<T>(props: {
   emptyFiltered?: string;
   filters?: GridFilter[];
   items: readonly T[];
+  /** Avisa quando o conjunto visível (pós busca/filtro/ordenação/página) muda. */
+  onVisibleItemsChange?: (items: readonly T[]) => void;
   onRow?: (item: T) => void;
   pager?: boolean;
   searchPlaceholder?: string;
@@ -220,6 +222,10 @@ export function DataGrid<T>(props: {
   const sortable = () => props.columns.filter((column) => column.sortValue);
   const hideable = () => props.columns.filter((column) => column.hideable !== false && column.label);
   const shown = () => props.columns.filter((column) => !hidden()[column.id]);
+  // F11: colunas ocultáveis visíveis agora. Se resta só uma, ela trava no
+  // popover "Colunas" (marcada + desabilitada) — a tabela nunca fica sem
+  // coluna de dados.
+  const visibleHideable = () => hideable().filter((column) => !hidden()[column.id]);
 
   const filtered = () => {
     const text = query().trim().toLowerCase();
@@ -253,6 +259,16 @@ export function DataGrid<T>(props: {
   const paged = () => props.pager !== false;
   const visible = () => (paged() ? pageSlice(sorted(), page(), pageSize()) : sorted());
   const filtering = () => query().trim().length > 0 || Object.values(filters()).some((selected) => selected.length > 0);
+
+  // F7: expõe o conjunto visível para quem precisa reagir quando um item sai
+  // da grade pelo filtro (ex.: fechar o painel de observações da sessão que
+  // deixou de estar listada). O compute só lê `visible()`; o apply despacha.
+  createEffect(
+    () => visible(),
+    (items) => {
+      props.onVisibleItemsChange?.(items);
+    },
+  );
 
   createEffect(
     () => ({ filters: filters(), query: query(), sort: sort() }),
@@ -658,10 +674,14 @@ export function DataGrid<T>(props: {
                 <For each={hideable()}>
                   {(column) => {
                     const visible = () => !hidden()[column.id];
+                    // F11: a última coluna ocultável visível não pode ser
+                    // escondida (fica marcada e desabilitada).
+                    const locked = () => visible() && visibleHideable().length === 1;
                     return (
                       <button
-                        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted"
+                        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
                         data-checked={visible() ? "" : undefined}
+                        disabled={locked()}
                         type="button"
                         onClick={() => setHidden((current) => ({ ...current, [column.id]: visible() }))}
                       >

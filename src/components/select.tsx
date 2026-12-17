@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, createUniqueId } from "solid-js";
 
 import { Check, ChevronDown } from "~/components/icons";
 import { ScrollArea } from "~/components/scroll-area";
@@ -26,6 +26,12 @@ export function Select<T extends string>(props: {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const [width, setWidth] = createSignal(0);
+  // F12: opção destacada pelo teclado (o "active descendant" do listbox). As
+  // setas movem, Enter/Espaço escolhem e fecham; Esc fecha sem mudar (ouvinte
+  // próprio do painel).
+  const [activeIndex, setActiveIndex] = createSignal(0);
+  const optionUid = createUniqueId();
+  const optionId = (index: number) => `${optionUid}-option-${index}`;
   const visible = () => {
     const text = query().trim().toLowerCase();
     if (!props.searchable || text.length === 0) return props.options;
@@ -34,7 +40,48 @@ export function Select<T extends string>(props: {
   createEffect(
     () => open(),
     (isOpen) => {
-      if (isOpen) setQuery("");
+      if (!isOpen) return;
+      setQuery("");
+      // Índice dentro de `props.options`: o `setQuery("")` acima é escalonado
+      // (Solid 2), então `visible()` logo abaixo ainda leria a query velha.
+      const idx = props.options.findIndex((option) => option.value === props.value);
+      setActiveIndex(idx >= 0 ? idx : 0);
+    },
+  );
+  const pick = (option: { label: string; value: T }) => {
+    props.onChange(option.value);
+    setOpen(false);
+  };
+  const onListKeyDown = (event: KeyboardEvent) => {
+    const options = visible();
+    const inSearchInput = (event.target as HTMLElement | null)?.tagName === "INPUT";
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((v) => Math.min(v + 1, options.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((v) => Math.max(v - 1, 0));
+    } else if (event.key === "Enter") {
+      const hit = options[activeIndex()];
+      if (hit) {
+        event.preventDefault();
+        pick(hit);
+      }
+    } else if (event.key === " " && !inSearchInput) {
+      // Espaço escolhe, salvo quando o foco é a busca (espaço é texto ali).
+      const hit = options[activeIndex()];
+      if (hit) {
+        event.preventDefault();
+        pick(hit);
+      }
+    }
+  };
+  // Rolagem: a opção ativa fica visível durante a navegação por teclado.
+  createEffect(
+    () => (open() ? activeIndex() : -1),
+    (idx) => {
+      if (idx < 0 || typeof document === "undefined") return;
+      document.getElementById(optionId(idx))?.scrollIntoView?.({ block: "nearest" });
     },
   );
   let anchor: HTMLDivElement | undefined;
@@ -59,7 +106,9 @@ export function Select<T extends string>(props: {
         </PopoverTrigger>
         <PopoverPortal>
           <PopoverContent
+            aria-activedescendant={activeIndex() < visible().length ? optionId(activeIndex()) : undefined}
             class="z-[70] w-auto min-w-36 gap-0 p-0"
+            onKeyDown={onListKeyDown}
             role="listbox"
             style={{ width: width() > 0 ? `${width()}px` : undefined }}
           >
@@ -68,27 +117,30 @@ export function Select<T extends string>(props: {
                 class="h-8 w-full border-b border-input bg-transparent px-2.5 text-sm outline-none placeholder:text-muted-foreground"
                 placeholder={props.placeholder}
                 value={query()}
-                onInput={(event) => setQuery(event.currentTarget.value)}
+                onInput={(event) => {
+                  setQuery(event.currentTarget.value);
+                  setActiveIndex(0);
+                }}
                 onPointerDown={(event) => event.stopPropagation()}
               />
             </Show>
             <ScrollArea class="max-h-72 p-1">
             <For each={visible()}>
-              {(option) => {
+              {(option, index) => {
                 const selected = () => option.value === props.value;
+                const active = () => index() === activeIndex();
                 return (
                   <button
                     aria-selected={selected() ? "true" : "false"}
                     class={cn(
                       "relative flex w-full cursor-default items-center rounded-md py-1 pr-8 pl-1.5 text-left text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground",
                       selected() && "bg-accent/60",
+                      active() && "bg-accent/60",
                     )}
+                    id={optionId(index())}
                     role="option"
                     type="button"
-                    onClick={() => {
-                      props.onChange(option.value);
-                      setOpen(false);
-                    }}
+                    onClick={() => pick(option)}
                   >
                     {option.label}
                     <Show when={selected()}>

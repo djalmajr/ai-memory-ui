@@ -3,12 +3,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { RouterProvider, createRouter } from '@tanstack/solid-router'
 import './index.css'
 import { clearLegacyCredential } from './lib/auth'
+import { stripLegacyWebPrefix } from './lib/web-prefix'
 import { Errored, Loading } from 'solid-js'
 import { render } from '@solidjs/web'
 import { routeTree } from './routeTree.gen'
 
 clearLegacyCredential()
-
 
 const root = document.getElementById('root')
 const queryClient = new QueryClient({
@@ -35,6 +35,23 @@ const baseEl = document.querySelector('base')
 const basepath = baseEl
   ? new URL(baseEl.href).pathname.replace(/\/+$/, '') || undefined
   : undefined
+
+// F1: quando o engine serve o app na raiz da origem (`<base href="/">`, sem
+// `AI_MEMORY_BASE_PATH`), URLs legadas/externas `/web…` precisam abrir as
+// mesmas telas das da raiz. Reescreve o URL (preservando query e hash) antes
+// de o router ler a location. Com `<base href="/web">` o router já roda sob
+// `/web` e isto NÃO deve disparar (basepath !== undefined).
+if (basepath === undefined) {
+  const normalized = stripLegacyWebPrefix(
+    window.location.pathname,
+    window.location.search,
+    window.location.hash,
+  )
+  if (normalized !== null) {
+    window.history.replaceState(window.history.state, '', normalized)
+  }
+}
+
 const router = createRouter({
   basepath,
   defaultPreload: 'intent',

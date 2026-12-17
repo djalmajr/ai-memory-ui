@@ -1,10 +1,10 @@
 import { useQuery } from "~/lib/query";
-import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
 import { Button, buttonVariants } from "~/components/button";
 import { OffsetPager } from "~/components/table-pager";
 import { Tooltip } from "~/components/tooltip";
-import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
@@ -96,7 +96,16 @@ export function ProjectFilter(props: {
   const [highlight, setHighlight] = createSignal(0);
 
   const filtered = () => filterProjects(props.projects, query());
-  const selected = () => props.projects.find((p) => projectKey(p) === props.value) ?? null;
+  // Rótulo do projeto selecionado como memo lido no JSX do gatilho. Uma leitura
+  // reativa dentro de `<Show when={…}>` não é rastreada
+  // (STRICT_READ_UNTRACKED): o rótulo só atualizaria quando o chip remontasse e
+  // ficava para trás quando o projeto destino já vinha do cache (o chip não
+  // remonta). Lido como child do JSX — um escopo rastreado — a troca de `value`
+  // move o rótulo junto com a grade.
+  const selectedLabel = createMemo(() => {
+    const s = props.projects.find((p) => projectKey(p) === props.value) ?? null;
+    return s ? `: ${projectLabel(s)}` : "";
+  });
 
   createEffect(
     () => open(),
@@ -169,9 +178,7 @@ export function ProjectFilter(props: {
           }}
         >
           {t(() => m.my_sessions_project())}
-          <Show when={selected()}>
-            {(project) => `: ${projectLabel(project())}`}
-          </Show>
+          {selectedLabel()}
           <ChevronDown class="text-muted-foreground" size={16} />
         </PopoverTrigger>
         <PopoverPortal>
@@ -270,6 +277,13 @@ export function MySessionsScreen() {
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const [offset, setOffset] = createSignal(0);
   const [viewing, setViewing] = createSignal<MySessionSummary | null>(null);
+  // Controle da linha que abriu o painel de observações: ao fechar (X, Esc,
+  // overlay), o foco volta para ele.
+  let viewingOrigin: HTMLElement | null = null;
+  // F7: conjunto visível da grade (reportado pelo DataGrid via
+  // `onVisibleItemsChange`); fecha o painel de observações quando a sessão
+  // observada sai da grade pelo filtro.
+  const [gridVisible, setGridVisible] = createSignal<readonly MySessionSummary[]>([]);
   const [purgeTarget, setPurgeTarget] = createSignal<{
     session: MySessionSummary;
     report: PurgeMySessionReport;
@@ -305,6 +319,28 @@ export function MySessionsScreen() {
 
   const rows = () => sessionsQ.data?.sessions ?? [];
   const page = () => Math.floor(offset() / PAGE_SIZE) + 1;
+
+  // Fecha o painel e devolve o foco ao controle da linha que o abriu. Quando
+  // a sessão saiu da grade (filtro/troca de projeto), o elemento pode já não
+  // estar no DOM — nesse caso o foco fica onde o usuário o deixou.
+  const closeObservations = () => {
+    setViewing(null);
+    const origin = viewingOrigin;
+    viewingOrigin = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+  };
+
+  // F7: se a sessão com o painel de observações aberto deixar de estar na
+  // grade (busca/filtro ou troca de projeto), o painel fecha em vez de ficar
+  // órfão sobre o estado vazio.
+  createEffect(
+    () => ({ session: viewing(), visible: gridVisible() }),
+    ({ session, visible }) => {
+      if (session && !visible.some((s) => s.session_id === session.session_id)) {
+        closeObservations();
+      }
+    },
+  );
 
   const startPurge = async (session: MySessionSummary) => {
     const s = scope();
@@ -472,6 +508,7 @@ export function MySessionsScreen() {
                 pager={false}
                 tableClass="table-fixed min-w-[820px]"
                 items={rows()}
+                onVisibleItemsChange={(items) => setGridVisible(items)}
                 columns={[
                   {
                     id: "agent",
@@ -530,7 +567,10 @@ export function MySessionsScreen() {
                             size="icon-sm"
                             type="button"
                             variant="ghost"
-                            onClick={() => setViewing(row)}
+                            onClick={(event) => {
+                              viewingOrigin = event.currentTarget as HTMLElement;
+                              setViewing(row);
+                            }}
                           >
                             <Eye />
                           </Button>
@@ -576,7 +616,7 @@ export function MySessionsScreen() {
                 project={s().project}
                 session={session()}
                 workspace={s().workspace}
-                onClose={() => setViewing(null)}
+                onClose={closeObservations}
               />
             )}
           </Show>
@@ -614,6 +654,14 @@ function ObservationsDrawer(props: {
   onClose: () => void;
 }) {
   const [offset, setOffset] = createSignal(0);
+  let drawer: HTMLElement | undefined;
+
+  // O painel é modal (role="dialog", aria-modal): ao abrir, o foco vai para
+  // dentro (o botão de fechar — primeiro controle do painel), não para a
+  // linha atrás dele.
+  onSettled(() => {
+    drawer?.querySelector<HTMLElement>("button")?.focus();
+  });
 
   const obsQ = useQuery(() => ({
     queryFn: () =>
@@ -636,10 +684,31 @@ function ObservationsDrawer(props: {
   return (
     <>
       <div class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={props.onClose} />
-      <aside class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card">
+      <aside
+        aria-labelledby="my-sessions-observations-title"
+        aria-modal="true"
+        class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            // O painel é dono do Esc (mesmo padrão do ConfirmDialog):
+            // `preventDefault` marca isso para quem ouve o Esc no documento.
+            event.preventDefault();
+            props.onClose();
+            return;
+          }
+          // O trap é o mesmo do ConfirmDialog (um só mecanismo); o listener
+          // vive no próprio painel e sai do DOM junto com ele — nada de
+          // trap solto depois que o painel fecha.
+          trapTabFocus(event, drawer);
+        }}
+        ref={drawer}
+        role="dialog"
+      >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
-            <h2 class="text-sm font-medium">{t(() => m.my_sessions_obs_title())}</h2>
+            <h2 class="text-sm font-medium" id="my-sessions-observations-title">
+              {t(() => m.my_sessions_obs_title())}
+            </h2>
             <p class="truncate text-xs text-muted-foreground">{props.session.session_id}</p>
           </div>
           <Button

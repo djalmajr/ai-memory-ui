@@ -55,3 +55,37 @@ describe("ConfirmDialog: o Esc é do diálogo (preventDefault) e fecha", () => {
     dispose();
   });
 });
+
+describe("ConfirmDialog: o foco prende dentro do diálogo (F5)", () => {
+  it("Tab no último foco volta ao primeiro; Shift+Tab no primeiro volta ao último", async () => {
+    const { dispose } = mount();
+    await tick();
+    await tick();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const buttons = Array.from(dialog.querySelectorAll<HTMLElement>("button"));
+    // Cancelar + confirmar — só eles participam do ciclo.
+    expect(buttons.length).toBe(2);
+    const [first, last] = buttons;
+
+    // Do último (confirmar), Tab circula de volta ao primeiro (cancelar).
+    last.focus();
+    expect(document.activeElement).toBe(last);
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    dialog.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+
+    // Do primeiro (cancelar), Shift+Tab circula de volta ao último.
+    const shiftTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    dialog.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(last);
+
+    dispose();
+  });
+});

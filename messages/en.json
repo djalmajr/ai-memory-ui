@@ -871,6 +871,7 @@
   "sessions_elided_one": "{n} row of this session lives in another scope.",
   "sessions_total_one": "{n} observation",
   "table_no_options": "No options available.",
+  "table_no_results": "No results for the filter.",
   "theme_toggle_aria": "Toggle color theme",
   "user_account_aria": "Account",
   "config_status_unknown": "No current embedding",

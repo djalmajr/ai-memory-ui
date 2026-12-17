@@ -232,6 +232,7 @@ export function UsersBody() {
             </Button>
           }
           empty={t(() => m.users_empty_body())}
+          emptyFiltered={t(() => m.table_no_results())}
           items={rows()}
           searchPlaceholder={t(() => m.users_col_username())}
           columns={[

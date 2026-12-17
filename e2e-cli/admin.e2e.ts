@@ -201,6 +201,11 @@ describe("users-list-and-search", { session: "root" }, () => {
     await expect(
       screen.getByRole("row").filter({ hasText: "e2e-common" }),
     ).toBeVisible();
+    // F13: o papel "user" é "Usuário" em pt-BR (e2e-common é semeado como
+    // user; em pt-BR o rótulo não pode ficar no inglês "User").
+    await expect(
+      screen.getByRole("row").filter({ hasText: "e2e-common" }),
+    ).toContainText("Usuário");
 
     // Ação de leitura: busca por username isola a conta.
     await screen.getByPlaceholder("Username").fill("e2e-common");
@@ -209,6 +214,34 @@ describe("users-list-and-search", { session: "root" }, () => {
 
     await screen.getByPlaceholder("Username").fill("");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-root" })).toBeVisible();
+  });
+
+  test("users-list-and-search: a search with no match shows the filtered empty state", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/users");
+
+    // Controle: a busca positiva mantém a linha semeada (um filtro que
+    // sempre esconderia tudo morreria aqui).
+    await screen.getByPlaceholder("Username").fill("e2e-common");
+    await expect(
+      screen.getByRole("row").filter({ hasText: "e2e-common" }),
+    ).toBeVisible();
+
+    // F9: busca sem casamento mostra o vazio *filtrado* ("Nenhum resultado
+    // para o filtro."), não o de lista vazia — que sugeriria criar o
+    // primeiro usuário quando há outros, só filtrados.
+    await screen.getByPlaceholder("Username").fill("zzz-nao-existe");
+    await expect(
+      screen.getByText("Nenhum resultado para o filtro."),
+    ).toBeVisible();
+
+    // Limpar a busca restaura a lista.
+    await screen.getByPlaceholder("Username").fill("");
+    await expect(
+      screen.getByRole("row").filter({ hasText: "e2e-root" }),
+    ).toBeVisible();
   });
 });
 
@@ -227,10 +260,12 @@ describe("workspaces-index-search", { session: "root" }, () => {
     await screen.getByPlaceholder("Buscar…").fill("e2e-ws");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-ws" })).toBeVisible();
 
-    // Busca por nome inexistente leva ao estado vazio.
+    // Busca por nome inexistente leva ao vazio *filtrado* (F10): a mensagem é
+    // a de "nenhum resultado para o filtro", não a de lista vazia (que sugeriria
+    // criar o primeiro workspace quando há outros, só filtrados).
     await screen.getByPlaceholder("Buscar…").fill("zzz-nao-existe");
     await expect(
-      screen.getByText("Nenhum workspace neste servidor."),
+      screen.getByText("Nenhum resultado para o filtro."),
     ).toBeVisible();
   });
 });
