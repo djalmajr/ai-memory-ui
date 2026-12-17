@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
@@ -71,7 +72,10 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
   const [expireError, setExpireError] = createSignal<string | null>(null);
   const [expiredCount, setExpiredCount] = createSignal<number | null>(null);
 
-  const expire = async () => {
+  // Trava compartilhada (`exclusive`): o sinal `expirePending` só desabilita
+  // o botão depois do flush; um segundo clique no confirm no mesmo tick
+  // expirava os handoffs duas vezes.
+  const expire = exclusive(async () => {
     setExpirePending(true);
     setExpireError(null);
     try {
@@ -85,7 +89,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
     } finally {
       setExpirePending(false);
     }
-  };
+  });
 
   return (
     <Shell
@@ -127,7 +131,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
                 pending={expirePending()}
                 title={t(() => m.handoffs_expire())}
                 onClose={() => setExpireOpen(false)}
-                onConfirm={() => void expire().then((ok) => { if (ok) setExpireOpen(false); })}
+                onConfirm={() => void Promise.resolve(expire()).then((ok) => { if (ok) setExpireOpen(false); })}
               />
             </Show>
             <Show when={expiredCount() !== null}>

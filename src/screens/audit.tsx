@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import type { JSX } from "@solidjs/web";
 import { Show, createSignal } from "solid-js";
 
@@ -243,7 +244,10 @@ function ReportsBlock() {
     project: project().trim() || DEFAULT_PROJECT,
   });
 
-  const runLint = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal de pendente só desabilita
+  // o botão depois do flush; um segundo clique no mesmo tick duplicava a
+  // requisição.
+  const runLint = exclusive(async () => {
     setLintPending(true);
     setLintError(null);
     try {
@@ -253,9 +257,9 @@ function ReportsBlock() {
     } finally {
       setLintPending(false);
     }
-  };
+  });
 
-  const runCurator = async () => {
+  const runCurator = exclusive(async () => {
     setCuratorPending(true);
     setCuratorError(null);
     try {
@@ -266,7 +270,7 @@ function ReportsBlock() {
     } finally {
       setCuratorPending(false);
     }
-  };
+  });
 
   const lintRows = () =>
     (lintReport()?.findings ?? []).map((finding) => ({

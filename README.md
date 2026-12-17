@@ -116,3 +116,51 @@ Regenerate the screenshots above against a running server with data:
 ```bash
 BASE=http://127.0.0.1:49374/web node scripts/screenshots.mjs
 ```
+
+### Corridas e modelo com Tear
+
+Testes de ordem e de tempo (corridas de componente e modelo de UI) rodam com
+[Tear](https://github.com/anomalyco/tear) sobre o Chromium do
+`@anomaly/tear-browser`. O runtime dos testes de modelo é o Bun
+(`/Users/djalmajr/.bun/bin` no PATH).
+
+```bash
+npm run test:tear:install   # chromium-headless-shell pinado pelo tear-browser (uma vez)
+npm run test:tear:short     # rodadas curtas: build de fixtures + 20 rodadas por teste
+npm run test:tear           # busca longa: build de fixtures + tear test --runs 200 --schedule pct
+```
+
+Os scripts constroem a SPA de fixtures (`vite build --mode development` +
+`VITE_FIXTURES=1`, saída `.tmp/tear/spa-dist`) que o teste de modelo do
+popover de ordenação serve como arquivos estáticos. As rodadas curtas ficam
+num script próprio, fora do `npm test`: somadas, passariam o orçamento de
+30 s do `npm test` (runtime de browser + Bun). Para rodar um arquivo só,
+use as mesmas envs do script (`NODE_ENV=development VITE_FIXTURES=1`: o
+build de fixtures deixa o auth síncrono, sem fetch de boot cruzando a
+observação do settle):
+
+```bash
+NODE_ENV=development VITE_FIXTURES=1 npx tear test src/components/popover.tear.tsx --runs 20
+NODE_ENV=development VITE_FIXTURES=1 npx tear test src/components/workspace-cascader.tear.tsx --runs 20
+NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/compact-job.tear.tsx --runs 20
+NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/access.tear.tsx --runs 20
+NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/my-sessions.tear.tsx --runs 20
+NODE_ENV=development VITE_FIXTURES=1 npx tear test src/components/data-grid.system.ts --runs 20
+```
+
+O cache de build do tear (`node_modules/.cache/tear/builds`) não é chaveado
+pelas envs: ao alternar entre build de fixtures e de produção, apague-o para
+forçar o rebuild.
+
+Cada corrida confirmada no código tem o token da semente fixado no cabeçalho
+do arquivo de teste (reprodução determinística com
+`npx tear test <arquivo> --test <id> --replay <token>`); os defeitos
+plantados que provam que cada teste morde estão documentados ali também.
+As quatro corridas confirmadas em 17/12 (`popover-outside-pointerdown-focus-lost`,
+`cascader-stale-debounce-after-pick`, `access-double-revoke-same-tick` e
+`my-sessions-double-purge-same-tick`) foram corrigidas em `src/`: os tokens
+continuam fixados e agora passam no replay (`--masks run`); nenhum teste usa
+mais `knownBug`. Cada correção tem também um teste Vitest ao lado (menos o
+popover, cuja corrida exige o foco real do Chromium — o Tear a cobre).
+As propriedades puras da ordenação (`src/lib/sort.test.ts`) rodam no
+`npm test` (Vitest), não aqui.

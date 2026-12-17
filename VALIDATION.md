@@ -44,6 +44,13 @@ toda a validação roda localmente, antes do PR.
 - e2e: `npm run test:e2e:cli` (CLI e2e no Chromium, engine real pelo harness)
 - e2e-browsers: `npm run test:e2e:cli:browsers` (a mesma suíte em Chromium, Firefox e WebKit, com um seed antes de cada browser, porque as jornadas de senha e de sessões consomem o estado semeado)
 - e2e-fixtures: `npm run test:e2e:fixtures` (CLI e2e na SPA de fixtures, `e2e-fixtures/`, sem engine; roda as duas configs — `e2e.fixtures.config.ts` (fixtures, porta 5201) e `e2e.graph.config.ts` (spec do `/graph` sem fixtures, API mockada por rota, porta 5202) — e sai com o pior código)
+- tear: `npm run test:tear:short` (corridas de raça e modelos em
+  `src/**/*.tear.tsx` + `src/components/data-grid.system.ts` sobre o build de
+  fixtures; runtime Bun + `chromium-headless-shell` do `test:tear:install`).
+  A busca longa (`npm run test:tear`, 200 rodadas) é sob demanda, não gate.
+  Se um teste sair com `0 steps` ou `finalizing build cache`, a entrada do
+  cache de build do Tear corrompeu: apague `node_modules/.cache/tear` e rode de
+  novo (ou rode com `TEAR_NO_BUILD_CACHE=1`).
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.
@@ -69,6 +76,9 @@ toda a validação roda localmente, antes do PR.
 8. `! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache` (required quando o cache do agente muda) — nenhum trecho de chave real no cache versionado; a prévia mascarada `aim_…XXXX` não casa.
 9. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
     `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
+10. `npm run test:tear:short` (required quando a mudança toca `src/components/`
+    ou `src/screens/`) — as corridas Tear verdes (20 rodadas por teste) sobre o
+    build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
 
 ## Evidence
 

@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
@@ -57,7 +58,10 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
     setError(caught instanceof ApiError ? caught.message : String(caught));
   };
 
-  const send = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
+  // botões depois do flush; um segundo clique no mesmo tick enviava/
+  // consumia/cancelava a mensagem duas vezes.
+  const send = exclusive(async () => {
     const text = body().trim();
     const destWorkspace = toWorkspace().trim();
     const destProject = toProject().trim();
@@ -81,9 +85,9 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
     } finally {
       setPending(false);
     }
-  };
+  });
 
-  const pop = async (id?: string) => {
+  const pop = exclusive(async (id?: string) => {
     setPending(true);
     setError(null);
     try {
@@ -96,9 +100,9 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
     } finally {
       setPending(false);
     }
-  };
+  });
 
-  const cancel = async (id?: string) => {
+  const cancel = exclusive(async (id?: string) => {
     setPending(true);
     setError(null);
     try {
@@ -110,7 +114,7 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Shell

@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
 import { Button, buttonVariants } from "~/components/button";
@@ -359,7 +360,14 @@ export function MySessionsScreen() {
     }
   };
 
-  const confirmPurge = async () => {
+  // A trava é o `exclusive` compartilhado (mesmo padrão do `confirmDelete` de
+  // `access.tsx`): a escrita do sinal `purgePending` só é visível depois do
+  // flush (Solid 2), então dois cliques no confirm no mesmo tick disparavam
+  // dois `POST purge {confirm:true}` da mesma sessão (corrida
+  // `my-sessions-double-purge-same-tick` do Tear). A segunda chamada é
+  // recusada enquanto a primeira está em voo; o sinal continua desabilitando
+  // o botão.
+  const confirmPurge = exclusive(async () => {
     const target = purgeTarget();
     const s = scope();
     if (!target || !s) return;
@@ -379,7 +387,7 @@ export function MySessionsScreen() {
     } finally {
       setPurgePending(false);
     }
-  };
+  });
 
   // O seletor vive na barra da grade (slot `trailing`, à direita junto de
   // Ordenar/Colunas); nos estados sem grade — antes da primeira escolha e
