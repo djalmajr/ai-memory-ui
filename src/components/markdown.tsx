@@ -153,7 +153,7 @@ export function resolveWikilink(raw: string, env: WikiEnv): ResolvedWikilink | n
   const enc = encodeURIComponent;
   const encPath = path.split("/").map(enc).join("/");
   const base = env.basePath ?? "";
-  const href = `${base}/projects/${enc(workspace)}/${enc(project)}/pages/${encPath}`;
+  const href = `${base}/s/${enc(workspace)}/${enc(project)}/pages/${encPath}`;
   return { href, label: explicitLabel || target, workspace, project, path };
 }
 
@@ -207,7 +207,7 @@ export function resolveRelativeDocLink(href: string, env: WikiEnv): ResolvedWiki
   const enc = encodeURIComponent;
   const encPath = path.split("/").map(enc).join("/");
   const base = env.basePath ?? "";
-  const routeHref = `${base}/projects/${enc(env.workspace)}/${enc(env.project)}/pages/${encPath}`;
+  const routeHref = `${base}/s/${enc(env.workspace)}/${enc(env.project)}/pages/${encPath}`;
   return { href: routeHref, label: "", workspace: env.workspace, project: env.project, path };
 }
 

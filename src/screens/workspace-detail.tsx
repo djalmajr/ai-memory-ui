@@ -25,8 +25,9 @@ import {
   adminRenameProject,
   adminRenameWorkspace,
 } from "~/lib/admin-api";
-import { ApiError, listProjectsForWorkspace, listWorkspaces, workspaceOverview } from "~/lib/api";
-import { canMutate, isAdminTier, isRoot, tier } from "~/lib/auth";
+import { listProjectsForWorkspace, listWorkspaces, workspaceOverview } from "~/lib/api";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateShort } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import type { ProjectSummary, WorkspaceOverview, WorkspaceSummary } from "~/lib/types";
@@ -39,12 +40,6 @@ type ProjectAction =
   | { kind: "move"; project: string }
   | { kind: "purge"; project: string }
   | { kind: "rename"; project: string };
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
 
 function TypedConfirm(props: {
   children?: JSX.Element;
@@ -256,7 +251,9 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
       after?.done?.();
       await Promise.all([projectsQ.refetch(), overviewQ.refetch()]);
     } catch (error) {
-      setActionError(errorText(error));
+      // r10-F5: a recusa do servidor ("admin operation is root-only…") não
+      // pode vazar em inglês cru no diálogo da ação.
+      setActionError(engineErrorText(error));
       setFailedAction(actionId);
     } finally {
       setBusy(false);
@@ -286,9 +283,9 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
       <TabsList>
         <TabsTrigger value="projects">{t(() => m.home_projects())}</TabsTrigger>
         <TabsTrigger value="overview">{t(() => m.ws_metrics())}</TabsTrigger>
-        {/* Zona de risco: mutações `/admin/*` — root-only no modo
+        {/* Zona de risco: mutações `/admin/*` — só perfis admin no modo
             multiusuário (r9-F7); o perfil `user` nem vê a aba. */}
-        <Show when={isRoot(tier())}>
+        <Show when={canAdminWrite(tier())}>
           <TabsTrigger value="danger">{t(() => m.workspaces_risk())}</TabsTrigger>
         </Show>
       </TabsList>
@@ -306,7 +303,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
             fallback={
               <div class="flex flex-col items-start gap-2" role="alert">
                 <strong class="text-sm">{t(() => m.state_error_title())}</strong>
-                <p class="text-sm text-destructive">{errorText(projectsQ.error)}</p>
+                <p class="text-sm text-destructive">{engineErrorText(projectsQ.error)}</p>
                 <Button onClick={() => void projectsQ.refetch()} type="button" variant="outline">
                   {t(() => m.state_retry())}
                 </Button>
@@ -349,7 +346,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                   sortValue: (row) => row.last_updated ?? "",
                   cell: (row) => formatDateShort(row.last_updated),
                 },
-                ...(canMutate(tier())
+                ...(canAdminWrite(tier())
                   ? [
                       {
                         id: "actions",
@@ -607,10 +604,11 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
         </Show>
       </TabsContent>
 
-      {/* Mutações `/admin/*` do workspace: root-only no modo multiusuário
-          (r9-F7 — o servidor recusava com "admin operation is root-only in
-          multi-user mode"). O gate é `isRoot`, não `canMutate`. */}
-      <Show when={isRoot(tier())}>
+      {/* Mutações `/admin/*` do workspace: só perfis admin no modo
+          multiusuário (r9-F7 — o servidor recusava o perfil `user` com
+          "admin operation is root-only in multi-user mode"). O gate é
+          `canAdminWrite` (root e anonymous-admin), não `canMutate`. */}
+      <Show when={canAdminWrite(tier())}>
         <TabsContent class="flex flex-col gap-4" value="danger">
           <div class="flex flex-col gap-4">
             <div class="flex flex-col gap-4 rounded-lg border border-hairline p-4">

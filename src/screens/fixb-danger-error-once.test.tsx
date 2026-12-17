@@ -6,7 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // uma em cada ação da zona de risco (`error={actionError()}` nos três
 // `TypedConfirm`). O erro agora aparece só na ação que falhou, uma vez.
 
-const ERROR = "admin operation is root-only in multi-user mode";
+// O engine recusa com o texto cru abaixo; a B2 (r10-F5) exige que a tela
+// mostre o texto mapeado do catálogo, não o cru.
+const RAW_ERROR = "admin operation is root-only in multi-user mode";
+const ERROR = "Admin operation is root-only in multi-user mode.";
 
 const h = vi.hoisted(() => ({
   failRename: true,
@@ -55,13 +58,14 @@ vi.mock("~/lib/admin-api", () => ({
   adminPurgeProject: vi.fn(async () => undefined),
   adminRenameProject: vi.fn(async () => undefined),
   adminRenameWorkspace: vi.fn(async () => {
-    if (h.failRename) throw new ApiErrorStub(403, ERROR);
+    if (h.failRename) throw new ApiErrorStub(403, RAW_ERROR);
   }),
 }));
 
-// `ApiError` precisa ser a mesma classe que a tela importa (o `errorText`
-// diferencia por `instanceof`): a classe vive no mock de `~/lib/api`, então o
-// stub do rename usa o mesmo construtor via hoisted.
+// `ApiError` precisa ser a mesma classe que a tela importa (o mapeamento de
+// erros diferencia por mensagem, mas o stub mantém o shape do `ApiError`):
+// a classe vive no mock de `~/lib/api`, então o stub do rename usa o mesmo
+// construtor via hoisted.
 class ApiErrorStub extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -91,7 +95,7 @@ vi.mock("~/lib/api", () => ({
 vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   isAdminTier: () => true,
-  isRoot: () => true,
+  canAdminWrite: () => true,
   tier: () => "root",
 }));
 
@@ -173,7 +177,7 @@ describe("user-overview-no-admin: o erro aparece uma vez", () => {
     expect(dialog?.textContent).toContain(ERROR);
     // …e uma única vez no documento (o mutante que compartilha `actionError`
     // entre as ações, ou que mantenhe o <p> sob cada botão, rende 3–4×).
-    const occurrences = (document.body.innerHTML.match(/admin operation is root-only/g) ?? []).length;
+    const occurrences = (document.body.innerHTML.match(/admin operation is root-only/gi) ?? []).length;
     expect(occurrences).toBe(1);
     const alerts = Array.from(document.querySelectorAll('[role="alert"]')).filter((alert) =>
       (alert.textContent ?? "").includes(ERROR),

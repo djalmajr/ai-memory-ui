@@ -2,11 +2,13 @@ import { render } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// Grupo 1 da fatia B1 (r9-F7, r12-F13): as ações só de root não podem ser
-// oferecidas ao perfil `user` — o engine recusa mutações `/admin/*` no modo
-// multiusuário com "admin operation is root-only in multi-user mode", então
-// a zona de risco do workspace e o "Editar" da página só aparecem para root
-// (`isRoot`), não para `canMutate` (que inclui `user`).
+// Grupo 1 da fatia B1 (r9-F7, r12-F13), retificado pela B2: as ações de
+// `/admin/*` não podem ser oferecidas ao perfil `user` — o engine recusa
+// mutações `/admin/*` no modo multiusuário com "admin operation is root-only
+// in multi-user mode" — mas o engine só recusa "in multi-user mode", então o
+// gate é `canAdminWrite` (root e anonymous-admin), não `canMutate` (que
+// inclui `user`) nem `isRoot` (que escondia do anonymous-admin no modo
+// anônimo, onde o engine aceita).
 
 const h = vi.hoisted(() => ({
   root: false,
@@ -88,10 +90,10 @@ vi.mock("~/lib/api", () => ({
 
 vi.mock("~/lib/auth", () => ({
   // O perfil `user` PODE mutar segundo `canMutate` — e é exatamente por isso
-  // que o gate das ações root-only tem de ser `isRoot`.
+  // que o gate das ações `/admin/*` é `canAdminWrite`.
+  canAdminWrite: () => h.root,
   canMutate: () => true,
   isAdminTier: () => h.root,
-  isRoot: () => h.root,
   tier: () => (h.root ? "root" : "user"),
 }));
 

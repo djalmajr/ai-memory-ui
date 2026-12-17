@@ -30,10 +30,10 @@ describe("help-and-scope-breadcrumb", { session: "common" }, () => {
     await expect(crumb.getByText(seeded.project)).toBeVisible();
     await expect(crumb.getByText("Visão geral")).toBeVisible();
 
-    await crumb.getByRole("button", "Copiar caminho").tap();
+    await crumb.getByRole("button", "Copiar escopo").tap();
 
     await expect(
-      screen.getByRole("button", "Caminho copiado"),
+      screen.getByRole("button", "Escopo copiado"),
     ).toBeVisible();
   });
 });

@@ -70,7 +70,7 @@ vi.mock("~/lib/api", () => ({
 vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   isAdminTier: () => true,
-  isRoot: () => true,
+  canAdminWrite: () => true,
   tier: () => "root",
 }));
 

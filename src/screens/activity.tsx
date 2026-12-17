@@ -2,12 +2,12 @@ import { useQuery } from "~/lib/query";
 import { Show, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
-import { CircleHelp } from "~/components/icons";
 import { DataGrid } from "~/components/data-grid";
+import { HelpPopover } from "~/components/help-popover";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { adminActivityByClient } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
@@ -23,40 +23,11 @@ import * as m from "~/paraglide/messages";
 
 type SinceDays = 0 | 7 | 30;
 
-function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
 function ActivityHelp() {
-  const [open, setOpen] = createSignal(false);
-  const id = "activity-help";
   return (
-    <div class="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <Button
-        aria-describedby={id}
-        aria-label={t(() => m.activity_help())}
-        size="icon-xs"
-        type="button"
-        variant="ghost"
-        onBlur={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-      >
-        <CircleHelp />
-      </Button>
-      <div
-        class={
-          open()
-            ? "absolute top-full left-0 z-50 mt-1.5 w-80 rounded-md bg-foreground px-3 py-2 text-xs text-background shadow-md"
-            : "sr-only"
-        }
-        id={id}
-        role="tooltip"
-      >
-        <p>{t(() => m.activity_note())}</p>
-      </div>
-    </div>
+    <HelpPopover label={t(() => m.activity_help())}>
+      <p>{t(() => m.activity_note())}</p>
+    </HelpPopover>
   );
 }
 
@@ -82,7 +53,7 @@ export function ActivityScreen() {
           when={!(q.isError && q.data === undefined)}
           fallback={
             <ErrorBlock
-              message={failMessage(q.error)}
+              message={engineErrorText(q.error)}
               onRetry={() => void q.refetch()}
             />
           }

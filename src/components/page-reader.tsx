@@ -381,7 +381,7 @@ export function Frontmatter(props: { frontmatter: Record<string, unknown> }) {
         data-testid="frontmatter"
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
-        <summary class="flex cursor-pointer list-none items-center gap-2 border-b border-transparent bg-muted/40 px-4 py-2.5 text-xs font-semibold text-foreground outline-none transition hover:bg-muted/60 group-open/fm:border-border">
+        <summary class="flex cursor-pointer list-none items-center gap-2 border-b border-transparent bg-muted/40 px-4 py-2.5 text-xs font-semibold text-foreground outline-none transition hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring group-open/fm:border-border">
           <ChevronRight class="text-muted-foreground transition group-open/fm:rotate-90" size={14} />
           <span>{t(() => m.reader_frontmatter())}</span>
           <span class="font-normal text-muted-foreground">({entries().length})</span>

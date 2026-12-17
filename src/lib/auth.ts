@@ -68,15 +68,16 @@ export function canMutate(current: Tier): boolean {
 }
 
 /**
- * Somente root humano. No modo multiusuário o engine recusa mutações
- * `/admin/*` do perfil `user` com "admin operation is root-only in
- * multi-user mode" (evidência: renomear workspace e write-page), então as
- * ações só de root não podem ser oferecidas a quem não é root — `canMutate`
- * (que inclui `user`) é largo demais para elas. Diferente de `isAdminTier`:
- * `anonymous-admin` não é root humano e não entra.
+ * Pode executar mutações `/admin/*`. O engine recusa o perfil `user` no modo
+ * multiusuário ("admin operation is root-only in multi-user mode"), então as
+ * ações administrativas não podem ser oferecidas a `canMutate` (que inclui
+ * `user`); no modo anônimo single-user o engine só recusa "in multi-user
+ * mode", e o `anonymous-admin` mantém os controles — por isso o gate é o
+ * mesmo par de `isAdminTier` (root e anonymous-admin), com nome próprio para
+ * os sítios que chamam `/admin/*` (fatia B2, continuação da B1).
  */
-export function isRoot(current: Tier): boolean {
-  return current === "root";
+export function canAdminWrite(current: Tier): boolean {
+  return isAdminTier(current);
 }
 
 /**

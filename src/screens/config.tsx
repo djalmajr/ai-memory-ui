@@ -2,10 +2,10 @@ import { useQuery } from "~/lib/query";
 import { Show } from "solid-js";
 
 import { Badge } from "~/components/badge";
-import { Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Button } from "~/components/button";
 import { DataGrid } from "~/components/data-grid";
+import { HelpPopover } from "~/components/help-popover";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
@@ -17,7 +17,7 @@ import type {
   ProviderRoleHealthSnapshot,
   StatusReport,
 } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { formatBytes } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -26,12 +26,6 @@ import * as m from "~/paraglide/messages";
 // contagens, índices, providers e storage (disco, tamanho, reclaim, fila
 // de escrita, formato OKF). Não existe endpoint de config efetiva — linhas
 // de compose/env/decay ficam de fora.
-
-function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
 
 // admin-types usa nomes curtos; o engine serializa os campos de reader.rs
 // (`pages_fts_rows`, `embedding_rows`, `links_from_latest_pages`). Lemos os
@@ -99,6 +93,10 @@ function IdentityRow(props: { label: string; value: string }) {
 }
 
 function ProviderCard(props: { role: ProviderRoleHealthSnapshot; title: string }) {
+  // J3-F6/J4-F2: sem provedor configurado o engine devolve provider/modelo
+  // nulos e o cartão ficava só com o rótulo; agora diz "Não configurado".
+  const unset = () =>
+    props.role.provider == null && props.role.model == null && props.role.dim == null;
   return (
     <div class="flex min-w-0 flex-1 flex-col gap-2 rounded-lg border border-hairline p-4">
       <div class="flex items-center justify-between gap-2">
@@ -107,16 +105,27 @@ function ProviderCard(props: { role: ProviderRoleHealthSnapshot; title: string }
           {(provider) => <Badge variant="outline">{provider()}</Badge>}
         </Show>
       </div>
-      <Show when={props.role.model}>
-        {(model) => (
-          <p class="text-sm">
-            {t(() => m.config_col_model())}: {model()}
-          </p>
+      <Show
+        when={unset()}
+        fallback={(
+          <>
+            <Show when={props.role.model}>
+              {(model) => (
+                <p class="text-sm">
+                  {t(() => m.config_col_model())}: {model()}
+                </p>
+              )}
+            </Show>
+            <Show when={props.role.dim != null}>
+              <p class="text-sm">
+                {t(() => m.config_col_dim())}: {props.role.dim}
+              </p>
+            </Show>
+          </>
         )}
-      </Show>
-      <Show when={props.role.dim != null}>
-        <p class="text-sm">
-          {t(() => m.config_col_dim())}: {props.role.dim}
+      >
+        <p class="text-sm text-muted-foreground" data-testid="provider-unset">
+          {t(() => m.config_provider_unset())}
         </p>
       </Show>
     </div>
@@ -210,16 +219,9 @@ export function ConfigBody(props: { status: StatusReport }) {
       <section class="flex flex-col gap-4">
         <div class="flex items-center gap-1">
           <h2 class="text-sm font-medium">{t(() => m.config_providers())}</h2>
-          <Tooltip content={t(() => m.config_readonly_note())}>
-            <Button
-              aria-label={t(() => m.config_about())}
-              size="icon-xs"
-              type="button"
-              variant="ghost"
-            >
-              <Info size={16} />
-            </Button>
-          </Tooltip>
+          <HelpPopover label={t(() => m.config_about())}>
+            <p>{t(() => m.config_readonly_note())}</p>
+          </HelpPopover>
         </div>
         <div class="flex flex-col gap-4 sm:flex-row">
           <ProviderCard role={props.status.providers.llm} title={t(() => m.config_provider_llm())} />
@@ -314,7 +316,7 @@ export function ConfigScreen() {
       <Show when={q.isError && q.data === undefined}>
         <div class="flex flex-col items-start gap-2" role="alert">
           <p class="text-sm font-medium">{t(() => m.state_error_title())}</p>
-          <p class="text-sm text-destructive">{failMessage(q.error)}</p>
+          <p class="text-sm text-destructive">{engineErrorText(q.error)}</p>
           <Button type="button" variant="outline" onClick={() => void q.refetch()}>
             {t(() => m.state_retry())}
           </Button>
