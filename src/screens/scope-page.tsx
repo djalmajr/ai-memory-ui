@@ -12,7 +12,7 @@ import { DataGrid } from "~/components/data-grid";
 import { Input } from "~/components/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
 import { stripFrontmatter } from "~/components/markdown";
-import { PagePathBreadcrumb, PageReader } from "~/components/page-reader";
+import { PagePathBreadcrumb, PageReader, type RelatedTarget } from "~/components/page-reader";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
@@ -21,7 +21,7 @@ import { EmptyState } from "~/components/ui-bits";
 import { adminCheckpoints, adminDeletePage, adminPendingWrites, adminRestorePage, adminWritePage } from "~/lib/admin-api";
 import type { Checkpoint } from "~/lib/admin-types";
 import { ApiError, readPage } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { isAdminTier, isRoot, tier } from "~/lib/auth";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -89,7 +89,8 @@ export function ScopePageScreen(props: {
   // resumo de algum commit citar o caminho da página.
   const notFound = () => page$.error instanceof ApiError && page$.error.status === 404;
   const history$ = useQuery(() => ({
-    enabled: notFound() && canMutate(tier()),
+    // `/admin/checkpoints`: root-only no modo multiusuário (r12-F13).
+    enabled: notFound() && isRoot(tier()),
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
   }));
@@ -124,7 +125,7 @@ export function ScopePageScreen(props: {
       pendingCount={pending$.data?.length}
       scope={scope()}
     >
-      <Show when={(props.path && page$.data) || (props.editing && canMutate(tier()))}>
+      <Show when={(props.path && page$.data) || (props.editing && isRoot(tier()))}>
         <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
           <div class="flex min-w-0 items-center gap-2">
             <Show when={props.path}>
@@ -133,7 +134,10 @@ export function ScopePageScreen(props: {
               </div>
             </Show>
             <div class="-my-2 ml-auto flex shrink-0 items-center gap-0.5" id="page-body-actions">
-              <Show when={!props.editing && props.path && canMutate(tier())}>
+              {/* Editar/Restaurar usam `/admin/*` (write-page, restore-page,
+                  checkpoints) — root-only no modo multiusuário (r12-F13);
+                  o perfil `user` não vê os botões. */}
+              <Show when={!props.editing && props.path && isRoot(tier())}>
                 <Tooltip content={t(() => m.page_restore_title())}>
                   <Button
                     aria-label={t(() => m.page_restore_title())}
@@ -164,14 +168,14 @@ export function ScopePageScreen(props: {
 
       <Show when={!props.path && !props.editing}>
         <EmptyState body={t(() => m.reader_empty_body())} title={t(() => m.reader_empty_title())} />
-        <Show when={canMutate(tier())}>
+        <Show when={isRoot(tier())}>
           <Button type="button" onClick={openEdit}>
             {t(() => m.page_write_title())}
           </Button>
         </Show>
       </Show>
 
-      <Show when={!props.path && props.editing && canMutate(tier())}>
+      <Show when={!props.path && props.editing && isRoot(tier())}>
         <PageEditor
           body=""
           kind="note"
@@ -209,7 +213,7 @@ export function ScopePageScreen(props: {
         </div>
         {/* 404 com histórico no wiki: o mesmo RestoreDialog do leitor oferece
             a volta da página. Sem histórico, o estado de erro fica como está. */}
-        <Show when={notFound() && canMutate(tier()) && hasHistory()}>
+        <Show when={notFound() && isRoot(tier()) && hasHistory()}>
           <div class="flex flex-col items-start gap-2 text-sm">
             <p class="text-muted-foreground">{t(() => m.page_restore_404_hint())}</p>
             <Button type="button" variant="outline" onClick={() => setRestoreOpen(true)}>
@@ -237,24 +241,26 @@ export function ScopePageScreen(props: {
       <Show when={page$.data}>
         {(page) => (
           <Show
-            when={props.editing && canMutate(tier())}
+            when={props.editing && isRoot(tier())}
             fallback={
               <div class="flex flex-col gap-4">
                 <PageReader
                   page={page()}
-                  onNavigate={(nextPath) => {
+                  onNavigate={(nextPath: string, target?: RelatedTarget) => {
+                    // Relação entre projetos: o alvo manda no escopo (decisão
+                    // B1-6); sem alvo, a página é do escopo atual.
                     void navigate({
                       params: {
                         _splat: nextPath,
-                        project: props.project,
-                        workspace: props.workspace,
+                        project: target?.project ?? props.project,
+                        workspace: target?.workspace ?? props.workspace,
                       },
                       search: {},
                       to: "/s/$workspace/$project/pages/$",
                     });
                   }}
                 />
-                <Show when={restoreOpen() && canMutate(tier())}>
+                <Show when={restoreOpen() && isRoot(tier())}>
                   <RestoreDialog
                     onClose={() => setRestoreOpen(false)}
                     onRestored={() => {
