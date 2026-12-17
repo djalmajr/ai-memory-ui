@@ -92,8 +92,13 @@ export function ScopePageScreen(props: {
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
   }));
+  // Os checkpoints são do wiki inteiro: o resumo termina em
+  // `<workspace>/<projeto>: <caminho>`, e só esse fim exato vale (um
+  // `includes` casaria `notes/a.md.bak` ou o mesmo caminho em outro escopo).
   const hasHistory = () =>
-    (history$.data ?? []).some((checkpoint) => checkpoint.summary.includes(props.path));
+    (history$.data ?? []).some((checkpoint) =>
+      checkpoint.summary.endsWith(`${props.workspace}/${props.project}: ${props.path}`),
+    );
 
   const pending$ = useQuery(() => ({
     enabled: isAdminTier(tier()),

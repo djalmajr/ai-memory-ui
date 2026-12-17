@@ -168,6 +168,19 @@ describe("Scope page: restaurar página apagada (404) com histórico no wiki", (
     dispose();
   });
 
+  it("checkpoint de outro caminho ou de outro escopo não oferece Restaurar", async () => {
+    h.checkpoints = [
+      { oid: "a1", short_oid: "a1", summary: "write-page ws/alpha: notes/gone.md.bak", time: 100 },
+      { oid: "b2", short_oid: "b2", summary: "write-page ws/beta: notes/gone.md", time: 101 },
+      { oid: "c3", short_oid: "c3", summary: "write-page ws/alpha: x/notes/gone.md/y", time: 102 },
+    ];
+    const dispose = await renderPage();
+
+    expect(document.body.textContent).toContain("Could not load");
+    expect(buttonByText("Restore page from history")).toBeUndefined();
+    dispose();
+  });
+
   it("404 sem histórico do caminho mantém o estado de erro de sempre", async () => {
     h.checkpoints = [];
     const dispose = await renderPage();

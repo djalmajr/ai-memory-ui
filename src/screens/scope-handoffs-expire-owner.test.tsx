@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   ownOpen: false,
+  othersState: "open",
   listHandoffs: vi.fn(async (
     _workspace: string,
     _project: string,
@@ -50,7 +51,7 @@ const h = vi.hoisted(() => ({
           files_touched: [],
           owner: "user:e2e-common",
         },
-      ],
+      ].map((row) => ({ ...row, state: h.othersState })),
     };
   }),
 }));
@@ -119,6 +120,7 @@ async function renderScreen() {
 }
 
 afterEach(() => {
+  h.othersState = "open";
   document.body.innerHTML = "";
   h.ownOpen = false;
   h.listHandoffs.mockClear();
@@ -145,6 +147,22 @@ describe("Scope handoffs: expirar é por dono do chamador (defeito 5)", () => {
     // engine não deixaria expirar; o texto curto diz por quê.
     expect(runButton()!.disabled).toBe(true);
     expect(document.body.textContent).toContain(
+      "The engine only expires handoffs owned by your own user",
+    );
+    dispose();
+  });
+
+  it("com todos os donos e nenhum handoff aberto de ninguém, não há aviso de outros donos", async () => {
+    h.othersState = "accepted";
+    const dispose = await renderScreen();
+    await waitFor(() => document.body.textContent?.includes("No handoffs in this scope."));
+
+    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    checkbox.click();
+    await waitFor(() => document.body.textContent?.includes("claude-code"));
+
+    expect(runButton()!.disabled).toBe(true);
+    expect(document.body.textContent).not.toContain(
       "The engine only expires handoffs owned by your own user",
     );
     dispose();

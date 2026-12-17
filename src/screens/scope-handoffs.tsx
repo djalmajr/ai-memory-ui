@@ -113,7 +113,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
               {t(() => m.ops_execute())}
             </Button>
           </div>
-          <Show when={allOwners() && !hasOpen() && rows().length > 0}>
+          <Show when={allOwners() && !hasOpen() && rows().some((row) => row.state === "open")}>
             <p class="text-xs text-muted-foreground">
               {t(() => m.handoffs_expire_owner_hint())}
             </p>
