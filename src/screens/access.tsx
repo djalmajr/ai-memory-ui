@@ -123,6 +123,13 @@ function MyKeysBody() {
   const [dialog, setDialog] = createSignal<MyDialog | null>(null);
   const [deletePending, setDeletePending] = createSignal(false);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
+  // Guarda síncrona do duplo clique: a escrita do sinal `deletePending` só é
+  // visível depois do flush (Solid 2), então dois cliques no mesmo tick
+  // passavam pela guarda do sinal e revogavam a mesma chave duas vezes
+  // (corrida `access-double-revoke-same-tick` do Tear). A variável local é
+  // conferida e ligada antes do primeiro `await`; o sinal continua
+  // desabilitando o botão.
+  let deleting = false;
 
   const rows = () => visibleCredentials(credsQ.data ?? []);
   // Só o 404 sem `error` de escopo é "desligado": o 404 de revogar
@@ -131,7 +138,8 @@ function MyKeysBody() {
 
   const confirmDelete = async () => {
     const d = dialog();
-    if (!d || d.kind !== "delete" || deletePending()) return;
+    if (!d || d.kind !== "delete" || deleting) return;
+    deleting = true;
     setDeletePending(true);
     setDeleteError(null);
     try {
@@ -141,6 +149,7 @@ function MyKeysBody() {
     } catch (caught) {
       setDeleteError(caught instanceof ApiError ? caught.message : String(caught));
     } finally {
+      deleting = false;
       setDeletePending(false);
     }
   };

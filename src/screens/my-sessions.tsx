@@ -291,6 +291,15 @@ export function MySessionsScreen() {
   const [purgePending, setPurgePending] = createSignal(false);
   const [purgeError, setPurgeError] = createSignal<string | null>(null);
   const [rowError, setRowError] = createSignal<string | null>(null);
+  // Guarda síncrona do duplo clique: a escrita do sinal `purgePending` só é
+  // visível depois do flush (Solid 2), então dois cliques no confirm no mesmo
+  // tick passavam pela guarda (inexistente) e disparavam dois
+  // `POST purge {confirm:true}` da mesma sessão (corrida
+  // `my-sessions-double-purge-same-tick` do Tear). A variável local é
+  // conferida e ligada antes do primeiro `await` — a segunda chamada é
+  // recusada enquanto a primeira está em voo; o sinal continua desabilitando
+  // o botão.
+  let purging = false;
 
   const projectsQ = useQuery(() => ({
     queryKey: ["management", "projects"],
@@ -362,7 +371,8 @@ export function MySessionsScreen() {
   const confirmPurge = async () => {
     const target = purgeTarget();
     const s = scope();
-    if (!target || !s) return;
+    if (!target || !s || purging) return;
+    purging = true;
     setPurgePending(true);
     setPurgeError(null);
     try {
@@ -377,6 +387,7 @@ export function MySessionsScreen() {
     } catch (caught) {
       setPurgeError(caught instanceof ApiError ? caught.message : String(caught));
     } finally {
+      purging = false;
       setPurgePending(false);
     }
   };

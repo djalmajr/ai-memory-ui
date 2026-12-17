@@ -16,19 +16,20 @@
 // para antes do `await excludeMyCredential(...)` — o refetch cruza a escrita
 // e a invariante `list-reflects-delete` falha (a chave continua na lista).
 //
-// Corrida confirmada no código real (não corrigida, decisão do orquestrador):
-// dois cliques no confirm no MESMO tick passam pela guarda `deletePending`
-// (a escrita escalonada do Solid 2 só é visível depois do flush) e disparam
-// DOIS revokes da mesma chave. Cliques em tasks separadas são protegidos (o
-// flush acontece entre eles); o mesmo tick não. Contraexemplo encolhido
-// (creds → `open-delete` → `double-confirm`, revokes=2) e token fixado —
-// reprodução determinística (o build de teste usa
+// Corrida confirmada no código real por este teste, corrigida em
+// `src/screens/access.tsx`: a guarda do duplo clique agora é uma variável
+// local síncrona (`deleting`), conferida e ligada antes do primeiro `await`
+// — a escrita escalonada do Solid 2 não deixa mais o sinal `deletePending`
+// passar batido. Dois cliques no confirm no MESMO tick disparam UM revoke;
+// cliques em tasks separadas continuavam protegidos (o flush acontece entre
+// eles). Contraexemplo encolhido (creds → `open-delete` → `double-confirm`,
+// revokes=2) e token fixado — reprodução determinística; com a correção, o
+// replay passa (o build de teste usa
 // `NODE_ENV=development VITE_FIXTURES=1`):
 //   NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/access.tear.tsx \
 //     --test access-delete-race \
 //     --replay tpbt1_VFBCVAEBZ5Yb-zNh5B8DAAABAAAAAAAAAQAAAAAAAAIAAAAA7zeJ0Q
-// (o token cai como `knownBug` mascarado até a correção.)
-import { assert, choice, knownBug, test, type Choice, type TestAction } from "@anomaly/tear/mbt";
+import { assert, choice, test, type Choice, type TestAction } from "@anomaly/tear/mbt";
 import { browser } from "@anomaly/tear-browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { RouterProvider, createRouter } from "@tanstack/solid-router";
@@ -265,11 +266,10 @@ export default test<Act, State, { ui: typeof ui }>({
     // escalonada do Solid 2, dois.
     if (dialog) {
       const revokes = calls.filter(isRevoke);
-      if (revokes.length > 1) {
-        // Corrida real confirmada no código (não corrigida, decisão do
-        // orquestrador); contraexemplo e token no cabeçalho do arquivo.
-        knownBug("access-double-revoke-same-tick", { issue: "C4" });
-      }
+      // Corrida confirmada por este teste (token no cabeçalho), corrigida:
+      // guarda síncrona em `confirmDelete` — dois cliques no mesmo tick
+      // emitem um revoke só.
+      assert(revokes.length <= 1, "double-revoke-same-tick", `revokes=${revokes.length}`);
       return;
     }
 

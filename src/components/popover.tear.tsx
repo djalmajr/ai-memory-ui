@@ -12,15 +12,16 @@
 // mutation-copy`): remover o `anchor.focus()` do handler de Escape em
 // `src/components/popover.tsx` — a invariante `escape-returns-focus` falha.
 //
-// Corrida confirmada no código real (não corrigida, por decisão do orquestrador):
-// com o foco dentro do painel, pointer-down externo joga o foco para o `body`.
+// Corrida confirmada no código real por este teste, corrigida em
+// `src/components/popover.tsx` (mesmo padrão do `closePopover` do grafo,
+// 2f6fca2): com o foco dentro do painel, pointer-down externo num alvo não
+// focável joga o foco para o `body` — a correção devolve o foco ao gatilho
+// (clique em controle focável externo conserva o foco nele).
 // Contraexemplo mínimo encolhido (2 passos: `open`, `pointerdown-body`) e
-// token fixado — reprodução determinística:
+// token fixado — reprodução determinística; com a correção, o replay passa:
 //   npx tear test src/components/popover.tear.tsx --test popover-focus \
 //     --replay tpbt1_VFBCVAEByf-69XcRWbACAAABAAAAAAACBQAAAACLIicZ
-// (o token cai como `knownBug` mascarado até a correção; `--masks skip`
-// mantém a busca explorando além dele.)
-import { assert, choice, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, test, type Choice } from "@anomaly/tear/mbt";
 import { browser } from "@anomaly/tear-browser";
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
@@ -139,15 +140,10 @@ export default test<Act, State, { ui: typeof ui }>({
       case "pointerdown-body":
         // A classe de defeito do 2f6fca2: com o foco dentro do painel, o
         // pointer-down no body fecha e o mousedown joga o foco para o body.
-        // A intenção do componente (cleanup: `panel.contains(activeElement)
-        // && anchor.focus()`) é devolver o foco ao gatilho.
-        if (focus !== "trigger") {
-          // Corrida real, registrada e mascarada (token acima); o orquestrador
-          // decide a correção (o fix do grafo 2f6fca2 é o padrão: capturar
-          // `hadFocusInPanel` antes de fechar e devolver o foco se ele caiu
-          // no body).
-          knownBug("popover-outside-pointerdown-focus-lost", { issue: "C4" });
-        }
+        // Corrida confirmada por este teste e corrigida em
+        // `src/components/popover.tsx` (mesmo padrão do `closePopover` do
+        // grafo, 2f6fca2): o foco volta ao gatilho.
+        assert(focus === "trigger", "pointerdown-returns-focus", `focus=${focus}`);
         break;
       case "pointerdown-button":
         // Pointer-down num controle focável externo: o foco migra para ele e

@@ -24,19 +24,22 @@
 // refetches cruzam a escrita e a invariante `list-reflects-purge` falha (a
 // sessão purgada continua na grade).
 //
-// Corrida confirmada no código real (não corrigida, decisão do orquestrador):
-// dois cliques no confirm do purge no MESMO tick passam pela guarda
-// `purgePending` (a escrita escalonada do Solid 2 só é visível depois do
-// flush) e disparam DOIS `POST purge { confirm: true }` da mesma sessão.
-// Cliques em tasks separadas são protegidos (o flush acontece entre eles).
+// Corrida confirmada no código real por este teste, corrigida em
+// `src/screens/my-sessions.tsx`: a guarda do duplo envio agora é uma
+// variável local síncrona (`purging`), conferida e ligada antes do primeiro
+// `await` — `confirmPurge` recusa a segunda chamada enquanto a primeira
+// está em voo, e a escrita escalonada do Solid 2 não deixa o sinal
+// `purgePending` passar batido. Dois cliques no confirm do purge no MESMO
+// tick disparam UM `POST purge { confirm: true }` da mesma sessão; cliques
+// em tasks separadas continuavam protegidos (o flush acontece entre eles).
 // Contraexemplo encolhido (projects → sessions → `open-purge` → dry_run →
-// `double-confirm`, pending=2) e token fixado — reprodução determinística
-// (o build de teste usa `NODE_ENV=development VITE_FIXTURES=1`):
+// `double-confirm`, pending=2) e token fixado — reprodução determinística;
+// com a correção, o replay passa (o build de teste usa
+// `NODE_ENV=development VITE_FIXTURES=1`):
 //   NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/my-sessions.tear.tsx \
 //     --test my-sessions-double-purge-race \
 //     --replay tpbt1_VFBCVAEB9PxgUrenZrEFAAABAAAAAAAAAQAAAAAAAAEAAAAAAAABAAAAAAAAAgAAAABI95Ie
-// (o token cai como `knownBug` mascarado até a correção.)
-import { assert, choice, knownBug, test, type Choice, type TestAction } from "@anomaly/tear/mbt";
+import { assert, choice, test, type Choice, type TestAction } from "@anomaly/tear/mbt";
 import { browser } from "@anomaly/tear-browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { RouterProvider, createRouter } from "@tanstack/solid-router";
@@ -361,11 +364,10 @@ export default test<Act, State, { ui: typeof ui }>({
     // tick, um; vencida pela escrita escalonada do Solid 2, dois.
     if (dialog && dryRunReplied) {
       const pending = calls.filter(isPurgePost);
-      if (pending.length > 1) {
-        // Corrida real confirmada no código (não corrigida, decisão do
-        // orquestrador); contraexemplo e token no cabeçalho do arquivo.
-        knownBug("my-sessions-double-purge-same-tick", { issue: "C4" });
-      }
+      // Corrida confirmada por este teste (token no cabeçalho), corrigida:
+      // guarda síncrona em `confirmPurge` — um `POST purge {confirm:true}`
+      // por diálogo, mesmo com dois cliques no mesmo tick.
+      assert(pending.length <= 1, "double-purge-same-tick", `pending=${pending.length}`);
       return;
     }
 

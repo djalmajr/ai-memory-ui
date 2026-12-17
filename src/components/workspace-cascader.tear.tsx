@@ -15,16 +15,16 @@
 // `src/components/workspace-cascader.tsx` — a invariante
 // `reopen-input-cleared` falha (o input volta com o texto velho).
 //
-// Corrida confirmada no código real (não corrigida, decisão do orquestrador):
-// o timer do debounce sobrevive ao `close()` e religa a visão de busca com o
-// termo velho (input vazio + lista filtrada) ao reabrir. Contraexemplo mínimo
-// encolhido (3 passos: `open`, `type-then-pick`, `open`) e token fixado —
-// reprodução determinística:
+// Corrida confirmada no código real por este teste, corrigida em
+// `src/components/workspace-cascader.tsx`: o `close()` cancela o timer do
+// debounce junto com os sinais — o termo velho não religa mais a visão de
+// busca ao reabrir. Contraexemplo mínimo encolhido (3 passos: `open`,
+// `type-then-pick`, `open`) e token fixado — reprodução determinística; com
+// a correção, o replay passa:
 //   npx tear test src/components/workspace-cascader.tear.tsx \
 //     --test cascader-debounce-race \
 //     --replay tpbt1_VFBCVAEBNNJLzdUMPxgDAAABAAAAAAAEBQAAAAAAAAEAAAAAavkNmw
-// (o token cai como `knownBug` mascarado até a correção.)
-import { assert, choice, knownBug, test, type Choice } from "@anomaly/tear/mbt";
+import { assert, choice, test, type Choice } from "@anomaly/tear/mbt";
 import { browser, type Page } from "@anomaly/tear-browser";
 import { render } from "@solidjs/web";
 
@@ -263,9 +263,15 @@ export default test<Act, State, { ui: typeof ui }>({
         // input não vazio aqui é o defeito plantado (`setQuery("")` removido
         // do `close()`), que falha de forma dura antes da corrida mascarada.
         assert(inputValue === "", "reopen-input-cleared", `inputValue="${inputValue}"`);
-        // Corrida real confirmada no código (não corrigida, decisão do
-        // orquestrador); contraexemplo e token no cabeçalho do arquivo.
-        knownBug("cascader-stale-debounce-after-pick", { issue: "C4" });
+        // Corrida confirmada por este teste (token no cabeçalho), corrigida:
+        // `close()` cancela o timer de debounce. Visão de busca sem digitação
+        // nesta sessão de abertura só o timer velho sobrevivente explica —
+        // não pode mais acontecer.
+        assert(
+          false,
+          "stale-debounce-after-pick",
+          `hitsView sem busca na sessão; hits=${JSON.stringify(hitTexts)}`,
+        );
       }
       // Busca ativa e digitada nesta sessão: todo hit exibido casa com o
       // último termo aplicado — nunca um termo velho nem uma mistura dos

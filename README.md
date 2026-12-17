@@ -156,9 +156,11 @@ Cada corrida confirmada no código tem o token da semente fixado no cabeçalho
 do arquivo de teste (reprodução determinística com
 `npx tear test <arquivo> --test <id> --replay <token>`); os defeitos
 plantados que provam que cada teste morde estão documentados ali também.
-Enquanto um bug conhecido não for corrigido, o teste o marca com
-`knownBug` e a busca segue explorando (`--masks skip`, padrão):
-`popover-outside-pointerdown-focus-lost`, `cascader-stale-debounce-after-pick`,
-`access-double-revoke-same-tick` e `my-sessions-double-purge-same-tick`.
+As quatro corridas confirmadas em 17/12 (`popover-outside-pointerdown-focus-lost`,
+`cascader-stale-debounce-after-pick`, `access-double-revoke-same-tick` e
+`my-sessions-double-purge-same-tick`) foram corrigidas em `src/`: os tokens
+continuam fixados e agora passam no replay (`--masks run`); nenhum teste usa
+mais `knownBug`. Cada correção tem também um teste Vitest ao lado (menos o
+popover, cuja corrida exige o foco real do Chromium — o Tear a cobre).
 As propriedades puras da ordenação (`src/lib/sort.test.ts`) rodam no
 `npm test` (Vitest), não aqui.
