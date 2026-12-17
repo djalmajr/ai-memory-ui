@@ -243,4 +243,59 @@ describe("users: ações de linha travadas por usuário (revisão F1)", () => {
     await flush();
     dispose();
   });
+
+  it("a mesma chave em voo é ignorada também no Habilitar: duplo clique em bob dispara um enable", async () => {
+    state.users = [seededUser("bob", { disabled_at: 1797522071293840 })];
+    const dispose = await renderUsers();
+
+    const trigger = Array.from(userRow("bob").querySelectorAll("button")).find((b) =>
+      /Ações|Actions|Acciones/i.test(b.getAttribute("aria-label") ?? ""),
+    )!;
+    trigger.click();
+    await flush();
+    const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find((b) =>
+      /^Enable$/.test((b.textContent ?? "").trim()),
+    )!;
+    item.click();
+    item.click();
+    await flush();
+
+    expect(
+      vi.mocked(adminEnableUser).mock.calls.filter((call) => call[0] === "bob").length,
+      "bob habilitou uma vez só",
+    ).toBe(1);
+    state.enableGate.get("bob")!.resolve({ ok: true });
+    await flush();
+    dispose();
+  });
+
+  it("o indicador de ocupado é por linha: alice termina e bob, ainda em voo, continua desabilitado", async () => {
+    state.users = [
+      seededUser("alice", { disabled_at: 1797522071293840 }),
+      seededUser("bob", { disabled_at: 1797522071293840 }),
+    ];
+    const dispose = await renderUsers();
+    const actionsOf = (username: string) =>
+      Array.from(userRow(username).querySelectorAll<HTMLButtonElement>("button")).find((b) =>
+        /Ações|Actions|Acciones/i.test(b.getAttribute("aria-label") ?? ""),
+      )!;
+
+    await clickRowAction("alice", /^Enable$/);
+    await clickRowAction("bob", /^Enable$/);
+    expect(actionsOf("alice").disabled, "alice ocupada").toBe(true);
+    expect(actionsOf("bob").disabled, "bob ocupado").toBe(true);
+
+    // Alice conclui: o `finally` dela libera só a própria linha.
+    state.enableGate.get("alice")!.resolve({ ok: true });
+    await flush();
+    await flush();
+    expect(actionsOf("alice").disabled, "alice liberada").toBe(false);
+    expect(actionsOf("bob").disabled, "bob segue ocupado enquanto a escrita dele está em voo").toBe(true);
+
+    state.enableGate.get("bob")!.resolve({ ok: true });
+    await flush();
+    await flush();
+    expect(actionsOf("bob").disabled, "bob liberado").toBe(false);
+    dispose();
+  });
 });

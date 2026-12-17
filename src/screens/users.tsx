@@ -170,7 +170,18 @@ export function UsersBody() {
   }));
 
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
-  const [busy, setBusy] = createSignal<string | null>(null);
+  // Usuários com escrita em voo. Um conjunto, não um nome só: com a trava por
+  // chave, duas linhas podem estar em voo ao mesmo tempo, e o `finally` de
+  // uma não pode liberar o indicador da outra (revisão rodada 2, F2).
+  const [busySet, setBusySet] = createSignal<ReadonlySet<string>>(new Set());
+  const isBusy = (username: string) => busySet().has(username);
+  const markBusy = (username: string) => setBusySet((prev) => new Set(prev).add(username));
+  const clearBusy = (username: string) =>
+    setBusySet((prev) => {
+      const next = new Set(prev);
+      next.delete(username);
+      return next;
+    });
   const [rowError, setRowError] = createSignal<string | null>(null);
 
   const rows = () => q.data ?? [];
@@ -189,7 +200,7 @@ export function UsersBody() {
   // passam por diálogo modal — um alvo por vez, trava única basta.
   const enable = exclusiveBy(
     async (user: AdminUser) => {
-      setBusy(user.username);
+      markBusy(user.username);
       setRowError(null);
       try {
         await adminEnableUser(user.username);
@@ -197,7 +208,7 @@ export function UsersBody() {
       } catch (error) {
         setRowError(error instanceof ApiError ? error.message : String(error));
       } finally {
-        setBusy(null);
+        clearBusy(user.username);
       }
     },
     (user) => user.username,
@@ -205,19 +216,19 @@ export function UsersBody() {
 
   const runRevive = exclusiveBy(
     async (username: string) => {
-      setBusy(username);
+      markBusy(username);
       try {
         await adminReviveUser(username);
         await q.refetch();
       } finally {
-        setBusy(null);
+        clearBusy(username);
       }
     },
     (username) => username,
   );
 
   const runResetPassword = exclusive(async (username: string) => {
-    setBusy(username);
+    markBusy(username);
     try {
       const result = await adminResetUserPassword(username);
       await q.refetch();
@@ -228,29 +239,29 @@ export function UsersBody() {
         close();
       }
     } finally {
-      setBusy(null);
+      clearBusy(username);
     }
   });
 
   const runExpireUser = exclusive(async (username: string) => {
-    setBusy(username);
+    markBusy(username);
     try {
       await adminExpireUser(username);
       await q.refetch();
       close();
     } finally {
-      setBusy(null);
+      clearBusy(username);
     }
   });
 
   const runDisableUser = exclusive(async (username: string) => {
-    setBusy(username);
+    markBusy(username);
     try {
       await adminDisableUser(username);
       await q.refetch();
       close();
     } finally {
-      setBusy(null);
+      clearBusy(username);
     }
   });
 
@@ -375,7 +386,7 @@ export function UsersBody() {
               hideable: false,
               cell: (user) => (
                 <UserRowActions
-                  busy={busy() === user.username}
+                  busy={isBusy(user.username)}
                   disabled={user.disabled_at !== null}
                   lastRoot={isLastActiveRoot(user, rows())}
                   onDisable={() => setDialog({ kind: "disable", user })}
@@ -438,7 +449,7 @@ export function UsersBody() {
               target={d.user.username}
               confirmLabel={t(() => m.users_action_reset_password())}
               destructive
-              pending={busy() === d.user.username}
+              pending={isBusy(d.user.username)}
               onClose={close}
               onConfirm={async () => {
                 await runResetPassword(d.user.username);
@@ -458,7 +469,7 @@ export function UsersBody() {
               target={d.user.username}
               confirmLabel={t(() => m.users_action_expire())}
               destructive
-              pending={busy() === d.user.username}
+              pending={isBusy(d.user.username)}
               onClose={close}
               onConfirm={async () => {
                 await runExpireUser(d.user.username);
@@ -478,7 +489,7 @@ export function UsersBody() {
               target={d.user.username}
               confirmLabel={t(() => m.users_action_disable())}
               destructive
-              pending={busy() === d.user.username}
+              pending={isBusy(d.user.username)}
               onClose={close}
               onConfirm={async () => {
                 await runDisableUser(d.user.username);
