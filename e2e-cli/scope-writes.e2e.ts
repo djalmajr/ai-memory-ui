@@ -71,7 +71,11 @@ describe("scope-page-edit-delete-restore", { session: "root" }, () => {
       await screen.getByRole("button", "Editar").tap();
       await screen.getByRole("button", "Ações").tap();
       await screen.getByRole("button", "Apagar página").tap();
-      await screen.getByRole("dialog").getByRole("button", "Apagar").tap();
+      // O diálogo só habilita o Apagar com o caminho digitado.
+      const deleteDialog = screen.getByRole("dialog");
+      await expect(deleteDialog.getByRole("button", "Apagar")).toBeDisabled();
+      await deleteDialog.getByLabel(`Digite ${path} para confirmar`).fill(path);
+      await deleteDialog.getByRole("button", "Apagar").tap();
       await expect(screen.getByText("Páginas atuais deste projeto.")).toBeVisible();
       await expect(screen.getByRole("link", path)).toHaveCount(0);
       await expect(screen.getByText("Este projeto ainda não tem páginas.")).toBeVisible();

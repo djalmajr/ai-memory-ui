@@ -6,6 +6,7 @@ import { Show, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Input } from "~/components/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
@@ -372,6 +373,8 @@ function PageEditor(props: {
     }
   };
 
+  // O erro do apagar aparece dentro do diálogo: `ConfirmNameDialog` captura a
+  // rejeição e mostra a mensagem.
   const remove = async () => {
     setPending(true);
     setError(null);
@@ -379,8 +382,6 @@ function PageEditor(props: {
       await adminDeletePage({ project: props.project, workspace: props.workspace }, path());
       setDeleteOpen(false);
       props.onDeleted();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
     } finally {
       setPending(false);
     }
@@ -455,15 +456,15 @@ function PageEditor(props: {
       </Show>
       <MarkdownEditor initial={stripFrontmatter(initial.body)} onChange={setMarkdown} />
       <Show when={deleteOpen()}>
-        <ConfirmDialog
+        <ConfirmNameDialog
           body={t(() => m.page_delete_hint())}
           confirmLabel={t(() => m.page_delete_confirm())}
           destructive
-          error={error()}
           pending={pending()}
+          target={path()}
           title={t(() => m.page_delete())}
           onClose={() => setDeleteOpen(false)}
-          onConfirm={() => void remove()}
+          onConfirm={remove}
         />
       </Show>
       <Show when={error()}>
