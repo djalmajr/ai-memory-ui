@@ -17,11 +17,14 @@ export function StatCell(props: { label: string; mono?: boolean; sub?: string; v
       <strong class="truncate text-[17px] font-semibold leading-[22px]">{props.value}</strong>
       <Show when={props.sub}>
         {(sub) => (
+          // J4-F4/J4-F8: a legenda longa ("estimativa do que um VACUUM
+          // devolveria") era cortada pelo `truncate`; quebra a linha em vez
+          // de cortar.
           <span
             class={
               props.mono
-                ? "truncate font-mono text-xs text-muted-foreground"
-                : "truncate text-xs text-muted-foreground"
+                ? "break-words font-mono text-xs text-muted-foreground"
+                : "break-words text-xs text-muted-foreground"
             }
           >
             {sub()}

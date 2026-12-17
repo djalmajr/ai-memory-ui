@@ -254,7 +254,10 @@ describe("workspace-danger-zone", { session: "root" }, () => {
       await deleteCard.getByRole("button", "Confirmar").tap();
       const deleteDialog = screen.getByRole("dialog");
       await expect(deleteDialog).toContainText("Esta ação não pode ser desfeita.");
-      await deleteDialog.getByRole("button", "Confirmar").tap();
+      // A confirmação irreversível exige digitar o nome do workspace
+      // (ConfirmNameDialog); o botão só habilita com o nome exato.
+      await deleteDialog.getByLabel(`Digite ${dst} para confirmar`).fill(dst);
+      await deleteDialog.getByRole("button", "Apagar workspace").tap();
       await browser.waitForURL(/\/workspaces\/?$/);
       await expect(screen.getByText("Workspaces neste servidor.")).toBeVisible();
       await screen.getByPlaceholder("Buscar…").fill(dst);

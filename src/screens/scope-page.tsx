@@ -12,16 +12,18 @@ import { DataGrid } from "~/components/data-grid";
 import { Input } from "~/components/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
 import { stripFrontmatter } from "~/components/markdown";
-import { PagePathBreadcrumb, PageReader } from "~/components/page-reader";
+import { PagePathBreadcrumb, PageReader, type RelatedTarget } from "~/components/page-reader";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
+import { EngineError } from "~/components/engine-error";
 import { adminCheckpoints, adminDeletePage, adminPendingWrites, adminRestorePage, adminWritePage } from "~/lib/admin-api";
 import type { Checkpoint } from "~/lib/admin-types";
 import { ApiError, readPage } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -89,7 +91,9 @@ export function ScopePageScreen(props: {
   // resumo de algum commit citar o caminho da página.
   const notFound = () => page$.error instanceof ApiError && page$.error.status === 404;
   const history$ = useQuery(() => ({
-    enabled: notFound() && canMutate(tier()),
+    // `/admin/checkpoints`: só perfis admin no modo multiusuário (r12-F13);
+    // o engine recusa o perfil `user`.
+    enabled: notFound() && canAdminWrite(tier()),
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
   }));
@@ -124,7 +128,7 @@ export function ScopePageScreen(props: {
       pendingCount={pending$.data?.length}
       scope={scope()}
     >
-      <Show when={(props.path && page$.data) || (props.editing && canMutate(tier()))}>
+      <Show when={(props.path && page$.data) || (props.editing && canAdminWrite(tier()))}>
         <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
           <div class="flex min-w-0 items-center gap-2">
             <Show when={props.path}>
@@ -133,7 +137,11 @@ export function ScopePageScreen(props: {
               </div>
             </Show>
             <div class="-my-2 ml-auto flex shrink-0 items-center gap-0.5" id="page-body-actions">
-              <Show when={!props.editing && props.path && canMutate(tier())}>
+              {/* Editar/Restaurar usam `/admin/*` (write-page, restore-page,
+                  checkpoints) — só perfis admin no modo multiusuário
+                  (r12-F13); o engine recusa o perfil `user`, que não vê os
+                  botões. */}
+              <Show when={!props.editing && props.path && canAdminWrite(tier())}>
                 <Tooltip content={t(() => m.page_restore_title())}>
                   <Button
                     aria-label={t(() => m.page_restore_title())}
@@ -164,14 +172,14 @@ export function ScopePageScreen(props: {
 
       <Show when={!props.path && !props.editing}>
         <EmptyState body={t(() => m.reader_empty_body())} title={t(() => m.reader_empty_title())} />
-        <Show when={canMutate(tier())}>
+        <Show when={canAdminWrite(tier())}>
           <Button type="button" onClick={openEdit}>
             {t(() => m.page_write_title())}
           </Button>
         </Show>
       </Show>
 
-      <Show when={!props.path && props.editing && canMutate(tier())}>
+      <Show when={!props.path && props.editing && canAdminWrite(tier())}>
         <PageEditor
           body=""
           kind="note"
@@ -202,14 +210,14 @@ export function ScopePageScreen(props: {
       <Show when={props.path && page$.isError}>
         <div class="flex flex-col items-start gap-2 text-sm" role="alert">
           <strong>{t(() => m.state_error_title())}</strong>
-          <span class="text-destructive">{errorText(page$.error)}</span>
+          <EngineError error={page$.error} />
           <Button type="button" variant="outline" onClick={() => void page$.refetch()}>
             {t(() => m.state_retry())}
           </Button>
         </div>
         {/* 404 com histórico no wiki: o mesmo RestoreDialog do leitor oferece
             a volta da página. Sem histórico, o estado de erro fica como está. */}
-        <Show when={notFound() && canMutate(tier()) && hasHistory()}>
+        <Show when={notFound() && canAdminWrite(tier()) && hasHistory()}>
           <div class="flex flex-col items-start gap-2 text-sm">
             <p class="text-muted-foreground">{t(() => m.page_restore_404_hint())}</p>
             <Button type="button" variant="outline" onClick={() => setRestoreOpen(true)}>
@@ -237,24 +245,26 @@ export function ScopePageScreen(props: {
       <Show when={page$.data}>
         {(page) => (
           <Show
-            when={props.editing && canMutate(tier())}
+            when={props.editing && canAdminWrite(tier())}
             fallback={
               <div class="flex flex-col gap-4">
                 <PageReader
                   page={page()}
-                  onNavigate={(nextPath) => {
+                  onNavigate={(nextPath: string, target?: RelatedTarget) => {
+                    // Relação entre projetos: o alvo manda no escopo (decisão
+                    // B1-6); sem alvo, a página é do escopo atual.
                     void navigate({
                       params: {
                         _splat: nextPath,
-                        project: props.project,
-                        workspace: props.workspace,
+                        project: target?.project ?? props.project,
+                        workspace: target?.workspace ?? props.workspace,
                       },
                       search: {},
                       to: "/s/$workspace/$project/pages/$",
                     });
                   }}
                 />
-                <Show when={restoreOpen() && canMutate(tier())}>
+                <Show when={restoreOpen() && canAdminWrite(tier())}>
                   <RestoreDialog
                     onClose={() => setRestoreOpen(false)}
                     onRestored={() => {
@@ -376,7 +386,9 @@ function PageEditor(props: {
       });
       props.onSaved(written.path);
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
+      // r12-F13: a recusa do engine ("admin operation is root-only…") não
+      // pode vazar em inglês cru.
+      setError(engineErrorText(caught));
     } finally {
       setPending(false);
     }
@@ -499,8 +511,15 @@ function RestoreDialog(props: {
   workspace: string;
 }) {
   let dialog: HTMLDivElement | undefined;
+  // J3-F9: o diálogo recebe o foco ao abrir (para o Esc chegar ao próprio
+  // `onKeyDown`) e devolve o foco ao gatilho — o botão "Restaurar" do leitor
+  // — ao fechar; sem isto o foco caía no `body` (mesmo padrão do
+  // RestoreHelpDialog do /backups).
+  const previousFocus =
+    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
   onSettled(() => {
     dialog?.focus();
+    return () => previousFocus?.focus();
   });
   const checkpoints$ = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
@@ -525,8 +544,10 @@ function RestoreDialog(props: {
       props.onRestored();
       return true;
     } catch (error) {
-      // Mensagem literal do engine (arquivo ausente naquele commit, 4xx/5xx).
-      setRestoreError(errorText(error));
+      // Mensagem do engine (arquivo ausente naquele commit, 4xx/5xx) —
+      // conhecida vira texto do catálogo; a original fica no detalhe do
+      // `EngineError` quando há slot de JSX.
+      setRestoreError(engineErrorText(error));
       return false;
     } finally {
       setRestoringOid(null);
@@ -577,7 +598,7 @@ function RestoreDialog(props: {
 
         <Show when={checkpoints$.isError}>
           <div class="flex flex-col items-start gap-2 text-sm" role="alert">
-            <span class="text-destructive">{errorText(checkpoints$.error)}</span>
+            <EngineError error={checkpoints$.error} />
             <Button type="button" variant="outline" onClick={() => void checkpoints$.refetch()}>
               {t(() => m.state_retry())}
             </Button>
@@ -678,10 +699,4 @@ function RestoreDialog(props: {
       </Show>
     </div>
   );
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
 }

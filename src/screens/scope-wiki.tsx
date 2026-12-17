@@ -1,10 +1,10 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createSignal } from "solid-js";
+import { Show } from "solid-js";
 
 import { Button } from "~/components/button";
-import { CircleHelp } from "~/components/icons";
 import { DataGrid } from "~/components/data-grid";
+import { HelpPopover } from "~/components/help-popover";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { KindBadge } from "~/components/ui-bits";
@@ -96,33 +96,10 @@ export function ScopeWikiScreen(props: {
 }
 
 function WikiHelp() {
-  const [open, setOpen] = createSignal(false);
-  const id = "wiki-help";
   return (
-    <div class="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <Button
-        aria-describedby={id}
-        aria-label={t(() => m.wiki_help())}
-        size="icon-xs"
-        type="button"
-        variant="ghost"
-        onBlur={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-      >
-        <CircleHelp />
-      </Button>
-      <div
-        class={
-          open()
-            ? "absolute top-full left-0 z-50 mt-1.5 w-80 rounded-md bg-foreground px-3 py-2 text-xs text-background shadow-md"
-            : "sr-only"
-        }
-        id={id}
-        role="tooltip"
-      >
-        <p>{t(() => m.wiki_note_history())}</p>
-      </div>
-    </div>
+    <HelpPopover label={t(() => m.wiki_help())}>
+      <p>{t(() => m.wiki_note_history())}</p>
+    </HelpPopover>
   );
 }
 

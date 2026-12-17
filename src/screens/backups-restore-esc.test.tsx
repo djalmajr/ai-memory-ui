@@ -18,7 +18,7 @@ vi.mock("~/lib/admin-api", () => ({
 }));
 
 vi.mock("~/lib/auth", () => ({
-  canMutate: () => true,
+  canAdminWrite: () => true,
   tier: () => "admin",
 }));
 
@@ -52,9 +52,9 @@ describe("Backups: o Esc do diálogo de restore fecha com preventDefault", () =>
     await tick();
 
     const restore = Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find(
-      (b) => b.textContent?.trim() === "Restore",
+      (b) => b.textContent?.trim() === "How to restore",
     );
-    expect(restore, "botão Restore não encontrado").not.toBeUndefined();
+    expect(restore, "botão How to restore não encontrado").not.toBeUndefined();
     // No navegador o clique foca o botão; o jsdom não faz isso sozinho.
     restore!.focus();
     restore!.click();

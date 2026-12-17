@@ -14,8 +14,8 @@ import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { adminBackup, adminCheckpoints, adminCommit, adminExportOkf, adminProjects, adminReorg } from "~/lib/admin-api";
 import type { Checkpoint, CommitResult } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
-import { canMutate, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, tier } from "~/lib/auth";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -25,12 +25,6 @@ import { CompactCard } from "~/screens/compact-job";
 // Operações de servidor (B8). Só as quatro rotas globais: backup, checkpoints,
 // commit e reorg. Lint/embed/forget-sweep/auto-improve exigem workspace+project
 // e vivem em `/s/.../ops`; restore-page exige path+rev git e vive no leitor.
-
-function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
 
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -60,7 +54,7 @@ function OpCard(props: {
         </div>
         <Button
           class="shrink-0"
-          disabled={props.disabled || props.pending || !canMutate(tier())}
+          disabled={props.disabled || props.pending || !canAdminWrite(tier())}
           type="button"
           variant="outline"
           onClick={props.onRun}
@@ -151,7 +145,7 @@ export function ServerOpsScreen() {
       saveBlob(blob, filename);
       setBackupName(filename);
     } catch (error) {
-      setBackupError(failMessage(error));
+      setBackupError(engineErrorText(error));
     } finally {
       setBackupPending(false);
     }
@@ -163,7 +157,7 @@ export function ServerOpsScreen() {
     try {
       setCheckpoints(await adminCheckpoints(100));
     } catch (error) {
-      setCheckError(failMessage(error));
+      setCheckError(engineErrorText(error));
     } finally {
       setCheckPending(false);
     }
@@ -181,7 +175,7 @@ export function ServerOpsScreen() {
         setCheckpoints(await adminCheckpoints(100));
       }
     } catch (error) {
-      setCommitError(failMessage(error));
+      setCommitError(engineErrorText(error));
     } finally {
       setCommitPending(false);
     }
@@ -194,7 +188,7 @@ export function ServerOpsScreen() {
       setReorgReport(await adminReorg(dryRun()));
       return true;
     } catch (error) {
-      setReorgError(failMessage(error));
+      setReorgError(engineErrorText(error));
       return false;
     } finally {
       setReorgPending(false);
@@ -212,7 +206,7 @@ export function ServerOpsScreen() {
       saveBlob(blob, filename);
       setExportName(filename);
     } catch (error) {
-      setExportError(failMessage(error));
+      setExportError(engineErrorText(error));
     } finally {
       setExportPending(false);
     }
@@ -361,7 +355,7 @@ export function ServerOpsScreen() {
               <p class="text-xs text-muted-foreground">{t(() => m.ops_export_okf_desc())}</p>
             </div>
             <Button
-              disabled={exportPending() || !canMutate(tier()) || exportProject().trim().length === 0}
+              disabled={exportPending() || !canAdminWrite(tier()) || exportProject().trim().length === 0}
               type="button"
               variant="outline"
               onClick={() => void runExport()}

@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createContext, createSignal, createUniqueId, omit, useContext } from "solid-js";
+import { createContext, createSignal, createUniqueId, omit, onSettled, useContext } from "solid-js";
 
 import { cn } from "~/lib/utils";
 
@@ -107,18 +107,38 @@ function TabsTrigger(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & { valu
   );
 }
 
+// O painel recebe parada de foco (tabindex=0 + anel) só quando não há nada
+// focável dentro: com controles no painel, a parada invisível competia com o
+// Tab real e o foco parava sem indicador (r2-F1). O conteúdo é observador:
+// quando aparece/sai controle focável, o tabindex acompanha.
+const FOCUSABLE_INSIDE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
 function TabsContent(props: JSX.HTMLAttributes<HTMLDivElement> & { value: string }) {
   const tabs = useTabs();
   const others = omit(props, "class", "value");
+  let panel!: HTMLDivElement;
+  const [hasFocusableInside, setHasFocusableInside] = createSignal(false);
+  const syncFocusable = () => {
+    if (!panel) return;
+    setHasFocusableInside(panel.querySelector(FOCUSABLE_INSIDE) !== null);
+  };
+  onSettled(() => {
+    syncFocusable();
+    const observer = new MutationObserver(syncFocusable);
+    observer.observe(panel, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  });
   return (
     <div
       {...others}
       aria-labelledby={`${tabs.baseId}-tab-${props.value}`}
-      class={cn("flex-1 text-sm outline-none", props.class)}
+      class={cn("flex-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring", props.class)}
       hidden={tabs.value() !== props.value}
       id={`${tabs.baseId}-panel-${props.value}`}
+      ref={panel}
       role="tabpanel"
-      tabindex={0}
+      tabindex={hasFocusableInside() ? undefined : 0}
     />
   );
 }

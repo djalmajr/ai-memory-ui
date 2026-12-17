@@ -58,6 +58,7 @@ vi.mock("~/lib/api", () => ({
 
 vi.mock("~/lib/auth", () => ({
   isAdminTier: () => true,
+  canAdminWrite: () => true,
   tier: () => "root",
 }));
 

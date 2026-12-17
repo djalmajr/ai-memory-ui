@@ -10,8 +10,10 @@ import {
   ensureTier,
   recovery,
   signIn,
+  signOut,
   tierResolved,
 } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -19,11 +21,16 @@ import * as m from "~/paraglide/messages";
 type LoginOutcome = "idle" | "checking" | "invalid" | "rate_limited" | "unreachable";
 type AuthMode = "login" | "recovery";
 
+// Não exportado de propósito: exportar componente de arquivo de rota faz o
+// code-splitting do TanStack avisar no console (o portão de avisos do /graph
+// reprova). O teste da troca obrigatória lê o componente das options da rota.
 function AuthFrame() {
   const navigate = useNavigate();
 
   const [mode, setMode] = createSignal<AuthMode>("login");
-  const [voluntaryPasswordChange] = createSignal(
+  // r11-F1: a troca obrigatória precisa de saída — o sinal vira setável para
+  // o "Sair" limpar o estado voluntário junto com a sessão.
+  const [voluntaryPasswordChange, setVoluntaryPasswordChange] = createSignal(
     typeof sessionStorage !== "undefined" &&
       sessionStorage.getItem("ai-memory-ui.change-password") === "1",
   );
@@ -60,6 +67,17 @@ function AuthFrame() {
 
   const showPasswordChange = () =>
     voluntaryPasswordChange() || authMe()?.must_change_password === true;
+
+  // r11-F1: o mesmo logout do menu do avatar (`signOut`), já que a tela de
+  // troca obrigatória não oferecia forma de sair nem o nome da conta.
+  const handleSignOut = async () => {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.removeItem("ai-memory-ui.change-password");
+    }
+    setVoluntaryPasswordChange(false);
+    await signOut();
+    void navigate({ to: "/login" });
+  };
 
   const handleLoginSubmit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -125,7 +143,8 @@ function AuthFrame() {
       setRecoveryConfirmPassword("");
       setMode("login");
     } catch (err: unknown) {
-      setRecoveryError(err instanceof Error ? err.message : String(err));
+      // r12-F10: "invalid credentials" do engine não pode vazar em inglês.
+      setRecoveryError(engineErrorText(err));
     } finally {
       setRecovering(false);
     }
@@ -178,7 +197,21 @@ function AuthFrame() {
 
               {/* Estado de troca obrigatória de senha */}
               <Match when={showPasswordChange()}>
-                <PasswordChangeForm onSuccess={() => navigate({ to: "/" })} />
+                <div class="flex flex-col gap-4">
+                  {/* r11-F1: mostra a conta e oferece a saída. */}
+                  <p class="text-sm text-muted-foreground" data-testid="login-account">
+                    {t(() => m.login_account({ username: authMe()?.username ?? "" }))}
+                  </p>
+                  <PasswordChangeForm onSuccess={() => navigate({ to: "/" })} />
+                  <button
+                    class="mx-auto text-center text-xs text-muted-foreground transition hover:text-foreground underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                    data-testid="login-signout"
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                  >
+                    {t(() => m.logout())}
+                  </button>
+                </div>
               </Match>
 
               {/* Estado de recuperação break-glass */}

@@ -32,7 +32,7 @@ import {
   type MyCredential,
 } from "~/lib/management-api";
 import { ApiError } from "~/lib/api";
-import { authMe, canManageUsers, canMutate, tier } from "~/lib/auth";
+import { authMe, canAdminWrite, canManageUsers, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -505,7 +505,7 @@ export function AccessBody() {
         <DataGrid
           action={
             <Button
-              disabled={!canMutate(tier())}
+              disabled={!canAdminWrite(tier())}
               onClick={() => {
                 setRowError(null);
                 setDialog({ kind: "create" });
@@ -546,7 +546,7 @@ export function AccessBody() {
                   <Tooltip content={t(() => m.access_action_rotate())}>
                   <Button
                     aria-label={t(() => m.access_action_rotate())}
-                    disabled={busy() === cred.id || !canMutate(tier())}
+                    disabled={busy() === cred.id || !canAdminWrite(tier())}
                     size="icon-sm"
                     type="button"
                     variant="ghost"
@@ -558,7 +558,7 @@ export function AccessBody() {
                   <Tooltip content={t(() => m.access_action_delete())}>
                   <Button
                     aria-label={t(() => m.access_action_delete())}
-                    disabled={busy() === cred.id || !canMutate(tier())}
+                    disabled={busy() === cred.id || !canAdminWrite(tier())}
                     size="icon-sm"
                     type="button"
                     variant="ghost"

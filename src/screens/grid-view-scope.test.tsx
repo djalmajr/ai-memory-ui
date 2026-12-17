@@ -58,6 +58,7 @@ vi.mock("~/lib/admin-api", () => ({
 vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   isAdminTier: () => true,
+  canAdminWrite: () => true,
   tier: () => "root",
 }));
 
@@ -358,7 +359,7 @@ describe("scope/scope-pending-status-filter: trocar o controle da barra mantém 
     await flush();
 
     // O controle da barra que muda a queryKey (r3-F3/r5-F1/F3/F5/F8/r6b-F12).
-    await clickChoice(host, "status", "approved");
+    await clickChoice(host, "Status", "approved");
     await flush();
 
     expect(rowCount(host), "linhas continuam visíveis").toBe(2);
