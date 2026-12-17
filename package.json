@@ -13,7 +13,10 @@
     "test:e2e": "playwright test",
     "design:lint": "npx -p @google/design.md designmd lint DESIGN.md",
     "e2e:engine": "sh scripts/e2e-engine.sh",
-    "test:e2e:cli": "e2e run"
+    "test:e2e:cli": "e2e run",
+    "test:tear:short": "NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && NODE_ENV=development VITE_FIXTURES=1 tear test src/components/popover.tear.tsx src/components/workspace-cascader.tear.tsx src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/data-grid.system.ts --runs 20",
+    "test:tear": "NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && NODE_ENV=development VITE_FIXTURES=1 tear test src/components/popover.tear.tsx src/components/workspace-cascader.tear.tsx src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/data-grid.system.ts --runs 200 --schedule pct",
+    "test:tear:install": "npx playwright-core@1.62.1 install chromium-headless-shell"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -41,7 +44,8 @@
   },
   "devDependencies": {
     "@ai-sdk/openai-compatible": "^3.0.100",
-    "@anomaly/tear": "0.3.1",
+    "@anomaly/tear": "0.4.0",
+    "@anomaly/tear-browser": "0.4.0",
     "@e2e-dev/web": "^0.17.2",
     "@inlang/paraglide-js": "^2.18.1",
     "@playwright/test": "^1.66.0",
