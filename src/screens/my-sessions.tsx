@@ -274,7 +274,10 @@ function MySessionsHelp() {
   );
 }
 
-export function MySessionsScreen() {
+export function MySessionsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const [offset, setOffset] = createSignal(0);
   const [viewing, setViewing] = createSignal<MySessionSummary | null>(null);
@@ -539,7 +542,10 @@ export function MySessionsScreen() {
             <div class="flex flex-col gap-2">
               <DataGrid
                 busy={sessionsQ.isPending}
+                defaultQuery={props.query}
                 empty={t(() => m.sessions_empty())}
+                emptyFiltered={t(() => m.table_no_results())}
+                onQueryChange={props.onQueryChange}
                 trailing={<ProjectChip />}
                 pager={false}
                 persistKey="my-sessions"

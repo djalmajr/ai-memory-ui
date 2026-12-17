@@ -23,7 +23,12 @@ import * as m from "~/paraglide/messages";
 // histórico por página. O único caminho de histórico é o checkpoint git no
 // leitor (`POST /admin/restore-page` com `rev` = oid).
 
-export function ScopeWikiScreen(props: { project: string; query?: string; workspace: string }) {
+export function ScopeWikiScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ project: props.project, workspace: props.workspace });
 
   const pages$ = useQuery(() => ({
@@ -79,6 +84,8 @@ export function ScopeWikiScreen(props: { project: string; query?: string; worksp
       <Show when={!pages$.isPending && !pages$.isError}>
           <WikiTable
             empty={t(() => m.wiki_empty_body())}
+            emptyFiltered={t(() => m.table_no_results())}
+            onQueryChange={props.onQueryChange}
             pages={pages$.data ?? []}
             query={props.query}
             scope={scope()}
@@ -121,6 +128,8 @@ function WikiHelp() {
 
 function WikiTable(props: {
   empty: string;
+  emptyFiltered: string;
+  onQueryChange?: (q: string) => void;
   pages: PageSummary[];
   query?: string;
   scope: { project: string; workspace: string };
@@ -128,10 +137,12 @@ function WikiTable(props: {
   return (
     <DataGrid
       countLabel={(total) => pagesText(total)}
-      persistKey={`scope-wiki:${props.scope.workspace}/${props.scope.project}`}
       defaultQuery={props.query}
       empty={props.empty}
+      emptyFiltered={props.emptyFiltered}
       items={props.pages}
+      onQueryChange={props.onQueryChange}
+      persistKey={`scope-wiki:${props.scope.workspace}/${props.scope.project}`}
       tableClass="table-fixed"
       columns={[
         {

@@ -30,7 +30,12 @@ import * as m from "~/paraglide/messages";
 // authorization`. summary/open_questions/next_steps são omitidos (não null)
 // quando redacted. owner/accepted_by são chaves de armazenamento.
 
-export function ScopeHandoffsScreen(props: { workspace: string; project: string }) {
+export function ScopeHandoffsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
   const [state, setState] = createSignal<HandoffState | "">("");
   const [allOwners, setAllOwners] = createSignal(false);
@@ -177,7 +182,9 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
       <Show when={(list$.data !== undefined || heldRows() !== undefined) && !list$.isError}>
         <DataGrid
           busy={list$.isPending}
+          defaultQuery={props.query}
           empty={t(() => m.handoffs_empty())}
+          emptyFiltered={t(() => m.table_no_results())}
           filters={[
             {
               label: t(() => m.handoffs_col_state()),
@@ -200,6 +207,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
             },
           ]}
           items={rows()}
+          onQueryChange={props.onQueryChange}
           persistKey={`scope-handoffs:${props.workspace}/${props.project}`}
           leading={
             // all_owners=true exige Root; 403 `all_owners requires root authorization`.
@@ -217,10 +225,10 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
               id: "state",
               label: t(() => m.handoffs_col_state()),
               class: "w-28",
-              filter: {
-                label: t(() => m.handoffs_col_state()),
-                value: (row) => row.state,
-              },
+              // Sem faceta derivada: o controle único "Estado" da barra já
+              // filtra (rótulos traduzidos); a faceta derivada listava os
+              // valores crus open/expired e duplicava o controle (r1-F13,
+              // r6b-F9, J11-F10).
               sortValue: (row) => row.state,
               cell: (row) => <HandoffStateBadge state={row.state} />,
             },

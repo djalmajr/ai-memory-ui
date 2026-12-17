@@ -1,11 +1,11 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { Button } from "~/components/button";
 import { OffsetPager } from "~/components/table-pager";
 import { Checkbox } from "~/components/checkbox";
-import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
 import { Tooltip } from "~/components/tooltip";
 import { DataGrid } from "~/components/data-grid";
 import { X } from "~/components/icons";
@@ -34,12 +34,27 @@ import * as m from "~/paraglide/messages";
 // RFC3339. `actor_user` é chave de armazenamento, nunca nome. include_open
 // default do engine é false — o toggle é o único caminho para ver abertas.
 
-export function ScopeSessionsScreen(props: { workspace: string; project: string }) {
+export function ScopeSessionsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
   const [includeOpen, setIncludeOpen] = createSignal(false);
   const [offset, setOffset] = createSignal(0);
   const [limit, setLimit] = createSignal(20);
   const [selected, setSelected] = createSignal<SessionSummary | null>(null);
+  // Controle da linha que abriu o painel de observações: ao fechar (X, Esc,
+  // overlay), o foco volta para ela (mesmo padrão do /my-sessions).
+  let viewingOrigin: HTMLElement | null = null;
+
+  const closeObservations = () => {
+    setSelected(null);
+    const origin = viewingOrigin;
+    viewingOrigin = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+  };
 
   const pending$ = useQuery(() => ({
     enabled: isAdminTier(tier()),
@@ -90,7 +105,9 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
         <div class="flex flex-col gap-2">
           <DataGrid
             busy={list$.isPending}
+            defaultQuery={props.query}
             empty={t(() => m.sessions_empty())}
+            emptyFiltered={t(() => m.table_no_results())}
             filters={[
               {
                 label: t(() => m.sessions_limit()),
@@ -107,6 +124,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
               },
             ]}
             items={rows()}
+            onQueryChange={props.onQueryChange}
             leading={
               <label class="flex h-8 items-center gap-2 text-sm">
                 <Checkbox
@@ -122,7 +140,10 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
             pager={false}
             persistKey={`scope-sessions:${props.workspace}/${props.project}`}
             tableClass="table-fixed"
-            onRow={setSelected}
+            onRow={(row, element) => {
+              viewingOrigin = element;
+              setSelected(row);
+            }}
             columns={[
               {
                 id: "id",
@@ -137,6 +158,8 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
                 label: t(() => m.sessions_col_agent()),
                 class: "w-32 truncate",
                 filter: { label: t(() => m.sessions_col_agent()), value: (row) => row.agent_kind },
+                // r3-F9: a busca alcança a coluna Agente (antes só o id casava).
+                search: (row) => row.agent_kind,
                 sortValue: (row) => row.agent_kind,
                 cell: (row) => row.agent_kind,
               },
@@ -201,7 +224,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
             workspace={props.workspace}
             project={props.project}
             session={session()}
-            onClose={() => setSelected(null)}
+            onClose={closeObservations}
             onListRefetch={() => void list$.refetch()}
           />
         )}
@@ -209,6 +232,22 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
     </Shell>
   );
 }
+
+// Relatório de `/admin/move-session` (dry-run e confirmado): o resumo legível
+// sai de `from`/`to`/`summary`; o JSON cru fica no <details> "Detalhes
+// técnicos" (r3-F8). Campos opcionais: o relatório é `unknown` na borda da API.
+type MoveReportView = {
+  cwd?: string;
+  cwd_warning?: string;
+  dry_run?: boolean;
+  from?: { project?: string; workspace?: string };
+  summary?: {
+    handoffs?: number;
+    observations?: number;
+    page_versions_moved?: number;
+  };
+  to?: { project?: string; workspace?: string };
+};
 
 function SessionOps(props: {
   onPurged: () => void;
@@ -223,7 +262,7 @@ function SessionOps(props: {
   const [error, setError] = createSignal<string | null>(null);
   const [destWorkspace, setDestWorkspace] = createSignal("");
   const [destProject, setDestProject] = createSignal("");
-  const [moveReport, setMoveReport] = createSignal<unknown>(null);
+  const [moveReport, setMoveReport] = createSignal<MoveReportView | null>(null);
 
   createEffect(
     () => props.workspace,
@@ -266,14 +305,12 @@ function SessionOps(props: {
     setPending(true);
     setError(null);
     try {
-      setMoveReport(
-        await adminMoveSession({
-          confirm,
-          project,
-          session_id: props.sessionId,
-          workspace: destWorkspace().trim() || undefined,
-        }),
-      );
+      setMoveReport((await adminMoveSession({
+        confirm,
+        project,
+        session_id: props.sessionId,
+        workspace: destWorkspace().trim() || undefined,
+      })) as MoveReportView);
       // Move confirmado muda o dono da sessão: a lista deste projeto recarrega
       // e a linha sai na hora (o dry-run não muda estado e não recarrega).
       if (confirm) props.onListRefetch();
@@ -346,10 +383,28 @@ function SessionOps(props: {
           </p>
         )}
       </Show>
-      <Show when={moveReport() !== null}>
-        <ScrollArea class="max-h-80">
-          <pre class="whitespace-pre-wrap text-sm">{JSON.stringify(moveReport(), null, 2)}</pre>
-        </ScrollArea>
+      <Show when={moveReport()}>
+        {(report) => (
+          <div class="flex flex-col gap-1.5 rounded-md border border-hairline p-3 text-sm">
+            <p>
+              {t(() =>
+                m.sessions_move_preview_summary({
+                  from: `${report().from?.workspace ?? props.workspace}/${report().from?.project ?? props.project}`,
+                  handoffs: report().summary?.handoffs ?? 0,
+                  observations: report().summary?.observations ?? 0,
+                  pages: report().summary?.page_versions_moved ?? 0,
+                  to: `${report().to?.workspace ?? (destWorkspace().trim() || props.workspace)}/${report().to?.project ?? destProject().trim()}`,
+                }),
+              )}
+            </p>
+            <details class="text-xs text-muted-foreground">
+              <summary class="cursor-pointer">{t(() => m.sessions_move_details())}</summary>
+              <ScrollArea class="mt-1.5 max-h-80">
+                <pre class="whitespace-pre-wrap">{JSON.stringify(report(), null, 2)}</pre>
+              </ScrollArea>
+            </details>
+          </div>
+        )}
       </Show>
     </section>
   );
@@ -367,6 +422,14 @@ function ObservationsDrawer(props: {
   const [q, setQ] = createSignal("");
   const [offset, setOffset] = createSignal(0);
   const limit = 50;
+  let drawer: HTMLElement | undefined;
+
+  // O painel é modal (role="dialog", aria-modal), como o de /my-sessions:
+  // ao abrir, o foco vai para dentro (o botão de fechar — primeiro controle
+  // do painel); Esc fecha e devolve o foco à linha que o abriu (r6b-F8).
+  onSettled(() => {
+    drawer?.querySelector<HTMLElement>("button")?.focus();
+  });
 
   createEffect(
     () => [order(), kind(), q(), props.session.session_id],
@@ -401,10 +464,30 @@ function ObservationsDrawer(props: {
   return (
     <>
       <div class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={props.onClose} />
-      <aside class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card">
+      <aside
+        aria-labelledby="scope-sessions-observations-title"
+        aria-modal="true"
+        class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            // O painel é dono do Esc (mesmo padrão do ConfirmDialog):
+            // `preventDefault` marca isso para quem ouve o Esc no documento.
+            event.preventDefault();
+            props.onClose();
+            return;
+          }
+          // O trap é o mesmo do ConfirmDialog (um só mecanismo); o listener
+          // vive no próprio painel e sai do DOM junto com ele.
+          trapTabFocus(event, drawer);
+        }}
+        ref={drawer}
+        role="dialog"
+      >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
-            <h2 class="text-sm font-medium">{t(() => m.sessions_drawer_title())}</h2>
+            <h2 class="text-sm font-medium" id="scope-sessions-observations-title">
+              {t(() => m.sessions_drawer_title())}
+            </h2>
             <Tooltip class="block min-w-0" content={props.session.session_id}>
             <p class="truncate text-xs text-muted-foreground">
               {props.session.session_id}

@@ -132,7 +132,10 @@ describe("scope-sessions: duplo clique no mesmo tick (revisão F4)", () => {
     purgeBtn!.click();
     await flush();
 
-    const dlg = document.querySelector<HTMLElement>('[role="dialog"]');
+    // O painel de observações também é dialog modal (decisão 6 do brief A2):
+    // o diálogo de confirmação é o último na árvore.
+    const confirmDialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dlg = confirmDialogs[confirmDialogs.length - 1] ?? null;
     expect(dlg, "diálogo de confirmação do purge").not.toBeNull();
     const confirm = Array.from(dlg!.querySelectorAll("button")).find(
       (b) => (b.textContent ?? "").trim() === "Purge session" && !b.disabled,
@@ -187,7 +190,10 @@ describe("scope-sessions: duplo clique no mesmo tick (revisão F4)", () => {
     moveBtn!.click();
     await flush();
 
-    const dlg = document.querySelector<HTMLElement>('[role="dialog"]');
+    // O painel de observações também é dialog modal (decisão 6 do brief A2):
+    // o diálogo de confirmação é o último na árvore.
+    const confirmDialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dlg = confirmDialogs[confirmDialogs.length - 1] ?? null;
     expect(dlg, "diálogo de confirmação do move").not.toBeNull();
     const confirm = Array.from(dlg!.querySelectorAll("button")).find(
       (b) => (b.textContent ?? "").trim() === "Move" && !b.disabled,

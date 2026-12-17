@@ -14,7 +14,6 @@ import type { AdminProjectSummary, AgentSessionCount } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
-
 // Sessões por agente (nível servidor).
 //
 // `GET /admin/open-sessions` exige workspace + project + um AgentKind
@@ -28,6 +27,11 @@ import * as m from "~/paraglide/messages";
 // (`{agent, sessions}` só). Omitida, nunca estimada.
 
 type SinceDays = 0 | 7 | 30;
+
+/** `?period=` válido; fora disso (ou ausente) vale o padrão da tela (7). */
+function periodToDays(period: string | undefined): SinceDays {
+  return period === "0" || period === "30" ? (Number(period) as SinceDays) : 7;
+}
 
 function failMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
@@ -139,8 +143,25 @@ async function loadProjectAgents(
   }
 }
 
-export function SessionsByAgentScreen() {
-  const [sinceDays, setSinceDays] = createSignal<SinceDays>(7);
+export function SessionsByAgentScreen(props: {
+  onPeriodChange?: (period: string) => void;
+  onQueryChange?: (q: string) => void;
+  period?: string;
+  query?: string;
+}) {
+  // O Período vive na URL (`?period=`, J7-F6/J7-F7): a URL é a fonte quando
+  // chega de fora (abrir o link, voltar), o seletor espelha para ela.
+  const [sinceDays, setSinceDays] = createSignal<SinceDays>(periodToDays(props.period));
+  createEffect(
+    () => props.period,
+    (period) => {
+      setSinceDays(periodToDays(period));
+    },
+  );
+  const changePeriod = (value: string) => {
+    setSinceDays(Number(value) as SinceDays);
+    props.onPeriodChange?.(value);
+  };
   const q = useQuery(() => ({
     queryKey: ["admin", "sessions-by-agent", sinceDays()],
     queryFn: () => loadAgentAggregates(sinceDays()),
@@ -185,7 +206,9 @@ export function SessionsByAgentScreen() {
         >
           <DataGrid
             busy={q.isPending}
-            empty={t(() => m.sessions_empty_body())}
+            defaultQuery={props.query}
+            empty={t(() => (sinceDays() === 0 ? m.sessions_empty_no_period() : m.sessions_empty_body()))}
+            emptyFiltered={t(() => m.table_no_results())}
             filters={[
               {
                 label: t(() => m.sessions_period_label()),
@@ -195,10 +218,11 @@ export function SessionsByAgentScreen() {
                   { label: t(() => m.sessions_period_30()), value: "30" },
                   { label: t(() => m.sessions_period_all()), value: "0" },
                 ],
-                onChange: (value) => setSinceDays(Number(value) as SinceDays),
+                onChange: changePeriod,
               },
             ]}
             items={rows()}
+            onQueryChange={props.onQueryChange}
             persistKey="sessions"
             columns={[
               {

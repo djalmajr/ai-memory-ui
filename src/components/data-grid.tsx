@@ -27,12 +27,14 @@ export type GridColumn<T> = {
   cell: (item: T) => JSX.Element;
   class?: string;
   filter?: {
-    /** Mensagem do popover quando não há opção alguma (ex.: nenhum agente nas linhas carregadas). */
+    /** Mensagem do popover quando não há opção alguma (ex.: nenhum agente nas linhas carregadas). Opt-in explícito: sem ela, faceta sem opções não aparece (J2-F4). */
     emptyLabel?: string;
     label: string;
     options?: GridOption[];
     value: (item: T) => string;
   };
+  /** O nome acessível vive só para leitores de tela (coluna de ações): o `<th>` mantém o nome, sem texto visível. */
+  headerHidden?: boolean;
   hideable?: boolean;
   id: string;
   label: string;
@@ -281,13 +283,16 @@ export function DataGrid<T>(props: {
   items: readonly T[];
   /** Avisa quando o conjunto visível (pós busca/filtro/ordenação/página) muda. */
   onVisibleItemsChange?: (items: readonly T[]) => void;
-  onRow?: (item: T) => void;
+  /** Abre a linha. O segundo argumento é o `<tr>` clicado/ativado — quem precisa devolver o foco à linha (painéis) guarda o elemento. */
+  onRow?: (item: T, element: HTMLElement) => void;
   pager?: boolean;
   /** Chave estável da tabela no sessionStorage: a visão (ordenação, colunas
    *  ocultas e tamanho de página) sobrevive a desmontar/montar, navegação e
    *  reload. A busca não entra (é assunto da URL). Sem a prop, a grade não
    *  persiste nada. */
   persistKey?: string;
+  /** Notifica a busca ativa (digitação e “Limpar”) para a tela espelhar na URL com `replace`. A sincronização vinda de `defaultQuery` (voltar/avançar) não notifica — evita o laço de volta ao roteador. */
+  onQueryChange?: (value: string) => void;
   searchPlaceholder?: string;
   /** Caps the table. It grows with the rows, then the ScrollArea scrolls the body. */
   scrollClass?: string;
@@ -300,6 +305,12 @@ export function DataGrid<T>(props: {
       setQuery(next);
     },
   );
+  // Mudança da busca pelo usuário (digitação e “Limpar”) é anunciada; a vinda
+  // de `defaultQuery` (URL mudou por fora) só sincroniza o sinal.
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    props.onQueryChange?.(value);
+  };
   const [filters, setFilters] = createSignal<Record<string, string[]>>({});
   // A visão entra pelo storage quando há `persistKey` (valor inválido é
   // ignorado — `readPersistedView`). A leitura inicial é um snapshot de uma
@@ -350,6 +361,22 @@ export function DataGrid<T>(props: {
       writePersistedView(view.key, view);
     },
   );
+
+  const facetOptions = (column: GridColumn<T>): GridOption[] =>
+    column.filter?.options ??
+    Array.from(new Set(props.items.map((item) => column.filter?.value(item) ?? ""))).map((value) => ({
+      label: value,
+      value,
+    }));
+  // Faceta sem opções não aparece (J2-F4): um chip que só abriria o painel
+  // vazio é ruído. `emptyLabel` é o opt-in que mantém o chip com a mensagem
+  // própria da tela (ex.: my-sessions “Nenhum agente”).
+  const facetColumns = () =>
+    props.columns.filter(
+      (column) =>
+        column.filter &&
+        (column.filter.emptyLabel !== undefined || facetOptions(column).length > 0),
+    );
 
   const searchable = () => props.columns.some((column) => column.search);
   const sortable = () => props.columns.filter((column) => column.sortValue);
@@ -632,23 +659,17 @@ export function DataGrid<T>(props: {
               class="h-8 w-48 sm:w-56"
               placeholder={props.searchPlaceholder ?? t(() => m.table_search())}
               value={query()}
-              onInput={(event) => setQuery(event.currentTarget.value)}
+              onInput={(event) => changeQuery(event.currentTarget.value)}
             />
           </Show>
           {props.leading}
           <For each={props.filters ?? []}>{(filter) => <ChoiceFilter {...filter} />}</For>
-          <For each={props.columns.filter((column) => column.filter)}>
+          <For each={facetColumns()}>
             {(column) => (
               <FacetFilter
                 emptyLabel={column.filter?.emptyLabel}
                 label={column.filter?.label ?? column.label}
-                options={
-                  column.filter?.options ??
-                  Array.from(new Set(props.items.map((item) => column.filter?.value(item) ?? ""))).map((value) => ({
-                    label: value,
-                    value,
-                  }))
-                }
+                options={facetOptions(column)}
                 selected={filters()[column.id] ?? []}
                 onChange={(selected) => setFilters((current) => ({ ...current, [column.id]: selected }))}
               />
@@ -660,7 +681,7 @@ export function DataGrid<T>(props: {
               type="button"
               variant="outline"
               onClick={() => {
-                setQuery("");
+                changeQuery("");
                 setFilters({});
               }}
             >
@@ -851,9 +872,13 @@ export function DataGrid<T>(props: {
                       <Show
                         when={column.sortValue}
                         fallback={
-                          <span class="-ml-1.5 inline-flex h-8 max-w-full items-center truncate px-2" title={column.label}>
-                            {column.label}
+                          column.headerHidden ? (
+                            <span class="sr-only">{column.label}</span>
+                          ) : (
+                            <span class="-ml-1.5 inline-flex h-8 max-w-full items-center truncate px-2" title={column.label}>
+                              {column.label}
                           </span>
+                            )
                         }
                       >
                         <button
@@ -865,7 +890,7 @@ export function DataGrid<T>(props: {
                             else cycleColumnSort(column.id);
                           }}
                         >
-                          <span class="truncate">{column.label}</span>
+                          <span class={column.headerHidden ? "sr-only" : "truncate"}>{column.label}</span>
                           <Show when={criterion() !== undefined && sort().length > 1}>
                             <span class="text-xs text-muted-foreground tabular-nums">
                               {criterionIndex() + 1}
@@ -907,7 +932,25 @@ export function DataGrid<T>(props: {
             >
               <For each={visible()}>
                 {(item) => (
-                  <TableRow class={props.onRow ? "cursor-pointer" : undefined} onClick={() => props.onRow?.(item)}>
+                  <TableRow
+                    class={cn(
+                      props.onRow && "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    )}
+                    onClick={(event) => {
+                      const row = event.currentTarget as HTMLElement;
+                      props.onRow?.(item, row);
+                    }}
+                    onKeyDown={(event) => {
+                      // Teclado na própria linha (não em um controle interno):
+                      // Enter ou Espaço abrem, como um botão (r6b-F7).
+                      if (!props.onRow || event.target !== event.currentTarget) return;
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        props.onRow(item, event.currentTarget as HTMLElement);
+                      }
+                    }}
+                    tabindex={props.onRow ? 0 : undefined}
+                  >
                     <For each={shown()}>
                       {(column) => <TableCell class={column.class}>{column.cell(item)}</TableCell>}
                     </For>

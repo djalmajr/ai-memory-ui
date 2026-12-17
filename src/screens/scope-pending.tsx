@@ -40,7 +40,12 @@ const STATUSES: readonly ProposalStatus[] = [
   "failed",
 ];
 
-export function ScopePendingScreen(props: { workspace: string; project: string }) {
+export function ScopePendingScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
   const [status, setStatus] = createSignal<ProposalStatus | "">("pending");
   const [limit, setLimit] = createSignal(50);
@@ -109,7 +114,9 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
         <Show when={(list$.data !== undefined || heldProposals() !== undefined) && !list$.isError}>
           <DataGrid
             busy={list$.isPending}
+            defaultQuery={props.query}
             empty={t(() => m.pending_empty())}
+            emptyFiltered={t(() => m.table_no_results())}
             filters={[
               {
                 label: t(() => m.pending_filter()),
@@ -135,6 +142,7 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
               },
             ]}
             items={list$.data ?? heldProposals() ?? []}
+            onQueryChange={props.onQueryChange}
             pager={false}
             persistKey={`scope-pending:${props.workspace}/${props.project}`}
             tableClass="table-fixed"

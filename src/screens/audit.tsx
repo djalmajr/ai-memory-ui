@@ -226,6 +226,7 @@ function ContaminationBlock() {
               />
             }
             empty={t(() => m.audit_empty_contamination())}
+            emptyFiltered={t(() => m.table_no_results())}
             items={findings()}
             persistKey="audit-contamination"
             columns={[
@@ -497,6 +498,7 @@ function LogTable(props: { empty: string; events: AuditEvent[] }) {
   return (
     <DataGrid
       empty={props.empty}
+      emptyFiltered={t(() => m.table_no_results())}
       items={props.events}
       persistKey="audit-trail"
       columns={[
@@ -521,6 +523,7 @@ export function FindingsTable(props: {
     <DataGrid
       beforeSort={props.beforeSort}
       empty={props.empty}
+      emptyFiltered={t(() => m.table_no_results())}
       items={props.rows}
       persistKey={props.persistKey}
       columns={[

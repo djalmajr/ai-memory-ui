@@ -317,7 +317,8 @@ describe("scope/scope-handoffs-empty-filter: trocar o controle da barra mantém 
     await flush();
 
     // O controle da barra que muda a queryKey (r1-F15/r3-F2/r5-F2/r9-F15).
-    await clickChoice(host, "limit", "100");
+    // Rótulo novo da decisão 5 do brief A2 ("limite" → "Load up to"/"Carregar até").
+    await clickChoice(host, "Load up to", "100");
     await flush();
 
     // A grade permanece montada com a visão inteira.

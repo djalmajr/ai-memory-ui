@@ -123,13 +123,19 @@ function ProviderCard(props: { role: ProviderRoleHealthSnapshot; title: string }
   );
 }
 
-export function ConfigBody(props: { status: StatusReport }) {
+export function ConfigBody(props: {
+  onTabChange?: (tab: string) => void;
+  status: StatusReport;
+  tab?: string;
+}) {
   const derived = () => derivedView(props.status.derived);
   const counts = () => props.status.counts;
   const embedding = () => props.status.providers.embedding;
 
   return (
-    <Tabs defaultValue="general">
+    // A aba vive na URL (`?tab=`, J4-F6): com `tab` da rota o conjunto é
+    // controlado; sem a prop (uso direto) segue não controlado como antes.
+    <Tabs defaultValue="general" onChange={props.onTabChange} value={props.tab}>
       <TabsList>
         <TabsTrigger value="general">{t(() => m.config_tab_general())}</TabsTrigger>
         <TabsTrigger value="derived">{t(() => m.config_derived())}</TabsTrigger>
@@ -237,6 +243,7 @@ export function ConfigBody(props: { status: StatusReport }) {
         </StatStrip>
         <DataGrid
           empty={t(() => m.config_empty_triples())}
+          emptyFiltered={t(() => m.table_no_results())}
           persistKey="config-triples"
           items={derived().triples}
           columns={[
@@ -292,7 +299,10 @@ export function ConfigBody(props: { status: StatusReport }) {
   );
 }
 
-export function ConfigScreen() {
+export function ConfigScreen(props: {
+  onTabChange?: (tab: string) => void;
+  tab?: string;
+}) {
   const q = useQuery(() => ({
     queryFn: adminStatus,
     queryKey: ["admin", "status"],
@@ -321,7 +331,7 @@ export function ConfigScreen() {
           </Button>
         </div>
       </Show>
-      <Show when={q.data}>{(status) => <ConfigBody status={status()} />}</Show>
+      <Show when={q.data}>{(status) => <ConfigBody onTabChange={props.onTabChange} status={status()} tab={props.tab} />}</Show>
     </Shell>
   );
 }

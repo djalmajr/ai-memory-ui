@@ -66,7 +66,10 @@ function saveBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function BackupsScreen() {
+export function BackupsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const q = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
@@ -147,7 +150,10 @@ export function BackupsScreen() {
                 </Button>
               </>
             }
+            defaultQuery={props.query}
             empty={t(() => m.backups_empty_body())}
+            emptyFiltered={t(() => m.table_no_results())}
+            onQueryChange={props.onQueryChange}
             persistKey="backups"
             items={items()}
             columns={[

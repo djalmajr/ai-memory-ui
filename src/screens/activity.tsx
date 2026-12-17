@@ -24,6 +24,11 @@ import * as m from "~/paraglide/messages";
 
 type SinceDays = 0 | 7 | 30;
 
+/** `?period=` válido; fora disso (ou ausente) vale o padrão da tela (7). */
+function periodToDays(period: string | undefined): SinceDays {
+  return period === "0" || period === "30" ? (Number(period) as SinceDays) : 7;
+}
+
 function failMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;
@@ -61,8 +66,25 @@ function ActivityHelp() {
   );
 }
 
-export function ActivityScreen() {
-  const [sinceDays, setSinceDays] = createSignal<SinceDays>(7);
+export function ActivityScreen(props: {
+  onPeriodChange?: (period: string) => void;
+  onQueryChange?: (q: string) => void;
+  period?: string;
+  query?: string;
+}) {
+  // O Período vive na URL (`?period=`): a URL é a fonte quando chega de fora,
+  // o seletor espelha para ela (J7-F6/J7-F7 valem para as duas telas).
+  const [sinceDays, setSinceDays] = createSignal<SinceDays>(periodToDays(props.period));
+  createEffect(
+    () => props.period,
+    (period) => {
+      setSinceDays(periodToDays(period));
+    },
+  );
+  const changePeriod = (value: string) => {
+    setSinceDays(Number(value) as SinceDays);
+    props.onPeriodChange?.(value);
+  };
   const q = useQuery(() => ({
     queryKey: ["admin", "activity-by-client", sinceDays()],
     queryFn: () => adminActivityByClient(sinceDays()),
@@ -106,7 +128,9 @@ export function ActivityScreen() {
         >
           <DataGrid
             busy={q.isPending}
-            empty={t(() => m.activity_empty_body())}
+            defaultQuery={props.query}
+            empty={t(() => (sinceDays() === 0 ? m.activity_empty_no_period() : m.activity_empty_body()))}
+            emptyFiltered={t(() => m.table_no_results())}
             filters={[
               {
                 label: t(() => m.activity_period_label()),
@@ -116,10 +140,11 @@ export function ActivityScreen() {
                   { label: t(() => m.activity_period_30()), value: "30" },
                   { label: t(() => m.activity_period_all()), value: "0" },
                 ],
-                onChange: (value) => setSinceDays(Number(value) as SinceDays),
+                onChange: changePeriod,
               },
             ]}
             items={rows()}
+            onQueryChange={props.onQueryChange}
             persistKey="activity"
             searchPlaceholder={t(() => m.activity_col_client())}
             columns={[
