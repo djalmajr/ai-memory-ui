@@ -149,8 +149,10 @@ describe("scope-page-reader", { session: "root" }, () => {
     await app.open(`/s/${seeded.workspace}/${seeded.project}`);
     await screen.getByRole("link", "notes/e2e-seed.md").tap();
 
-    // Estado principal: título e corpo da página semeada no leitor.
-    await expect(screen.getByText("Página semeada do E2E")).toBeVisible();
+    // Estado principal: título e corpo da página semeada no leitor. O título
+    // aparece também no cabeçalho do shell (`scope-page.tsx`), então o
+    // locator pede o heading do leitor para não ficar ambíguo.
+    await expect(screen.getByRole("heading", "Página semeada do E2E")).toBeVisible();
     await expect(
       screen.getByText("Página criada pelo seed da suíte determinística."),
     ).toBeVisible();

@@ -57,7 +57,17 @@ function mockCanvas2d() {
     .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
 }
 
+// jsdom 31 reescreveu o computed style: custom properties só resolvem no
+// `getComputedStyle` de elementos ligados ao documento (o jsdom 29 resolvia
+// desligados). Os testes de tokens ligam o host ao body; o afterEach limpa.
+function attachedHost(): HTMLDivElement {
+  const host = document.createElement("div");
+  document.body.append(host);
+  return host;
+}
+
 afterEach(() => {
+  document.body.replaceChildren();
   vi.restoreAllMocks();
 });
 
@@ -443,7 +453,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
 
   it("reads the theme CSS variables and converts them (var or fallback) to rgb()", () => {
     mockCanvas2d();
-    const host = document.createElement("div");
+    const host = attachedHost();
     host.style.setProperty("--primary", "oklch(0.5 0.1 40)");
     const tokens = readGraphTokens(host);
     expect(tokens.primary).toBe("rgb(128, 64, 32)");
@@ -452,11 +462,11 @@ describe("buildGraphStyle / readGraphTokens", () => {
 
   it("outgoing highlight reads --primary in light and the lighter --sidebar-primary in dark", () => {
     mockCanvas2d();
-    const light = document.createElement("div");
+    const light = attachedHost();
     light.style.setProperty("--primary", "oklch(0.5 0.1 40)");
     light.style.setProperty("--sidebar-primary", "oklch(0.553 0.195 27.5)");
     expect(readGraphTokens(light).outgoing).toBe("rgb(128, 64, 32)");
-    const dark = document.createElement("div");
+    const dark = attachedHost();
     dark.className = "dark";
     const host = document.createElement("div");
     dark.append(host);
@@ -481,7 +491,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
       expect(block.css["font-family"]).toBe("Noto Sans Variable, sans-serif");
     }
 
-    const host = document.createElement("div");
+    const host = attachedHost();
     host.style.setProperty("--font-sans", "'Custom Sans', sans-serif");
     const tokens = readGraphTokens(host);
     expect(tokens.fontFamily).toBe("'Custom Sans', sans-serif");

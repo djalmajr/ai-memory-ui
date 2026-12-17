@@ -19,7 +19,7 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   // Sem `channel`: usa o Google Chrome for Testing gerenciado pelo Playwright
-  // (chromium-1223 / Chrome for Testing 148.0.7778.96, instalado com
+  // (com o @playwright/test 1.66, build v1259 / 160.0.8195.19, instalado com
   // `npx playwright install chromium`). O `channel: "chrome"` (Chrome branded
   // do sistema) spawnava o GoogleUpdater ~19-24s após o launch (mesmo com
   // --disable-background-networking/--check-for-update-interval), e esse
