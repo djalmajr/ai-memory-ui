@@ -30,6 +30,7 @@ vi.mock("~/lib/query", () => ({
       refetch: vi.fn(async () => undefined),
     };
   },
+  useInvalidate: () => vi.fn(),
 }));
 
 vi.mock("~/lib/admin-api", () => ({
