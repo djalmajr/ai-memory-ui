@@ -16,12 +16,10 @@ toda a validação roda localmente, antes do PR.
 - Node fixado em 24.23.0 (`.tool-versions` e `engines` no `package.json`):
   `node --version` → `v24.23.0`.
 - Dependências instaladas: `npm ci`.
-- Browser gerenciado do Playwright: `npx playwright install chromium` — a suíte
-  Playwright (`npm run test:e2e`) roda neste Chromium (não no Chrome do
+- Browser Chromium pinado do `@e2e-dev/web`: `npx @e2e-dev/web install` — as
+  suítes da CLI e2e (itens 5–7) rodam neste Chromium (não no Chrome do
   sistema) e o `npm ci` não baixa browsers; sem ele o gate quebra antes do
-  primeiro teste. A CLI e2e (itens 5 e 7) usa o chromium pinado do
-  `@e2e-dev/web` (`npx @e2e-dev/web install`; uma run também instala o
-  browser que faltar).
+  primeiro teste (uma run também instala o browser que faltar).
 - Para a CLI e2e: engine real de pé pelo harness e seed fresco —
   `npm run e2e:engine -- up` e `npm run e2e:engine -- seed` (credenciais só
   em `.tmp/e2e-engine/credentials.json`, ignorado, modo 600).
@@ -45,8 +43,7 @@ toda a validação roda localmente, antes do PR.
 - design: `npm run design:lint`
 - e2e: `npm run test:e2e:cli` (CLI e2e no Chromium, engine real pelo harness)
 - e2e-browsers: `npm run test:e2e:cli:browsers` (a mesma suíte em Chromium, Firefox e WebKit, com um seed antes de cada browser, porque as jornadas de senha e de sessões consomem o estado semeado)
-- e2e-playwright-fixtures: `npm run test:e2e` (Playwright; o que restou em `e2e/` — graph e server-lifecycle — sem engine)
-- e2e-fixtures: `npm run test:e2e:fixtures` (CLI e2e na SPA de fixtures, `e2e-fixtures/`, sem engine; o runner sobe o `vite dev` de fixtures na porta 5201)
+- e2e-fixtures: `npm run test:e2e:fixtures` (CLI e2e na SPA de fixtures, `e2e-fixtures/`, sem engine; roda as duas configs — `e2e.fixtures.config.ts` (fixtures, porta 5201) e `e2e.graph.config.ts` (spec do `/graph` sem fixtures, API mockada por rota, porta 5202) — e sai com o pior código)
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.
@@ -63,14 +60,14 @@ toda a validação roda localmente, antes do PR.
 5. `npm run test:e2e:cli` (required) — suíte determinística da CLI e2e verde
    contra o engine real do harness, após `up` + `seed` frescos, rodada
    localmente antes do PR.
-6. `npm run test:e2e` (required) — suíte Playwright verde com o que restou em
-   `e2e/` (graph e server-lifecycle), sem engine.
-7. `npm run test:e2e:fixtures` (required) — suíte da CLI e2e em modo fixtures
-   (`e2e-fixtures/`) verde, sem engine; a config é `e2e.fixtures.config.ts`
-   (porta 5201, `localhost`).
-8. `npm run test:e2e:cli:browsers` (required quando a mudança toca a interface) — a suíte da CLI verde nos três browsers, com `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` apontando para o harness.
-9. `! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache` (required quando o cache do agente muda) — nenhum trecho de chave real no cache versionado; a prévia mascarada `aim_…XXXX` não casa.
-10. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
+6. `npm run test:e2e:fixtures` (required) — suíte da CLI e2e em modo fixtures
+   (`e2e-fixtures/`) verde, sem engine; roda as duas configs —
+   `e2e.fixtures.config.ts` (porta 5201, `localhost`, `VITE_FIXTURES=1`) e
+   `e2e.graph.config.ts` (porta 5202, sem fixtures, spec do `/graph` com a API
+   mockada por rota) — e sai com o pior código.
+7. `npm run test:e2e:cli:browsers` (required quando a mudança toca a interface) — a suíte da CLI verde nos três browsers, com `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` apontando para o harness.
+8. `! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache` (required quando o cache do agente muda) — nenhum trecho de chave real no cache versionado; a prévia mascarada `aim_…XXXX` não casa.
+9. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
     `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
 
 ## Evidence

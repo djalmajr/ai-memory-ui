@@ -2,16 +2,16 @@
 
 Uma linha por rota de `src/routes/`. Colunas: jornada (`docs/e2e/flows/`,
 persona), teste da CLI e2e (`e2e-cli/<arquivo>.e2e.ts`, título
-`<flow-id>: <critério>` — contrato do `VALIDATION.md` item 10), camadas e
+`<flow-id>: <critério>` — contrato do `VALIDATION.md` item 9), camadas e
 lacunas. A suíte CLI roda contra o engine real do harness
 (`scripts/e2e-engine.sh up|seed|down`, porta própria — nunca a 49390);
 `test:e2e:cli` lê a URL do alvo de `AIMUI_E2E_BASE_URL`
 (`e2e.config.ts`), o harness de `AIMUI_E2E_PORT`.
 
 Camadas: **CLI e2e** = `e2e-cli/` (gate, sem `agent.*`); **fixtures** =
-`e2e-fixtures/*.e2e.ts` (CLI e2e na SPA de fixtures, `e2e.fixtures.config.ts`,
-`npm run test:e2e:fixtures`); **Playwright** = `e2e/*.spec.ts` (o que restou:
-graph e server-lifecycle); **unit** = `npm test` (vitest, `src/`).
+`e2e-fixtures/*.e2e.ts` (CLI e2e na SPA de fixtures, configs
+`e2e.fixtures.config.ts` e `e2e.graph.config.ts`, `npm run test:e2e:fixtures`);
+**unit** = `npm test` (vitest, `src/`).
 
 | Rota | Jornada (persona) | Teste CLI e2e | Camadas | Lacunas / notas |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@ graph e server-lifecycle); **unit** = `npm test` (vitest, `src/`).
 | `/audit` | `admin/audit-log-and-tabs` (root-admin) | `admin.e2e.ts` — “audit-log-and-tabs: contamination is clean and the audit trail search filters before rendering” | CLI e2e | Trilha mostra os 50 eventos mais recentes; o teste deriva o termo do evento mais recente listado (não fixa página histórica, que sairia da janela entre rodadas). |
 | `/backups` | `admin/backups-checkpoints` (root-admin) | `admin.e2e.ts` — "backups-checkpoints: wiki commits list and the restore dialog is informational only"; `admin-writes.e2e.ts` — "backups-download: the download arrives as backup.tar.gz (gzip) and the screen confirms it" | CLI e2e | Commits acumulam entre seeds; o teste baseline acha o commit `write-page` da página semeadas pela busca da grade (client-side sobre os 100 carregados), sem depender da posição. Download exercitado: `backup.tar.gz` baixado e verificado (gzip `1f 8b`) + "Arquivo salvo" na tela. |
 | `/config` | `admin/config-general-derived-tabs` (root-admin) | `admin.e2e.ts` — “config-general-derived-tabs: general tab renders identity and the derived tab switches without error” | CLI e2e | Tela somente leitura; sem ação de escrita. A aba de índices derivados aceita a grade de triples vazia (volume novo) ou com linhas (depois do backfill de embeddings). |
-| `/graph` | `admin/graph-cross-project-edges` (root-admin) | `admin.e2e.ts` — “graph-cross-project-edges: the seeded cross-project edge lists and the filter discriminates” | CLI e2e; Playwright (`graph.spec.ts` — mapa com 18 projetos, temas claro/escuro, minimapa, popover) | Seed cria a ligação entre projetos (`notes/e2e-link.md` → `e2e-other`). |
+| `/graph` | `admin/graph-cross-project-edges` (root-admin) | `admin.e2e.ts` — “graph-cross-project-edges: the seeded cross-project edge lists and the filter discriminates” | CLI e2e; fixtures (`e2e-fixtures/graph.e2e.ts` — mapa com 18 projetos, temas claro/escuro, minimapa, popover, chave longa) | Seed cria a ligação entre projetos (`notes/e2e-link.md` → `e2e-other`). |
 | `/help` | `navigation/help-and-scope-breadcrumb` (common-user) | `navigation.e2e.ts` — 2 testes (“help-and-scope-breadcrumb: server screen has no breadcrumb band”, “help-and-scope-breadcrumb: scope screen shows Workspaces / ws / project / screen with copy”) | CLI e2e | — |
 | `/login` | `account/forced-password-change-first-login`, `account/password-change-from-avatar-menu` (common-user) | `password.e2e.ts` — 3 testes (“password-change-from-avatar-menu: modal opens from the avatar menu”, “password-change-from-avatar-menu: change succeeds and the new password logs in”, “forced-password-change-first-login: first login forces the change and lands inside”) | CLI e2e; fixtures (`e2e-fixtures/login.e2e.ts`) | A jornada de troca troca a senha do usuário `pwchange`: re-seed antes de cada rodada. |
 | `/my-sessions` | `account/my-sessions-filter-and-delete` (common-user) | `my-sessions.e2e.ts` — 4 testes (“my-sessions-filter-and-delete: project filter lists the seeded sessions and observations open”, “my-sessions-filter-and-delete: project filter shows only the chosen project's sessions”, “my-sessions-filter-and-delete: observations panel closes when its session leaves the grid”, “my-sessions-filter-and-delete: deleting the second shown session keeps the first”) | CLI e2e; unit (`my-sessions-selector.test.tsx` — o rótulo do filtro Projeto segue a seleção sem remontar o chip, F3; `my-sessions-drawer.test.tsx` — o painel de observações é dialog modal: foco inicial, trap de Tab, Esc e retorno do foco, F7) | O teste de apagar remove uma das sessões semeadas por rodada (o seed purga no próximo seed). O painel de observações fecha quando a sessão sai da grade pelo filtro (F7). |
@@ -44,14 +44,17 @@ graph e server-lifecycle); **unit** = `npm test` (vitest, `src/`).
 ## Notas
 
 - **Títulos**: todo teste da CLI e2e começa pelo id da jornada
-  (`VALIDATION.md` item 10). Um teste por jornada; jornadas antigas com mais
+  (`VALIDATION.md` item 9). Um teste por jornada; jornadas antigas com mais
   de um teste mantêm o prefixo do id.
 - **Fixtures**: na fatia C7a os specs Playwright da SPA (guard, login,
   sidebar, shell, data-grid-sort) foram portados para `e2e-fixtures/` (CLI
   e2e, `npm run test:e2e:fixtures`, config `e2e.fixtures.config.ts`, porta
   5201); `live.spec.ts` foi aposentado — a suíte CLI e2e cobre o engine real
-  com credenciais semeadas. Em `e2e/` (Playwright) restam `graph.spec.ts` e
-  `server-lifecycle*.ts`.
+  com credenciais semeadas. Na fatia C7b `graph.spec.ts` foi portado para
+  `e2e-fixtures/graph.e2e.ts` (config `e2e.graph.config.ts`, porta 5202, sem
+  fixtures, API mockada por rota no próprio teste) e
+  `server-lifecycle*.ts` saiu junto; a suíte Playwright (`playwright.config.ts`
+  e a pasta `e2e/`) foi aposentada.
 - **Seed**: `scripts/e2e-engine/seed.py` cria usuários (root/common/pwchange/
   firstlogin), workspace `e2e-ws` com projetos `e2e-proj`/`e2e-other`,
   páginas semeadas (incluindo a ligação entre projetos para o Grafo),
