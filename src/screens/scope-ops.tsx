@@ -1,4 +1,4 @@
-import { useQuery } from "~/lib/query";
+import { useInvalidate, useQuery } from "~/lib/query";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createSignal } from "solid-js";
 
@@ -47,6 +47,11 @@ interface AutoImproveStageResponse {
 
 export function ScopeOpsScreen(props: { workspace: string; project: string }) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
+  // Escritas que mudam o wiki/fila do escopo invalidam as chaves afetadas —
+  // a lista vizinha recarrega na próxima montagem em vez de esperar o
+  // `staleTime` de 15 s. Só as chaves do que a escrita mudou.
+  const invalidate = useInvalidate();
+  const pagesKey = ["pages", props.workspace, props.project] as const;
   const [sessionId, setSessionId] = createSignal("");
   const [lintDry, setLintDry] = createSignal(true);
   const [noLlm, setNoLlm] = createSignal(false);
@@ -84,11 +89,24 @@ export function ScopeOpsScreen(props: { workspace: string; project: string }) {
         reembed: reembed(),
       }),
     );
-  const runSweep = () => sweep.run(() => adminForgetSweep(scope(), sweepDry()));
+  const runSweep = () =>
+    sweep.run(async () => {
+      const report = await adminForgetSweep(scope(), sweepDry());
+      // Sweep real apaga páginas: a lista da Wiki do escopo recarrega na
+      // próxima montagem (dry-run não muda estado e não invalida).
+      if (!sweepDry()) invalidate(pagesKey);
+      return report;
+    });
   const runImprove = () => {
     const id = sessionId();
     if (!id) return;
-    return improve.run(() => adminAutoImprove(scope(), id) as Promise<AutoImproveStageResponse>);
+    return improve.run(async () => {
+      const report = (await adminAutoImprove(scope(), id)) as AutoImproveStageResponse;
+      // Auto-improve pode estagiar propostas: a fila pendente (badge e tela)
+      // recarrega na próxima montagem.
+      invalidate(["admin", "pending-writes", props.workspace, props.project]);
+      return report;
+    });
   };
 
   return (

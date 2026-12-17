@@ -57,7 +57,7 @@ describe("scope-overview-health", { session: "root" }, () => {
 });
 
 describe("scope-handoffs-empty-filter", { session: "root" }, () => {
-  test("scope-handoffs-empty-filter: owner-filtered list is empty, expire stays enabled and all-owners reveals the session handoff", async ({
+  test("scope-handoffs-empty-filter: owner-filtered list is empty, expire stays disabled and all-owners reveals the session handoff", async ({
     app,
     screen,
   }) => {
@@ -70,9 +70,10 @@ describe("scope-handoffs-empty-filter", { session: "root" }, () => {
     // `/tmp/e2e-handoff-sess-*`, encerrada pelo seed — dono e2e-common —,
     // que nenhum outro teste apaga: o my-sessions só apaga sessões
     // `/tmp/e2e-sess-*`). O seed espera por esse handoff antes de gravar as
-    // credenciais, então o botão de expirar fica habilitado.
+    // credenciais. O engine só expira handoffs do próprio usuário, e o root
+    // não tem nenhum aberto: o botão de expirar fica desabilitado.
     await expect(screen.getByText("Nenhum handoff neste escopo.")).toBeVisible();
-    await expect(screen.getByRole("button", "Executar")).toBeEnabled();
+    await expect(screen.getByRole("button", "Executar")).toBeDisabled();
 
     // Ação de leitura: “todos os donos (Root)” revela os handoffs das
     // sessões encerradas do seed (o handoff testado não depende de contagem:
@@ -83,6 +84,13 @@ describe("scope-handoffs-empty-filter", { session: "root" }, () => {
     await expect(screen.getByText("Nenhum handoff neste escopo.")).toHaveCount(0);
     await expect(screen.getByText("claude-code").first()).toBeVisible();
     await expect(screen.getByText("aberto").first()).toBeVisible();
+    // Handoff aberto de outro dono não habilita o expirar; a tela diz por quê.
+    await expect(screen.getByRole("button", "Executar")).toBeDisabled();
+    await expect(
+      screen.getByText(
+        "O engine só expira handoffs do seu próprio usuário; handoffs de outros donos ficam abertos.",
+      ),
+    ).toBeVisible();
 
     // Desmarcar volta ao filtro por dono (lista vazia de novo).
     await screen.getByRole("checkbox", "todos os donos (Root)").uncheck();

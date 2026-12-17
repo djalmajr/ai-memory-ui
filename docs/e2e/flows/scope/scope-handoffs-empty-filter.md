@@ -13,8 +13,8 @@ Ver a tela de Handoffs do projeto, entender o filtro por dono (root não vê os
 handoffs dos outros por padrão) e revelar o handoff da sessão encerrada.
 
 ## Steps (each step is a UI ACTION + the expected result)
-1. No escopo `e2e-ws/e2e-proj`, abre **Handoffs** na navegação → a tabela (filtra por dono) mostra “Nenhum handoff neste escopo.” — os handoffs do seed pertencem à usuária comum; o botão **Executar** de “Expirar handoffs abertos” fica **habilitado** (o seed garantiu o handoff aberto da sessão exclusiva do fixture).
-2. (controle) **marca a caixa “todos os donos (Root)”** → a tabela lista o handoff da sessão encerrada: agente `claude-code`, estado “aberto”.
+1. No escopo `e2e-ws/e2e-proj`, abre **Handoffs** na navegação → a tabela (filtra por dono) mostra “Nenhum handoff neste escopo.” — os handoffs do seed pertencem à usuária comum; o botão **Executar** de “Expirar handoffs abertos” fica **desabilitado**: o engine só expira handoffs do próprio usuário, e o handoff aberto que o seed garante é da usuária comum.
+2. (controle) **marca a caixa “todos os donos (Root)”** → a tabela lista o handoff da sessão encerrada: agente `claude-code`, estado “aberto”. O **Executar** continua desabilitado, com o texto “O engine só expira handoffs do seu próprio usuário; handoffs de outros donos ficam abertos.”
 3. (controle) **desmarca a caixa** → a lista volta ao estado vazio por dono, sem erro.
 
 ## Expected result

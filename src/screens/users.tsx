@@ -1,9 +1,10 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal, onSettled } from "solid-js";
+import { Show, Switch, Match, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw } from "~/components/icons";
@@ -474,31 +475,41 @@ export function UsersBody() {
 }
 
 function StatusCell(props: { user: AdminUser }) {
-  if (props.user.disabled_at !== null && props.user.disabled_at !== undefined) {
-    return (
-      <Badge variant="error" class="w-fit">
-        {t(() => m.users_status_disabled())}
-      </Badge>
-    );
-  }
-  if (!props.user.has_password) {
-    return (
-      <Badge variant="outline" class="w-fit">
-        {t(() => m.users_status_api_only())}
-      </Badge>
-    );
-  }
-  if (props.user.must_change_password) {
-    return (
-      <Badge variant="secondary" class="w-fit border-warning-foreground text-warning-foreground">
-        {t(() => m.users_status_must_change())}
-      </Badge>
-    );
-  }
+  // D2 (fatia #32a): ler `props.user` no corpo do componente é snapshot — o
+  // dev do Solid avisa `STRICT_READ_UNTRACKED` — e o ramo ficava congelado no
+  // primeiro render: o refetch do disable/enable trazia o dado novo, mas o
+  // badge não mudava. A leitura num memo faz o ramo seguir as props.
+  const status = createMemo(() => {
+    if (props.user.disabled_at !== null && props.user.disabled_at !== undefined) {
+      return "disabled";
+    }
+    if (!props.user.has_password) return "api_only";
+    if (props.user.must_change_password) return "must_change";
+    return "active";
+  });
   return (
-    <Badge variant="success" class="w-fit">
-      {t(() => m.users_status_active())}
-    </Badge>
+    <Switch>
+      <Match when={status() === "disabled"}>
+        <Badge variant="error" class="w-fit">
+          {t(() => m.users_status_disabled())}
+        </Badge>
+      </Match>
+      <Match when={status() === "api_only"}>
+        <Badge variant="outline" class="w-fit">
+          {t(() => m.users_status_api_only())}
+        </Badge>
+      </Match>
+      <Match when={status() === "must_change"}>
+        <Badge variant="secondary" class="w-fit border-warning-foreground text-warning-foreground">
+          {t(() => m.users_status_must_change())}
+        </Badge>
+      </Match>
+      <Match when={status() === "active"}>
+        <Badge variant="success" class="w-fit">
+          {t(() => m.users_status_active())}
+        </Badge>
+      </Match>
+    </Switch>
   );
 }
 
@@ -809,57 +820,6 @@ function EditUserDialog(props: {
           </Button>
         </div>
       </form>
-    </Modal>
-  );
-}
-
-function ConfirmNameDialog(props: {
-  title: string;
-  body: string;
-  target: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  pending?: boolean;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [error, setError] = createSignal<string | null>(null);
-
-  const submit = async () => {
-    if (props.pending) return;
-    setError(null);
-    try {
-      await props.onConfirm();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
-    }
-  };
-
-  return (
-    <Modal title={props.title} onClose={props.onClose}>
-      <div class="flex flex-col gap-4">
-        <p class="text-xs text-muted-foreground">{props.body}</p>
-        <Show when={error()}>
-          {(message) => (
-            <p class="text-xs text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={props.onClose}>
-            {t(() => m.users_cancel())}
-          </Button>
-          <Button
-            type="button"
-            variant={props.destructive ? "destructive" : "default"}
-            disabled={props.pending}
-            onClick={() => void submit()}
-          >
-            {props.confirmLabel}
-          </Button>
-        </div>
-      </div>
     </Modal>
   );
 }
