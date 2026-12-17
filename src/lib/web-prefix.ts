@@ -12,6 +12,8 @@ export function stripLegacyWebPrefix(
   hash: string,
 ): string | null {
   if (!/^\/web(\/|$)/.test(pathname)) return null
-  const stripped = pathname.replace(/^\/web/, '') || '/'
+  // Barras iniciais repetidas (`/web//x`) colapsam numa só: `//x` seria um URL
+  // protocolo-relativo e o `history.replaceState` lançaria SecurityError.
+  const stripped = pathname.replace(/^\/web/, '').replace(/^\/+/, '/') || '/'
   return `${stripped}${search}${hash}`
 }

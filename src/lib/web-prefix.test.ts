@@ -35,4 +35,10 @@ describe("stripLegacyWebPrefix — normalização da URL /web", () => {
     expect(stripLegacyWebPrefix("/web", "?q=1", "")).toBe("/?q=1");
     expect(stripLegacyWebPrefix("/web", "", "#topo")).toBe("/#topo");
   });
+
+  it("barras iniciais repetidas colapsam (sem URL protocolo-relativo)", () => {
+    expect(stripLegacyWebPrefix("/web//x", "", "")).toBe("/x");
+    expect(stripLegacyWebPrefix("/web//evil.example/y", "", "")).toBe("/evil.example/y");
+    expect(stripLegacyWebPrefix("/web///", "", "")).toBe("/");
+  });
 });

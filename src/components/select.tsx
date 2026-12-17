@@ -54,20 +54,25 @@ export function Select<T extends string>(props: {
   };
   const onListKeyDown = (event: KeyboardEvent) => {
     const options = visible();
-    const inSearchInput = (event.target as HTMLElement | null)?.tagName === "INPUT";
+    const target = event.target as HTMLElement | null;
+    const inSearchInput = target?.tagName === "INPUT";
+    // Enter/Espaço com o foco num botão de opção (alcançado por clique ou
+    // tecnologia assistiva) ficam com a ativação nativa do botão: escolhem a
+    // opção focada, não a ativa.
+    const onOption = target?.getAttribute("role") === "option";
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((v) => Math.min(v + 1, options.length - 1));
+      setActiveIndex((v) => (options.length === 0 ? 0 : Math.min(v + 1, options.length - 1)));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActiveIndex((v) => Math.max(v - 1, 0));
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" && !onOption) {
       const hit = options[activeIndex()];
       if (hit) {
         event.preventDefault();
         pick(hit);
       }
-    } else if (event.key === " " && !inSearchInput) {
+    } else if (event.key === " " && !inSearchInput && !onOption) {
       // Espaço escolhe, salvo quando o foco é a busca (espaço é texto ali).
       const hit = options[activeIndex()];
       if (hit) {
@@ -106,7 +111,9 @@ export function Select<T extends string>(props: {
         </PopoverTrigger>
         <PopoverPortal>
           <PopoverContent
-            aria-activedescendant={activeIndex() < visible().length ? optionId(activeIndex()) : undefined}
+            aria-activedescendant={
+              activeIndex() < visible().length ? optionId(activeIndex()) : undefined
+            }
             class="z-[70] w-auto min-w-36 gap-0 p-0"
             onKeyDown={onListKeyDown}
             role="listbox"
@@ -139,6 +146,9 @@ export function Select<T extends string>(props: {
                     )}
                     id={optionId(index())}
                     role="option"
+                    // Fora da ordem de Tab: o foco fica no listbox e a opção
+                    // ativa é anunciada por `aria-activedescendant`.
+                    tabindex={-1}
                     type="button"
                     onClick={() => pick(option)}
                   >

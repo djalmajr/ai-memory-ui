@@ -132,4 +132,59 @@ describe("Select: listbox operável por teclado (F12)", () => {
     expect(document.querySelector('[role="listbox"]')).toBeNull();
     dispose();
   });
+
+  it("ArrowDown não passa da última opção", async () => {
+    const { dispose } = mount("auto", vi.fn());
+    await tick();
+    await openSelect();
+    key("ArrowDown");
+    key("ArrowDown");
+    await tick();
+    const auto = options().find((o) => o.textContent?.includes("Auto"))!;
+    expect(listbox().getAttribute("aria-activedescendant")).toBe(auto.id);
+    dispose();
+  });
+
+  it("busca sem resultado não aponta aria-activedescendant para id inexistente", async () => {
+    const { dispose } = mount("asc", vi.fn(), true);
+    await tick();
+    await openSelect();
+    const input = listbox().querySelector("input")!;
+    input.value = "zzz";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await tick();
+    key("ArrowDown");
+    await tick();
+    expect(options().length).toBe(0);
+    expect(listbox().getAttribute("aria-activedescendant")).toBeNull();
+    dispose();
+  });
+
+  it("opções ficam fora da ordem de Tab", async () => {
+    const { dispose } = mount("asc", vi.fn());
+    await tick();
+    await openSelect();
+    expect(options().every((o) => o.tabIndex === -1)).toBe(true);
+    dispose();
+  });
+
+  it("Enter numa opção focada escolhe essa opção, não a ativa", async () => {
+    const onChange = vi.fn();
+    const { dispose } = mount("asc", onChange);
+    await tick();
+    await openSelect();
+    const auto = options().find((o) => o.textContent?.includes("Auto"))!;
+    auto.focus();
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    auto.dispatchEvent(event);
+    // jsdom não sintetiza o clique da ativação nativa: o handler só não pode
+    // cancelar a ativação nem escolher a opção ativa (asc).
+    expect(event.defaultPrevented).toBe(false);
+    expect(onChange).not.toHaveBeenCalledWith("asc");
+    auto.click();
+    await tick();
+    expect(onChange).toHaveBeenCalledWith("auto");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    dispose();
+  });
 });
