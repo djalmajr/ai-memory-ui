@@ -187,4 +187,18 @@ describe("Select: listbox operável por teclado (F12)", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     dispose();
   });
+
+  it("Espaço numa opção focada não escolhe a opção ativa", async () => {
+    const onChange = vi.fn();
+    const { dispose } = mount("asc", onChange);
+    await tick();
+    await openSelect();
+    const auto = options().find((o) => o.textContent?.includes("Auto"))!;
+    auto.focus();
+    const event = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    auto.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    dispose();
+  });
 });
