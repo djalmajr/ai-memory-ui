@@ -102,6 +102,7 @@ async function writeCheckpointProbe(): Promise<{ path: string; summary: string }
 describe("backups-checkpoints", { session: "root" }, () => {
   test("backups-checkpoints: wiki commits list and the restore dialog is informational only", async ({
     app,
+    browser,
     screen,
   }) => {
     const probe = await writeCheckpointProbe();
@@ -111,9 +112,13 @@ describe("backups-checkpoints", { session: "root" }, () => {
     // depender da posição.
     await screen.getByPlaceholder("Buscar…").fill(probe.path);
     await expect(screen.getByRole("row").filter({ hasText: probe.summary })).toBeVisible();
+    // A nota sobre checkpoints vive no popover de ajuda "Sobre backups" (B2):
+    // abre pelo botão e fecha com Esc antes do diálogo de restore.
+    await screen.getByRole("button", "Sobre backups").tap();
     await expect(
       screen.getByText("Checkpoints são commits git do wiki, não snapshots do banco."),
     ).toBeVisible();
+    await browser.keyboard.press("Escape");
 
     // Ação de leitura: o diálogo de restore explica que não há rota HTTP.
     await screen.getByRole("button", "Como restaurar").tap();

@@ -325,7 +325,7 @@ describe("server-ops-actions", { session: "root" }, () => {
     await expect(reorgCard).toContainText("Dry-run: nenhuma escrita no engine.");
     await expect(reorgCard).toContainText("0 sessões entrariam na movimentação.");
     await reorgCard.getByText("Detalhes técnicos").tap();
-    const reorgReport = reorgCard.locator("pre");
+    const reorgReport = browser.locator('section:has(h2:text-is("Reorg")) pre');
     await expect(reorgReport).toBeVisible();
     await expect(reorgReport).toContainText('"dry_run": true');
     await expect(reorgReport).toContainText('"sessions_moved": 0');

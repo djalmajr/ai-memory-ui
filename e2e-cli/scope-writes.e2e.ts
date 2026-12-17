@@ -150,6 +150,10 @@ describe("scope-pending-approve-reject", { session: "root" }, () => {
 
       // Rejeitar com motivo (a linha da segunda é a operação "update"): a
       // confirmação e a proposta sai da fila.
+      // Com o filtro "todos" a lista nova traz as duas propostas; esperar a
+      // aprovada garante que a grade já trocou os dados retidos do filtro
+      // anterior (A1) — um toque numa linha retida se perde na troca.
+      await screen.getByRole("row").filter({ hasText: "aprovada" }).waitFor();
       const second = screen.getByRole("row").filter({ hasText: "update" });
       await second.waitFor();
       await second.tap();
@@ -329,7 +333,8 @@ describe("scope-sessions-purge-move", { session: "root" }, () => {
       // O diálogo fecha só quando o move responde com sucesso (erro mantém a
       // janela aberta). Sem esperar, a navegação seguinte aborta a requisição
       // em voo e a sessão nunca muda de projeto.
-      await expect(screen.getByRole("dialog")).toHaveCount(0);
+      // O painel de observações também é um dialog (A2): sobra só ele.
+      await expect(screen.getByRole("dialog")).toHaveCount(1);
 
       // A lista recarrega sem recarregar a página (correção do defeito 1): a
       // linha da sessão movida sai na hora; a outra continua.
