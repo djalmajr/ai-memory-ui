@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
@@ -218,7 +219,10 @@ function SessionOps(props: {
     setError(caught instanceof ApiError ? caught.message : String(caught));
   };
 
-  const purge = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
+  // botões depois do flush; um segundo clique no confirm no mesmo tick
+  // purgava/movia a sessão duas vezes.
+  const purge = exclusive(async () => {
     setPending(true);
     setError(null);
     try {
@@ -237,9 +241,9 @@ function SessionOps(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
-  const move = async (confirm: boolean) => {
+  const move = exclusive(async (confirm: boolean) => {
     const project = destProject().trim();
     if (!project) return;
     setPending(true);
@@ -263,7 +267,7 @@ function SessionOps(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <section class="flex flex-col gap-2 rounded-lg border border-hairline p-3">
@@ -300,7 +304,7 @@ function SessionOps(props: {
           pending={pending()}
           title={t(() => m.sessions_purge())}
           onClose={() => setPurgeOpen(false)}
-          onConfirm={() => void purge().then((ok) => { if (ok) setPurgeOpen(false); })}
+          onConfirm={() => void Promise.resolve(purge()).then((ok) => { if (ok) setPurgeOpen(false); })}
         />
       </Show>
       <Show when={moveOpen()}>
@@ -315,7 +319,7 @@ function SessionOps(props: {
           pending={pending()}
           title={t(() => m.sessions_move())}
           onClose={() => setMoveOpen(false)}
-          onConfirm={() => void move(true).then((ok) => { if (ok) setMoveOpen(false); })}
+          onConfirm={() => void Promise.resolve(move(true)).then((ok) => { if (ok) setMoveOpen(false); })}
         />
       </Show>
       <Show when={error()}>

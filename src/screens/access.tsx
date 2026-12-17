@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -124,23 +125,20 @@ function MyKeysBody() {
   const [dialog, setDialog] = createSignal<MyDialog | null>(null);
   const [deletePending, setDeletePending] = createSignal(false);
   const [deleteError, setDeleteError] = createSignal<string | null>(null);
-  // Guarda síncrona do duplo clique: a escrita do sinal `deletePending` só é
-  // visível depois do flush (Solid 2), então dois cliques no mesmo tick
-  // passavam pela guarda do sinal e revogavam a mesma chave duas vezes
-  // (corrida `access-double-revoke-same-tick` do Tear). A variável local é
-  // conferida e ligada antes do primeiro `await`; o sinal continua
-  // desabilitando o botão.
-  let deleting = false;
 
   const rows = () => visibleCredentials(credsQ.data ?? []);
   // Só o 404 sem `error` de escopo é "desligado": o 404 de revogar
   // (`credential not found`) nunca pode virar esse estado.
   const disabled = () => isManagementRouteMissing(credsQ.error);
 
-  const confirmDelete = async () => {
+  // A trava é o `exclusive` compartilhado (mesmo padrão do `confirmPurge` de
+  // `my-sessions.tsx`): a escrita do sinal `deletePending` só é visível
+  // depois do flush (Solid 2), então dois cliques no mesmo tick revogavam a
+  // mesma chave duas vezes (corrida `access-double-revoke-same-tick` do
+  // Tear). O sinal continua desabilitando o botão.
+  const confirmDelete = exclusive(async () => {
     const d = dialog();
-    if (!d || d.kind !== "delete" || deleting) return;
-    deleting = true;
+    if (!d || d.kind !== "delete") return;
     setDeletePending(true);
     setDeleteError(null);
     try {
@@ -150,10 +148,9 @@ function MyKeysBody() {
     } catch (caught) {
       setDeleteError(caught instanceof ApiError ? caught.message : String(caught));
     } finally {
-      deleting = false;
       setDeletePending(false);
     }
-  };
+  });
 
   return (
     <div class="flex flex-col gap-4">
@@ -279,10 +276,10 @@ export function CreateMyCredentialDialog(props: {
   const tooLong = () => label().trim().length > 128;
   const duplicate = () => isDuplicateActiveLabel(props.existingLabels, label());
 
-  const submit = async (event: SubmitEvent) => {
+  const submit = exclusive(async (event: SubmitEvent) => {
     event.preventDefault();
     const l = label().trim();
-    if (!l || tooLong() || duplicate() || pending()) return;
+    if (!l || tooLong() || duplicate()) return;
     setPending(true);
     setFormError(null);
     try {
@@ -293,7 +290,7 @@ export function CreateMyCredentialDialog(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
@@ -428,6 +425,37 @@ export function AccessBody() {
   const rows = () => visibleCredentials(credsQ.data ?? []);
 
   const close = () => setDialog(null);
+
+  // Travas compartilhadas (`exclusive`) dos dois diálogos de confirmação
+  // admin: a guarda `props.pending` do diálogo lê o sinal escalonado, então
+  // um segundo clique no confirm no mesmo tick girava/excluía a chave duas
+  // vezes. O adapter no `onConfirm` mantém o tipo do diálogo
+  // (`() => Promise<void>`); a chamada ignorada resolve sem efeito.
+  const runRotate = exclusive(async (id: string) => {
+    setBusy(id);
+    try {
+      const result = await adminRotateApiCredential(id);
+      await credsQ.refetch();
+      setDialog({
+        kind: "secret",
+        label: result.credential.label,
+        token: result.token,
+        source: "rotate",
+      });
+    } finally {
+      setBusy(null);
+    }
+  });
+  const runAdminDelete = exclusive(async (id: string) => {
+    setBusy(id);
+    try {
+      await excludeApiCredential(id);
+      await credsQ.refetch();
+      close();
+    } finally {
+      setBusy(null);
+    }
+  });
 
   const userMap = () => {
     const map = new Map<string, string>();
@@ -571,19 +599,7 @@ export function AccessBody() {
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.credential.id);
-                try {
-                  const result = await adminRotateApiCredential(d.credential.id);
-                  await credsQ.refetch();
-                  setDialog({
-                    kind: "secret",
-                    label: result.credential.label,
-                    token: result.token,
-                    source: "rotate",
-                  });
-                } finally {
-                  setBusy(null);
-                }
+                await runRotate(d.credential.id);
               }}
             />
           );
@@ -603,14 +619,7 @@ export function AccessBody() {
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.credential.id);
-                try {
-                  await excludeApiCredential(d.credential.id);
-                  await credsQ.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runAdminDelete(d.credential.id);
               }}
             />
           );
@@ -718,11 +727,11 @@ export function CreateApiCredentialDialog(props: {
     );
   const tooLong = () => label().trim().length > 128;
 
-  const submit = async (event: SubmitEvent) => {
+  const submit = exclusive(async (event: SubmitEvent) => {
     event.preventDefault();
     const l = label().trim();
     const u = username() || defaultUser();
-    if (!l || !u || duplicate() || tooLong() || pending()) return;
+    if (!l || !u || duplicate() || tooLong()) return;
 
     setPending(true);
     setFormError(null);
@@ -739,7 +748,7 @@ export function CreateApiCredentialDialog(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.access_create_title())} onClose={props.onClose}>

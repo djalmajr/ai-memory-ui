@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, Switch, Match, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -176,7 +177,13 @@ export function UsersBody() {
 
   const close = () => setDialog(null);
 
-  const enable = async (user: AdminUser) => {
+  // Travas compartilhadas (`exclusive`) das ações de escrita: o sinal
+  // `busy` só desabilita os botões depois do flush, e a guarda
+  // `props.pending` do `ConfirmNameDialog` lê o sinal escalonado — um
+  // segundo clique no mesmo tick repetia a escrita (criar/editar usuário,
+  // habilitar, restaurar, resetar senha, expirar, desabilitar). Os adapters
+  // nos `onConfirm` dos diálogos mantêm o tipo `() => Promise<void>`.
+  const enable = exclusive(async (user: AdminUser) => {
     setBusy(user.username);
     setRowError(null);
     try {
@@ -187,7 +194,55 @@ export function UsersBody() {
     } finally {
       setBusy(null);
     }
-  };
+  });
+
+  const runRevive = exclusive(async (username: string) => {
+    setBusy(username);
+    try {
+      await adminReviveUser(username);
+      await q.refetch();
+    } finally {
+      setBusy(null);
+    }
+  });
+
+  const runResetPassword = exclusive(async (username: string) => {
+    setBusy(username);
+    try {
+      const result = await adminResetUserPassword(username);
+      await q.refetch();
+      const pw = result.temporary_password || result.password || "";
+      if (pw) {
+        setDialog({ kind: "secret", username, password: pw });
+      } else {
+        close();
+      }
+    } finally {
+      setBusy(null);
+    }
+  });
+
+  const runExpireUser = exclusive(async (username: string) => {
+    setBusy(username);
+    try {
+      await adminExpireUser(username);
+      await q.refetch();
+      close();
+    } finally {
+      setBusy(null);
+    }
+  });
+
+  const runDisableUser = exclusive(async (username: string) => {
+    setBusy(username);
+    try {
+      await adminDisableUser(username);
+      await q.refetch();
+      close();
+    } finally {
+      setBusy(null);
+    }
+  });
 
   return (
     <div class="flex flex-col gap-4">
@@ -318,12 +373,7 @@ export function UsersBody() {
                   onEnable={() => void enable(user)}
                   onExpire={() => setDialog({ kind: "expire", user })}
                   onReset={() => setDialog({ kind: "reset-password", user })}
-                  onRevive={() => {
-                    setBusy(user.username);
-                    void adminReviveUser(user.username)
-                      .then(() => q.refetch())
-                      .finally(() => setBusy(null));
-                  }}
+                  onRevive={() => void runRevive(user.username)}
                 />
               ),
             },
@@ -381,23 +431,7 @@ export function UsersBody() {
               pending={busy() === d.user.username}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.user.username);
-                try {
-                  const result = await adminResetUserPassword(d.user.username);
-                  await q.refetch();
-                  const pw = result.temporary_password || result.password || "";
-                  if (pw) {
-                    setDialog({
-                      kind: "secret",
-                      username: d.user.username,
-                      password: pw,
-                    });
-                  } else {
-                    close();
-                  }
-                } finally {
-                  setBusy(null);
-                }
+                await runResetPassword(d.user.username);
               }}
             />
           );
@@ -417,14 +451,7 @@ export function UsersBody() {
               pending={busy() === d.user.username}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.user.username);
-                try {
-                  await adminExpireUser(d.user.username);
-                  await q.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runExpireUser(d.user.username);
               }}
             />
           );
@@ -444,14 +471,7 @@ export function UsersBody() {
               pending={busy() === d.user.username}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.user.username);
-                try {
-                  await adminDisableUser(d.user.username);
-                  await q.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runDisableUser(d.user.username);
               }}
             />
           );
@@ -624,10 +644,10 @@ function CreateUserDialog(props: {
   const [duplicate, setDuplicate] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
 
-  const submit = async (event: SubmitEvent) => {
+  const submit = exclusive(async (event: SubmitEvent) => {
     event.preventDefault();
     const value = username().trim();
-    if (!value || pending()) return;
+    if (!value) return;
     setPending(true);
     setDuplicate(false);
     setFormError(null);
@@ -651,7 +671,7 @@ function CreateUserDialog(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.users_create_title())} onClose={props.onClose}>
@@ -742,9 +762,8 @@ function EditUserDialog(props: {
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
 
-  const submit = async (event: SubmitEvent) => {
+  const submit = exclusive(async (event: SubmitEvent) => {
     event.preventDefault();
-    if (pending()) return;
     setPending(true);
     setFormError(null);
     try {
@@ -759,7 +778,7 @@ function EditUserDialog(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>

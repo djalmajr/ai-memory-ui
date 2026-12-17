@@ -6,6 +6,7 @@ import { Show, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { exclusive } from "~/lib/exclusive";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Input } from "~/components/input";
@@ -351,7 +352,10 @@ function PageEditor(props: {
     if (slot) setActionSlot(slot);
   });
 
-  const save = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
+  // botões depois do flush; um segundo clique no mesmo tick gravava/apagava
+  // a página duas vezes.
+  const save = exclusive(async () => {
     const nextPath = path().trim();
     const nextMarkdown = markdown().trim();
     if (!nextPath || !nextMarkdown) return;
@@ -376,11 +380,11 @@ function PageEditor(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   // O erro do apagar aparece dentro do diálogo: `ConfirmNameDialog` captura a
   // rejeição e mostra a mensagem.
-  const remove = async () => {
+  const remove = exclusive(async () => {
     setPending(true);
     setError(null);
     try {
@@ -390,7 +394,7 @@ function PageEditor(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-4" data-testid="page-editor">
@@ -469,7 +473,11 @@ function PageEditor(props: {
           target={path()}
           title={t(() => m.page_delete())}
           onClose={() => setDeleteOpen(false)}
-          onConfirm={remove}
+          onConfirm={async () => {
+            // Adapter: `remove` agora é `exclusive` (devolve `undefined` quando
+            // ignorada); o tipo do diálogo é `() => Promise<void>`.
+            await remove();
+          }}
         />
       </Show>
       <Show when={error()}>
@@ -503,7 +511,7 @@ function RestoreDialog(props: {
   const [restoreError, setRestoreError] = createSignal<string | null>(null);
   const [restoredOid, setRestoredOid] = createSignal<string | null>(null);
 
-  const restore = async (checkpoint: Checkpoint) => {
+  const restore = exclusive(async (checkpoint: Checkpoint) => {
     setRestoringOid(checkpoint.oid);
     setRestoreError(null);
     setRestoredOid(null);
@@ -523,7 +531,7 @@ function RestoreDialog(props: {
     } finally {
       setRestoringOid(null);
     }
-  };
+  });
 
   return (
     <div
@@ -658,7 +666,9 @@ function RestoreDialog(props: {
               if (restoringOid() === null) setConfirmRestore(null);
             }}
             onConfirm={() => {
-              void restore(checkpoint()).then((ok) => {
+              // `Promise.resolve`: a chamada ignorada pelo `exclusive` devolve
+              // `undefined`, que não tem `.then`.
+              void Promise.resolve(restore(checkpoint())).then((ok) => {
                 if (ok) setConfirmRestore(null);
               });
             }}
