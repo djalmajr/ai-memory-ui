@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // só é visível depois do flush (Solid 2), então dois cliques no confirm no
 // mesmo tick disparavam DOIS `POST purge {confirm:true}` da mesma sessão
 // (corrida `my-sessions-double-purge-same-tick`; token Tear no cabeçalho de
-// `my-sessions.tear.tsx`). A guarda síncrona local (`purging`) fecha a
+// `my-sessions.tear.tsx`). A trava compartilhada (`exclusive`,
+// `src/lib/exclusive.ts`) fecha a
 // janela; o sinal continua desabilitando o botão.
 
 const state = vi.hoisted(() => ({

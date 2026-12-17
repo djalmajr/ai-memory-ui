@@ -1,5 +1,5 @@
 import { useQuery } from "~/lib/query";
-import { exclusive } from "~/lib/exclusive";
+import { exclusive, exclusiveBy } from "~/lib/exclusive";
 import { Show, Switch, Match, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -177,34 +177,44 @@ export function UsersBody() {
 
   const close = () => setDialog(null);
 
-  // Travas compartilhadas (`exclusive`) das ações de escrita: o sinal
-  // `busy` só desabilita os botões depois do flush, e a guarda
+  // Travas compartilhadas (`exclusive`/`exclusiveBy`) das ações de escrita: o
+  // sinal `busy` só desabilita os botões depois do flush, e a guarda
   // `props.pending` do `ConfirmNameDialog` lê o sinal escalonado — um
   // segundo clique no mesmo tick repetia a escrita (criar/editar usuário,
   // habilitar, restaurar, resetar senha, expirar, desabilitar). Os adapters
   // nos `onConfirm` dos diálogos mantêm o tipo `() => Promise<void>`.
-  const enable = exclusive(async (user: AdminUser) => {
-    setBusy(user.username);
-    setRowError(null);
-    try {
-      await adminEnableUser(user.username);
-      await q.refetch();
-    } catch (error) {
-      setRowError(error instanceof ApiError ? error.message : String(error));
-    } finally {
-      setBusy(null);
-    }
-  });
+  // `enable`/`runRevive` são ações de linha da grade (o botão só desabilita
+  // na própria linha): a trava é por usuário (`exclusiveBy`), para que uma
+  // linha em voo não descarte a ação de outra linha (revisão F1). Os demais
+  // passam por diálogo modal — um alvo por vez, trava única basta.
+  const enable = exclusiveBy(
+    async (user: AdminUser) => {
+      setBusy(user.username);
+      setRowError(null);
+      try {
+        await adminEnableUser(user.username);
+        await q.refetch();
+      } catch (error) {
+        setRowError(error instanceof ApiError ? error.message : String(error));
+      } finally {
+        setBusy(null);
+      }
+    },
+    (user) => user.username,
+  );
 
-  const runRevive = exclusive(async (username: string) => {
-    setBusy(username);
-    try {
-      await adminReviveUser(username);
-      await q.refetch();
-    } finally {
-      setBusy(null);
-    }
-  });
+  const runRevive = exclusiveBy(
+    async (username: string) => {
+      setBusy(username);
+      try {
+        await adminReviveUser(username);
+        await q.refetch();
+      } finally {
+        setBusy(null);
+      }
+    },
+    (username) => username,
+  );
 
   const runResetPassword = exclusive(async (username: string) => {
     setBusy(username);
@@ -644,8 +654,11 @@ function CreateUserDialog(props: {
   const [duplicate, setDuplicate] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
 
-  const submit = exclusive(async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava): um segundo submit
+  // no mesmo tick, com a primeira escrita em voo, também tem o default
+  // prevenido — sem isso o navegador faria GET do formulário e recarregaria a
+  // página (revisão F3).
+  const submit = exclusive(async () => {
     const value = username().trim();
     if (!value) return;
     setPending(true);
@@ -675,7 +688,7 @@ function CreateUserDialog(props: {
 
   return (
     <Modal title={t(() => m.users_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.users_field_username())}
@@ -762,8 +775,9 @@ function EditUserDialog(props: {
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
 
-  const submit = exclusive(async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava), como no
+  // `CreateUserDialog` (revisão F3).
+  const submit = exclusive(async () => {
     setPending(true);
     setFormError(null);
     try {
@@ -782,7 +796,7 @@ function EditUserDialog(props: {
 
   return (
     <Modal title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.users_field_name())}

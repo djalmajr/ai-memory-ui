@@ -276,8 +276,11 @@ export function CreateMyCredentialDialog(props: {
   const tooLong = () => label().trim().length > 128;
   const duplicate = () => isDuplicateActiveLabel(props.existingLabels, label());
 
-  const submit = exclusive(async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava): um segundo submit
+  // no mesmo tick, com a primeira escrita em voo, também tem o default
+  // prevenido — sem isso o navegador faria GET do formulário e recarregaria a
+  // página (revisão F3).
+  const submit = exclusive(async () => {
     const l = label().trim();
     if (!l || tooLong() || duplicate()) return;
     setPending(true);
@@ -294,7 +297,7 @@ export function CreateMyCredentialDialog(props: {
 
   return (
     <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
           <Input
@@ -727,8 +730,9 @@ export function CreateApiCredentialDialog(props: {
     );
   const tooLong = () => label().trim().length > 128;
 
-  const submit = exclusive(async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava), como no
+  // `CreateMyCredentialDialog` (revisão F3).
+  const submit = exclusive(async () => {
     const l = label().trim();
     const u = username() || defaultUser();
     if (!l || !u || duplicate() || tooLong()) return;
@@ -752,7 +756,7 @@ export function CreateApiCredentialDialog(props: {
 
   return (
     <Modal title={t(() => m.access_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.access_field_label())}

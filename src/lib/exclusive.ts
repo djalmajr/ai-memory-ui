@@ -41,3 +41,37 @@ export function exclusive<A extends unknown[], R>(
     });
   };
 }
+
+/**
+ * Variante de `exclusive` com trava POR CHAVE: a trava é um `Set` de chaves.
+ * Chamadas com chaves diferentes rodam em paralelo; uma chamada com a mesma
+ * chave em voo é ignorada e devolve `undefined`. A trava solta por chave
+ * quando a promise de `fn` settle (sucesso ou rejeição).
+ *
+ * Quando usar: ações disparadas por linha de grade em que a UI só desabilita
+ * os botões da própria linha — uma trava única para a tela inteira descartaria
+ * em silêncio a ação de outra linha enquanto a primeira está em voo (revisão
+ * F1). Onde há um só alvo (diálogo modal, botão único), o `exclusive` global
+ * serve.
+ *
+ * ```ts
+ * const runRevive = exclusiveBy(
+ *   async (username: string) => { … },
+ *   (username) => username,
+ * );
+ * ```
+ */
+export function exclusiveBy<A extends unknown[], R>(
+  fn: (...args: A) => Promise<R>,
+  keyOf: (...args: A) => string,
+): (...args: A) => Promise<R> | undefined {
+  const running = new Set<string>();
+  return (...args: A): Promise<R> | undefined => {
+    const key = keyOf(...args);
+    if (running.has(key)) return undefined;
+    running.add(key);
+    return fn(...args).finally(() => {
+      running.delete(key);
+    });
+  };
+}

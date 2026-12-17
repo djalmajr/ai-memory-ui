@@ -17,10 +17,11 @@
 // e a invariante `list-reflects-delete` falha (a chave continua na lista).
 //
 // Corrida confirmada no código real por este teste, corrigida em
-// `src/screens/access.tsx`: a guarda do duplo clique agora é uma variável
-// local síncrona (`deleting`), conferida e ligada antes do primeiro `await`
-// — a escrita escalonada do Solid 2 não deixa mais o sinal `deletePending`
-// passar batido. Dois cliques no confirm no MESMO tick disparam UM revoke;
+// `src/screens/access.tsx`: a guarda do duplo clique agora é a trava
+// compartilhada `exclusive` (`src/lib/exclusive.ts`), ligada antes do
+// primeiro `await` — a escrita escalonada do Solid 2 não deixa mais o sinal
+// `deletePending` passar batido. Dois cliques no confirm no MESMO tick
+// disparam UM revoke;
 // cliques em tasks separadas continuavam protegidos (o flush acontece entre
 // eles). Contraexemplo encolhido (creds → `open-delete` → `double-confirm`,
 // revokes=2) e token fixado — reprodução determinística; com a correção, o

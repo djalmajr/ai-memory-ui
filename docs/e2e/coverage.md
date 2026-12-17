@@ -10,8 +10,10 @@ lacunas. A suíte CLI roda contra o engine real do harness
 
 Camadas: **CLI e2e** = `e2e-cli/` (gate, sem `agent.*`); **fixtures** =
 `e2e/*.spec.ts` (Playwright, modo fixtures); **unit** = `npm test` (vitest,
-`src/`); **tear** = `npm run test:tear` (corridas em `src/**/*.tear.tsx` e o
-modelo do popover de ordenação em `src/components/data-grid.system.ts`).
+`src/`); **tear** = corridas Tear em `src/**/*.tear.tsx` e o modelo do
+popover de ordenação em `src/components/data-grid.system.ts` — o gate
+declarado no `VALIDATION.md` é `npm run test:tear:short` (20 rodadas por
+teste); `npm run test:tear` é a busca longa (200 rodadas, sob demanda).
 
 | Rota | Jornada (persona) | Teste CLI e2e | Camadas | Lacunas / notas |
 |---|---|---|---|---|

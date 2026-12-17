@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // flush (Solid 2), então dois cliques antes do flush passavam pela guarda
 // do sinal e revogavam a mesma chave duas vezes (corrida
 // `access-double-revoke-same-tick`; token Tear no cabeçalho de
-// `access.tear.tsx`). A guarda síncrona local (`deleting`) fecha a janela;
+// `access.tear.tsx`). A trava compartilhada (`exclusive`,
+// `src/lib/exclusive.ts`) fecha a janela;
 // o sinal continua desabilitando o botão.
 
 const state = vi.hoisted(() => ({

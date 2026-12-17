@@ -25,10 +25,10 @@
 // sessão purgada continua na grade).
 //
 // Corrida confirmada no código real por este teste, corrigida em
-// `src/screens/my-sessions.tsx`: a guarda do duplo envio agora é uma
-// variável local síncrona (`purging`), conferida e ligada antes do primeiro
-// `await` — `confirmPurge` recusa a segunda chamada enquanto a primeira
-// está em voo, e a escrita escalonada do Solid 2 não deixa o sinal
+// `src/screens/my-sessions.tsx`: a guarda do duplo envio agora é a trava
+// compartilhada `exclusive` (`src/lib/exclusive.ts`), ligada antes do
+// primeiro `await` — `confirmPurge` recusa a segunda chamada enquanto a
+// primeira está em voo, e a escrita escalonada do Solid 2 não deixa o sinal
 // `purgePending` passar batido. Dois cliques no confirm do purge no MESMO
 // tick disparam UM `POST purge { confirm: true }` da mesma sessão; cliques
 // em tasks separadas continuavam protegidos (o flush acontece entre eles).
