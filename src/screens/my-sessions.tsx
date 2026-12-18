@@ -555,11 +555,12 @@ export function MySessionsScreen(props: {
           <Show
             when={
               scope() &&
-              // A retenção responde primeiro — a mesma correção do cartão de
-              // propostas em scope-pending (F6 rodada 3): ler `sessionsQ.data`
-              // (o nó do projection) numa condição de `Show` montada na troca
-              // de chave prendia o commit do painel keyed numa transição que
-              // nunca soltava no Solid 2.
+              // A retenção responde primeiro — a mesma ordem do cartão de
+              // propostas em scope-pending (F6 rodada 3), onde ler o projection
+              // antes prendia o commit do filho keyed numa transição do Solid 2.
+              // Aqui é preventiva: dez gatilhos tentados (troca de projeto e de
+              // página, painel no mesmo tick) não reproduziram com a ordem
+              // antiga (#35). O OR curto-circuita; o valor é o mesmo.
               (heldForProject() !== undefined || sessionsQ.data !== undefined) &&
               !sessionsQ.isError
             }
