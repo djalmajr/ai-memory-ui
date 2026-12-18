@@ -153,13 +153,18 @@ export function adminActivityByClient(sinceDays = 0): Promise<ClientActivityCoun
   ).then((r) => r.by_client);
 }
 
-/** Escopado: não existe agregado server-wide de sessões por agente. */
+/** Escopado: não existe agregado server-wide de sessões por agente.
+ *  `all_owners=true` conta as sessões de todos os donos: sem ele o engine
+ *  conta só as do chamador (`OwnerFilter::for_actor_context`), e a visão de
+ *  admin mostrava vazio para sessões criadas com a chave de outro usuário.
+ *  `/admin` já exige Root em instalação multiusuário, então o parâmetro não
+ *  abre nada a quem não é Root. */
 export function adminSessionsByAgent(
   scope: ScopeArgs,
   sinceDays = 0,
 ): Promise<AgentSessionCount[]> {
   return adminRequest<{ by_agent: AgentSessionCount[] }>(
-    `/sessions/by-agent${query({ ...scope, since_days: sinceDays })}`,
+    `/sessions/by-agent${query({ ...scope, since_days: sinceDays, all_owners: true })}`,
   ).then((r) => r.by_agent);
 }
 
