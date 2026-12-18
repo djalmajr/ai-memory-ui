@@ -1,0 +1,142 @@
+{
+  "schemaVersion": "trace-1",
+  "createdAt": "2026-12-18T16:28:40.093Z",
+  "payload": {
+    "actions": [
+      {
+        "name": "tap",
+        "summary": "tap button \"Nova chave\"",
+        "target": {
+          "role": "button",
+          "name": "Nova chave"
+        }
+      },
+      {
+        "name": "type",
+        "summary": "type \"e2e-agent-variant\" into textbox \"Rótulo De 1 a 128 caracteres, para reco…\" in \"Nova chave de API\"",
+        "target": {
+          "role": "textbox",
+          "name": "Rótulo De 1 a 128 caracteres, para reconhecer depois.",
+          "placeholder": "ex.: claude-code-local",
+          "within": "Nova chave de API"
+        },
+        "value": "e2e-agent-variant"
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Emitir credencial\" in \"Nova chave de API\"",
+        "target": {
+          "role": "button",
+          "name": "Emitir credencial",
+          "within": "Nova chave de API"
+        }
+      },
+      {
+        "name": "tap",
+        "summary": "tap button \"Pronto\" in \"Credencial de API para e2e-agent-variant\"",
+        "target": {
+          "role": "button",
+          "name": "Pronto",
+          "within": "Credencial de API para e2e-agent-variant"
+        }
+      },
+      {
+        "name": "tap",
+        "summary": "tap link \"Visão geral\"",
+        "target": {
+          "role": "link",
+          "name": "Visão geral"
+        }
+      }
+    ],
+    "executor": {
+      "name": "e2e-default-agent",
+      "version": "2"
+    },
+    "recordedFor": {
+      "testId": "e2e-cli/agent/own-key-lifecycle.agent.e2e.ts::access%20agent::own-key-lifecycle%3A%20agent%20creates%20the%20key%2C%20the%20secret%20shows%20once%2C%20and%20deleting%20removes%20the%20row",
+      "targetId": "chromium",
+      "instructionDigest": "103c1dde4bda12c657288b896e92bc42fc556241099183f58bd3646e74bb8d9e",
+      "paramsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "callIndex": 0,
+      "agent": "default"
+    },
+    "recordedBy": {
+      "provider": "ai-01.chat",
+      "model": "qwen4-35b-a3b"
+    },
+    "summary": "Created API key via \"Nova chave\" with label e2e-agent-variant; the row appeared (aim_…U_cI) and the secret dialog showed the key once, closed via \"Pronto\". Then opened \"Visão geral\" from the left nav; now on \"/\" showing the overview screen.",
+    "startPath": "/access",
+    "endPath": "/",
+    "endAnchors": [
+      {
+        "text": "Suas chaves, sessões e projetos"
+      },
+      {
+        "text": "Minhas chaves de API"
+      },
+      {
+        "text": "Configure sua chave e o agente"
+      },
+      {
+        "role": "heading",
+        "name": "Seus projetos"
+      },
+      {
+        "text": "e2e-proj"
+      },
+      {
+        "text": "e2e-ws"
+      },
+      {
+        "text": "e2e-other"
+      },
+      {
+        "text": "ckpt"
+      }
+    ],
+    "goneAnchors": [
+      {
+        "role": "button",
+        "name": "Sobre credenciais de API"
+      },
+      {
+        "text": "Chaves aim_ autenticam MCP, CLI e agentes como o seu usuário. Uma chave por máquina: excluir uma não derruba as outras."
+      },
+      {
+        "text": "Credenciais programáticas nativas do engine (aim_) para MCP, CLI e agentes de IA"
+      },
+      {
+        "role": "textbox",
+        "name": "Buscar…",
+        "placeholder": "Buscar…"
+      },
+      {
+        "role": "button",
+        "name": "Ordenar"
+      },
+      {
+        "role": "button",
+        "name": "Colunas"
+      },
+      {
+        "role": "button",
+        "name": "Nova chave"
+      },
+      {
+        "text": "Rótulo"
+      }
+    ],
+    "endWaitMs": 11160,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "5d6402ddc6afae9c6bf2cc9b8507c9b3eb338671c43c5bf74fea0f7450638f87",
+      "platform": "web",
+      "engineName": "web",
+      "engineSpiVersion": 1,
+      "appIdentity": "2412b3d798bda8852217dc68d15585fa97a6a73d8497a4a205a2310fe8786bc9",
+      "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

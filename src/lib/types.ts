@@ -33,6 +33,13 @@ export interface RelatedPage {
   path: string;
   title: string;
   kind: string;
+  /**
+   * Escopo do alvo, como a API já o devolve em `links`/`backlinks` do
+   * `readPage`. A navegação usa o escopo do alvo (não o atual) para links
+   * entre projetos; opcional porque nem todo payload antigo traz o par.
+   */
+  workspace?: string;
+  project?: string;
 }
 
 export interface ApiPage {

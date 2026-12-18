@@ -14,7 +14,7 @@ workspace semeado pela busca.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. No console, abre **Workspaces** na navegação → a tabela lista `e2e-ws` com o número de projetos (2) e páginas, e o subtítulo “Workspaces neste servidor.”.
-2. (busca) **digita `e2e-ws` no campo de busca (Nome)** → a linha do workspace semeado permanece.
+2. (busca) **digita `e2e-ws` no campo de busca (“Buscar…”)** → a linha do workspace semeado permanece.
 3. (busca) **troca a busca por um nome inexistente (`zzz-nao-existe`)** → “Nenhum workspace neste servidor.” aparece no lugar das linhas.
 
 ## Expected result

@@ -13,8 +13,8 @@ Ver as contas humanas do engine com papel e estado, e encontrar uma conta
 específica pela busca de username.
 
 ## Steps (each step is a UI ACTION + the expected result)
-1. No console, abre **Usuários** na navegação (grupo Administração) → a tabela lista as contas semeadas (colunas Username/Nome/Papel/Estado/…), com `e2e-root` como Root e as comuns como User.
-2. (busca) **digita `e2e-common` no campo de busca (Username)** → a tabela filtra e mantém a linha `e2e-common`; as outras somem.
+1. No console, abre **Usuários** na navegação (grupo Administração) → a tabela lista as contas semeadas (colunas Usuário/Nome/Papel/Estado/…), com `e2e-root` como Root e as comuns como Usuário.
+2. (busca) **digita `e2e-common` no campo de busca (“Usuário”)** → a tabela filtra e mantém a linha `e2e-common`; as outras somem.
 3. (busca) **limpa a busca** → a lista completa volta a aparecer.
 
 ## Expected result

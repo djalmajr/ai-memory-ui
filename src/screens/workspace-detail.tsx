@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createSignal, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled } from "solid-js";
 import { Portal } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
@@ -25,29 +25,29 @@ import {
   adminRenameProject,
   adminRenameWorkspace,
 } from "~/lib/admin-api";
-import { ApiError, listProjectsForWorkspace, listWorkspaces, workspaceOverview } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { listProjectsForWorkspace, listWorkspaces, workspaceOverview } from "~/lib/api";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateShort } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import type { ProjectSummary, WorkspaceOverview, WorkspaceSummary } from "~/lib/types";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import * as m from "~/paraglide/messages";
 
 type ConflictMode = "block" | "duplicate" | "overwrite";
+
+type TabValue = "projects" | "overview" | "danger";
 
 type ProjectAction =
   | { kind: "move"; project: string }
   | { kind: "purge"; project: string }
   | { kind: "rename"; project: string };
 
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
 function TypedConfirm(props: {
   children?: JSX.Element;
   disabled?: boolean;
+  /** Motivo visível do desabillitar (ex.: merge sem destino) — exibido sob o botão. */
+  disabledReason?: string;
   error: string | null;
   label: string;
   pending: boolean;
@@ -66,7 +66,11 @@ function TypedConfirm(props: {
       >
         {props.pending ? t(() => m.state_loading()) : props.label}
       </Button>
-      <Show when={props.error}>{(message) => <p class="text-sm text-destructive">{message()}</p>}</Show>
+      {/* O erro vive só no diálogo da ação (r10-F6: o mesmo erro não se
+          repete sob o botão nem nos cartões das outras ações). */}
+      <Show when={props.disabled && props.disabledReason}>
+        {(reason) => <p class="text-xs text-muted-foreground">{reason()}</p>}
+      </Show>
       <Show when={ask()}>
         <ConfirmDialog
           body={t(() => m.confirm_irreversible())}
@@ -192,7 +196,11 @@ export function PurgeProjectDialog(props: {
   );
 }
 
-export function WorkspaceDetailScreen(props: { workspace: string }) {
+export function WorkspaceDetailScreen(props: {
+  onTabChange?: (tab: "projects" | "overview" | "danger") => void;
+  tab?: "projects" | "overview" | "danger";
+  workspace: string;
+}) {
   const projectsQ = useQuery<ProjectSummary[]>(() => ({
     queryFn: () => listProjectsForWorkspace(props.workspace),
     queryKey: ["api", "projects", props.workspace],
@@ -209,6 +217,10 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
 
   const [busy, setBusy] = createSignal(false);
   const [actionError, setActionError] = createSignal<string | null>(null);
+  // Ação whose falha produziu `actionError`: o erro só é exibido no cartão
+  // dela (r10-F6 — antes o mesmo erro aparecia nos três cartões da zona).
+  const [failedAction, setFailedAction] = createSignal<string | null>(null);
+  const [deleteAsk, setDeleteAsk] = createSignal(false);
   const [renameTo, setRenameTo] = createSignal("");
   const [mergeTo, setMergeTo] = createSignal("");
   const [mergeConflict, setMergeConflict] = createSignal<ConflictMode>("block");
@@ -228,9 +240,14 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
     window.location.assign(path);
   };
 
-  const run = async (op: () => Promise<unknown>, after?: { done?: () => void; href?: string }) => {
+  const run = async (
+    actionId: string,
+    op: () => Promise<unknown>,
+    after?: { done?: () => void; href?: string },
+  ) => {
     setBusy(true);
     setActionError(null);
+    setFailedAction(null);
     try {
       await op();
       if (after?.href) {
@@ -240,15 +257,47 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
       after?.done?.();
       await Promise.all([projectsQ.refetch(), overviewQ.refetch()]);
     } catch (error) {
-      setActionError(errorText(error));
+      // r10-F5: a recusa do servidor ("admin operation is root-only…") não
+      // pode vazar em inglês cru no diálogo da ação.
+      setActionError(engineErrorText(error));
+      setFailedAction(actionId);
     } finally {
       setBusy(false);
     }
   };
 
+  // Aba ativa: a URL é a fonte quando chega de fora (`?tab=`, padrão de
+  // /config — A2); o clique na aba espelha para ela. O subtítulo do cabeçalho
+  // acompanha a aba (J8-F4/J8-F5).
+  const [tab, setTab] = createSignal<TabValue>(props.tab ?? "projects");
+  createEffect(
+    () => props.tab,
+    (next) => {
+      // F6 (rodada 2): `?tab=` ausente (navegação sem busca — paleta de
+      // comandos, link) volta para a aba padrão; o mesmo tratamento do
+      // `undefined` em scope-messages.tsx (volta a inbox).
+      setTab(next ?? "projects");
+    },
+  );
+  // `?tab=danger` com perfil `user`: a aba não existe (gate `canAdminWrite`)
+  // — a tela cai em Projects em vez de renderizar conteúdo vazio.
+  const effectiveTab = (): TabValue =>
+    tab() === "danger" && !canAdminWrite(tier()) ? "projects" : tab();
+  const changeTab = (value: string) => {
+    const next: TabValue = value === "overview" || value === "danger" ? value : "projects";
+    setTab(next);
+    props.onTabChange?.(next);
+  };
+  const tabSubtitle = () =>
+    effectiveTab() === "overview"
+      ? t(() => m.ws_metrics_subtitle())
+      : effectiveTab() === "danger"
+        ? t(() => m.ws_danger_subtitle())
+        : t(() => m.workspace_subtitle());
+
   return (
     <Shell
-      description={<span>{t(() => m.workspace_subtitle())}</span>}
+      description={<span>{tabSubtitle()}</span>}
       crumb={[
         { label: t(() => m.nav_workspaces()), to: "/workspaces" },
         { label: props.workspace },
@@ -256,11 +305,13 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
       heading={<span>{props.workspace}</span>}
       level="server"
     >
-      <Tabs defaultValue="projects">
+      <Tabs defaultValue="projects" onChange={changeTab} value={effectiveTab()}>
       <TabsList>
         <TabsTrigger value="projects">{t(() => m.home_projects())}</TabsTrigger>
         <TabsTrigger value="overview">{t(() => m.ws_metrics())}</TabsTrigger>
-        <Show when={canMutate(tier())}>
+        {/* Zona de risco: mutações `/admin/*` — só perfis admin no modo
+            multiusuário (r9-F7); o perfil `user` nem vê a aba. */}
+        <Show when={canAdminWrite(tier())}>
           <TabsTrigger value="danger">{t(() => m.workspaces_risk())}</TabsTrigger>
         </Show>
       </TabsList>
@@ -278,7 +329,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
             fallback={
               <div class="flex flex-col items-start gap-2" role="alert">
                 <strong class="text-sm">{t(() => m.state_error_title())}</strong>
-                <p class="text-sm text-destructive">{errorText(projectsQ.error)}</p>
+                <p class="text-sm text-destructive">{engineErrorText(projectsQ.error)}</p>
                 <Button onClick={() => void projectsQ.refetch()} type="button" variant="outline">
                   {t(() => m.state_retry())}
                 </Button>
@@ -288,6 +339,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
           >
             <DataGrid
               empty={t(() => m.home_no_projects_body())}
+              persistKey={`workspace-projects:${props.workspace}`}
               items={projectsQ.data ?? []}
               tableClass="table-fixed"
               columns={[
@@ -321,11 +373,15 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                   sortValue: (row) => row.last_updated ?? "",
                   cell: (row) => formatDateShort(row.last_updated),
                 },
-                ...(canMutate(tier())
+                ...(canAdminWrite(tier())
                   ? [
                       {
                         id: "actions",
-                        label: "",
+                        // Nome acessível só para leitores de tela (r1-F5, como
+                        // a coluna de ações de messages); a coluna não entra no
+                        // seletor (hideable: false).
+                        label: t(() => m.table_actions()),
+                        headerHidden: true,
                         class: "w-32",
                         hideable: false,
                         cell: (row: (typeof projectsQ.data) extends (infer R)[] | undefined ? R : never) => (
@@ -410,15 +466,17 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                 <Show when={action().kind === "rename" ? action().project : false}>
                   <TypedConfirm
                     disabled={!projectTo().trim() || projectTo().trim() === action().project}
-                    error={actionError()}
+                    error={failedAction() === "rename-project" ? actionError() : null}
                     label={t(() => m.workspaces_confirm())}
                     pending={busy()}
                     onConfirm={() => {
                       const to = projectTo().trim();
                       if (!to || to === action().project) return;
-                      void run(() => adminRenameProject(props.workspace, action().project, to), {
-                        done: () => setProjectAction(null),
-                      });
+                      void run(
+                        "rename-project",
+                        () => adminRenameProject(props.workspace, action().project, to),
+                        { done: () => setProjectAction(null) },
+                      );
                     }}
                   >
                     <label class="flex flex-col gap-1.5 text-sm font-medium">
@@ -434,7 +492,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                 <Show when={action().kind === "move" ? action().project : false}>
                   <TypedConfirm
                     disabled={!moveTo() || moveTo() === props.workspace}
-                    error={actionError()}
+                    error={failedAction() === "move-project" ? actionError() : null}
                     label={t(() => m.workspaces_confirm())}
                     pending={busy()}
                     variant="destructive"
@@ -442,6 +500,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                       const to = moveTo();
                       if (!to) return;
                       void run(
+                        "move-project",
                         () =>
                           adminMoveProject({
                             force: moveForce(),
@@ -478,7 +537,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
               const a = action() as Extract<ProjectAction, { kind: "purge" }>;
               return (
                 <PurgeProjectDialog
-                  error={actionError()}
+                  error={failedAction() === "purge-project" ? actionError() : null}
                   force={purgeForce()}
                   pending={busy()}
                   project={a.project}
@@ -489,6 +548,7 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
                   onConfirm={() => {
                     if (busy()) return;
                     void run(
+                      "purge-project",
                       () =>
                         adminPurgeProject(
                           { project: a.project, workspace: props.workspace },
@@ -575,22 +635,28 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
         </Show>
       </TabsContent>
 
-      <Show when={canMutate(tier())}>
+      {/* Mutações `/admin/*` do workspace: só perfis admin no modo
+          multiusuário (r9-F7 — o servidor recusava o perfil `user` com
+          "admin operation is root-only in multi-user mode"). O gate é
+          `canAdminWrite` (root e anonymous-admin), não `canMutate`. */}
+      <Show when={canAdminWrite(tier())}>
         <TabsContent class="flex flex-col gap-4" value="danger">
           <div class="flex flex-col gap-4">
             <div class="flex flex-col gap-4 rounded-lg border border-hairline p-4">
               <span class="text-sm font-medium">{t(() => m.workspaces_rename())}</span>
               <TypedConfirm
                 disabled={!renameTo().trim() || renameTo().trim() === props.workspace}
-                error={actionError()}
+                error={failedAction() === "rename-ws" ? actionError() : null}
                 label={t(() => m.workspaces_confirm())}
                 pending={busy()}
                 onConfirm={() => {
                   const to = renameTo().trim();
                   if (!to || to === props.workspace) return;
-                  void run(() => adminRenameWorkspace(props.workspace, to), {
-                    href: `/workspaces/${encodeURIComponent(to)}`,
-                  });
+                  void run(
+                    "rename-ws",
+                    () => adminRenameWorkspace(props.workspace, to),
+                    { href: `/workspaces/${encodeURIComponent(to)}` },
+                  );
                 }}
               >
                 <label class="flex flex-col gap-1.5 text-sm font-medium">
@@ -608,13 +674,17 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
               <span class="text-sm font-medium">{t(() => m.workspaces_merge())}</span>
               <TypedConfirm
                 disabled={!mergeTo() || mergeTo() === props.workspace}
-                error={actionError()}
+                disabledReason={
+                  !mergeTo() ? t(() => m.workspaces_merge_need_target()) : undefined
+                }
+                error={failedAction() === "merge-ws" ? actionError() : null}
                 label={t(() => m.workspaces_confirm())}
                 pending={busy()}
                 onConfirm={() => {
                   const to = mergeTo();
                   if (!to) return;
                   void run(
+                    "merge-ws",
                     () =>
                       adminMergeWorkspace(props.workspace, to, {
                         force: mergeForce(),
@@ -643,19 +713,46 @@ export function WorkspaceDetailScreen(props: { workspace: string }) {
 
             <div class="flex flex-col gap-4 rounded-lg border border-hairline p-4">
               <span class="text-sm font-medium">{t(() => m.workspaces_delete())}</span>
-              <TypedConfirm
-                error={actionError()}
-                label={t(() => m.workspaces_confirm())}
-                pending={busy()}
-                variant="destructive"
-                onConfirm={() => {
-                  void run(() => adminDeleteWorkspace(props.workspace, deleteForce()), {
-                    href: "/workspaces",
-                  });
-                }}
-              >
+              {/* J8-F1/J8-F3: apagar exige digitar o nome do workspace e a
+                  zona avisa que a ação é irreversível. */}
+              <p class="text-sm text-destructive">{t(() => m.confirm_irreversible())}</p>
+              <div class="flex flex-col gap-2">
                 <ForceCheck checked={deleteForce()} disabled={busy()} onChange={setDeleteForce} />
-              </TypedConfirm>
+                <Button
+                  disabled={busy()}
+                  onClick={() => {
+                    setActionError(null);
+                    setFailedAction(null);
+                    setDeleteAsk(true);
+                  }}
+                  type="button"
+                  variant="destructive"
+                >
+                  {busy() ? t(() => m.state_loading()) : t(() => m.workspaces_confirm())}
+                </Button>
+              </div>
+              <Show when={deleteAsk()}>
+                <ConfirmNameDialog
+                  body={t(() => m.confirm_irreversible())}
+                  confirmLabel={t(() => m.workspaces_delete())}
+                  destructive
+                  pending={busy()}
+                  target={props.workspace}
+                  title={t(() => m.workspaces_delete())}
+                  onClose={() => setDeleteAsk(false)}
+                  onConfirm={async () => {
+                    // O erro propaga para o diálogo (mesmo padrão do apagar
+                    // página): `ConfirmNameDialog` captura e mostra.
+                    setBusy(true);
+                    try {
+                      await adminDeleteWorkspace(props.workspace, deleteForce());
+                      go("/workspaces");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                />
+              </Show>
             </div>
           </div>
 

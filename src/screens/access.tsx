@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -30,9 +31,9 @@ import {
   revokeMyCredential,
   type MyCredential,
 } from "~/lib/management-api";
-import { ApiError } from "~/lib/api";
-import { authMe, canManageUsers, canMutate, tier } from "~/lib/auth";
+import { authMe, canAdminWrite, canManageUsers, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
@@ -130,9 +131,14 @@ function MyKeysBody() {
   // (`credential not found`) nunca pode virar esse estado.
   const disabled = () => isManagementRouteMissing(credsQ.error);
 
-  const confirmDelete = async () => {
+  // A trava é o `exclusive` compartilhado (mesmo padrão do `confirmPurge` de
+  // `my-sessions.tsx`): a escrita do sinal `deletePending` só é visível
+  // depois do flush (Solid 2), então dois cliques no mesmo tick revogavam a
+  // mesma chave duas vezes (corrida `access-double-revoke-same-tick` do
+  // Tear). O sinal continua desabilitando o botão.
+  const confirmDelete = exclusive(async () => {
     const d = dialog();
-    if (!d || d.kind !== "delete" || deletePending()) return;
+    if (!d || d.kind !== "delete") return;
     setDeletePending(true);
     setDeleteError(null);
     try {
@@ -140,11 +146,12 @@ function MyKeysBody() {
       setDialog(null);
       void credsQ.refetch();
     } catch (caught) {
-      setDeleteError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setDeleteError(engineErrorText(caught));
     } finally {
       setDeletePending(false);
     }
-  };
+  });
 
   return (
     <div class="flex flex-col gap-4">
@@ -167,7 +174,7 @@ function MyKeysBody() {
         <div class="flex flex-col items-center gap-2">
           <EmptyState
             title={t(() => m.state_error_title())}
-            body={credsQ.error instanceof ApiError ? credsQ.error.message : t(() => m.state_error_title())}
+            body={credsQ.error ? engineErrorText(credsQ.error) : t(() => m.state_error_title())}
           />
           <Button variant="outline" onClick={() => void credsQ.refetch()}>
             {t(() => m.state_retry())}
@@ -185,6 +192,7 @@ function MyKeysBody() {
             </Button>
           }
           empty={t(() => m.access_self_empty())}
+          persistKey="access-my-keys"
           emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[
@@ -270,25 +278,29 @@ export function CreateMyCredentialDialog(props: {
   const tooLong = () => label().trim().length > 128;
   const duplicate = () => isDuplicateActiveLabel(props.existingLabels, label());
 
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava): um segundo submit
+  // no mesmo tick, com a primeira escrita em voo, também tem o default
+  // prevenido — sem isso o navegador faria GET do formulário e recarregaria a
+  // página (revisão F3).
+  const submit = exclusive(async () => {
     const l = label().trim();
-    if (!l || tooLong() || duplicate() || pending()) return;
+    if (!l || tooLong() || duplicate()) return;
     setPending(true);
     setFormError(null);
     try {
       const result = await createMyCredential(l);
       props.onCreated({ ...result, label: l });
     } catch (error) {
-      setFormError(error instanceof ApiError ? error.message : String(error));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setFormError(engineErrorText(error));
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
           <Input
@@ -420,6 +432,37 @@ export function AccessBody() {
 
   const close = () => setDialog(null);
 
+  // Travas compartilhadas (`exclusive`) dos dois diálogos de confirmação
+  // admin: a guarda `props.pending` do diálogo lê o sinal escalonado, então
+  // um segundo clique no confirm no mesmo tick girava/excluía a chave duas
+  // vezes. O adapter no `onConfirm` mantém o tipo do diálogo
+  // (`() => Promise<void>`); a chamada ignorada resolve sem efeito.
+  const runRotate = exclusive(async (id: string) => {
+    setBusy(id);
+    try {
+      const result = await adminRotateApiCredential(id);
+      await credsQ.refetch();
+      setDialog({
+        kind: "secret",
+        label: result.credential.label,
+        token: result.token,
+        source: "rotate",
+      });
+    } finally {
+      setBusy(null);
+    }
+  });
+  const runAdminDelete = exclusive(async (id: string) => {
+    setBusy(id);
+    try {
+      await excludeApiCredential(id);
+      await credsQ.refetch();
+      close();
+    } finally {
+      setBusy(null);
+    }
+  });
+
   const userMap = () => {
     const map = new Map<string, string>();
     for (const u of usersQ.data ?? []) {
@@ -452,7 +495,7 @@ export function AccessBody() {
         <div class="flex flex-col items-center gap-2">
           <EmptyState
             title={t(() => m.state_error_title())}
-            body={credsQ.error instanceof ApiError ? credsQ.error.message : t(() => m.state_error_title())}
+            body={credsQ.error ? engineErrorText(credsQ.error) : t(() => m.state_error_title())}
           />
           <Button variant="outline" onClick={() => void credsQ.refetch()}>
             {t(() => m.state_retry())}
@@ -464,7 +507,7 @@ export function AccessBody() {
         <DataGrid
           action={
             <Button
-              disabled={!canMutate(tier())}
+              disabled={!canAdminWrite(tier())}
               onClick={() => {
                 setRowError(null);
                 setDialog({ kind: "create" });
@@ -474,6 +517,7 @@ export function AccessBody() {
             </Button>
           }
           empty={t(() => m.access_empty())}
+          persistKey="access-keys"
           emptyFiltered={t(() => m.access_no_results())}
           items={rows()}
           columns={[
@@ -504,7 +548,7 @@ export function AccessBody() {
                   <Tooltip content={t(() => m.access_action_rotate())}>
                   <Button
                     aria-label={t(() => m.access_action_rotate())}
-                    disabled={busy() === cred.id || !canMutate(tier())}
+                    disabled={busy() === cred.id || !canAdminWrite(tier())}
                     size="icon-sm"
                     type="button"
                     variant="ghost"
@@ -516,7 +560,7 @@ export function AccessBody() {
                   <Tooltip content={t(() => m.access_action_delete())}>
                   <Button
                     aria-label={t(() => m.access_action_delete())}
-                    disabled={busy() === cred.id || !canMutate(tier())}
+                    disabled={busy() === cred.id || !canAdminWrite(tier())}
                     size="icon-sm"
                     type="button"
                     variant="ghost"
@@ -562,19 +606,7 @@ export function AccessBody() {
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.credential.id);
-                try {
-                  const result = await adminRotateApiCredential(d.credential.id);
-                  await credsQ.refetch();
-                  setDialog({
-                    kind: "secret",
-                    label: result.credential.label,
-                    token: result.token,
-                    source: "rotate",
-                  });
-                } finally {
-                  setBusy(null);
-                }
+                await runRotate(d.credential.id);
               }}
             />
           );
@@ -594,14 +626,7 @@ export function AccessBody() {
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.credential.id);
-                try {
-                  await excludeApiCredential(d.credential.id);
-                  await credsQ.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runAdminDelete(d.credential.id);
               }}
             />
           );
@@ -709,11 +734,12 @@ export function CreateApiCredentialDialog(props: {
     );
   const tooLong = () => label().trim().length > 128;
 
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava), como no
+  // `CreateMyCredentialDialog` (revisão F3).
+  const submit = exclusive(async () => {
     const l = label().trim();
     const u = username() || defaultUser();
-    if (!l || !u || duplicate() || tooLong() || pending()) return;
+    if (!l || !u || duplicate() || tooLong()) return;
 
     setPending(true);
     setFormError(null);
@@ -726,15 +752,16 @@ export function CreateApiCredentialDialog(props: {
       });
       props.onCreated(result);
     } catch (error) {
-      setFormError(error instanceof ApiError ? error.message : String(error));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setFormError(engineErrorText(error));
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.access_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.access_field_label())}

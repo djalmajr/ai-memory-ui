@@ -1,5 +1,6 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal } from "solid-js";
+import { exclusive } from "~/lib/exclusive";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Tooltip } from "~/components/tooltip";
@@ -11,14 +12,15 @@ import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { Skeleton } from "~/components/skeleton";
 import { adminPendingWrites, adminExpireHandoffs } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import {
   HANDOFF_STATES,
   labelIdentityKey,
   listHandoffs,
+  type ApiHandoffEntry,
   type HandoffState,
 } from "~/lib/scope-api";
 import * as m from "~/paraglide/messages";
@@ -28,7 +30,12 @@ import * as m from "~/paraglide/messages";
 // authorization`. summary/open_questions/next_steps são omitidos (não null)
 // quando redacted. owner/accepted_by são chaves de armazenamento.
 
-export function ScopeHandoffsScreen(props: { workspace: string; project: string }) {
+export function ScopeHandoffsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
   const [state, setState] = createSignal<HandoffState | "">("");
   const [allOwners, setAllOwners] = createSignal(false);
@@ -50,6 +57,37 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
     queryKey: ["api", "handoffs", props.workspace, props.project, state(), allOwners(), limit()],
   }));
 
+  // Trocar um controle da barra (Estado, limite, todos os donos) muda a
+  // chave da consulta. Em solid-query v6-rc o `placeholderData` na forma de
+  // função (`keepPreviousData`) computa do nada — o equivalente é segurar
+  // aqui o último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega, em vez de trocar pelo
+  // esqueleto (o reset de ordenação, colunas, busca e tamanho de página era
+  // o desmonte — decisão 1 do brief A1).
+  //
+  // A-F2: a retenção vale só para a MESMA chave de escopo — o dado fica
+  // guardado com a chave e só é usado quando a chave guardada é igual à
+  // atual. Trocar de projeto na mesma instância não mostra mais as linhas do
+  // projeto anterior enquanto a nova carga não chega (antes da correção a
+  // tela oferecia Aprovar/Rejeitar/Expirar em handoffs de outro projeto).
+  const scopeKey = () => `${props.workspace}/${props.project}`;
+  const [heldRows, setHeldRows] = createSignal<
+    { key: string; rows: readonly ApiHandoffEntry[] } | undefined
+  >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo reativo rastreado);
+  // o `apply` só grava — ler `scopeKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
+  createEffect(
+    () => ({ key: scopeKey(), rows: list$.data?.handoffs }),
+    (held) => {
+      if (held.rows !== undefined) setHeldRows(held);
+    },
+  );
+  const heldForScope = () => {
+    const held = heldRows();
+    return held !== undefined && held.key === scopeKey() ? held.rows : undefined;
+  };
+
   // O botão de expirar só habilita com handoff aberto do PRÓPRIO usuário: o
   // engine (`/admin/handoffs/expire`) só expira handoffs do chamador, e a
   // lista sem `all_owners` é justamente o recorte por dono do chamador —
@@ -65,13 +103,16 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
   }));
   const hasOpen = () => (open$.data?.handoffs.length ?? 0) > 0;
 
-  const rows = () => list$.data?.handoffs ?? [];
+  const rows = () => list$.data?.handoffs ?? heldForScope() ?? [];
   const [expireOpen, setExpireOpen] = createSignal(false);
   const [expirePending, setExpirePending] = createSignal(false);
   const [expireError, setExpireError] = createSignal<string | null>(null);
   const [expiredCount, setExpiredCount] = createSignal<number | null>(null);
 
-  const expire = async () => {
+  // Trava compartilhada (`exclusive`): o sinal `expirePending` só desabilita
+  // o botão depois do flush; um segundo clique no confirm no mesmo tick
+  // expirava os handoffs duas vezes.
+  const expire = exclusive(async () => {
     setExpirePending(true);
     setExpireError(null);
     try {
@@ -80,12 +121,12 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
       await Promise.all([list$.refetch(), open$.refetch()]);
       return true;
     } catch (error) {
-      setExpireError(error instanceof ApiError ? error.message : String(error));
+      setExpireError(engineErrorText(error));
       return false;
     } finally {
       setExpirePending(false);
     }
-  };
+  });
 
   return (
     <Shell
@@ -96,7 +137,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
       heading={<ScopeBreadcrumb scope={scope()} screen={t(() => m.nav_handoffs())} />}
       screen={t(() => m.nav_handoffs())}
     >
-      <Show when={canMutate(tier())}>
+      <Show when={canAdminWrite(tier())}>
         <section class="flex flex-col gap-4 rounded-lg border border-hairline p-4">
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0 flex-1">
@@ -127,7 +168,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
                 pending={expirePending()}
                 title={t(() => m.handoffs_expire())}
                 onClose={() => setExpireOpen(false)}
-                onConfirm={() => void expire().then((ok) => { if (ok) setExpireOpen(false); })}
+                onConfirm={() => void Promise.resolve(expire()).then((ok) => { if (ok) setExpireOpen(false); })}
               />
             </Show>
             <Show when={expiredCount() !== null}>
@@ -145,7 +186,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
         </section>
       </Show>
 
-      <Show when={list$.isPending}>
+      <Show when={list$.isPending && list$.data === undefined && heldForScope() === undefined}>
         <div class="flex flex-col gap-2">
           <Skeleton class="h-4 w-1/2 rounded-md" />
           <Skeleton class="h-24 w-full rounded-md" />
@@ -154,9 +195,16 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      <Show when={!list$.isPending && !list$.isError}>
+      {/* A retenção responde primeiro — a mesma correção do cartão de
+          propostas em scope-pending (F6 rodada 3): ler `list$.data` (o nó do
+          projection) numa condição de `Show` montada na troca de chave prendia
+          o commit numa transição que nunca soltava no Solid 2. */}
+      <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
         <DataGrid
+          busy={list$.isPending}
+          defaultQuery={props.query}
           empty={t(() => m.handoffs_empty())}
+          emptyFiltered={t(() => m.table_no_results())}
           filters={[
             {
               label: t(() => m.handoffs_col_state()),
@@ -179,6 +227,8 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
             },
           ]}
           items={rows()}
+          onQueryChange={props.onQueryChange}
+          persistKey={`scope-handoffs:${props.workspace}/${props.project}`}
           leading={
             // all_owners=true exige Root; 403 `all_owners requires root authorization`.
             // Sem offset neste endpoint.
@@ -195,10 +245,10 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
               id: "state",
               label: t(() => m.handoffs_col_state()),
               class: "w-28",
-              filter: {
-                label: t(() => m.handoffs_col_state()),
-                value: (row) => row.state,
-              },
+              // Sem faceta derivada: o controle único "Estado" da barra já
+              // filtra (rótulos traduzidos); a faceta derivada listava os
+              // valores crus open/expired e duplicava o controle (r1-F13,
+              // r6b-F9, J11-F10).
               sortValue: (row) => row.state,
               cell: (row) => <HandoffStateBadge state={row.state} />,
             },
@@ -288,9 +338,7 @@ function HandoffStateBadge(props: { state: string }) {
 
 function QueryError(props: { error: Error | null; onRetry: () => void }) {
   const message = () =>
-    props.error instanceof ApiError
-      ? props.error.message
-      : (props.error?.message ?? t(() => m.state_error_title()));
+    props.error ? engineErrorText(props.error) : t(() => m.state_error_title());
   return (
     <div class="flex flex-col items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{message()}</p>

@@ -1,5 +1,7 @@
 import { createFileRoute } from "@tanstack/solid-router";
 
+import { searchText } from "~/lib/search-params";
+
 import { ScopePageScreen } from "~/screens/scope-page";
 
 function Screen() {
@@ -18,6 +20,8 @@ function Screen() {
 export const Route = createFileRoute("/s/$workspace/$project/pages/$")({
   component: Screen,
   validateSearch: (search: Record<string, unknown>): { mode?: "edit" } => ({
-    mode: search.mode === "edit" ? "edit" : undefined,
+    // F1 (rodada 2): o parseSearch próprio mantém texto como string; `searchText`
+    // é a normalização defensiva compartilhada.
+    mode: searchText(search.mode) === "edit" ? "edit" : undefined,
   }),
 });
