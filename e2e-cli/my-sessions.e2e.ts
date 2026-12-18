@@ -63,6 +63,39 @@ describe("my-sessions-filter-and-delete", { session: "common" }, () => {
     ).toHaveCount(0);
   });
 
+  // F7: com o painel de observações aberto, a sessão que sai da grade pelo
+  // filtro fecha o painel em vez de ficar órfão sobre o estado vazio. A busca
+  // da grade é alcançada por `fill` (o overlay do painel não bloqueia
+  // foco/entrada em programas — só o ponteiro, que fecharia o painel).
+  test("my-sessions-filter-and-delete: observations panel closes when its session leaves the grid", async ({
+    app,
+    screen,
+  }) => {
+    const seeded = seededCredentials();
+    const [first] = seeded.sessions ?? [];
+    expect(first).toBeTruthy();
+    if (!first) return;
+
+    await app.open("/my-sessions");
+    await screen.getByRole("button", /Projeto/).tap();
+    await screen
+      .getByRole("option", `${seeded.workspace} / ${seeded.project}`)
+      .tap();
+
+    const firstRow = screen.getByRole("row").filter({ hasText: first.cwd });
+    await firstRow.waitFor();
+    await firstRow.getByRole("button", "Ver observações").tap();
+
+    // Controle: o painel (dialog modal) está aberto sobre a grade.
+    const panel = screen.getByRole("dialog");
+    await expect(panel).toBeVisible();
+
+    // Busca que não casa nenhuma sessão: a sessão observada sai do conjunto
+    // visível da grade e o painel fecha (F7).
+    await screen.getByPlaceholder("Buscar…").fill("zzz-nao-existe");
+    await expect(panel).toHaveCount(0);
+  });
+
   test("my-sessions-filter-and-delete: deleting the second shown session keeps the first", async ({
     app,
     screen,

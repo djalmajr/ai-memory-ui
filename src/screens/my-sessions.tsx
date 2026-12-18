@@ -1,10 +1,11 @@
 import { useQuery } from "~/lib/query";
-import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
+import { exclusive } from "~/lib/exclusive";
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
 import { Button, buttonVariants } from "~/components/button";
 import { OffsetPager } from "~/components/table-pager";
 import { Tooltip } from "~/components/tooltip";
-import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
@@ -12,8 +13,8 @@ import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
-import { ApiError } from "~/lib/api";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   isManagementRouteMissing,
@@ -96,14 +97,26 @@ export function ProjectFilter(props: {
   const [highlight, setHighlight] = createSignal(0);
 
   const filtered = () => filterProjects(props.projects, query());
-  const selected = () => props.projects.find((p) => projectKey(p) === props.value) ?? null;
+  // Rótulo do projeto selecionado como memo lido no JSX do gatilho. Uma leitura
+  // reativa dentro de `<Show when={…}>` não é rastreada
+  // (STRICT_READ_UNTRACKED): o rótulo só atualizaria quando o chip remontasse e
+  // ficava para trás quando o projeto destino já vinha do cache (o chip não
+  // remonta). Lido como child do JSX — um escopo rastreado — a troca de `value`
+  // move o rótulo junto com a grade.
+  const selectedLabel = createMemo(() => {
+    const s = props.projects.find((p) => projectKey(p) === props.value) ?? null;
+    return s ? `: ${projectLabel(s)}` : "";
+  });
 
   createEffect(
-    () => open(),
-    (isOpen) => {
-      if (!isOpen) return;
+    () => (open() ? { projects: props.projects, value: props.value } : null),
+    (state) => {
+      if (!state) return;
+      // F4 (rodada 2, mesma classe): os props são lidos no `compute` — lidos
+      // no `apply` disparavam `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada
+      // abertura do seletor.
       setQuery("");
-      const idx = props.projects.findIndex((p) => projectKey(p) === props.value);
+      const idx = state.projects.findIndex((p) => projectKey(p) === state.value);
       setHighlight(idx >= 0 ? idx : 0);
     },
   );
@@ -169,9 +182,7 @@ export function ProjectFilter(props: {
           }}
         >
           {t(() => m.my_sessions_project())}
-          <Show when={selected()}>
-            {(project) => `: ${projectLabel(project())}`}
-          </Show>
+          {selectedLabel()}
           <ChevronDown class="text-muted-foreground" size={16} />
         </PopoverTrigger>
         <PopoverPortal>
@@ -266,10 +277,20 @@ function MySessionsHelp() {
   );
 }
 
-export function MySessionsScreen() {
+export function MySessionsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const [offset, setOffset] = createSignal(0);
   const [viewing, setViewing] = createSignal<MySessionSummary | null>(null);
+  // Controle da linha que abriu o painel de observações: ao fechar (X, Esc,
+  // overlay), o foco volta para ele.
+  let viewingOrigin: HTMLElement | null = null;
+  // F7: conjunto visível da grade (reportado pelo DataGrid via
+  // `onVisibleItemsChange`); fecha o painel de observações quando a sessão
+  // observada sai da grade pelo filtro.
+  const [gridVisible, setGridVisible] = createSignal<readonly MySessionSummary[]>([]);
   const [purgeTarget, setPurgeTarget] = createSignal<{
     session: MySessionSummary;
     report: PurgeMySessionReport;
@@ -303,8 +324,59 @@ export function MySessionsScreen() {
     queryKey: ["management", "sessions", selectedKey(), offset()],
   }));
 
-  const rows = () => sessionsQ.data?.sessions ?? [];
+  // Trocar o projeto (ou a página do OffsetPager) muda a chave da consulta.
+  // Em solid-query v6-rc o `placeholderData` na forma de função
+  // (`keepPreviousData`) computa do nada — o equivalente é segurar aqui o
+  // último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega (a visão não zera na troca —
+  // decisão 1 do brief A1; ID J7-F3).
+  //
+  // A-F2: a retenção vale só para o MESMO projeto — o dado fica guardado
+  // com a chave e só é usado quando a chave guardada é igual à atual. Trocar
+  // o projeto seletor não mostra mais as sessões do projeto anterior
+  // enquanto a nova carga não chega (as linhas oferecem Ver observações e
+  // Apagar sessão).
+  const [heldSessions, setHeldSessions] = createSignal<
+    { key: string; rows: readonly MySessionSummary[] } | undefined
+  >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (projeto reativo rastreado);
+  // o `apply` só grava — ler `selectedKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
+  createEffect(
+    () => ({ key: selectedKey() ?? "", rows: sessionsQ.data?.sessions }),
+    (held) => {
+      if (held.rows !== undefined) setHeldSessions(held);
+    },
+  );
+  const heldForProject = () => {
+    const held = heldSessions();
+    return held !== undefined && held.key === (selectedKey() ?? "") ? held.rows : undefined;
+  };
+
+  const rows = () => sessionsQ.data?.sessions ?? heldForProject() ?? [];
   const page = () => Math.floor(offset() / PAGE_SIZE) + 1;
+
+  // Fecha o painel e devolve o foco ao controle da linha que o abriu. Quando
+  // a sessão saiu da grade (filtro/troca de projeto), o elemento pode já não
+  // estar no DOM — nesse caso o foco fica onde o usuário o deixou.
+  const closeObservations = () => {
+    setViewing(null);
+    const origin = viewingOrigin;
+    viewingOrigin = null;
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+  };
+
+  // F7: se a sessão com o painel de observações aberto deixar de estar na
+  // grade (busca/filtro ou troca de projeto), o painel fecha em vez de ficar
+  // órfão sobre o estado vazio.
+  createEffect(
+    () => ({ session: viewing(), visible: gridVisible() }),
+    ({ session, visible }) => {
+      if (session && !visible.some((s) => s.session_id === session.session_id)) {
+        closeObservations();
+      }
+    },
+  );
 
   const startPurge = async (session: MySessionSummary) => {
     const s = scope();
@@ -319,11 +391,19 @@ export function MySessionsScreen() {
       });
       setPurgeTarget({ session, report });
     } catch (caught) {
-      setRowError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setRowError(engineErrorText(caught));
     }
   };
 
-  const confirmPurge = async () => {
+  // A trava é o `exclusive` compartilhado (mesmo padrão do `confirmDelete` de
+  // `access.tsx`): a escrita do sinal `purgePending` só é visível depois do
+  // flush (Solid 2), então dois cliques no confirm no mesmo tick disparavam
+  // dois `POST purge {confirm:true}` da mesma sessão (corrida
+  // `my-sessions-double-purge-same-tick` do Tear). A segunda chamada é
+  // recusada enquanto a primeira está em voo; o sinal continua desabilitando
+  // o botão.
+  const confirmPurge = exclusive(async () => {
     const target = purgeTarget();
     const s = scope();
     if (!target || !s) return;
@@ -339,11 +419,12 @@ export function MySessionsScreen() {
       void sessionsQ.refetch();
       void projectsQ.refetch();
     } catch (caught) {
-      setPurgeError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setPurgeError(engineErrorText(caught));
     } finally {
       setPurgePending(false);
     }
-  };
+  });
 
   // O seletor vive na barra da grade (slot `trailing`, à direita junto de
   // Ordenar/Colunas); nos estados sem grade — antes da primeira escolha e
@@ -403,8 +484,8 @@ export function MySessionsScreen() {
             <EmptyState
               title={t(() => m.state_error_title())}
               body={
-                projectsQ.error instanceof ApiError
-                  ? projectsQ.error.message
+                projectsQ.error
+                  ? engineErrorText(projectsQ.error)
                   : t(() => m.state_error_title())
               }
             />
@@ -433,7 +514,14 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && sessionsQ.isPending}>
+          <Show
+            when={
+              scope() &&
+              sessionsQ.isPending &&
+              sessionsQ.data === undefined &&
+              heldForProject() === undefined
+            }
+          >
             <div class="flex flex-col gap-2">
               <div class="flex flex-wrap items-center justify-end gap-2 p-1">
                 <ProjectChip />
@@ -453,8 +541,8 @@ export function MySessionsScreen() {
               </div>
               <div class="flex flex-col items-start gap-2" role="alert">
                 <p class="text-sm text-destructive">
-                  {sessionsQ.error instanceof ApiError
-                    ? sessionsQ.error.message
+                  {sessionsQ.error
+                    ? engineErrorText(sessionsQ.error)
                     : t(() => m.state_error_title())}
                 </p>
                 <Button variant="outline" onClick={() => void sessionsQ.refetch()}>
@@ -464,14 +552,31 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && !sessionsQ.isPending && !sessionsQ.isError}>
+          <Show
+            when={
+              scope() &&
+              // A retenção responde primeiro — a mesma correção do cartão de
+              // propostas em scope-pending (F6 rodada 3): ler `sessionsQ.data`
+              // (o nó do projection) numa condição de `Show` montada na troca
+              // de chave prendia o commit do painel keyed numa transição que
+              // nunca soltava no Solid 2.
+              (heldForProject() !== undefined || sessionsQ.data !== undefined) &&
+              !sessionsQ.isError
+            }
+          >
             <div class="flex flex-col gap-2">
               <DataGrid
+                busy={sessionsQ.isPending}
+                defaultQuery={props.query}
                 empty={t(() => m.sessions_empty())}
+                emptyFiltered={t(() => m.table_no_results())}
+                onQueryChange={props.onQueryChange}
                 trailing={<ProjectChip />}
                 pager={false}
+                persistKey="my-sessions"
                 tableClass="table-fixed min-w-[820px]"
                 items={rows()}
+                onVisibleItemsChange={(items) => setGridVisible(items)}
                 columns={[
                   {
                     id: "agent",
@@ -530,7 +635,10 @@ export function MySessionsScreen() {
                             size="icon-sm"
                             type="button"
                             variant="ghost"
-                            onClick={() => setViewing(row)}
+                            onClick={(event) => {
+                              viewingOrigin = event.currentTarget as HTMLElement;
+                              setViewing(row);
+                            }}
                           >
                             <Eye />
                           </Button>
@@ -568,15 +676,18 @@ export function MySessionsScreen() {
         </Show>
       </div>
 
-      <Show when={viewing()}>
+      {/* Regression do e2e-cli (rodada 2): `keyed` remonta o painel quando a
+          sessão observada muda sem passar por `null` (mesmo mecanismo do
+          cartão de propostas em scope-pending). */}
+      <Show when={viewing()} keyed>
         {(session) => (
           <Show when={scope()}>
             {(s) => (
               <ObservationsDrawer
                 project={s().project}
-                session={session()}
+                session={session}
                 workspace={s().workspace}
-                onClose={() => setViewing(null)}
+                onClose={closeObservations}
               />
             )}
           </Show>
@@ -614,6 +725,14 @@ function ObservationsDrawer(props: {
   onClose: () => void;
 }) {
   const [offset, setOffset] = createSignal(0);
+  let drawer: HTMLElement | undefined;
+
+  // O painel é modal (role="dialog", aria-modal): ao abrir, o foco vai para
+  // dentro (o botão de fechar — primeiro controle do painel), não para a
+  // linha atrás dele.
+  onSettled(() => {
+    drawer?.querySelector<HTMLElement>("button")?.focus();
+  });
 
   const obsQ = useQuery(() => ({
     queryFn: () =>
@@ -636,10 +755,31 @@ function ObservationsDrawer(props: {
   return (
     <>
       <div class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={props.onClose} />
-      <aside class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card">
+      <aside
+        aria-labelledby="my-sessions-observations-title"
+        aria-modal="true"
+        class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            // O painel é dono do Esc (mesmo padrão do ConfirmDialog):
+            // `preventDefault` marca isso para quem ouve o Esc no documento.
+            event.preventDefault();
+            props.onClose();
+            return;
+          }
+          // O trap é o mesmo do ConfirmDialog (um só mecanismo); o listener
+          // vive no próprio painel e sai do DOM junto com ele — nada de
+          // trap solto depois que o painel fecha.
+          trapTabFocus(event, drawer);
+        }}
+        ref={drawer}
+        role="dialog"
+      >
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
-            <h2 class="text-sm font-medium">{t(() => m.my_sessions_obs_title())}</h2>
+            <h2 class="text-sm font-medium" id="my-sessions-observations-title">
+              {t(() => m.my_sessions_obs_title())}
+            </h2>
             <p class="truncate text-xs text-muted-foreground">{props.session.session_id}</p>
           </div>
           <Button
@@ -659,9 +799,7 @@ function ObservationsDrawer(props: {
         <Show when={obsQ.isError}>
           <div class="flex flex-col items-start gap-2" role="alert">
             <p class="text-sm text-destructive">
-              {obsQ.error instanceof ApiError
-                ? obsQ.error.message
-                : t(() => m.state_error_title())}
+              {obsQ.error ? engineErrorText(obsQ.error) : t(() => m.state_error_title())}
             </p>
             <Button type="button" variant="outline" onClick={() => void obsQ.refetch()}>
               {t(() => m.state_retry())}

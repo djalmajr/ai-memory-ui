@@ -30,6 +30,7 @@ vi.mock("~/lib/query", () => ({
       refetch: vi.fn(async () => undefined),
     };
   },
+  useInvalidate: () => vi.fn(),
 }));
 
 vi.mock("~/lib/admin-api", () => ({
@@ -54,6 +55,7 @@ vi.mock("~/lib/api", () => ({
 
 vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
+  canAdminWrite: () => true,
   isAdminTier: () => true,
   tier: () => "admin",
 }));

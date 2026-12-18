@@ -1,10 +1,10 @@
 import type { JSX } from "@solidjs/web";
 import { Accessibility, DragDropManager, Draggable, Feedback, PointerSensor } from "@dnd-kit/dom";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button, buttonVariants } from "~/components/button";
-import { ArrowDownUp, Check, ChevronDown, ChevronsUpDown, ChevronUp, GripVertical, PlusCircle, Settings2, Trash2, X } from "~/components/icons";
+import { ArrowDownUp, Check, ChevronDown, ChevronsUpDown, ChevronUp, GripVertical, Loader2, PlusCircle, Settings2, Trash2, X } from "~/components/icons";
 import { Input } from "~/components/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
@@ -13,7 +13,7 @@ import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
 import { TablePager } from "~/components/table-pager";
 import { t } from "~/lib/i18n";
-import { DEFAULT_PAGE_SIZE, pageSlice, type PageSize } from "~/lib/pagination";
+import { DEFAULT_PAGE_SIZE, normalizePageSize, pageSlice, type PageSize } from "~/lib/pagination";
 import { moveCriterion, sortRows, type SortCriterion } from "~/lib/sort";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -27,12 +27,14 @@ export type GridColumn<T> = {
   cell: (item: T) => JSX.Element;
   class?: string;
   filter?: {
-    /** Mensagem do popover quando não há opção alguma (ex.: nenhum agente nas linhas carregadas). */
+    /** Mensagem do popover quando não há opção alguma (ex.: nenhum agente nas linhas carregadas). Opt-in explícito: sem ela, faceta sem opções não aparece (J2-F4). */
     emptyLabel?: string;
     label: string;
     options?: GridOption[];
     value: (item: T) => string;
   };
+  /** O nome acessível vive só para leitores de tela (coluna de ações): o `<th>` mantém o nome, sem texto visível. */
+  headerHidden?: boolean;
   hideable?: boolean;
   id: string;
   label: string;
@@ -47,6 +49,90 @@ export type GridFilter = {
   options: GridOption[];
   value: string;
 };
+
+// Persistência da visão (sessionStorage, uma chave por tabela via
+// `persistKey`). A visão é a ordenação, as colunas ocultas e o tamanho de
+// página — a busca não entra (é assunto da URL). Valor inválido é ignorado
+// sem lançar erro: JSON quebrado, coluna que não existe mais, tamanho fora
+// das opções.
+const VIEW_KEY_PREFIX = "ai-memory-ui.grid-view.";
+
+type PersistedView = {
+  hidden: Record<string, boolean>;
+  pageSize: PageSize;
+  sort: SortCriterion[];
+};
+
+function readPersistedView<T>(
+  persistKey: string | undefined,
+  columns: readonly GridColumn<T>[],
+): PersistedView {
+  const fallback: PersistedView = { hidden: {}, pageSize: DEFAULT_PAGE_SIZE, sort: [] };
+  if (!persistKey) return fallback;
+  let raw: string | null;
+  try {
+    raw = sessionStorage.getItem(VIEW_KEY_PREFIX + persistKey);
+  } catch {
+    return fallback;
+  }
+  if (!raw) return fallback;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return fallback;
+  const record = parsed as Record<string, unknown>;
+
+  const pageSize = normalizePageSize(
+    typeof record.pageSize === "number" ? record.pageSize : Number.NaN,
+  );
+
+  // Ordenação: só critérios de colunas ordenáveis que ainda existem.
+  const sortableIds = new Set(
+    columns.filter((column) => column.sortValue).map((column) => column.id),
+  );
+  const sort: SortCriterion[] = [];
+  if (Array.isArray(record.sort)) {
+    for (const entry of record.sort) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const candidate = entry as Record<string, unknown>;
+      if (typeof candidate.id !== "string" || typeof candidate.desc !== "boolean") continue;
+      if (!sortableIds.has(candidate.id)) continue;
+      sort.push({ desc: candidate.desc, id: candidate.id });
+    }
+  }
+
+  // Colunas ocultas: só colunas ocultáveis que ainda existem. Se todas as
+  // ocultáveis ficarem ocultas, a tabela ficaria sem coluna de dados — o
+  // popover "Colunas" não permite esse estado (F11), então o registro é
+  // ignorado.
+  const hideableIds = columns
+    .filter((column) => column.hideable !== false && column.label)
+    .map((column) => column.id);
+  const hidden: Record<string, boolean> = {};
+  if (typeof record.hidden === "object" && record.hidden !== null && !Array.isArray(record.hidden)) {
+    for (const [id, value] of Object.entries(record.hidden as Record<string, unknown>)) {
+      if (typeof value === "boolean" && hideableIds.includes(id)) hidden[id] = value;
+    }
+  }
+  if (hideableIds.length > 0 && hideableIds.every((id) => hidden[id] === true)) {
+    return { hidden: {}, pageSize, sort };
+  }
+  return { hidden, pageSize, sort };
+}
+
+function writePersistedView(persistKey: string, view: PersistedView): void {
+  try {
+    sessionStorage.setItem(
+      VIEW_KEY_PREFIX + persistKey,
+      JSON.stringify({ hidden: view.hidden, pageSize: view.pageSize, sort: view.sort }),
+    );
+  } catch {
+    // Storage indisponível ou cheio: a visão não persiste, a grade segue.
+  }
+}
 
 function FacetFilter(props: {
   emptyLabel?: string;
@@ -177,6 +263,10 @@ function ChoiceFilter(props: GridFilter) {
 
 export function DataGrid<T>(props: {
   action?: JSX.Element;
+  /** Indicador discreto de carregamento: a grade permanece montada com os
+   *  dados anteriores enquanto a consulta nova não chega (troca de chave com
+   *  `placeholderData: keepPreviousData` nas telas). */
+  busy?: boolean;
   /** Slot in the left toolbar cluster, with the filters. */
   leading?: JSX.Element;
   /** Slot immediately to the left of the Sort button. */
@@ -191,8 +281,18 @@ export function DataGrid<T>(props: {
   emptyFiltered?: string;
   filters?: GridFilter[];
   items: readonly T[];
-  onRow?: (item: T) => void;
+  /** Avisa quando o conjunto visível (pós busca/filtro/ordenação/página) muda. */
+  onVisibleItemsChange?: (items: readonly T[]) => void;
+  /** Abre a linha. O segundo argumento é o `<tr>` clicado/ativado — quem precisa devolver o foco à linha (painéis) guarda o elemento. */
+  onRow?: (item: T, element: HTMLElement) => void;
   pager?: boolean;
+  /** Chave estável da tabela no sessionStorage: a visão (ordenação, colunas
+   *  ocultas e tamanho de página) sobrevive a desmontar/montar, navegação e
+   *  reload. A busca não entra (é assunto da URL). Sem a prop, a grade não
+   *  persiste nada. */
+  persistKey?: string;
+  /** Notifica a busca ativa (digitação e “Limpar”) para a tela espelhar na URL com `replace`. A sincronização vinda de `defaultQuery` (voltar/avançar) não notifica — evita o laço de volta ao roteador. */
+  onQueryChange?: (value: string) => void;
   searchPlaceholder?: string;
   /** Caps the table. It grows with the rows, then the ScrollArea scrolls the body. */
   scrollClass?: string;
@@ -205,21 +305,87 @@ export function DataGrid<T>(props: {
       setQuery(next);
     },
   );
+  // Mudança da busca pelo usuário (digitação e “Limpar”) é anunciada; a vinda
+  // de `defaultQuery` (URL mudou por fora) só sincroniza o sinal.
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    props.onQueryChange?.(value);
+  };
   const [filters, setFilters] = createSignal<Record<string, string[]>>({});
-  const [hidden, setHidden] = createSignal<Record<string, boolean>>({});
+  // A visão entra pelo storage quando há `persistKey` (valor inválido é
+  // ignorado — `readPersistedView`). A leitura inicial é um snapshot de uma
+  // só vez: props é reativo e ler no corpo do componente sem rastreio avisa
+  // (STRICT_READ_UNTRACKED) — `untrack` marca a intenção; trocas futuras de
+  // `persistKey` são rastreadas pelo efeito abaixo.
+  const initialView = untrack(() => readPersistedView(props.persistKey, props.columns));
+  const [hidden, setHidden] = createSignal<Record<string, boolean>>(initialView.hidden);
   // Ordenação por várias colunas: a lista vale de cima para baixo, o primeiro
   // critério é o principal e os seguintes desempatam na ordem.
-  const [sort, setSort] = createSignal<SortCriterion[]>([]);
+  const [sort, setSort] = createSignal<SortCriterion[]>(initialView.sort);
   const [sortAnnouncement, setSortAnnouncement] = createSignal("");
   const [sortOpen, setSortOpen] = createSignal(false);
   const [columnsOpen, setColumnsOpen] = createSignal(false);
   const [page, setPage] = createSignal(1);
-  const [pageSize, setPageSize] = createSignal<PageSize>(DEFAULT_PAGE_SIZE);
+  const [pageSize, setPageSize] = createSignal<PageSize>(initialView.pageSize);
+
+  // Persistência da visão: grava a cada mudança (inclusive a inicial). Na
+  // troca de `persistKey` (navegação entre escopos com a grade ainda
+  // montada), a visão do destino é lida do storage — a visão antiga já foi
+  // gravada a cada mudança sua.
+  let viewKey = untrack(() => props.persistKey);
+  let skipWriteAfterKeyChange = false;
+  createEffect(
+    () => ({ columns: props.columns, key: props.persistKey }),
+    ({ columns, key }) => {
+      if (key === viewKey) return;
+      viewKey = key;
+      // Escrita de sinal é escalonada: o efeito de gravação abaixo, no mesmo
+      // flush, ainda leria a visão velha — pula essa corrida e grava a visão
+      // nova quando o reset valer.
+      skipWriteAfterKeyChange = true;
+      const view = readPersistedView(key, columns);
+      setHidden(view.hidden);
+      setSort(view.sort);
+      setPageSize(view.pageSize);
+    },
+  );
+
+  createEffect(
+    () => ({ hidden: hidden(), key: props.persistKey, pageSize: pageSize(), sort: sort() }),
+    (view) => {
+      if (!view.key) return;
+      if (skipWriteAfterKeyChange) {
+        skipWriteAfterKeyChange = false;
+        return;
+      }
+      writePersistedView(view.key, view);
+    },
+  );
+
+  const facetOptions = (column: GridColumn<T>): GridOption[] =>
+    column.filter?.options ??
+    Array.from(new Set(props.items.map((item) => column.filter?.value(item) ?? ""))).map((value) => ({
+      label: value,
+      value,
+    }));
+  // Faceta sem opções não aparece (J2-F4): um chip que só abriria o painel
+  // vazio é ruído. `emptyLabel` é o opt-in que mantém o chip com a mensagem
+  // própria da tela (ex.: my-sessions “Nenhum agente”).
+  const facetColumns = () =>
+    props.columns.filter(
+      (column) =>
+        column.filter &&
+        (column.filter.emptyLabel !== undefined || facetOptions(column).length > 0),
+    );
 
   const searchable = () => props.columns.some((column) => column.search);
   const sortable = () => props.columns.filter((column) => column.sortValue);
   const hideable = () => props.columns.filter((column) => column.hideable !== false && column.label);
   const shown = () => props.columns.filter((column) => !hidden()[column.id]);
+  // F11: colunas ocultáveis visíveis agora. Se resta só uma, ela trava no
+  // popover "Colunas" (marcada + desabilitada) — a tabela nunca fica sem
+  // coluna de dados.
+  const visibleHideable = () => hideable().filter((column) => !hidden()[column.id]);
 
   const filtered = () => {
     const text = query().trim().toLowerCase();
@@ -253,6 +419,16 @@ export function DataGrid<T>(props: {
   const paged = () => props.pager !== false;
   const visible = () => (paged() ? pageSlice(sorted(), page(), pageSize()) : sorted());
   const filtering = () => query().trim().length > 0 || Object.values(filters()).some((selected) => selected.length > 0);
+
+  // F7: expõe o conjunto visível para quem precisa reagir quando um item sai
+  // da grade pelo filtro (ex.: fechar o painel de observações da sessão que
+  // deixou de estar listada). O compute só lê `visible()`; o apply despacha.
+  createEffect(
+    () => visible(),
+    (items) => {
+      props.onVisibleItemsChange?.(items);
+    },
+  );
 
   createEffect(
     () => ({ filters: filters(), query: query(), sort: sort() }),
@@ -483,23 +659,17 @@ export function DataGrid<T>(props: {
               class="h-8 w-48 sm:w-56"
               placeholder={props.searchPlaceholder ?? t(() => m.table_search())}
               value={query()}
-              onInput={(event) => setQuery(event.currentTarget.value)}
+              onInput={(event) => changeQuery(event.currentTarget.value)}
             />
           </Show>
           {props.leading}
           <For each={props.filters ?? []}>{(filter) => <ChoiceFilter {...filter} />}</For>
-          <For each={props.columns.filter((column) => column.filter)}>
+          <For each={facetColumns()}>
             {(column) => (
               <FacetFilter
                 emptyLabel={column.filter?.emptyLabel}
                 label={column.filter?.label ?? column.label}
-                options={
-                  column.filter?.options ??
-                  Array.from(new Set(props.items.map((item) => column.filter?.value(item) ?? ""))).map((value) => ({
-                    label: value,
-                    value,
-                  }))
-                }
+                options={facetOptions(column)}
                 selected={filters()[column.id] ?? []}
                 onChange={(selected) => setFilters((current) => ({ ...current, [column.id]: selected }))}
               />
@@ -511,7 +681,7 @@ export function DataGrid<T>(props: {
               type="button"
               variant="outline"
               onClick={() => {
-                setQuery("");
+                changeQuery("");
                 setFilters({});
               }}
             >
@@ -521,6 +691,11 @@ export function DataGrid<T>(props: {
           </Show>
         </div>
         <div class="flex items-center gap-2">
+          <Show when={props.busy}>
+            <span aria-hidden="true" class="inline-flex items-center text-muted-foreground">
+              <Loader2 class="animate-spin" size={14} />
+            </span>
+          </Show>
           {props.trailing}
           {props.beforeSort}
           <PopoverRoot gutter={4} open={sortOpen()} placement="bottom-end" onOpenChange={setSortOpen}>
@@ -658,10 +833,14 @@ export function DataGrid<T>(props: {
                 <For each={hideable()}>
                   {(column) => {
                     const visible = () => !hidden()[column.id];
+                    // F11: a última coluna ocultável visível não pode ser
+                    // escondida (fica marcada e desabilitada).
+                    const locked = () => visible() && visibleHideable().length === 1;
                     return (
                       <button
-                        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted"
+                        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
                         data-checked={visible() ? "" : undefined}
+                        disabled={locked()}
                         type="button"
                         onClick={() => setHidden((current) => ({ ...current, [column.id]: visible() }))}
                       >
@@ -677,7 +856,7 @@ export function DataGrid<T>(props: {
           {props.action}
         </div>
       </div>
-      <div class="overflow-hidden rounded-md border border-hairline">
+      <div aria-busy={props.busy ? "true" : undefined} class="overflow-hidden rounded-md border border-hairline">
         <Table class={props.tableClass} scrollClass={props.scrollClass}>
           <TableHeader class={props.scrollClass ? "sticky top-0 z-10 bg-content-bg [&_th]:bg-content-bg" : undefined}>
             <TableRow>
@@ -693,9 +872,13 @@ export function DataGrid<T>(props: {
                       <Show
                         when={column.sortValue}
                         fallback={
-                          <span class="-ml-1.5 inline-flex h-8 max-w-full items-center truncate px-2" title={column.label}>
-                            {column.label}
+                          column.headerHidden ? (
+                            <span class="sr-only">{column.label}</span>
+                          ) : (
+                            <span class="-ml-1.5 inline-flex h-8 max-w-full items-center truncate px-2" title={column.label}>
+                              {column.label}
                           </span>
+                            )
                         }
                       >
                         <button
@@ -707,7 +890,7 @@ export function DataGrid<T>(props: {
                             else cycleColumnSort(column.id);
                           }}
                         >
-                          <span class="truncate">{column.label}</span>
+                          <span class={column.headerHidden ? "sr-only" : "truncate"}>{column.label}</span>
                           <Show when={criterion() !== undefined && sort().length > 1}>
                             <span class="text-xs text-muted-foreground tabular-nums">
                               {criterionIndex() + 1}
@@ -749,7 +932,25 @@ export function DataGrid<T>(props: {
             >
               <For each={visible()}>
                 {(item) => (
-                  <TableRow class={props.onRow ? "cursor-pointer" : undefined} onClick={() => props.onRow?.(item)}>
+                  <TableRow
+                    class={cn(
+                      props.onRow && "cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    )}
+                    onClick={(event) => {
+                      const row = event.currentTarget as HTMLElement;
+                      props.onRow?.(item, row);
+                    }}
+                    onKeyDown={(event) => {
+                      // Teclado na própria linha (não em um controle interno):
+                      // Enter ou Espaço abrem, como um botão (r6b-F7).
+                      if (!props.onRow || event.target !== event.currentTarget) return;
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        props.onRow(item, event.currentTarget as HTMLElement);
+                      }
+                    }}
+                    tabindex={props.onRow ? 0 : undefined}
+                  >
                     <For each={shown()}>
                       {(column) => <TableCell class={column.class}>{column.cell(item)}</TableCell>}
                     </For>

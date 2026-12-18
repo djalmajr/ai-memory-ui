@@ -1,9 +1,11 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal, onSettled } from "solid-js";
+import { exclusive, exclusiveBy } from "~/lib/exclusive";
+import { Show, Switch, Match, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw } from "~/components/icons";
@@ -28,6 +30,7 @@ import type { AdminUser, UserWithPassword } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { canManageUsers, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
@@ -40,7 +43,10 @@ type Dialog =
   | { kind: "expire"; user: AdminUser }
   | { kind: "secret"; username: string; password: string };
 
-export function UsersScreen() {
+export function UsersScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const allowed = () => canManageUsers(tier());
 
   return (
@@ -52,7 +58,7 @@ export function UsersScreen() {
       level="server"
     >
       <Show when={allowed()} fallback={<Forbidden />}>
-        <UsersBody />
+        <UsersBody {...props} />
       </Show>
     </Shell>
   );
@@ -161,32 +167,111 @@ function UserRowActions(props: {
   );
 }
 
-export function UsersBody() {
+export function UsersBody(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const q = useQuery(() => ({
     queryKey: ["admin", "users"],
     queryFn: adminUsers,
   }));
 
   const [dialog, setDialog] = createSignal<Dialog | null>(null);
-  const [busy, setBusy] = createSignal<string | null>(null);
+  // Usuários com escrita em voo. Um conjunto, não um nome só: com a trava por
+  // chave, duas linhas podem estar em voo ao mesmo tempo, e o `finally` de
+  // uma não pode liberar o indicador da outra (revisão rodada 2, F2).
+  const [busySet, setBusySet] = createSignal<ReadonlySet<string>>(new Set());
+  const isBusy = (username: string) => busySet().has(username);
+  const markBusy = (username: string) => setBusySet((prev) => new Set(prev).add(username));
+  const clearBusy = (username: string) =>
+    setBusySet((prev) => {
+      const next = new Set(prev);
+      next.delete(username);
+      return next;
+    });
   const [rowError, setRowError] = createSignal<string | null>(null);
 
   const rows = () => q.data ?? [];
 
   const close = () => setDialog(null);
 
-  const enable = async (user: AdminUser) => {
-    setBusy(user.username);
-    setRowError(null);
+  // Travas compartilhadas (`exclusive`/`exclusiveBy`) das ações de escrita: o
+  // sinal `busy` só desabilita os botões depois do flush, e a guarda
+  // `props.pending` do `ConfirmNameDialog` lê o sinal escalonado — um
+  // segundo clique no mesmo tick repetia a escrita (criar/editar usuário,
+  // habilitar, restaurar, resetar senha, expirar, desabilitar). Os adapters
+  // nos `onConfirm` dos diálogos mantêm o tipo `() => Promise<void>`.
+  // `enable`/`runRevive` são ações de linha da grade (o botão só desabilita
+  // na própria linha): a trava é por usuário (`exclusiveBy`), para que uma
+  // linha em voo não descarte a ação de outra linha (revisão F1). Os demais
+  // passam por diálogo modal — um alvo por vez, trava única basta.
+  const enable = exclusiveBy(
+    async (user: AdminUser) => {
+      markBusy(user.username);
+      setRowError(null);
+      try {
+        await adminEnableUser(user.username);
+        await q.refetch();
+      } catch (error) {
+        // B-F6: a recusa do engine sai localizada (engineErrorText).
+        setRowError(engineErrorText(error));
+      } finally {
+        clearBusy(user.username);
+      }
+    },
+    (user) => user.username,
+  );
+
+  const runRevive = exclusiveBy(
+    async (username: string) => {
+      markBusy(username);
+      try {
+        await adminReviveUser(username);
+        await q.refetch();
+      } finally {
+        clearBusy(username);
+      }
+    },
+    (username) => username,
+  );
+
+  const runResetPassword = exclusive(async (username: string) => {
+    markBusy(username);
     try {
-      await adminEnableUser(user.username);
+      const result = await adminResetUserPassword(username);
       await q.refetch();
-    } catch (error) {
-      setRowError(error instanceof ApiError ? error.message : String(error));
+      const pw = result.temporary_password || result.password || "";
+      if (pw) {
+        setDialog({ kind: "secret", username, password: pw });
+      } else {
+        close();
+      }
     } finally {
-      setBusy(null);
+      clearBusy(username);
     }
-  };
+  });
+
+  const runExpireUser = exclusive(async (username: string) => {
+    markBusy(username);
+    try {
+      await adminExpireUser(username);
+      await q.refetch();
+      close();
+    } finally {
+      clearBusy(username);
+    }
+  });
+
+  const runDisableUser = exclusive(async (username: string) => {
+    markBusy(username);
+    try {
+      await adminDisableUser(username);
+      await q.refetch();
+      close();
+    } finally {
+      clearBusy(username);
+    }
+  });
 
   return (
     <div class="flex flex-col gap-4">
@@ -211,7 +296,7 @@ export function UsersBody() {
         <div class="flex flex-col items-center gap-2">
           <EmptyState
             title={t(() => m.state_error_title())}
-            body={q.error instanceof ApiError ? q.error.message : t(() => m.state_error_title())}
+            body={q.error ? engineErrorText(q.error) : t(() => m.state_error_title())}
           />
           <Button variant="outline" onClick={() => void q.refetch()}>
             {t(() => m.state_retry())}
@@ -232,6 +317,10 @@ export function UsersBody() {
             </Button>
           }
           empty={t(() => m.users_empty_body())}
+          defaultQuery={props.query}
+          onQueryChange={props.onQueryChange}
+          persistKey="users"
+          emptyFiltered={t(() => m.table_no_results())}
           items={rows()}
           searchPlaceholder={t(() => m.users_col_username())}
           columns={[
@@ -308,7 +397,7 @@ export function UsersBody() {
               hideable: false,
               cell: (user) => (
                 <UserRowActions
-                  busy={busy() === user.username}
+                  busy={isBusy(user.username)}
                   disabled={user.disabled_at !== null}
                   lastRoot={isLastActiveRoot(user, rows())}
                   onDisable={() => setDialog({ kind: "disable", user })}
@@ -316,12 +405,7 @@ export function UsersBody() {
                   onEnable={() => void enable(user)}
                   onExpire={() => setDialog({ kind: "expire", user })}
                   onReset={() => setDialog({ kind: "reset-password", user })}
-                  onRevive={() => {
-                    setBusy(user.username);
-                    void adminReviveUser(user.username)
-                      .then(() => q.refetch())
-                      .finally(() => setBusy(null));
-                  }}
+                  onRevive={() => void runRevive(user.username)}
                 />
               ),
             },
@@ -376,26 +460,10 @@ export function UsersBody() {
               target={d.user.username}
               confirmLabel={t(() => m.users_action_reset_password())}
               destructive
-              pending={busy() === d.user.username}
+              pending={isBusy(d.user.username)}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.user.username);
-                try {
-                  const result = await adminResetUserPassword(d.user.username);
-                  await q.refetch();
-                  const pw = result.temporary_password || result.password || "";
-                  if (pw) {
-                    setDialog({
-                      kind: "secret",
-                      username: d.user.username,
-                      password: pw,
-                    });
-                  } else {
-                    close();
-                  }
-                } finally {
-                  setBusy(null);
-                }
+                await runResetPassword(d.user.username);
               }}
             />
           );
@@ -412,17 +480,10 @@ export function UsersBody() {
               target={d.user.username}
               confirmLabel={t(() => m.users_action_expire())}
               destructive
-              pending={busy() === d.user.username}
+              pending={isBusy(d.user.username)}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.user.username);
-                try {
-                  await adminExpireUser(d.user.username);
-                  await q.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runExpireUser(d.user.username);
               }}
             />
           );
@@ -439,17 +500,10 @@ export function UsersBody() {
               target={d.user.username}
               confirmLabel={t(() => m.users_action_disable())}
               destructive
-              pending={busy() === d.user.username}
+              pending={isBusy(d.user.username)}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.user.username);
-                try {
-                  await adminDisableUser(d.user.username);
-                  await q.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runDisableUser(d.user.username);
               }}
             />
           );
@@ -473,31 +527,41 @@ export function UsersBody() {
 }
 
 function StatusCell(props: { user: AdminUser }) {
-  if (props.user.disabled_at !== null && props.user.disabled_at !== undefined) {
-    return (
-      <Badge variant="error" class="w-fit">
-        {t(() => m.users_status_disabled())}
-      </Badge>
-    );
-  }
-  if (!props.user.has_password) {
-    return (
-      <Badge variant="outline" class="w-fit">
-        {t(() => m.users_status_api_only())}
-      </Badge>
-    );
-  }
-  if (props.user.must_change_password) {
-    return (
-      <Badge variant="secondary" class="w-fit border-warning-foreground text-warning-foreground">
-        {t(() => m.users_status_must_change())}
-      </Badge>
-    );
-  }
+  // D2 (fatia #32a): ler `props.user` no corpo do componente é snapshot — o
+  // dev do Solid avisa `STRICT_READ_UNTRACKED` — e o ramo ficava congelado no
+  // primeiro render: o refetch do disable/enable trazia o dado novo, mas o
+  // badge não mudava. A leitura num memo faz o ramo seguir as props.
+  const status = createMemo(() => {
+    if (props.user.disabled_at !== null && props.user.disabled_at !== undefined) {
+      return "disabled";
+    }
+    if (!props.user.has_password) return "api_only";
+    if (props.user.must_change_password) return "must_change";
+    return "active";
+  });
   return (
-    <Badge variant="success" class="w-fit">
-      {t(() => m.users_status_active())}
-    </Badge>
+    <Switch>
+      <Match when={status() === "disabled"}>
+        <Badge variant="error" class="w-fit">
+          {t(() => m.users_status_disabled())}
+        </Badge>
+      </Match>
+      <Match when={status() === "api_only"}>
+        <Badge variant="outline" class="w-fit">
+          {t(() => m.users_status_api_only())}
+        </Badge>
+      </Match>
+      <Match when={status() === "must_change"}>
+        <Badge variant="secondary" class="w-fit border-warning-foreground text-warning-foreground">
+          {t(() => m.users_status_must_change())}
+        </Badge>
+      </Match>
+      <Match when={status() === "active"}>
+        <Badge variant="success" class="w-fit">
+          {t(() => m.users_status_active())}
+        </Badge>
+      </Match>
+    </Switch>
   );
 }
 
@@ -612,10 +676,13 @@ function CreateUserDialog(props: {
   const [duplicate, setDuplicate] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
 
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava): um segundo submit
+  // no mesmo tick, com a primeira escrita em voo, também tem o default
+  // prevenido — sem isso o navegador faria GET do formulário e recarregaria a
+  // página (revisão F3).
+  const submit = exclusive(async () => {
     const value = username().trim();
-    if (!value || pending()) return;
+    if (!value) return;
     setPending(true);
     setDuplicate(false);
     setFormError(null);
@@ -635,15 +702,16 @@ function CreateUserDialog(props: {
         setDuplicate(true);
         return;
       }
-      setFormError(error instanceof ApiError ? error.message : String(error));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setFormError(engineErrorText(error));
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.users_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.users_field_username())}
@@ -730,9 +798,9 @@ function EditUserDialog(props: {
   const [pending, setPending] = createSignal(false);
   const [formError, setFormError] = createSignal<string | null>(null);
 
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
-    if (pending()) return;
+  // O `preventDefault` fica no `onSubmit` (fora da trava), como no
+  // `CreateUserDialog` (revisão F3).
+  const submit = exclusive(async () => {
     setPending(true);
     setFormError(null);
     try {
@@ -743,15 +811,16 @@ function EditUserDialog(props: {
       });
       props.onUpdated();
     } catch (error) {
-      setFormError(error instanceof ApiError ? error.message : String(error));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setFormError(engineErrorText(error));
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.users_field_name())}
@@ -808,57 +877,6 @@ function EditUserDialog(props: {
           </Button>
         </div>
       </form>
-    </Modal>
-  );
-}
-
-function ConfirmNameDialog(props: {
-  title: string;
-  body: string;
-  target: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  pending?: boolean;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [error, setError] = createSignal<string | null>(null);
-
-  const submit = async () => {
-    if (props.pending) return;
-    setError(null);
-    try {
-      await props.onConfirm();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
-    }
-  };
-
-  return (
-    <Modal title={props.title} onClose={props.onClose}>
-      <div class="flex flex-col gap-4">
-        <p class="text-xs text-muted-foreground">{props.body}</p>
-        <Show when={error()}>
-          {(message) => (
-            <p class="text-xs text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={props.onClose}>
-            {t(() => m.users_cancel())}
-          </Button>
-          <Button
-            type="button"
-            variant={props.destructive ? "destructive" : "default"}
-            disabled={props.pending}
-            onClick={() => void submit()}
-          >
-            {props.confirmLabel}
-          </Button>
-        </div>
-      </div>
     </Modal>
   );
 }

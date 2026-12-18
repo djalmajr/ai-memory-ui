@@ -1,14 +1,14 @@
 /* @refresh reload */
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { RouterProvider, createRouter } from '@tanstack/solid-router'
+import { RouterProvider } from '@tanstack/solid-router'
 import './index.css'
 import { clearLegacyCredential } from './lib/auth'
+import { stripLegacyWebPrefix } from './lib/web-prefix'
+import { createAppRouter } from './router'
 import { Errored, Loading } from 'solid-js'
 import { render } from '@solidjs/web'
-import { routeTree } from './routeTree.gen'
 
 clearLegacyCredential()
-
 
 const root = document.getElementById('root')
 const queryClient = new QueryClient({
@@ -35,16 +35,28 @@ const baseEl = document.querySelector('base')
 const basepath = baseEl
   ? new URL(baseEl.href).pathname.replace(/\/+$/, '') || undefined
   : undefined
-const router = createRouter({
-  basepath,
-  defaultPreload: 'intent',
-  // Scroll restoration keyed by pathname so F5/refresh (or a soft back) lands at
-  // the position the reader was at, not the top. TanStack Router persists the
-  // y-offset under this key in sessionStorage and replays it on hydration.
-  getScrollRestorationKey: (location) => location.pathname,
-  routeTree,
-  scrollRestoration: true,
-})
+
+// F1: quando o engine serve o app na raiz da origem (`<base href="/">`, sem
+// `AI_MEMORY_BASE_PATH`), URLs legadas/externas `/web…` precisam abrir as
+// mesmas telas das da raiz. Reescreve o URL (preservando query e hash) antes
+// de o router ler a location. Com `<base href="/web">` o router já roda sob
+// `/web` e isto NÃO deve disparar (basepath !== undefined).
+if (basepath === undefined) {
+  const normalized = stripLegacyWebPrefix(
+    window.location.pathname,
+    window.location.search,
+    window.location.hash,
+  )
+  if (normalized !== null) {
+    window.history.replaceState(window.history.state, '', normalized)
+  }
+}
+
+// F3 (rodada 2): a criação do roteador — com todas as opções (escrita da
+// busca sem aspas, parse próprio da busca, scroll restoration) — vive em
+// `src/router.ts`, testada por `src/router.test.tsx` com histórico de
+// memória. O basepath continua vindo do `<base href>` injetado pelo engine.
+const router = createAppRouter({ basepath })
 
 declare module '@tanstack/solid-router' {
   interface Register {

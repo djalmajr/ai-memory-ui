@@ -143,6 +143,39 @@ describe("ProjectFilter: gatilho de select na barra da grade", () => {
     dispose();
   });
 
+  // F3 (rodada 3): abrir o seletor com um projeto selecionado que NÃO é o
+  // primeiro — o destaque (cursor do teclado) abre sobre a seleção,
+  // senão o Enter sem seta trocaria o projeto para o primeiro da lista. O
+  // mutante da revisão (`setHighlight(idx >= 0 ? idx : 0)` →
+  // `setHighlight(0)`) deixa o destaque sempre em 0 e este teste falha.
+  it("abre com o destaque no projeto selecionado quando a seleção não é a primeira", async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this.id);
+    });
+    const chosen: string[] = [];
+    const projects = [project(0), project(1), project(2)];
+    const { dispose } = setup(projects, keyOf(projects[1]), (key) => chosen.push(key));
+    await tick();
+    const input = await openChip();
+    await tick();
+
+    // O item rolado ao abrir é o selecionado (índice 1), não o primeiro —
+    // o destaque abriu sobre a seleção.
+    expect(scrolled.at(-1), "destaque rolado ao abrir").toBe("my-sessions-project-option-1");
+    // O item em destaque é o selecionado (classe de destaque da barra).
+    const selected = document.querySelector('[role="option"][aria-selected="true"]');
+    expect(selected?.id).toBe("my-sessions-project-option-1");
+    expect(selected?.className).toContain("bg-accent/60");
+
+    // Enter sem seta escolhe o projeto em destaque — o selecionado de
+    // volta, não o primeiro da lista (com o mutante, escolheria o 0).
+    keydown(input, "Enter");
+    await tick();
+    expect(chosen).toEqual([keyOf(projects[1])]);
+    dispose();
+  });
+
   it("Enter escolhe o projeto destacado e fecha a lista", async () => {
     const chosen: string[] = [];
     const projects = [project(0), project(1), project(2)];
@@ -295,6 +328,32 @@ describe("ProjectFilter: gatilho de select na barra da grade", () => {
     await tick();
 
     expect(document.activeElement).toBe(next);
+    dispose();
+  });
+
+  // F3: o rótulo do gatilho tem de acompanhar o projeto selecionado mesmo
+  // quando o chip NÃO é remontado (a consulta do projeto destino já vem do
+  // cache e a grade não troca de estado). O bug original: o `value` era
+  // ligado uma única vez na montagem, então o rótulo ficava para trás
+  // ("grade troca, rótulo fica para trás" — R2-F1).
+  it("o rótulo do gatilho acompanha o projeto quando o value muda sem remontar o chip", async () => {
+    const projects = [
+      project(0, { workspace_name: "ws", project_name: "alpha" }),
+      project(1, { workspace_name: "ws", project_name: "beta" }),
+    ];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [value, setValue] = createSignal<string | null>(keyOf(projects[0]));
+    // Chip inline como na tela: lê o sinal no render do chip.
+    const Chip = () => <ProjectFilter projects={projects} value={value()} onChange={() => {}} />;
+    const dispose = render(() => <Chip />, host);
+    await tick();
+    const trigger = () => document.querySelector<HTMLElement>("#my-sessions-project")!;
+    expect(trigger().textContent).toContain("alpha");
+    setValue(keyOf(projects[1]));
+    await tick();
+    await tick();
+    expect(trigger().textContent).toContain("beta");
     dispose();
   });
 });

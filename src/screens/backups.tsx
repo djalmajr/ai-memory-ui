@@ -2,56 +2,28 @@ import { useQuery } from "~/lib/query";
 import { Show, createSignal, onSettled } from "solid-js";
 
 import { Button } from "~/components/button";
-import { CircleHelp } from "~/components/icons";
 import { DataGrid } from "~/components/data-grid";
+import { HelpPopover } from "~/components/help-popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { adminBackup, adminCheckpoints } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
-import { canMutate, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, tier } from "~/lib/auth";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
 // Backups (B9). A lista é `GET /admin/checkpoints` — commits git do wiki, não
-// dumps do SQLite. Restore completo NÃO tem rota: o botão só explica o CLI.
-
-function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
+// dumps do SQLite. O restore do servidor inteiro é pela CLI (`ai-memory
+// restore`); o botão da toolbar só explica os dois caminhos (J3-F4/J6-F7).
 
 function BackupsHelp() {
-  const [open, setOpen] = createSignal(false);
-  const id = "backups-help";
   return (
-    <div class="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <Button
-        aria-describedby={id}
-        aria-label={t(() => m.backups_help())}
-        size="icon-xs"
-        type="button"
-        variant="ghost"
-        onBlur={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-      >
-        <CircleHelp />
-      </Button>
-      <div
-        class={
-          open()
-            ? "absolute top-full left-0 z-50 mt-1.5 flex w-80 flex-col gap-2 rounded-md bg-foreground px-3 py-2 text-xs text-background shadow-md"
-            : "sr-only"
-        }
-        id={id}
-        role="tooltip"
-      >
-        <p>{t(() => m.backups_git_note())}</p>
-        <p>{t(() => m.backups_lifecycle())}</p>
-      </div>
-    </div>
+    <HelpPopover label={t(() => m.backups_help())}>
+      <p>{t(() => m.backups_git_note())}</p>
+      <p>{t(() => m.backups_lifecycle())}</p>
+    </HelpPopover>
   );
 }
 
@@ -66,7 +38,10 @@ function saveBlob(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function BackupsScreen() {
+export function BackupsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const q = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
@@ -87,7 +62,7 @@ export function BackupsScreen() {
       saveBlob(blob, filename);
       setDownloadedAs(filename);
     } catch (error) {
-      setDownloadError(failMessage(error));
+      setDownloadError(engineErrorText(error));
     } finally {
       setDownloading(false);
     }
@@ -125,7 +100,7 @@ export function BackupsScreen() {
       <Show when={q.isError}>
         <div class="flex flex-col items-start gap-2" role="alert">
           <p class="text-sm font-medium">{t(() => m.state_error_title())}</p>
-          <p class="text-sm text-destructive">{failMessage(q.error)}</p>
+          <p class="text-sm text-destructive">{engineErrorText(q.error)}</p>
           <Button type="button" variant="outline" onClick={() => void q.refetch()}>
             {t(() => m.state_retry())}
           </Button>
@@ -139,7 +114,7 @@ export function BackupsScreen() {
                   {t(() => m.backups_restore())}
                 </Button>
                 <Button
-                  disabled={downloading() || !canMutate(tier())}
+                  disabled={downloading() || !canAdminWrite(tier())}
                   type="button"
                   onClick={() => void download()}
                 >
@@ -147,7 +122,11 @@ export function BackupsScreen() {
                 </Button>
               </>
             }
+            defaultQuery={props.query}
             empty={t(() => m.backups_empty_body())}
+            emptyFiltered={t(() => m.table_no_results())}
+            onQueryChange={props.onQueryChange}
+            persistKey="backups"
             items={items()}
             columns={[
               {

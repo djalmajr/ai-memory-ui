@@ -1,5 +1,5 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
 import { CircleHelp } from "~/components/icons";
@@ -13,8 +13,8 @@ import {
 import type { AdminProjectSummary, AgentSessionCount } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import * as m from "~/paraglide/messages";
-
 // Sessões por agente (nível servidor).
 //
 // `GET /admin/open-sessions` exige workspace + project + um AgentKind
@@ -29,10 +29,14 @@ import * as m from "~/paraglide/messages";
 
 type SinceDays = 0 | 7 | 30;
 
+/** `?period=` válido; fora disso (ou ausente) vale o padrão da tela (7). */
+function periodToDays(period: string | undefined): SinceDays {
+  return period === "0" || period === "30" ? (Number(period) as SinceDays) : 7;
+}
+
 function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText).
+  return engineErrorText(error);
 }
 
 function SessionsHelp() {
@@ -139,14 +143,56 @@ async function loadProjectAgents(
   }
 }
 
-export function SessionsByAgentScreen() {
-  const [sinceDays, setSinceDays] = createSignal<SinceDays>(7);
+export function SessionsByAgentScreen(props: {
+  onPeriodChange?: (period: string) => void;
+  onQueryChange?: (q: string) => void;
+  period?: string;
+  query?: string;
+}) {
+  // O Período vive na URL (`?period=`, J7-F6/J7-F7): a URL é a fonte quando
+  // chega de fora (abrir o link, voltar), o seletor espelha para ela.
+  const [sinceDays, setSinceDays] = createSignal<SinceDays>(periodToDays(props.period));
+  createEffect(
+    () => props.period,
+    (period) => {
+      setSinceDays(periodToDays(period));
+    },
+  );
+  const changePeriod = (value: string) => {
+    setSinceDays(Number(value) as SinceDays);
+    props.onPeriodChange?.(value);
+  };
   const q = useQuery(() => ({
     queryKey: ["admin", "sessions-by-agent", sinceDays()],
     queryFn: () => loadAgentAggregates(sinceDays()),
   }));
 
-  const rows = () => q.data ?? [];
+  // Trocar o Período muda a chave da consulta. Em solid-query v6-rc o
+  // `placeholderData` na forma de função (`keepPreviousData`) computa do
+  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
+  // permanece montada com as linhas anteriores enquanto a chave nova
+  // carrega (a busca e a ordenação não zeram na troca — decisão 1 do brief
+  // A1; IDs J1-F4/J7-F4).
+  // F7 (rodada 2): a retenção vale só para o MESMO período (a chave da
+  // consulta) — o dado fica guardado com a chave do período e só é usado
+  // quando a chave guardada é igual à atual. Trocar o período não mostra mais
+  // as linhas do período anterior sob o seletor novo enquanto a nova carga não
+  // chega.
+  const [heldRows, setHeldRows] = createSignal<
+    { key: string; rows: readonly AgentAggregate[] } | undefined
+  >(undefined);
+  createEffect(
+    () => ({ key: String(sinceDays()), rows: q.data }),
+    (held) => {
+      if (held.rows !== undefined) setHeldRows(held);
+    },
+  );
+  const heldForPeriod = (): readonly AgentAggregate[] | undefined => {
+    const held = heldRows();
+    return held !== undefined && held.key === String(sinceDays()) ? held.rows : undefined;
+  };
+
+  const rows = () => q.data ?? heldForPeriod() ?? [];
 
   return (
     <Shell
@@ -156,7 +202,10 @@ export function SessionsByAgentScreen() {
       help={<SessionsHelp />}
       level="server"
     >
-      <Show when={!q.isPending} fallback={<LoadingBlock />}>
+      <Show
+        when={!(q.isPending && q.data === undefined && heldForPeriod() === undefined)}
+        fallback={<LoadingBlock />}
+      >
         <Show
           when={!(q.isError && q.data === undefined)}
           fallback={
@@ -167,7 +216,10 @@ export function SessionsByAgentScreen() {
           }
         >
           <DataGrid
-            empty={t(() => m.sessions_empty_body())}
+            busy={q.isPending}
+            defaultQuery={props.query}
+            empty={t(() => (sinceDays() === 0 ? m.sessions_empty_no_period() : m.sessions_empty_body()))}
+            emptyFiltered={t(() => m.table_no_results())}
             filters={[
               {
                 label: t(() => m.sessions_period_label()),
@@ -177,10 +229,12 @@ export function SessionsByAgentScreen() {
                   { label: t(() => m.sessions_period_30()), value: "30" },
                   { label: t(() => m.sessions_period_all()), value: "0" },
                 ],
-                onChange: (value) => setSinceDays(Number(value) as SinceDays),
+                onChange: changePeriod,
               },
             ]}
             items={rows()}
+            onQueryChange={props.onQueryChange}
+            persistKey="sessions"
             columns={[
               {
                 id: "agent",

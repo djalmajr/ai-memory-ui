@@ -16,10 +16,10 @@ toda a validação roda localmente, antes do PR.
 - Node fixado em 24.23.0 (`.tool-versions` e `engines` no `package.json`):
   `node --version` → `v24.23.0`.
 - Dependências instaladas: `npm ci`.
-- Browser gerenciado do Playwright: `npx playwright install chromium` — a suíte
-  de fixtures (`npm run test:e2e`) roda neste Chromium (não no Chrome do
+- Browser Chromium pinado do `@e2e-dev/web`: `npx @e2e-dev/web install` — as
+  suítes da CLI e2e (itens 5–7) rodam neste Chromium (não no Chrome do
   sistema) e o `npm ci` não baixa browsers; sem ele o gate quebra antes do
-  primeiro teste.
+  primeiro teste (uma run também instala o browser que faltar).
 - Para a CLI e2e: engine real de pé pelo harness e seed fresco —
   `npm run e2e:engine -- up` e `npm run e2e:engine -- seed` (credenciais só
   em `.tmp/e2e-engine/credentials.json`, ignorado, modo 600).
@@ -31,21 +31,32 @@ toda a validação roda localmente, antes do PR.
   `index.html` são mais novos que o dist. Reset total da árvore:
   `npm run e2e:engine -- down -v` (ou `reset`) — derruba o container e
   remove o volume do projeto desta árvore; `down` sem `-v` só derruba.
-- Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`,
-  `playwright-report/`), rode `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as senhas do seed nos
-  textos de `.e2e/`/`test-results/`/`playwright-report/`, remove capturas
-  de tela, traces e diretórios `sessions/`.
+- Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`), rode
+  `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as
+  senhas do seed nos textos de `.e2e/`/`test-results/`, remove capturas de
+  tela, traces e diretórios `sessions/`.
 
 ## Test layers
 
 - unit: `npm test`
 - build: `npm run build` (inclui `npm run i18n` antes do `tsc -b`)
 - design: `npm run design:lint`
-- e2e: `npm run test:e2e:cli` (CLI e2e, engine real pelo harness)
-- e2e-playwright-fixtures: `npm run test:e2e` (modo fixtures, sem engine)
+- e2e: `npm run test:e2e:cli` (CLI e2e no Chromium, engine real pelo harness)
+- e2e-browsers: `npm run test:e2e:cli:browsers` (a mesma suíte em Chromium, Firefox e WebKit, com um seed antes de cada browser, porque as jornadas de senha e de sessões consomem o estado semeado)
+- e2e-agent-replay: `npm run test:e2e:cli:agent:replay` (a variante `agent.act` de `own-key-lifecycle` repetida da gravação em `.e2e/cache` com `--strict-cache`: com as entradas completas não chama o modelo, falha com `REPLAY_STALE` se a tela mudou, e um passo sem entrada completa ainda roda o agente ao vivo; a gravação é chaveada por `app.identity`, não pela URL, então vale em qualquer porta e com ou sem `/web`)
+- e2e-fixtures: `npm run test:e2e:fixtures` (CLI e2e na SPA de fixtures, `e2e-fixtures/`, sem engine; roda as duas configs — `e2e.fixtures.config.ts` (fixtures, porta 5201) e `e2e.graph.config.ts` (spec do `/graph` sem fixtures, API mockada por rota, porta 5202) — e sai com o pior código)
+- tear: `npm run test:tear:short` (corridas de raça e modelos em
+  `src/**/*.tear.tsx` + `src/components/data-grid.system.ts` sobre o build de
+  fixtures; runtime Bun + `chromium-headless-shell` do `test:tear:install`).
+  A busca longa (`npm run test:tear`, 200 rodadas) é sob demanda, não gate.
+  Os scripts rodam com `TEAR_NO_BUILD_CACHE=1`: o cache de build do Tear 0.4.0
+  corrompeu quatro vezes sob carga (`0 steps`, `finalizing build cache`).
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.
+- decisionFilter (`@e2e-dev/decision`): não instalado — decisão do dono
+  (card C2): sem CI, o filtro de decisão não tem gate automático onde
+  agir; a validação é toda local (seção Scope).
 
 ## Items
 
@@ -56,9 +67,28 @@ toda a validação roda localmente, antes do PR.
 5. `npm run test:e2e:cli` (required) — suíte determinística da CLI e2e verde
    contra o engine real do harness, após `up` + `seed` frescos, rodada
    localmente antes do PR.
-6. `npm run test:e2e` (required) — suíte Playwright em modo fixtures verde.
-7. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
-   `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
+6. `npm run test:e2e:fixtures` (required) — suíte da CLI e2e em modo fixtures
+   (`e2e-fixtures/`) verde, sem engine; roda as duas configs —
+   `e2e.fixtures.config.ts` (porta 5201, `localhost`, `VITE_FIXTURES=1`) e
+   `e2e.graph.config.ts` (porta 5202, sem fixtures, spec do `/graph` com a API
+   mockada por rota) — e sai com o pior código.
+7. `npm run test:e2e:cli:browsers` (required quando a mudança toca a interface) — a suíte da CLI verde nos três browsers, com `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` apontando para o harness.
+8. `! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache` (required quando o cache do agente muda) — nenhum trecho de chave real no cache versionado; a prévia mascarada `aim_…XXXX` não casa.
+9. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
+    `docs/e2e/flows/` (`<flow-id>: <critério>`), na suíte determinística
+    (`test:e2e:cli`, sem `agent.*`). O `agent.*` vive só em `e2e-cli/agent/`
+    e entra no gate apenas pelo replay estrito do item 11, que repete as
+    entradas versionadas sem chamar o modelo; um passo sem entrada completa
+    (`no-entry`, `gap`, `truncated`) ainda roda o agente ao vivo e chama o
+    modelo, então passo novo exige regravar e versionar a entrada antes.
+10. `npm run test:tear:short` (required quando a mudança toca `src/components/`
+    ou `src/screens/`) — as corridas Tear verdes (20 rodadas por teste) sobre o
+    build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
+11. `npm run test:e2e:cli:agent:replay` (required quando a mudança toca a
+    `/access` ou o cache do agente) — o replay estrito passa repetindo as
+    entradas versionadas (o relatório mostra `Cache  N replayed`, sem `missed`). Se a tela mudou de propósito, regrave com
+    `npm run test:e2e:cli:agent` (modelo do dono) e versione a entrada nova
+    de `.e2e/cache`, apagando a antiga.
 
 ## Evidence
 

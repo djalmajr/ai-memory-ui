@@ -1,4 +1,4 @@
-import { useQuery } from "~/lib/query";
+import { useInvalidate, useQuery } from "~/lib/query";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createSignal } from "solid-js";
 
@@ -10,6 +10,7 @@ import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { EmptyState } from "~/components/ui-bits";
+import { EngineError } from "~/components/engine-error";
 import {
   adminAutoImprove,
   adminEmbed,
@@ -18,8 +19,8 @@ import {
   adminPendingWrites,
 } from "~/lib/admin-api";
 import type { EmbedReport, LintReport, SweepReport } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import { listSessions } from "~/lib/scope-api";
@@ -47,6 +48,11 @@ interface AutoImproveStageResponse {
 
 export function ScopeOpsScreen(props: { workspace: string; project: string }) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
+  // Escritas que mudam o wiki/fila do escopo invalidam as chaves afetadas —
+  // a lista vizinha recarrega na próxima montagem em vez de esperar o
+  // `staleTime` de 15 s. Só as chaves do que a escrita mudou.
+  const invalidate = useInvalidate();
+  const pagesKey = ["pages", props.workspace, props.project] as const;
   const [sessionId, setSessionId] = createSignal("");
   const [lintDry, setLintDry] = createSignal(true);
   const [noLlm, setNoLlm] = createSignal(false);
@@ -84,11 +90,24 @@ export function ScopeOpsScreen(props: { workspace: string; project: string }) {
         reembed: reembed(),
       }),
     );
-  const runSweep = () => sweep.run(() => adminForgetSweep(scope(), sweepDry()));
+  const runSweep = () =>
+    sweep.run(async () => {
+      const report = await adminForgetSweep(scope(), sweepDry());
+      // Sweep real apaga páginas: a lista da Wiki do escopo recarrega na
+      // próxima montagem (dry-run não muda estado e não invalida).
+      if (!sweepDry()) invalidate(pagesKey);
+      return report;
+    });
   const runImprove = () => {
     const id = sessionId();
     if (!id) return;
-    return improve.run(() => adminAutoImprove(scope(), id) as Promise<AutoImproveStageResponse>);
+    return improve.run(async () => {
+      const report = (await adminAutoImprove(scope(), id)) as AutoImproveStageResponse;
+      // Auto-improve pode estagiar propostas: a fila pendente (badge e tela)
+      // recarrega na próxima montagem.
+      invalidate(["admin", "pending-writes", props.workspace, props.project]);
+      return report;
+    });
   };
 
   return (
@@ -197,7 +216,7 @@ export function ScopeOpsScreen(props: { workspace: string; project: string }) {
                 body={t(() => m.ops_sweep_confirm_body())}
                 confirmLabel={t(() => m.ops_run())}
                 destructive
-                error={sweep.error()}
+                error={sweep.error() == null ? null : engineErrorText(sweep.error())}
                 pending={sweep.busy()}
                 title={t(() => m.ops_sweep())}
                 onClose={() => setSweepOpen(false)}
@@ -251,9 +270,6 @@ export function ScopeOpsScreen(props: { workspace: string; project: string }) {
               />
             </Show>
           </label>
-          <Show when={!sessionId()}>
-            <p class="text-xs text-muted-foreground">{t(() => m.ops_session_hint())}</p>
-          </Show>
           <Show when={sessions$.data && sessions$.data.sessions.length === 0}>
             <p class="text-xs text-muted-foreground">{t(() => m.ops_session_none())}</p>
           </Show>
@@ -282,7 +298,11 @@ export function ScopeOpsScreen(props: { workspace: string; project: string }) {
 function createOp<T>() {
   const [busy, setBusy] = createSignal(false);
   const [result, setResult] = createSignal<T | null>(null);
-  const [error, setError] = createSignal<string | null>(null);
+  // O erro cru fica no sinal (`unknown`): o slot JSX (`OpError`) renderiza o
+  // `EngineError` — mensagem mapeada + texto original no `<details>` (o 503
+  // "embedder not configured" é diagnóstico operacional, não se perde);
+  // o slot de string do diálogo recebe `engineErrorText`.
+  const [error, setError] = createSignal<unknown>(null);
   const run = async (fn: () => Promise<T>) => {
     setBusy(true);
     setError(null);
@@ -291,13 +311,7 @@ function createOp<T>() {
       setResult(() => value);
     } catch (caught) {
       setResult(null);
-      setError(
-        caught instanceof ApiError
-          ? caught.message
-          : caught instanceof Error
-            ? caught.message
-            : t(() => m.state_error_title()),
-      );
+      setError(caught);
     } finally {
       setBusy(false);
     }
@@ -322,7 +336,7 @@ function OpCard(props: {
         </div>
         <Button
           class="shrink-0"
-          disabled={props.disabled || props.pending || !canMutate(tier())}
+          disabled={props.disabled || props.pending || !canAdminWrite(tier())}
           type="button"
           variant="outline"
           onClick={props.onRun}
@@ -344,14 +358,12 @@ function Flag(props: { checked: boolean; onChange: (value: boolean) => void; lab
   );
 }
 
-function OpError(props: { error: string | null }) {
+function OpError(props: { error: unknown }) {
   return (
-    <Show when={props.error}>
-      {(message) => (
-        <p class="text-sm text-destructive" role="alert">
-          {message()}
-        </p>
-      )}
+    <Show when={props.error != null}>
+      <div role="alert">
+        <EngineError error={props.error} />
+      </div>
     </Show>
   );
 }

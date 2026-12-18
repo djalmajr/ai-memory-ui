@@ -1,7 +1,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { seededCredentials } from "./helpers.js";
+import { engineAdmin, seededCredentials } from "./helpers.js";
 
 // Jornadas de administração (persona root-admin): telas de servidor e telas
 // administrativas do escopo. Só locators e asserções — nenhum `agent.*` no
@@ -75,7 +75,9 @@ describe("audit-log-and-tabs", { session: "root" }, () => {
     ).toBeVisible();
 
     await search.fill("zzz-nao-existe");
-    await expect(screen.getByText("Nenhum evento na trilha.")).toBeVisible();
+    // B-F1: busca sem casamento mostra o vazio *filtrado* (A2) — o vazio
+    // nomeado "Nenhum evento na trilha." é o de lista sem eventos.
+    await expect(screen.getByText("Nenhum resultado para o filtro.")).toBeVisible();
 
     await search.fill("");
     await expect(
@@ -85,31 +87,43 @@ describe("audit-log-and-tabs", { session: "root" }, () => {
   });
 });
 
+// Commit próprio para os testes de checkpoints: cada rodada da suíte grava
+// dezenas de commits (seed, sessões, jornadas de escrita), e o commit da
+// página semeada sai de qualquer janela fixa depois de algumas rodadas. O
+// teste grava uma página de caminho único num workspace só dele e procura o
+// commit dela, que é o mais recente.
+async function writeCheckpointProbe(): Promise<{ path: string; summary: string }> {
+  const admin = await engineAdmin();
+  const path = `notes/ckpt-${crypto.randomUUID().slice(0, 8)}.md`;
+  await admin.writePage("e2e-ckpt", "ckpt", path, "# Checkpoint\n\nPágina do teste de checkpoints.\n");
+  return { path, summary: `write-page e2e-ckpt/ckpt: ${path}` };
+}
+
 describe("backups-checkpoints", { session: "root" }, () => {
   test("backups-checkpoints: wiki commits list and the restore dialog is informational only", async ({
     app,
+    browser,
     screen,
   }) => {
+    const probe = await writeCheckpointProbe();
     await app.open("/backups");
 
-    // Os commits acumulam a cada seed (purge/sessões/páginas). O commit que o
-    // seed garante de forma síncrona é o da página semeadas (write-page); os
-    // commits de sessão chegam de forma assíncrona (efeito do session-end) e
-    // não são pré-condição estável — por isso o teste afirma o commit da
-    // página semeadas, não o prompt de uma sessão.
-    const seeded = seededCredentials();
-    const seededPageCommit = `write-page ${seeded.workspace}/${seeded.project}: notes/e2e-seed.md`;
-    await expect(
-      screen.getByRole("row").filter({ hasText: seededPageCommit }).first(),
-    ).toBeVisible();
+    // A grade pagina 15 por página: a busca pelo caminho acha o commit sem
+    // depender da posição.
+    await screen.getByPlaceholder("Buscar…").fill(probe.path);
+    await expect(screen.getByRole("row").filter({ hasText: probe.summary })).toBeVisible();
+    // A nota sobre checkpoints vive no popover de ajuda "Sobre backups" (B2):
+    // abre pelo botão e fecha com Esc antes do diálogo de restore.
+    await screen.getByRole("button", "Sobre backups").tap();
     await expect(
       screen.getByText("Checkpoints são commits git do wiki, não snapshots do banco."),
     ).toBeVisible();
+    await browser.keyboard.press("Escape");
 
     // Ação de leitura: o diálogo de restore explica que não há rota HTTP.
-    await screen.getByRole("button", "Restaurar").tap();
+    await screen.getByRole("button", "Como restaurar").tap();
     const dialog = screen.getByRole("dialog");
-    await expect(dialog.getByText("Não há rota de restore")).toBeVisible();
+    await expect(dialog.getByText("Restore do servidor e do wiki")).toBeVisible();
     await expect(dialog.getByText("ai-memory restore")).toBeVisible();
     await dialog.getByRole("button", "Entendi").tap();
     await expect(dialog).not.toBeVisible();
@@ -127,9 +141,13 @@ describe("config-general-derived-tabs", { session: "root" }, () => {
     await expect(screen.getByText("Bind")).toBeVisible();
     await expect(screen.getByText("Provedores")).toBeVisible();
 
-    // Ação de leitura: aba dos índices derivados (vazia para o seed).
+    // Ação de leitura: aba dos índices derivados. Os contadores aparecem
+    // sempre; a grade de triples fica vazia num volume novo e ganha linhas
+    // quando o engine termina o backfill de embeddings; o cabeçalho da grade
+    // aparece nos dois estados.
     await screen.getByRole("tab", "Índices derivados").tap();
-    await expect(screen.getByText("Nenhum triple armazenado.")).toBeVisible();
+    await expect(screen.getByText("FTS de páginas")).toBeVisible();
+    await expect(screen.getByRole("columnheader", "Modelo")).toBeVisible();
 
     await screen.getByRole("tab", "Geral").tap();
     await expect(screen.getByText("Identidade")).toBeVisible();
@@ -167,21 +185,18 @@ describe("server-ops-checkpoints", { session: "root" }, () => {
     screen,
     browser,
   }) => {
+    const probe = await writeCheckpointProbe();
     await app.open("/ops");
 
     await expect(screen.getByText("O que NÃO está aqui")).toBeVisible();
 
     // Ação de leitura: pede os checkpoints só do cartão Checkpoints (há um
-    // botão "Executar" por cartão; o escopo é o section do cartão). O commit
-    // que o seed garante de forma síncrona é o da página semeadas (os commits
-    // de sessão chegam de forma assíncrona).
-    const seeded = seededCredentials();
-    const seededPageCommit = `write-page ${seeded.workspace}/${seeded.project}: notes/e2e-seed.md`;
+    // botão "Executar" por cartão; o escopo é o section do cartão). A busca
+    // na tabela do cartão acha o commit do teste sem depender da posição.
     const card = browser.locator('section:has(h2:text-is("Checkpoints"))');
     await card.getByRole("button", "Executar").tap();
-    await expect(
-      card.getByRole("row").filter({ hasText: seededPageCommit }).first(),
-    ).toBeVisible();
+    await card.getByPlaceholder("Buscar…").fill(probe.path);
+    await expect(card.getByRole("row").filter({ hasText: probe.summary })).toBeVisible();
     await expect(screen.getByRole("alert")).toHaveCount(0);
   });
 });
@@ -201,14 +216,47 @@ describe("users-list-and-search", { session: "root" }, () => {
     await expect(
       screen.getByRole("row").filter({ hasText: "e2e-common" }),
     ).toBeVisible();
+    // F13: o papel "user" é "Usuário" em pt-BR (e2e-common é semeado como
+    // user; em pt-BR o rótulo não pode ficar no inglês "User").
+    await expect(
+      screen.getByRole("row").filter({ hasText: "e2e-common" }),
+    ).toContainText("Usuário");
 
     // Ação de leitura: busca por username isola a conta.
-    await screen.getByPlaceholder("Username").fill("e2e-common");
+    await screen.getByPlaceholder("Usuário").fill("e2e-common");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-common" })).toBeVisible();
     await expect(screen.getByRole("row").filter({ hasText: "e2e-root" })).toHaveCount(0);
 
-    await screen.getByPlaceholder("Username").fill("");
+    await screen.getByPlaceholder("Usuário").fill("");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-root" })).toBeVisible();
+  });
+
+  test("users-list-and-search: a search with no match shows the filtered empty state", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/users");
+
+    // Controle: a busca positiva mantém a linha semeada (um filtro que
+    // sempre esconderia tudo morreria aqui).
+    await screen.getByPlaceholder("Usuário").fill("e2e-common");
+    await expect(
+      screen.getByRole("row").filter({ hasText: "e2e-common" }),
+    ).toBeVisible();
+
+    // F9: busca sem casamento mostra o vazio *filtrado* ("Nenhum resultado
+    // para o filtro."), não o de lista vazia — que sugeriria criar o
+    // primeiro usuário quando há outros, só filtrados.
+    await screen.getByPlaceholder("Usuário").fill("zzz-nao-existe");
+    await expect(
+      screen.getByText("Nenhum resultado para o filtro."),
+    ).toBeVisible();
+
+    // Limpar a busca restaura a lista.
+    await screen.getByPlaceholder("Usuário").fill("");
+    await expect(
+      screen.getByRole("row").filter({ hasText: "e2e-root" }),
+    ).toBeVisible();
   });
 });
 
@@ -227,10 +275,12 @@ describe("workspaces-index-search", { session: "root" }, () => {
     await screen.getByPlaceholder("Buscar…").fill("e2e-ws");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-ws" })).toBeVisible();
 
-    // Busca por nome inexistente leva ao estado vazio.
+    // Busca por nome inexistente leva ao vazio *filtrado* (F10): a mensagem é
+    // a de "nenhum resultado para o filtro", não a de lista vazia (que sugeriria
+    // criar o primeiro workspace quando há outros, só filtrados).
     await screen.getByPlaceholder("Buscar…").fill("zzz-nao-existe");
     await expect(
-      screen.getByText("Nenhum workspace neste servidor."),
+      screen.getByText("Nenhum resultado para o filtro."),
     ).toBeVisible();
   });
 });

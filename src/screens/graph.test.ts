@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { gen, property } from "@anomaly/tear/pbt";
+import { propTest } from "@anomaly/tear/pbt/vitest";
+
 import type { CrossProjectEdge } from "~/lib/types";
 
 import {
@@ -20,6 +23,7 @@ import {
   runGraphLayout,
   GRAPH_POPOVER_LIMIT,
   nodeNeighbours,
+  projectHref,
   wheelZoomFactor,
   toCytoscapeColor,
   toCytoscapeElements,
@@ -57,7 +61,17 @@ function mockCanvas2d() {
     .mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
 }
 
+// jsdom 31 reescreveu o computed style: custom properties só resolvem no
+// `getComputedStyle` de elementos ligados ao documento (o jsdom 29 resolvia
+// desligados). Os testes de tokens ligam o host ao body; o afterEach limpa.
+function attachedHost(): HTMLDivElement {
+  const host = document.createElement("div");
+  document.body.append(host);
+  return host;
+}
+
 afterEach(() => {
+  document.body.replaceChildren();
   vi.restoreAllMocks();
 });
 
@@ -443,7 +457,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
 
   it("reads the theme CSS variables and converts them (var or fallback) to rgb()", () => {
     mockCanvas2d();
-    const host = document.createElement("div");
+    const host = attachedHost();
     host.style.setProperty("--primary", "oklch(0.5 0.1 40)");
     const tokens = readGraphTokens(host);
     expect(tokens.primary).toBe("rgb(128, 64, 32)");
@@ -452,11 +466,11 @@ describe("buildGraphStyle / readGraphTokens", () => {
 
   it("outgoing highlight reads --primary in light and the lighter --sidebar-primary in dark", () => {
     mockCanvas2d();
-    const light = document.createElement("div");
+    const light = attachedHost();
     light.style.setProperty("--primary", "oklch(0.5 0.1 40)");
     light.style.setProperty("--sidebar-primary", "oklch(0.553 0.195 27.5)");
     expect(readGraphTokens(light).outgoing).toBe("rgb(128, 64, 32)");
-    const dark = document.createElement("div");
+    const dark = attachedHost();
     dark.className = "dark";
     const host = document.createElement("div");
     dark.append(host);
@@ -481,7 +495,7 @@ describe("buildGraphStyle / readGraphTokens", () => {
       expect(block.css["font-family"]).toBe("Noto Sans Variable, sans-serif");
     }
 
-    const host = document.createElement("div");
+    const host = attachedHost();
     host.style.setProperty("--font-sans", "'Custom Sans', sans-serif");
     const tokens = readGraphTokens(host);
     expect(tokens.fontFamily).toBe("'Custom Sans', sans-serif");
@@ -671,4 +685,68 @@ describe("neighbourhoodClasses", () => {
   it("HIGHLIGHT_CLASSES lists every class the highlight can apply, so clearing removes them all", () => {
     expect(HIGHLIGHT_CLASSES.split(" ").sort()).toEqual(["graph-faded", "graph-in", "graph-near", "graph-out"]);
   });
+});
+
+// --- projectHref (issue #24) ---------------------------------------------------
+
+// O href do popover vai cru ao navegador em Ctrl/⌘/clique do meio: workspace
+// e project precisam ir por encodeURIComponent (podem conter #, ?, %, / e
+// unicode). Função pura exportada de graph.tsx; o clique simples continua
+// passando por onOpenProject e não muda.
+
+const projectNameGen = gen.oneOf(
+  gen.constantFrom(
+    "",
+    "#",
+    "?",
+    "%",
+    "a#b",
+    "p?q",
+    "100%",
+    "a/b",
+    "a b",
+    "gráfico",
+    "ação",
+    "+&=",
+    "..",
+    "ws#1",
+    "proj?x=2",
+    "%25",
+    "中文",
+    "a%2Fb",
+    "x/y#z?w%v",
+    "aspas \" e ' e \\",
+  ),
+  gen.string({ minLength: 0, maxLength: 8, charset: "ascii_printable" }),
+);
+
+describe("projectHref (issue #24)", () => {
+  it("nomes simples: mesmo href de antes; basepath normalizado (só tira barra final)", () => {
+    expect(projectHref("/", "ai-memory", "ui")).toBe("/s/ai-memory/ui");
+    expect(projectHref("/web/", "ai-memory", "ui")).toBe("/web/s/ai-memory/ui");
+    expect(projectHref("/web", "ai-memory", "ui")).toBe("/web/s/ai-memory/ui");
+    expect(projectHref("/app", "ws", "p")).toBe("/app/s/ws/p");
+  });
+
+  it("encodeia workspace/project com #, ?, %, /, espaço e unicode", () => {
+    expect(projectHref("/", "ws#1", "proj?x")).toBe("/s/ws%231/proj%3Fx");
+    expect(projectHref("/", "ws%20", "50%")).toBe("/s/ws%2520/50%25");
+    expect(projectHref("/", "a/b", "c d")).toBe("/s/a%2Fb/c%20d");
+    expect(projectHref("/", "gráfico", "ação")).toBe("/s/gr%C3%A1fico/a%C3%A7%C3%A3o");
+  });
+
+  propTest(
+    "projectHref: round-trip — decode devolve o nome original, sem # ou ? crus no href",
+    { seed: 20261217 },
+    property(projectNameGen, projectNameGen, (workspace, project) => {
+      const href = projectHref("/web/", workspace, project);
+      const [base, rest] = href.split("/s/");
+      expect(base).toBe("/web");
+      const segments = rest.split("/");
+      expect(segments).toHaveLength(2);
+      expect(rest).not.toMatch(/[?#]/);
+      expect(decodeURIComponent(segments[0]!)).toBe(workspace);
+      expect(decodeURIComponent(segments[1]!)).toBe(project);
+    }),
+  );
 });

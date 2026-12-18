@@ -4,12 +4,13 @@ import { ShieldCheck } from "~/components/icons";
 import { Show } from "solid-js";
 
 import { Button } from "~/components/button";
+import { EngineError } from "~/components/engine-error";
 import { HealthRow, ProjectOverviewBody } from "~/components/overview";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { adminPendingWrites } from "~/lib/admin-api";
-import { ApiError, briefing, projectOverview, recentPages } from "~/lib/api";
+import { briefing, projectOverview, recentPages } from "~/lib/api";
 import { isAdminTier, tier } from "~/lib/auth";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -87,7 +88,7 @@ export function ScopeOverviewScreen(props: { project: string; workspace: string 
       <Show when={isError() && !isPending()}>
         <div class="flex flex-col items-start gap-2 text-sm" role="alert">
           <strong>{t(() => m.state_error_title())}</strong>
-          <span class="text-destructive">{errorText(error())}</span>
+          <EngineError error={error()} />
           <Button type="button" variant="outline" onClick={refetchAll}>
             {t(() => m.state_retry())}
           </Button>
@@ -150,10 +151,4 @@ export function ScopeOverviewScreen(props: { project: string; workspace: string 
       </Show>
     </Shell>
   );
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
 }

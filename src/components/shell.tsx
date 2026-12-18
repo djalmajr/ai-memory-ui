@@ -497,7 +497,8 @@ function SidebarContent(props: {
             side="right"
           >
           <Link
-            to={isAdminTier(tier()) ? "/workspaces" : "/"}
+            to="/s/$workspace/$project"
+            params={{ project: scope().project, workspace: scope().workspace }}
             class={cn(
               "flex items-center rounded-md py-1 text-sm text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
               props.collapsed ? "justify-center px-0" : "w-full gap-1.5 px-2",
@@ -842,12 +843,15 @@ export function pageCopyText(path: string): string {
 
 function CopyPathButton(props: { text: string }) {
   const feedback = useCopyFeedback();
+  // O conteúdo copiado é o escopo (`ws/proj`), não um caminho de página:
+  // o rótulo diz "Copiar escopo" (decisão B1-9) para a cópia não parecer
+  // um caminho de rota ou de página.
   const copyLabel = () =>
     feedback.state() === "copied"
-      ? t(() => m.page_path_copied())
+      ? t(() => m.page_scope_copied())
       : feedback.state() === "failed"
         ? t(() => m.copy_failed())
-        : t(() => m.page_copy_path());
+        : t(() => m.page_copy_scope());
 
   return (
     <Tooltip class="inline-flex" content={copyLabel()}>

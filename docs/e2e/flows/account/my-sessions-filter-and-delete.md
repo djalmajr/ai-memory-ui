@@ -5,7 +5,7 @@ persona: common-user
 entry: "/web/my-sessions"
 preconditions:
   - Engine real no ar pelo harness, gestão de sessões ligada, usuária comum logada.
-  - Duas sessões dessa usuária no projeto semeado, criadas pela fixture com a chave dela via hook.
+  - Três sessões dessa usuária no projeto semeado, criadas pela fixture com a chave dela via hook.
 ---
 
 ## User goal

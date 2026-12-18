@@ -21,10 +21,19 @@ import { pageCopyText } from "~/components/shell";
 import { Tooltip } from "~/components/tooltip";
 import { Markdown, stripFrontmatter, stripLeadingTitle } from "~/components/markdown";
 import { Chip, KindBadge } from "~/components/ui-bits";
+import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateShort } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import type { ApiPage, RelatedPage } from "~/lib/types";
 import * as m from "~/paraglide/messages";
+
+/** Escopo de destino de uma relação: o alvo mora em outro projeto quando a
+ *  API traz `workspace`/`project` no item de `links`/`backlinks` (decisão
+ *  B1-6). Sem o par, a navegação cai no escopo atual. */
+export interface RelatedTarget {
+  workspace: string;
+  project: string;
+}
 
 export function PagePathBreadcrumb(props: { path: string; project: string; workspace: string }) {
   const feedback = useCopyFeedback();
@@ -55,6 +64,15 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
   );
   return (
     <nav aria-label={t(() => m.nav_breadcrumb_aria())} class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+      {/* Raiz "Workspaces" para quem enxerga a lista (admin), igual à faixa
+          da lista de escopo; para os demais o trilho começa pelo workspace,
+          sem link para `/workspaces` (decisão B1-8). */}
+      <Show when={isAdminTier(tier())}>
+        <Link class={crumb} to="/workspaces">
+          {t(() => m.nav_workspaces())}
+        </Link>
+        <span class="opacity-40">/</span>
+      </Show>
       <Link class={crumb} params={{ workspace: props.workspace }} to="/workspaces/$workspace">
         {props.workspace}
       </Link>
@@ -97,12 +115,30 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
 }
 
 export function PageReader(props: {
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, target?: RelatedTarget) => void;
   page: ApiPage;
 }) {
-  // Soft-nav for same-project wikilinks; cross-project links fall through to
-  // their href (full navigation), which already carries the correct basepath.
+  // Soft-nav for same-project wikilinks; cross-project links soft-nav to the
+  // target scope's `/s/` route (decision B1-6) instead of falling through to
+  // the legacy `/projects/` href.
   const navigate = useNavigate();
+  // Relação cujo alvo mora em outro projeto: a navegação usa o escopo do
+  // alvo (r7-F12/J11-F1 — antes usava o escopo atual e caía em page not
+  // found). Sem alvo (ou alvo igual ao atual), o soft-nav do escopo atual.
+  const handleRelationNavigate = (path: string, target?: RelatedTarget) => {
+    if (
+      target &&
+      (target.workspace !== props.page.workspace || target.project !== props.page.project)
+    ) {
+      void navigate({
+        params: { _splat: path, project: target.project, workspace: target.workspace },
+        search: {},
+        to: "/s/$workspace/$project/pages/$",
+      });
+      return;
+    }
+    props.onNavigate(path);
+  };
   const handleWikilinkClick = (event: MouseEvent) => {
     const anchor = (event.target as HTMLElement | null)?.closest?.("a.wikilink") as
       | HTMLAnchorElement
@@ -125,10 +161,16 @@ export function PageReader(props: {
     }
     const path = anchor.dataset.path;
     if (path == null) return;
+    event.preventDefault();
     if (ws === props.page.workspace && proj === props.page.project) {
-      event.preventDefault();
       props.onNavigate(path);
+      return;
     }
+    void navigate({
+      params: { _splat: path, project: proj, workspace: ws },
+      search: {},
+      to: "/s/$workspace/$project/pages/$",
+    });
   };
   return (
     <article class="flex min-w-0 flex-col gap-4" data-testid="page-reader">
@@ -169,15 +211,19 @@ export function PageReader(props: {
       </div>
       <Show when={props.page.links.length > 0 || props.page.backlinks.length > 0}>
         <footer class="grid gap-6 border-t pt-4 sm:grid-cols-2" data-testid="page-relations">
-          <RelatedList items={props.page.links} onNavigate={props.onNavigate} title={t(() => m.reader_links())} />
-          <RelatedList items={props.page.backlinks} onNavigate={props.onNavigate} title={t(() => m.reader_backlinks())} />
+          <RelatedList items={props.page.links} onNavigate={handleRelationNavigate} title={t(() => m.reader_links())} />
+          <RelatedList items={props.page.backlinks} onNavigate={handleRelationNavigate} title={t(() => m.reader_backlinks())} />
         </footer>
       </Show>
     </article>
   );
 }
 
-export function RelatedList(props: { title: string; items: RelatedPage[]; onNavigate: (path: string) => void }) {
+export function RelatedList(props: {
+  title: string;
+  items: RelatedPage[];
+  onNavigate: (path: string, target?: RelatedTarget) => void;
+}) {
   return (
     <Show when={props.items.length > 0}>
       <section>
@@ -191,7 +237,14 @@ export function RelatedList(props: { title: string; items: RelatedPage[]; onNavi
               <li>
                 <button
                   class="flex w-full items-center gap-2 rounded-md p-1.5 text-left outline-none transition hover:bg-hover"
-                  onClick={() => props.onNavigate(item.path)}
+                  onClick={() =>
+                    props.onNavigate(
+                      item.path,
+                      item.workspace && item.project
+                        ? { project: item.project, workspace: item.workspace }
+                        : undefined,
+                    )
+                  }
                   type="button"
                 >
                   <KindBadge kind={item.kind} />
@@ -328,7 +381,7 @@ export function Frontmatter(props: { frontmatter: Record<string, unknown> }) {
         data-testid="frontmatter"
         onToggle={(event) => setOpen(event.currentTarget.open)}
       >
-        <summary class="flex cursor-pointer list-none items-center gap-2 border-b border-transparent bg-muted/40 px-4 py-2.5 text-xs font-semibold text-foreground outline-none transition hover:bg-muted/60 group-open/fm:border-border">
+        <summary class="flex cursor-pointer list-none items-center gap-2 border-b border-transparent bg-muted/40 px-4 py-2.5 text-xs font-semibold text-foreground outline-none transition hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring group-open/fm:border-border">
           <ChevronRight class="text-muted-foreground transition group-open/fm:rotate-90" size={14} />
           <span>{t(() => m.reader_frontmatter())}</span>
           <span class="font-normal text-muted-foreground">({entries().length})</span>

@@ -62,27 +62,28 @@ describe("config: situação explícita da tripla de embedding", () => {
     expect(tripleSituation(triple({ provider: "x" }), none)).toBe("unknown");
   });
 
-  it("a nota somente-leitura não está no corpo da aba; vira tooltip do botão de info ao lado de Provedores", async () => {
+  it("a nota somente-leitura não está no corpo da aba; vira popover do botão 'Sobre esta configuração' ao lado de Provedores", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const dispose = render(() => <ConfigBody status={statusFixture()} />, host);
     await new Promise((r) => setTimeout(r, 0));
 
-    // Nenhum parágrafo do corpo carrega a nota (ela só existe no tooltip fechado).
+    // Nenhum parágrafo do corpo carrega a nota (ela só existe no popover fechado).
     const paragraphs = Array.from(host.querySelectorAll("p")).map((p) => p.textContent?.trim());
     expect(paragraphs).not.toContain(READONLY_NOTE);
     expect(host.textContent).not.toContain(READONLY_NOTE);
 
-    const info = host.querySelector<HTMLButtonElement>('button[aria-label="About this configuration"]');
-    expect(info, "botão de info ao lado de Provedores").not.toBeNull();
-    const headingRow = info!.closest("div");
+    const about = host.querySelector<HTMLButtonElement>('button[aria-label="About this configuration"]');
+    expect(about, "botão Sobre ao lado de Provedores").not.toBeNull();
+    const headingRow = about!.closest("div");
     expect(headingRow?.querySelector("h2")?.textContent).toBe("Providers");
 
-    // Foco abre o tooltip (atraso de 300ms do primitivo), como nos outros.
-    info!.focus();
-    await new Promise((r) => setTimeout(r, 400));
-    const tooltip = document.querySelector('[role="tooltip"]');
-    expect(tooltip?.textContent).toContain(READONLY_NOTE);
+    // B2 (r7-F10/J1-F9): o tooltip de hover/focus saiu; o botão é um popover
+    // que abre por clique (e por Enter no browser) e fecha com Esc.
+    about!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    const popover = document.querySelector('[data-slot="popover-content"]');
+    expect(popover?.textContent).toContain(READONLY_NOTE);
     dispose();
   });
 

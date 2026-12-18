@@ -13,6 +13,7 @@ import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
 import { graph } from "~/lib/api";
 import { t, useLocale } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { theme } from "~/lib/theme";
 import { cn } from "~/lib/utils";
 import type { CrossProjectEdge, GraphResponse } from "~/lib/types";
@@ -721,6 +722,19 @@ function NeighbourList(props: { links: ProjectLink[]; side: "from" | "to"; title
 }
 
 /**
+ * Link do popover do nó para a tela do projeto: basepath do router (o engine
+ * injeta `<base href>` sob slug/caminho web) + `/s/<workspace>/<project>`.
+ * `workspace` e `project` vão por `encodeURIComponent`: podem conter `#`,
+ * `?`, `%`, `/` e unicode, e Ctrl/⌘/clique do meio entregam o href cru ao
+ * navegador (issue #24). Função pura e exportada para o teste unitário; o
+ * clique simples continua indo por `onOpenProject`.
+ */
+export function projectHref(basepath: string, workspace: string, project: string): string {
+  const base = basepath === "/" ? "" : basepath.replace(/\/+$/, "");
+  return `${base}/s/${encodeURIComponent(workspace)}/${encodeURIComponent(project)}`;
+}
+
+/**
  * Conteúdo do popover do nó. Componente próprio (não JSX inline no
  * `<Show>`): ler signals direto no corpo do filho do `Show` dispara o
  * diagnóstico de leitura não-rastreada do Solid 2 — aqui tudo chega por
@@ -742,14 +756,10 @@ function GraphNodePopover(props: {
   // Âncora comum, não o `Link` do router: o `Link` focado que desmonta na
   // navegação dispara `onBlur`→`handleLeave`, que lê `preload()` num effect e
   // emite `STRICT_READ_UNTRACKED` (F1 da revisão 2). O href é o mesmo que o
-  // `Link` geraria: basepath do router (o engine injeta `<base href>` sob
-  // slug/caminho web) + a rota do projeto. O clique simples navega pelo app
-  // (`onOpenProject`); Ctrl/⌘/Shift e botão do meio ficam com o navegador
+  // `Link` geraria: basepath do router + a rota do projeto (ver `projectHref`,
+  // que encodeia workspace/project — issue #24). O clique simples navega pelo
+  // app (`onOpenProject`); Ctrl/⌘/Shift e botão do meio ficam com o navegador
   // (outra aba/janela), como em `page-reader.tsx`.
-  const projectHref = () => {
-    const base = router.basepath === "/" ? "" : router.basepath.replace(/\/+$/, "");
-    return `${base}/s/${props.node.workspace}/${props.node.project}`;
-  };
   return (
     <div
       ref={props.setPanelRef}
@@ -775,7 +785,7 @@ function GraphNodePopover(props: {
         // Aparência de botão (pin do Djalma, 16/12), semântica de link: o
         // `href` real mantém Ctrl/⌘/Shift/clique do meio com o navegador.
         class={cn(buttonVariants({ size: "sm" }), "mt-1 self-start")}
-        href={projectHref()}
+        href={projectHref(router.basepath, props.node.workspace, props.node.project)}
         onClick={(event) => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
           event.preventDefault();
@@ -1330,7 +1340,7 @@ export function GraphScreen() {
           >
             <div class="flex flex-col items-start gap-2" role="alert">
               <strong class="text-sm">{t(() => m.state_error_title())}</strong>
-              <p class="text-sm text-destructive">{graphQ.error?.message}</p>
+              <p class="text-sm text-destructive">{graphQ.error ? engineErrorText(graphQ.error) : null}</p>
               <Button onClick={() => void graphQ.refetch()} type="button" variant="outline">
                 {t(() => m.state_retry())}
               </Button>
@@ -1369,6 +1379,7 @@ export function GraphScreen() {
               <TabsContent value="links" class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
                 <DataGrid
                   empty={t(() => m.graph_filter_no_match())}
+                  persistKey="graph-links"
                   items={data().edges}
                   searchPlaceholder={t(() => m.graph_filter_placeholder())}
                   columns={[

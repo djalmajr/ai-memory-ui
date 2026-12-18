@@ -90,6 +90,12 @@ export function WorkspaceProjectCascader(props: {
   });
 
   const close = () => {
+    // O timer de debounce sobrevivia ao `close()`: disparado depois do
+    // fechamento, religava a visão de busca com o termo velho (input vazio +
+    // lista filtrada — corrida `cascader-stale-debounce-after-pick` do
+    // Tear). Cancelar o timer junto com os sinais fecha a janela.
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = undefined;
     setOpen(false);
     setQuery("");
     setSearchTerm("");

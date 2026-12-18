@@ -6,6 +6,36 @@ import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
 // Confirmação de ação irreversível. O portal fica acima dos outros diálogos.
+
+/**
+ * Tab/Shift+Tab circulam dentro do container (focus trap). Mesmo mecanismo do
+ * diálogo de usuário em `users.tsx` — um só padrão, sem um terceiro. Quando o
+ * foco está no primeiro (ou no próprio container, tabindex=-1) e Shift+Tab, volta
+ * ao último; no último sem Shift, volta ao primeiro. Sem nada focável, segura o
+ * Tab no lugar.
+ */
+export function trapTabFocus(event: KeyboardEvent, container: HTMLElement | undefined): void {
+  if (event.key !== "Tab" || !container) return;
+  const focusable = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+  if (focusable.length === 0) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || document.activeElement === container)) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 export function ConfirmDialog(props: {
   body: string;
   confirmLabel: string;
@@ -39,12 +69,27 @@ export function ConfirmDialog(props: {
           tabindex="-1"
           onClick={(event) => event.stopPropagation()}
           onKeyDown={(event) => {
-            if (event.key === "Escape" && !props.pending) {
+            if (event.key === "Escape") {
               // O diálogo é dono do Esc: `preventDefault` marca isso para
-              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
+              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx)
+              // e `stopPropagation` impede que o Esc suba até um painel que
+              // contém o diálogo (A-F3: o ConfirmDialog de Purgar/Mover fica
+              // num Portal dentro do painel de sessões; sem isto, cancelar a
+              // confirmação fechava também o painel e perdia o destino
+              // digitado).
+              //
+              // F8 (rodada 2): o `stopPropagation` roda também quando o
+              // diálogo está `pending` — um Esc durante a restauração em voo
+              // não pode subir até o RestoreDialog que o contém (a restauração
+              // segue, o resultado sumiria com o diálogo de histórico). O
+              // fechamento em si continua só quando não há operação em voo.
               event.preventDefault();
-              props.onClose();
+              event.stopPropagation();
+              if (!props.pending) props.onClose();
+              return;
             }
+            // F5: o diálogo prende o foco — Tab/Shift+Tab circulam dentro dele.
+            trapTabFocus(event, dialog);
           }}
         >
           <h2 class="text-sm font-medium">{props.title}</h2>

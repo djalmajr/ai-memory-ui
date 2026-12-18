@@ -14,7 +14,7 @@ e conhecer o formulário de envio na aba de enviadas — sem enviar nada.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. No escopo `e2e-ws/e2e-proj`, abre **Mensagens** na navegação → a aba padrão “Caixa de entrada” mostra “Nenhuma mensagem pendente.”.
-2. (abas) **clica na aba “Enviadas”** → o formulário de envio aparece (Workspace destino, Projeto destino, Assunto, Corpo e o botão **Enviar**) e a lista de enviadas também está vazia (“Nenhuma mensagem pendente.”).
+2. (abas) **clica na aba “Enviadas”** → o formulário de envio aparece (Workspace destino, Projeto destino, Assunto, Corpo e o botão **Enviar**) e a lista de enviadas também está vazia (“Nenhuma mensagem enviada.”).
 3. (formulário) **observa o formulário sem preencher nem enviar** → nenhum clique em “Enviar”; a tela apenas mostra o controle.
 
 ## Expected result

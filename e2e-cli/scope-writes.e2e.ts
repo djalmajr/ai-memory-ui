@@ -1,0 +1,430 @@
+import { randomUUID } from "node:crypto";
+
+import { describe, test } from "@e2e-dev/web";
+import { expect } from "e2e";
+
+import {
+  createHookSessionIn,
+  createRootApiKey,
+  purgeTestProject,
+  revokeApiKeysByLabelPrefix,
+  rootApi,
+  seededCredentials,
+  stageCuratorProposal,
+  waitForOpenHandoff,
+  writeTestPage,
+} from "./helpers.js";
+
+// Ações de escrita nas telas de escopo, sempre no engine descartável do
+// harness (porta própria) e em projetos criados pelo próprio teste dentro de
+// `e2e-ws` — nunca em `e2e-proj`/`e2e-other` (o estado semeado deles pertence
+// às jornadas de leitura). O dado de cada teste nasce pela API do root
+// (write-page, curator stage, hooks); a tela só exercita a ação. Títulos
+// começados pelo id da jornada (`VALIDATION.md` item 7).
+//
+// Cada teste apaga no `finally` os projetos que criou (purge): o estado do
+// engine não acumula projetos entre rodadas — a fan-out de
+// `/admin/sessions/by-agent` varre TODOS os projetos, e uma sessão de um
+// projeto de teste vazaria para as jornadas de leitura da rodada seguinte.
+// Os commits de wiki, porém, ficam no histórico git do engine (o purge não
+// reescreve história) — isso é limitação do próprio engine, registrada no
+// relatório da fatia.
+
+describe("scope-page-edit-delete-restore", { session: "root" }, () => {
+  test("scope-page-edit-delete-restore: edit saves v2, delete removes the page and restoring from the 404 brings the previous content back to list and reader", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const seeded = seededCredentials();
+    const run = randomUUID().slice(0, 8);
+    const project = `e2e-wpage-${run}`;
+    const path = `notes/wpage-${run}.md`;
+    const api = await rootApi();
+    await writeTestPage(api, project, path, "# Titulo v1\n\nConteudo v1.\n");
+    try {
+      await app.open(`/s/${seeded.workspace}/${project}`);
+      await screen.getByRole("link", path).tap();
+      await expect(screen.getByText("Conteudo v1.")).toBeVisible();
+
+      // Editar: modo Markdown (código-fonte) substitui o corpo e salva.
+      await screen.getByRole("button", "Editar").tap();
+      await screen.getByTestId("page-editor").waitFor();
+      await screen.getByRole("tab", "Markdown").tap();
+      await browser
+        .locator('[data-testid="markdown-source"] .cm-content')
+        .fill("# Titulo v2\n\nConteudo v2 editado.\n");
+      await screen.getByRole("button", "Salvar").tap();
+      // Salvar navega de volta ao leitor; a barra de ações do leitor (botão
+      // Restaurar) só existe fora do modo edição — é o sinal de que a tela
+      // virou. Sem esperar, o editor montado (visual + código) tem o texto nas
+      // duas metades e a asserção encontra dois nós.
+      await expect(
+        screen.getByRole("button", "Restaurar de um checkpoint do wiki (git)"),
+      ).toBeVisible();
+      await expect(screen.getByText("Conteudo v2 editado.")).toBeVisible();
+      await expect(screen.getByText("Conteudo v1.")).toHaveCount(0);
+
+      // Apagar: editor > Ações > “Apagar página” > confirmar. A escrita
+      // invalida a lista da Wiki (correção do defeito 3): a navegação
+      // pós-apagar recarrega a consulta — sem guard de staleTime.
+      await screen.getByRole("button", "Editar").tap();
+      await screen.getByRole("button", "Ações").tap();
+      await screen.getByRole("button", "Apagar página").tap();
+      // O diálogo só habilita o Apagar com o caminho digitado.
+      const deleteDialog = screen.getByRole("dialog");
+      await expect(deleteDialog.getByRole("button", "Apagar")).toBeDisabled();
+      await deleteDialog.getByLabel(`Digite ${path} para confirmar`).fill(path);
+      await deleteDialog.getByRole("button", "Apagar").tap();
+      await expect(screen.getByText("Páginas atuais deste projeto.")).toBeVisible();
+      await expect(screen.getByRole("link", path)).toHaveCount(0);
+      await expect(screen.getByText("Este projeto ainda não tem páginas.")).toBeVisible();
+
+      // A URL da página apagada abre o leitor em erro — e, com histórico no
+      // wiki, a oferta de restauração (correção do defeito 2).
+      await app.open(`/s/${seeded.workspace}/${project}/pages/${path}`);
+      await expect(screen.getByText("Não foi possível carregar")).toBeVisible();
+      await screen.getByRole("button", "Restaurar página do histórico").tap();
+
+      // O mesmo RestoreDialog do leitor: o checkpoint original é o mais
+      // antigo da lista (a lista é a mais recente primeiro).
+      const restoreDialog = screen.getByRole("dialog");
+      const checkpoints = restoreDialog
+        .getByRole("row")
+        .filter({ hasText: `${seeded.workspace}/${project}: ${path}` });
+      await checkpoints.last().waitFor();
+      await checkpoints.last().getByRole("button", "Restaurar").tap();
+      await screen.getByRole("dialog").last().getByRole("button", "Restaurar").tap();
+
+      // O restore volta ao conteúdo de antes no leitor e a página volta à
+      // lista (a escrita invalidou a consulta da Wiki).
+      await expect(screen.getByText("Conteudo v1.")).toBeVisible();
+      await screen.getByRole("link", "Wiki").tap();
+      await expect(screen.getByRole("link", path)).toBeVisible();
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  });
+});
+
+describe("scope-pending-approve-reject", { session: "root" }, () => {
+  test("scope-pending-approve-reject: approve applies the proposal to the wiki and reject takes the other out of the queue", async ({
+    app,
+    screen,
+  }) => {
+    const seeded = seededCredentials();
+    const run = randomUUID().slice(0, 8);
+    const project = `e2e-wpend-${run}`;
+    const api = await rootApi();
+    await writeTestPage(api, project, "notes/wpend.md", "# Base\n\nbase\n");
+    try {
+      // O engine estagia uma proposta por caminho de alvo: a segunda nasce só
+      // depois de decidir a primeira (approve abaixo).
+      await stageCuratorProposal(api, project);
+
+      await app.open(`/s/${seeded.workspace}/${project}/pending`);
+      const row = screen.getByRole("row").filter({ hasText: "Curator Report" });
+      await row.waitFor();
+      await row.tap();
+
+      // Aprovar: confirmação e a página aplicada na wiki.
+      await screen.getByRole("button", "Aprovar").tap();
+      await screen.getByRole("dialog").getByRole("button", "Aprovar").tap();
+      await expect(screen.getByText(/^Aprovada · página /)).toBeVisible();
+
+      // Efeito observável da aprovação: a página do relatório existe no projeto.
+      await app.open(`/s/${seeded.workspace}/${project}`);
+      await screen.getByPlaceholder("Buscar…").fill("curator");
+      await expect(screen.getByRole("link", /notes\/curator-/)).toBeVisible();
+
+      // A fila pendente esvazia; a segunda proposta (estagiada após a decisão)
+      // entra ao recarregar. O filtro "todos" busca de novo (chave nova); não
+      // volta para "pendente": a chave daquele filtro já foi buscada na
+      // montagem (vazia) e o cache de 15 s esconderia a proposta recém-estagiada.
+      await app.open(`/s/${seeded.workspace}/${project}/pending`);
+      await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
+      await stageCuratorProposal(api, project);
+      await screen.getByRole("button", /^Status /).tap();
+      await screen.getByRole("button", "todos").tap();
+      await expect(screen.getByRole("button", /^Status /)).toContainText("todos");
+
+      // Rejeitar com motivo (a linha da segunda é a operação "update"): a
+      // confirmação e a proposta sai da fila.
+      // Com o filtro "todos" a lista nova traz as duas propostas; esperar a
+      // aprovada garante que a grade já trocou os dados retidos do filtro
+      // anterior (A1) — um toque numa linha retida se perde na troca.
+      await screen.getByRole("row").filter({ hasText: "aprovada" }).waitFor();
+      const second = screen.getByRole("row").filter({ hasText: "update" });
+      await second.waitFor();
+      await second.tap();
+      await screen.getByPlaceholder("opcional").fill("motivo do teste");
+      await screen.getByRole("button", "Rejeitar").tap();
+      await screen.getByRole("dialog").getByRole("button", "Rejeitar").tap();
+      await expect(screen.getByText("Proposta rejeitada.")).toBeVisible();
+
+      // Na visão "todos" (o reject recarrega a lista): uma aprovada e uma
+      // rejeitada, sem erro na tela.
+      await expect(screen.getByText("aprovada").first()).toBeVisible();
+      await expect(screen.getByText("rejeitada").first()).toBeVisible();
+      await expect(screen.getByRole("alert")).toHaveCount(0);
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  });
+});
+
+describe("scope-messages-send-pop-cancel", { session: "root" }, () => {
+  test("scope-messages-send-pop-cancel: send lands in the outbox, cancel retracts it and the destination project pops it", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const seeded = seededCredentials();
+    const run = randomUUID().slice(0, 8);
+    const from = `e2e-wmsg-from-${run}`;
+    const to = `e2e-wmsg-to-${run}`;
+    const api = await rootApi();
+    await writeTestPage(api, from, "notes/from.md", "# From\n\nx\n");
+    await writeTestPage(api, to, "notes/to.md", "# To\n\ny\n");
+    const subject = `wmsg-${run}`;
+    const body = `corpo wmsg ${run}`;
+    try {
+      // Enviar pela aba de enviadas do projeto de origem.
+      await app.open(`/s/${seeded.workspace}/${from}/messages`);
+      await screen.getByRole("tab", "Enviadas").tap();
+      await screen.getByPlaceholder("Workspace destino").fill(seeded.workspace);
+      await screen.getByPlaceholder("Projeto destino").fill(to);
+      await screen.getByPlaceholder("Assunto").fill(subject);
+      await screen.getByPlaceholder("Corpo").fill(body);
+      await screen.getByRole("button", "Enviar").tap();
+
+      // A mensagem aparece na outbox como pendente.
+      const sent = screen.getByRole("row").filter({ hasText: subject });
+      await sent.waitFor();
+      await expect(sent.getByText("pending")).toBeVisible();
+
+      // Cancelar: retrai a mensagem e tira a linha da outbox.
+      await sent.getByRole("button", "Cancelar").tap();
+      await expect(screen.getByText("1 cancelada")).toBeVisible();
+      await expect(sent).toHaveCount(0);
+
+      // Segunda mensagem (a cancelada não volta): enviar de novo e pegar
+      // (pop) no projeto de destino.
+      await screen.getByPlaceholder("Assunto").fill(subject);
+      await screen.getByPlaceholder("Corpo").fill(body);
+      await screen.getByRole("button", "Enviar").tap();
+      await screen.getByRole("row").filter({ hasText: subject }).waitFor();
+
+      await app.open(`/s/${seeded.workspace}/${to}/messages`);
+      const inbox = screen.getByRole("row").filter({ hasText: subject });
+      await inbox.waitFor();
+      await inbox.getByRole("button", "Pegar").tap();
+      // O pop mostra o corpo no <pre> da mensagem pega e consome a mensagem da
+      // caixa. A linha da inbox também traz o corpo até o refetch terminar — a
+      // asserção usa o <pre> para não correr contra essa janela.
+      await expect(browser.locator("pre")).toContainText(body);
+      await expect(screen.getByText("Nenhuma mensagem pendente.")).toBeVisible();
+    } finally {
+      await purgeTestProject(api, from);
+      await purgeTestProject(api, to);
+    }
+  });
+});
+
+describe("scope-handoff-expire", { session: "root" }, () => {
+  test("scope-handoff-expire: expire marks the root's own open handoff as expired and disables the button", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const seeded = seededCredentials();
+    const run = randomUUID().slice(0, 8);
+    const project = `e2e-whand-${run}`;
+    const cwd = `/tmp/e2e-wscope-sess-${run}`;
+    const api = await rootApi();
+    await writeTestPage(api, project, "notes/whand.md", "# Hand\n\nx\n");
+    try {
+      // A posse do handoff vem da chave usada nos hooks: chave do root (limpa
+      // as anteriores da mesma família para não acumular) + sessão encerrada —
+      // o motor cria o handoff aberto ao encerrar a sessão com prompt, e o
+      // expire do root só age sobre handoffs do próprio root (medido: handoff
+      // de outra dona devolve `expired: 0`).
+      await revokeApiKeysByLabelPrefix(api, "e2e-wscope-handoff-");
+      const token = await createRootApiKey(api, `e2e-wscope-handoff-${run}`);
+      await createHookSessionIn(project, `sonda handoff ${run}`, cwd, { token });
+      await waitForOpenHandoff(api, project, cwd);
+
+      await app.open(`/s/${seeded.workspace}/${project}/handoffs`);
+      // O handoff do próprio root já aparece sem "todos os donos".
+      const row = screen.getByRole("row").filter({ hasText: "claude-code" });
+      await row.waitFor();
+      await expect(row.getByText("aberto")).toBeVisible();
+      await expect(screen.getByRole("button", "Executar")).toBeEnabled();
+
+      await screen.getByRole("button", "Executar").tap();
+      await screen.getByRole("dialog").getByRole("button", "Expirar").tap();
+
+      // Contagem no strip, estado novo na lista e botão desligado (não há mais
+      // handoff aberto neste escopo).
+      await expect(
+        browser.locator('section:has(h2:text-is("Expirar handoffs abertos")) strong:text-is("1")'),
+      ).toBeVisible();
+      await expect(row.getByText("expirado")).toBeVisible();
+      await expect(screen.getByRole("button", "Executar")).toBeDisabled();
+    } finally {
+      // O purge apaga a sessão e o handoff do projeto; a chave de API do root
+      // vai embora pelo prefixo (a próxima rodada também limpa as anteriores).
+      await revokeApiKeysByLabelPrefix(api, "e2e-wscope-handoff-");
+      await purgeTestProject(api, project);
+    }
+  });
+});
+
+describe("scope-sessions-purge-move", { session: "root" }, () => {
+  test("scope-sessions-purge-move: move transfers the session to the destination project and purge deletes the other one", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const seeded = seededCredentials();
+    const run = randomUUID().slice(0, 8);
+    const project = `e2e-wsess-${run}`;
+    const dest = `e2e-wsess-dest-${run}`;
+    const api = await rootApi();
+    await writeTestPage(api, project, "notes/sess.md", "# S\n\nx\n");
+    await writeTestPage(api, dest, "notes/dest.md", "# D\n\ny\n");
+    try {
+      const toMove = await createHookSessionIn(
+        project,
+        `mover ${run}`,
+        `/tmp/e2e-wscope-sess-mv-${run}`,
+      );
+      const toPurge = await createHookSessionIn(
+        project,
+        `purgar ${run}`,
+        `/tmp/e2e-wscope-sess-pu-${run}`,
+      );
+
+      await app.open(`/s/${seeded.workspace}/${project}/sessions`);
+      const moveRow = screen.getByRole("row").filter({ hasText: toMove.id.slice(0, 8) });
+      const purgeRow = screen.getByRole("row").filter({ hasText: toPurge.id.slice(0, 8) });
+      await moveRow.waitFor();
+      await expect(purgeRow).toBeVisible();
+
+      // Mover: projeto destino, pré-visualização (dry-run) e confirmação.
+      await moveRow.tap();
+      const drawer = screen.getByRole("dialog", "Observações");
+      await drawer.getByRole("heading", "Observações").waitFor();
+      await drawer.getByPlaceholder("Projeto destino").fill(dest);
+      await drawer.getByRole("button", "Pré-visualizar").tap();
+      // O resumo legível da prévia (r3-F8): de → para e contagens; o JSON do
+      // relatório fica no detalhe "Detalhes técnicos" (fechado).
+      await expect(
+        drawer.getByText(
+          new RegExp(`${seeded.workspace}/${project} → ${seeded.workspace}/${dest}: \\d+ observações`),
+        ),
+      ).toBeVisible();
+      await drawer.getByText("Detalhes técnicos").tap();
+      await expect(browser.locator("aside section pre")).toContainText("dry_run");
+      await drawer.getByRole("button", "Mover").tap();
+      // O painel e o diálogo de confirmação são ambos dialogs: o diálogo
+      // (portal) é o último do DOM.
+      await screen.getByRole("dialog").last().getByRole("button", "Mover").tap();
+      // O diálogo fecha só quando o move responde com sucesso (erro mantém a
+      // janela aberta). Sem esperar, a navegação seguinte aborta a requisição
+      // em voo e a sessão nunca muda de projeto.
+      // O painel de observações também é um dialog (A2): sobra só ele.
+      await expect(screen.getByRole("dialog")).toHaveCount(1);
+
+      // A lista recarrega sem recarregar a página (correção do defeito 1): a
+      // linha da sessão movida sai na hora; a outra continua.
+      await expect(moveRow).toHaveCount(0);
+      await expect(purgeRow).toBeVisible();
+
+      // A sessão apareceu no projeto de destino.
+      await app.open(`/s/${seeded.workspace}/${dest}/sessions`);
+      await expect(
+        screen.getByRole("row").filter({ hasText: toMove.id.slice(0, 8) }),
+      ).toBeVisible();
+
+      // Purgar: a outra sessão morre no projeto de origem, com o painel
+      // fechado e a linha saindo da lista na hora.
+      await app.open(`/s/${seeded.workspace}/${project}/sessions`);
+      const row = screen.getByRole("row").filter({ hasText: toPurge.id.slice(0, 8) });
+      await row.tap();
+      const drawer2 = screen.getByRole("dialog", "Observações");
+      await drawer2.getByRole("heading", "Observações").waitFor();
+      await drawer2.getByRole("button", "Purgar sessão").tap();
+      // O diálogo de confirmação (portal) é o último diálogo do DOM.
+      await screen.getByRole("dialog").last().getByRole("button", "Purgar sessão").tap();
+      await expect(screen.getByRole("dialog", "Observações")).toHaveCount(0);
+      await expect(row).toHaveCount(0);
+      await expect(screen.getByText("Nenhuma sessão neste escopo.")).toBeVisible();
+    } finally {
+      await purgeTestProject(api, project);
+      await purgeTestProject(api, dest);
+    }
+  });
+});
+
+describe("scope-ops-actions", { session: "root" }, () => {
+  test("scope-ops-actions: embed and auto-improve show the handled no-provider error and sweep dry-run reports the candidates", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const seeded = seededCredentials();
+    const run = randomUUID().slice(0, 8);
+    const project = `e2e-wops-${run}`;
+    const api = await rootApi();
+    await writeTestPage(api, project, "notes/wops.md", "# Ops\n\nx\n");
+    try {
+      // Sessão encerrada para alimentar o seletor do auto-improve.
+      const session = await createHookSessionIn(
+        project,
+        `ops ${run}`,
+        `/tmp/e2e-wscope-sess-ops-${run}`,
+      );
+
+      await app.open(`/s/${seeded.workspace}/${project}/ops`);
+
+      // Embed: o harness não tem embedder — a tela mostra o erro tratado do
+      // engine (dry-run ligado por padrão; o caminho real devolve o mesmo
+      // 503): a mensagem do catálogo + o texto original no detalhe "Mensagem
+      // original do servidor" (fatia C, r3-F8).
+      const embed = browser.locator('section:has(h2:text-is("Gerar embeddings"))');
+      await embed.getByRole("button", "Executar").tap();
+      await expect(embed.getByRole("alert")).toContainText("O servidor recusou a operação.");
+      await embed.getByRole("alert").getByText("Mensagem original do servidor").tap();
+      await expect(embed.getByRole("alert")).toContainText("embedder not configured on server");
+
+      // Sweep: dry-run (padrão da tela) informa os candidatos avaliados.
+      const sweep = browser.locator('section:has(h2:text-is("Varredura de esquecimento"))');
+      await sweep.getByRole("button", "Executar").tap();
+      await expect(sweep.getByText("candidatos")).toBeVisible();
+      await expect(sweep.getByText("dry_run=true")).toBeVisible();
+
+      // Auto-improve: sessão selecionada no seletor; sem provedor de modelo o
+      // engine recusa com 503 e a tela mostra o erro tratado (mensagem do
+      // catálogo + original no detalhe, fatia C).
+      const improve = browser.locator('section:has(h2:text-is("Melhoria automática"))');
+      // O gatilho do seletor anuncia o rótulo e o valor (correção do defeito
+      // 4): o nome acessível completo é “sessão <valor>”.
+      await improve.getByRole("button", /sessão.*Escolha uma sessão/).tap();
+      // O rótulo da opção leva o prefixo do id (8 chars) + agente + data.
+      await screen.getByRole("option", new RegExp(session.id.slice(0, 8))).tap();
+      await expect(
+        improve.getByRole("button", new RegExp(`sessão.*${session.id.slice(0, 8)}`)),
+      ).toBeVisible();
+      await improve.getByRole("button", "Executar").tap();
+      await expect(improve.getByRole("alert")).toContainText("O servidor recusou a operação.");
+      await improve.getByRole("alert").getByText("Mensagem original do servidor").tap();
+      await expect(improve.getByRole("alert")).toContainText(
+        "LLM provider not configured on server",
+      );
+      await expect(screen.getByRole("alert")).toHaveCount(2);
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  });
+});

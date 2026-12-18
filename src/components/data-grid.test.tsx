@@ -121,6 +121,65 @@ describe("DataGrid: vazio de verdade x sem resultado da busca", () => {
   });
 });
 
+describe("DataGrid: a última coluna visível não pode ser ocultada (F11)", () => {
+  async function openColumns(host: HTMLElement) {
+    const trigger = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Columns"),
+    )!;
+    expect(trigger, "Columns trigger").toBeTruthy();
+    trigger.click();
+    await tick();
+    await tick();
+    return document.querySelector('[data-slot="popover-content"]')!;
+  }
+
+  const columnButton = (scope: ParentNode, label: string) =>
+    Array.from(scope.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes(label),
+    )!;
+
+  it("escondendo uma das duas, a restante fica marcada e desabilitada", async () => {
+    const { dispose, host } = mountGrid([{ agent: "pi", name: "alpha" }]);
+    await tick();
+    let popover = await openColumns(host);
+    // As duas colunas visíveis: nenhuma travada ainda.
+    expect(columnButton(popover, "Name").disabled).toBe(false);
+    expect(columnButton(popover, "Agent").disabled).toBe(false);
+
+    // Esconde Agent → resta só Name, que vira a última visível e trava.
+    columnButton(popover, "Agent").click();
+    await tick();
+    await tick();
+    popover = document.querySelector('[data-slot="popover-content"]')!;
+    const nameBtn = columnButton(popover, "Name");
+    expect(nameBtn.disabled).toBe(true);
+    // Continua marcada (ainda visível).
+    expect(nameBtn.getAttribute("data-checked")).toBe("");
+    dispose();
+  });
+
+  it("com uma coluna visível, o botão já nasce desabilitado", async () => {
+    const { dispose, host } = mountGrid([{ agent: "pi", name: "alpha" }]);
+    await tick();
+    let popover = await openColumns(host);
+    // Esconde as duas em sequência: a segunda vira a última e trava.
+    columnButton(popover, "Agent").click();
+    await tick();
+    await tick();
+    popover = document.querySelector('[data-slot="popover-content"]')!;
+    // Agora só Name visível → desabilitado; clicar não esconde.
+    const nameBtn = columnButton(popover, "Name");
+    expect(nameBtn.disabled).toBe(true);
+    nameBtn.click();
+    await tick();
+    await tick();
+    popover = document.querySelector('[data-slot="popover-content"]')!;
+    // Name continua visível (a grade ainda tem a coluna de dados).
+    expect(columnButton(popover, "Name").getAttribute("data-checked")).toBe("");
+    dispose();
+  });
+});
+
 describe("DataGrid: filtro de faceta sem opções", () => {
   it("sem linhas, o popover mostra a mensagem de vazio em vez de um painel em branco", async () => {
     const { dispose, host } = mountGrid([]);
