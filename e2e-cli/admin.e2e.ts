@@ -156,7 +156,7 @@ describe("config-general-derived-tabs", { session: "root" }, () => {
 });
 
 describe("sessions-by-agent-period", { session: "root" }, () => {
-  test("sessions-by-agent-period: period selector reloads and the seeded state renders without error", async ({
+  test("sessions-by-agent-period: period selector reloads and the seeded sessions of other owners are counted", async ({
     app,
     screen,
   }) => {
@@ -174,7 +174,11 @@ describe("sessions-by-agent-period", { session: "root" }, () => {
     // O rótulo do filtro mostra a nova janela (badge do gatilho): um filtro
     // no-op não mudaria o badge.
     await expect(screen.getByRole("button", /Período/)).toContainText("30 dias");
-    await expect(screen.getByText("Nenhum agente com sessões neste período.")).toBeVisible();
+    // As sessões semeadas são da usuária comum (hook com a chave dela). A
+    // visão de admin conta todos os donos (`all_owners=true`): sem isso o
+    // engine contava só as do root e a tabela ficava vazia (#39).
+    await expect(screen.getByRole("row").filter({ hasText: "claude-code" })).toBeVisible();
+    await expect(screen.getByText("Nenhum agente com sessões neste período.")).toHaveCount(0);
     await expect(screen.getByRole("alert")).toHaveCount(0);
   });
 });

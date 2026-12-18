@@ -120,11 +120,11 @@ describe("montagem de URL", () => {
     expect(lastUrl()).toBe("/admin/activity/by-client?since_days=7");
   });
 
-  it("escopa sessions/by-agent", async () => {
+  it("escopa sessions/by-agent e conta as sessões de todos os donos", async () => {
     fetchMock.mockResolvedValueOnce(response({ by_agent: [] }));
     await adminSessionsByAgent({ workspace: "default", project: "scratch" }, 7);
     expect(lastUrl()).toBe(
-      "/admin/sessions/by-agent?workspace=default&project=scratch&since_days=7",
+      "/admin/sessions/by-agent?workspace=default&project=scratch&since_days=7&all_owners=true",
     );
   });
 
