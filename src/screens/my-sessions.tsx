@@ -13,8 +13,8 @@ import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
-import { ApiError } from "~/lib/api";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { sessionsTotalText, t } from "~/lib/i18n";
 import {
   isManagementRouteMissing,
@@ -109,11 +109,14 @@ export function ProjectFilter(props: {
   });
 
   createEffect(
-    () => open(),
-    (isOpen) => {
-      if (!isOpen) return;
+    () => (open() ? { projects: props.projects, value: props.value } : null),
+    (state) => {
+      if (!state) return;
+      // F4 (rodada 2, mesma classe): os props são lidos no `compute` — lidos
+      // no `apply` disparavam `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada
+      // abertura do seletor.
       setQuery("");
-      const idx = props.projects.findIndex((p) => projectKey(p) === props.value);
+      const idx = state.projects.findIndex((p) => projectKey(p) === state.value);
       setHighlight(idx >= 0 ? idx : 0);
     },
   );
@@ -274,7 +277,10 @@ function MySessionsHelp() {
   );
 }
 
-export function MySessionsScreen() {
+export function MySessionsScreen(props: {
+  onQueryChange?: (q: string) => void;
+  query?: string;
+}) {
   const [selectedKey, setSelectedKey] = createSignal<string | null>(null);
   const [offset, setOffset] = createSignal(0);
   const [viewing, setViewing] = createSignal<MySessionSummary | null>(null);
@@ -318,7 +324,36 @@ export function MySessionsScreen() {
     queryKey: ["management", "sessions", selectedKey(), offset()],
   }));
 
-  const rows = () => sessionsQ.data?.sessions ?? [];
+  // Trocar o projeto (ou a página do OffsetPager) muda a chave da consulta.
+  // Em solid-query v6-rc o `placeholderData` na forma de função
+  // (`keepPreviousData`) computa do nada — o equivalente é segurar aqui o
+  // último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega (a visão não zera na troca —
+  // decisão 1 do brief A1; ID J7-F3).
+  //
+  // A-F2: a retenção vale só para o MESMO projeto — o dado fica guardado
+  // com a chave e só é usado quando a chave guardada é igual à atual. Trocar
+  // o projeto seletor não mostra mais as sessões do projeto anterior
+  // enquanto a nova carga não chega (as linhas oferecem Ver observações e
+  // Apagar sessão).
+  const [heldSessions, setHeldSessions] = createSignal<
+    { key: string; rows: readonly MySessionSummary[] } | undefined
+  >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (projeto reativo rastreado);
+  // o `apply` só grava — ler `selectedKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
+  createEffect(
+    () => ({ key: selectedKey() ?? "", rows: sessionsQ.data?.sessions }),
+    (held) => {
+      if (held.rows !== undefined) setHeldSessions(held);
+    },
+  );
+  const heldForProject = () => {
+    const held = heldSessions();
+    return held !== undefined && held.key === (selectedKey() ?? "") ? held.rows : undefined;
+  };
+
+  const rows = () => sessionsQ.data?.sessions ?? heldForProject() ?? [];
   const page = () => Math.floor(offset() / PAGE_SIZE) + 1;
 
   // Fecha o painel e devolve o foco ao controle da linha que o abriu. Quando
@@ -356,7 +391,8 @@ export function MySessionsScreen() {
       });
       setPurgeTarget({ session, report });
     } catch (caught) {
-      setRowError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setRowError(engineErrorText(caught));
     }
   };
 
@@ -383,7 +419,8 @@ export function MySessionsScreen() {
       void sessionsQ.refetch();
       void projectsQ.refetch();
     } catch (caught) {
-      setPurgeError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a recusa do engine sai localizada (engineErrorText).
+      setPurgeError(engineErrorText(caught));
     } finally {
       setPurgePending(false);
     }
@@ -447,8 +484,8 @@ export function MySessionsScreen() {
             <EmptyState
               title={t(() => m.state_error_title())}
               body={
-                projectsQ.error instanceof ApiError
-                  ? projectsQ.error.message
+                projectsQ.error
+                  ? engineErrorText(projectsQ.error)
                   : t(() => m.state_error_title())
               }
             />
@@ -477,7 +514,14 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && sessionsQ.isPending}>
+          <Show
+            when={
+              scope() &&
+              sessionsQ.isPending &&
+              sessionsQ.data === undefined &&
+              heldForProject() === undefined
+            }
+          >
             <div class="flex flex-col gap-2">
               <div class="flex flex-wrap items-center justify-end gap-2 p-1">
                 <ProjectChip />
@@ -497,8 +541,8 @@ export function MySessionsScreen() {
               </div>
               <div class="flex flex-col items-start gap-2" role="alert">
                 <p class="text-sm text-destructive">
-                  {sessionsQ.error instanceof ApiError
-                    ? sessionsQ.error.message
+                  {sessionsQ.error
+                    ? engineErrorText(sessionsQ.error)
                     : t(() => m.state_error_title())}
                 </p>
                 <Button variant="outline" onClick={() => void sessionsQ.refetch()}>
@@ -508,12 +552,28 @@ export function MySessionsScreen() {
             </div>
           </Show>
 
-          <Show when={scope() && !sessionsQ.isPending && !sessionsQ.isError}>
+          <Show
+            when={
+              scope() &&
+              // A retenção responde primeiro — a mesma correção do cartão de
+              // propostas em scope-pending (F6 rodada 3): ler `sessionsQ.data`
+              // (o nó do projection) numa condição de `Show` montada na troca
+              // de chave prendia o commit do painel keyed numa transição que
+              // nunca soltava no Solid 2.
+              (heldForProject() !== undefined || sessionsQ.data !== undefined) &&
+              !sessionsQ.isError
+            }
+          >
             <div class="flex flex-col gap-2">
               <DataGrid
+                busy={sessionsQ.isPending}
+                defaultQuery={props.query}
                 empty={t(() => m.sessions_empty())}
+                emptyFiltered={t(() => m.table_no_results())}
+                onQueryChange={props.onQueryChange}
                 trailing={<ProjectChip />}
                 pager={false}
+                persistKey="my-sessions"
                 tableClass="table-fixed min-w-[820px]"
                 items={rows()}
                 onVisibleItemsChange={(items) => setGridVisible(items)}
@@ -616,13 +676,16 @@ export function MySessionsScreen() {
         </Show>
       </div>
 
-      <Show when={viewing()}>
+      {/* Regression do e2e-cli (rodada 2): `keyed` remonta o painel quando a
+          sessão observada muda sem passar por `null` (mesmo mecanismo do
+          cartão de propostas em scope-pending). */}
+      <Show when={viewing()} keyed>
         {(session) => (
           <Show when={scope()}>
             {(s) => (
               <ObservationsDrawer
                 project={s().project}
-                session={session()}
+                session={session}
                 workspace={s().workspace}
                 onClose={closeObservations}
               />
@@ -736,9 +799,7 @@ function ObservationsDrawer(props: {
         <Show when={obsQ.isError}>
           <div class="flex flex-col items-start gap-2" role="alert">
             <p class="text-sm text-destructive">
-              {obsQ.error instanceof ApiError
-                ? obsQ.error.message
-                : t(() => m.state_error_title())}
+              {obsQ.error ? engineErrorText(obsQ.error) : t(() => m.state_error_title())}
             </p>
             <Button type="button" variant="outline" onClick={() => void obsQ.refetch()}>
               {t(() => m.state_retry())}

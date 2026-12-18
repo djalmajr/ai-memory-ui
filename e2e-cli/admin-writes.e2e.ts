@@ -30,7 +30,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
     await screen.getByRole("button", "Novo usuário").tap();
     const dialog = screen.getByRole("dialog");
     await expect(dialog).toContainText("Novo usuário");
-    await dialog.getByLabel("Username").fill(username);
+    await dialog.getByLabel("Usuário").fill(username);
     // Nome com espaço e acento: o corpo enviado inclui os opcionais.
     await dialog.getByLabel("Nome").fill("João da Jornada");
     await dialog.getByLabel("E-mail").fill(`${username}@example.com`);
@@ -46,7 +46,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
     await expect(screen.getByRole("dialog")).not.toBeVisible();
     // A linha nova está na grade, com o papel "Usuário" e o estado da conta
     // nova (senha temporária nunca trocada).
-    await screen.getByPlaceholder("Username").fill(username);
+    await screen.getByPlaceholder("Usuário").fill(username);
     const row = screen.getByRole("row").filter({ hasText: username });
     await expect(row).toBeVisible();
     await expect(row).toContainText("Usuário");
@@ -73,7 +73,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
 
     try {
       await app.open("/users");
-      await screen.getByPlaceholder("Username").fill(username);
+      await screen.getByPlaceholder("Usuário").fill(username);
       const row = screen.getByRole("row").filter({ hasText: username });
       await expect(row).toBeVisible();
       await expect(row).toContainText("Troca de senha pendente");
@@ -118,7 +118,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
 
     try {
       await app.open("/users");
-      await screen.getByPlaceholder("Username").fill(username);
+      await screen.getByPlaceholder("Usuário").fill(username);
       const row = screen.getByRole("row").filter({ hasText: username });
       await expect(row).toBeVisible();
       await expect(row).toContainText("Troca de senha pendente");
@@ -254,7 +254,10 @@ describe("workspace-danger-zone", { session: "root" }, () => {
       await deleteCard.getByRole("button", "Confirmar").tap();
       const deleteDialog = screen.getByRole("dialog");
       await expect(deleteDialog).toContainText("Esta ação não pode ser desfeita.");
-      await deleteDialog.getByRole("button", "Confirmar").tap();
+      // A confirmação irreversível exige digitar o nome do workspace
+      // (ConfirmNameDialog); o botão só habilita com o nome exato.
+      await deleteDialog.getByLabel(`Digite ${dst} para confirmar`).fill(dst);
+      await deleteDialog.getByRole("button", "Apagar workspace").tap();
       await browser.waitForURL(/\/workspaces\/?$/);
       await expect(screen.getByText("Workspaces neste servidor.")).toBeVisible();
       await screen.getByPlaceholder("Buscar…").fill(dst);
@@ -314,10 +317,14 @@ describe("server-ops-actions", { session: "root" }, () => {
     await expect(commitResult).toContainText(/Commit criado: [0-9a-f]+|nothing to commit/);
 
     // Reorg: a caixa "Dry-run (não escreve)" começa marcada; Executar mostra
-    // o relatório JSON no cartão, sem escrever no engine.
+    // o resumo legível da prévia e o JSON do relatório no detalhe "Detalhes
+    // técnicos" (fatia C, r3-F8), sem escrever no engine.
     const reorgCard = browser.locator('section:has(h2:text-is("Reorg"))');
     await expect(reorgCard.getByRole("checkbox")).toBeChecked();
     await reorgCard.getByRole("button", "Executar").tap();
+    await expect(reorgCard).toContainText("Dry-run: nenhuma escrita no engine.");
+    await expect(reorgCard).toContainText("0 sessões entrariam na movimentação.");
+    await reorgCard.getByText("Detalhes técnicos").tap();
     const reorgReport = browser.locator('section:has(h2:text-is("Reorg")) pre');
     await expect(reorgReport).toBeVisible();
     await expect(reorgReport).toContainText('"dry_run": true');
@@ -356,7 +363,7 @@ describe("backups-download", { session: "root" }, () => {
     // backups-checkpoints (admin.e2e.ts); aqui o foco é o download — os
     // commits acumulam entre seeds e a grade pagina (15 por página), então
     // fixar uma linha específica quebraria numa rodada com mais commits.
-    await expect(screen.getByRole("button", "Restaurar")).toBeVisible();
+    await expect(screen.getByRole("button", "Como restaurar")).toBeVisible();
     await expect(screen.getByRole("button", "Baixar backup")).toBeVisible();
 
     const download = await browser.waitForDownload(

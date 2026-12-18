@@ -257,7 +257,8 @@ export interface AdminUser {
   has_password: boolean;
   disabled_at: number | null;
   created_at: number;
-  last_used_at: number | null;
+  /** O engine omite o campo quando a credencial nunca foi usada. */
+  last_used_at?: number | null;
   last_seen_at?: number | null;
 }
 

@@ -4,7 +4,10 @@ import { Match, Show, Switch, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Skeleton } from "~/components/skeleton";
+import { engineErrorText } from "~/lib/engine-errors";
+import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
+import * as m from "~/paraglide/messages";
 
 export interface QueryState<T> {
   data: T | undefined;
@@ -56,7 +59,13 @@ export function QueryBoundary<T>(props: { children: JSX.Element; query: QuerySta
       <Match when={props.query.isError && !hasData()}>
         <div class="flex min-h-32 items-center justify-center gap-2 p-4 text-sm text-destructive" role="alert">
           <AlertTriangle size={18} />
-          <span>{props.query.error?.message ?? "Request failed"}</span>
+          <span>
+            {/* B-F6: a recusa do engine sai localizada; o fallback fica no
+                catálogo (antes: "Request failed" fixo em inglês). */}
+            {props.query.error
+              ? engineErrorText(props.query.error)
+              : t(() => m.state_error_title())}
+          </span>
         </div>
       </Match>
       <Match when={props.query.isPending && !hasData()}>

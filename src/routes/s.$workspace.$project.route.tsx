@@ -1,4 +1,10 @@
 import { Outlet, createFileRoute } from "@tanstack/solid-router";
+import { Show } from "solid-js";
+
+import { Skeleton } from "~/components/skeleton";
+import { ApiError, recentPages } from "~/lib/api";
+import { useQuery } from "~/lib/query";
+import { NotFoundScreen } from "~/screens/not-found";
 
 // Layout do nível escopo. Existe só para que `/s/{ws}/{proj}` resolva sem a
 // barra final: com rotas planas, o arquivo `.index` registra o caminho
@@ -7,6 +13,41 @@ import { Outlet, createFileRoute } from "@tanstack/solid-router";
 // antigas, abortava silenciosamente deixando a URL velha.
 //
 // Não renderiza chrome: cada tela do escopo monta o próprio `Shell`.
+
+/**
+ * Escopo inexistente → estado de não encontrado (decisão B1-9; r8-F6/r9-F1):
+ * a rota antes montava breadcrumb e detalhe vazio a partir dos params, sem
+ * checar se o engine conhece o workspace/projeto. O gate reage ao 404 do
+ * engine; erro transitório (rede/5xx) não bloqueia — a tela mostra o próprio
+ * estado de erro.
+ *
+ * B-F7: a existência é checada pela chamada mais leve da API que responde
+ * 404 para escopo inexistente — `GET …/recent?limit=1` (o engine rodiza o
+ * mesmo `lookup_project` do `/pages` e limita o `limit` a 1..100). Antes o
+ * guard baixava a lista COMPLETA de páginas — o layout de todo `/pending`,
+ * `/handoffs`, `/messages`, `/sessions`, `/ops` e `/overview` esperava a
+ * lista inteira antes de montar qualquer tela, mesmo as que não usam a
+ * lista. O não encontrado não espera o retry do client (`retry: false`).
+ */
+export function ScopeExistsGuard(props: { project: string; workspace: string }) {
+  const existsQ = useQuery(() => ({
+    queryFn: () => recentPages({ project: props.project, workspace: props.workspace }, 1),
+    queryKey: ["recent", props.workspace, props.project, 1],
+    retry: false,
+  }));
+  const missing = () => existsQ.error instanceof ApiError && existsQ.error.status === 404;
+  return (
+    <Show fallback={<NotFoundScreen />} when={!missing()}>
+      <Show fallback={<Skeleton class="h-24 w-full rounded-md" />} when={!existsQ.isPending}>
+        <Outlet />
+      </Show>
+    </Show>
+  );
+}
+
 export const Route = createFileRoute("/s/$workspace/$project")({
-  component: () => <Outlet />,
+  component: () => {
+    const params = Route.useParams();
+    return <ScopeExistsGuard project={params().project} workspace={params().workspace} />;
+  },
 });

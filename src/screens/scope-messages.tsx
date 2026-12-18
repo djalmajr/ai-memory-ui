@@ -1,10 +1,10 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
-import { DataGrid } from "~/components/data-grid";
+import { DataGrid, type GridOption } from "~/components/data-grid";
 import { Mail, X } from "~/components/icons";
 import { Input } from "~/components/input";
 import { ScrollArea } from "~/components/scroll-area";
@@ -20,19 +20,51 @@ import {
   adminSendMessage,
   type AgentMessageView,
 } from "~/lib/admin-api";
-import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
+
+function messageStateLabel(state: string): string {
+  switch (state) {
+    case "pending":
+      return t(() => m.messages_state_pending());
+    case "claimed":
+      return t(() => m.messages_state_claimed());
+    case "cancelled":
+      return t(() => m.messages_state_cancelled());
+    default:
+      return state;
+  }
+}
 
 // Inbox do escopo. GET /admin/messages?box=inbox|outbox só devolve pending.
 // Pop consome um item da inbox. Cancel retrai a outbox. O corpo é entrada
 // de outro projeto: a tela mostra o aviso, não executa o texto.
 
-export function ScopeMessagesScreen(props: { project: string; workspace: string }) {
+export function ScopeMessagesScreen(props: {
+  onQueryChange?: (q: string) => void;
+  onTabChange?: (tab: "inbox" | "outbox") => void;
+  project: string;
+  query?: string;
+  tab?: "inbox" | "outbox";
+  workspace: string;
+}) {
   const scope = () => ({ project: props.project, workspace: props.workspace });
-  const [box, setBox] = createSignal<"inbox" | "outbox">("inbox");
+  // A aba vive na URL (`?tab=`, r2-F5); a URL é a fonte quando chega de fora
+  // (voltar/avançar), o clique na aba espelha para ela.
+  const [box, setBox] = createSignal<"inbox" | "outbox">(props.tab === "outbox" ? "outbox" : "inbox");
+  createEffect(
+    () => props.tab,
+    (tab) => {
+      setBox(tab === "outbox" ? "outbox" : "inbox");
+    },
+  );
+  const changeBox = (next: "inbox" | "outbox") => {
+    setBox(next);
+    props.onTabChange?.(next);
+  };
   const [toWorkspace, setToWorkspace] = createSignal("");
   const [toProject, setToProject] = createSignal("");
   const [subject, setSubject] = createSignal("");
@@ -54,9 +86,48 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
     queryKey: ["admin", "messages", props.workspace, props.project, box()],
   }));
 
-  const fail = (caught: unknown) => {
-    setError(caught instanceof ApiError ? caught.message : String(caught));
+  // Trocar a aba (Caixa de entrada/Enviadas) muda a chave da consulta. Em
+  // solid-query v6-rc o `placeholderData` na forma de função
+  // (`keepPreviousData`) computa do nada — o equivalente é segurar aqui o
+  // último dado confirmado: a grade permanece montada com as linhas
+  // anteriores enquanto a chave nova carrega, em vez de trocar pelo
+  // esqueleto (a busca/ordenação/colunas não zeram na troca — decisão 1 do
+  // brief A1).
+  //
+  // A-F2: a retenção vale só para a MESMA chave — escopo E aba. A troca de
+  // aba não mostra mais as linhas da caixa anterior (com os botões da aba
+  // nova) até o dado da aba nova chegar; a troca de projeto também não.
+  const heldKey = () => `${props.workspace}/${props.project}/${box()}`;
+  const [heldMessages, setHeldMessages] = createSignal<
+    { key: string; rows: readonly AgentMessageView[] } | undefined
+  >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo e aba reativos
+  // rastreados); o `apply` só grava — ler `heldKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
+  createEffect(
+    () => ({ key: heldKey(), rows: list$.data }),
+    (held) => {
+      if (held.rows !== undefined) setHeldMessages(held);
+    },
+  );
+  const heldForScope = () => {
+    const held = heldMessages();
+    return held !== undefined && held.key === heldKey() ? held.rows : undefined;
   };
+
+  const fail = (caught: unknown) => {
+    setError(engineErrorText(caught));
+  };
+
+  const rows = (): readonly AgentMessageView[] => list$.data ?? heldForScope() ?? [];
+
+  // O facet da coluna Assunto filtra pelo estado (r2-F3): ganha o rótulo do
+  // que filtra de fato ("Estado") e opções traduzidas dos estados presentes.
+  const stateOptions = (): GridOption[] =>
+    Array.from(new Set(rows().map((message) => message.state))).map((state) => ({
+      label: messageStateLabel(state),
+      value: state,
+    }));
 
   // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
   // botões depois do flush; um segundo clique no mesmo tick enviava/
@@ -125,14 +196,14 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
       pendingCount={pending$.data?.length}
       scope={scope()}
     >
-      <Tabs defaultValue="inbox" value={box()} onChange={(value) => setBox(value === "outbox" ? "outbox" : "inbox")}>
+      <Tabs defaultValue="inbox" value={box()} onChange={(value) => changeBox(value === "outbox" ? "outbox" : "inbox")}>
         <TabsList>
           <TabsTrigger value="inbox">{t(() => m.messages_inbox())}</TabsTrigger>
           <TabsTrigger value="outbox">{t(() => m.messages_outbox())}</TabsTrigger>
         </TabsList>
         <TabsContent value="inbox" />
         <TabsContent value="outbox">
-      <Show when={canMutate(tier())}>
+      <Show when={canAdminWrite(tier())}>
         <section class="flex flex-col gap-2 rounded-lg border border-hairline p-4">
           <div class="flex flex-wrap gap-2">
             <Input
@@ -186,23 +257,32 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
         )}
       </Show>
 
-      <Show when={list$.isPending}>
+      <Show when={list$.isPending && list$.data === undefined && heldForScope() === undefined}>
         <Skeleton class="h-24 w-full rounded-md" />
       </Show>
       <Show when={list$.isError}>
-        <p class="text-sm text-destructive">{list$.error instanceof ApiError ? list$.error.message : String(list$.error)}</p>
+        <p class="text-sm text-destructive">{engineErrorText(list$.error)}</p>
       </Show>
-      <Show when={!list$.isPending && !list$.isError}>
+      {/* A retenção responde primeiro — a mesma correção do cartão de
+          propostas em scope-pending (F6 rodada 3): ler `list$.data` (o nó do
+          projection) numa condição de `Show` montada na troca de chave prendia
+          o commit numa transição que nunca soltava no Solid 2. */}
+      <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
         <DataGrid
-          empty={t(() => m.messages_empty())}
-          items={list$.data ?? []}
+          busy={list$.isPending}
+          defaultQuery={props.query}
+          empty={box() === "outbox" ? t(() => m.messages_outbox_empty()) : t(() => m.messages_empty())}
+          emptyFiltered={t(() => m.table_no_results())}
+          items={rows()}
+          onQueryChange={props.onQueryChange}
+          persistKey={`scope-messages:${props.workspace}/${props.project}`}
           columns={[
             {
               id: "subject",
               label: t(() => m.messages_subject()),
               search: (row) => `${row.subject ?? ""} ${row.body} ${row.from_agent}`,
               sortValue: (row) => row.subject ?? "",
-              filter: { label: t(() => m.messages_subject()), value: (row) => row.state },
+              filter: { label: t(() => m.messages_col_state()), options: stateOptions(), value: (row) => row.state },
               cell: (row) => (
                 <>
                   <div class="font-medium">{row.subject ?? "—"}</div>
@@ -222,12 +302,15 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
             },
             {
               id: "actions",
-              label: "",
+              label: t(() => m.table_actions()),
+              // Nome acessível só para leitores de tela (r1-F5); a coluna não
+              // entra no seletor (hideable: false).
+              headerHidden: true,
               class: "w-16",
               hideable: false,
               cell: (row) => (
                 <div class="flex justify-end gap-1">
-                  <Show when={canMutate(tier()) && box() === "inbox"}>
+                  <Show when={canAdminWrite(tier()) && box() === "inbox"}>
                     <Tooltip content={t(() => m.messages_pop())}>
                       <Button
                         aria-label={t(() => m.messages_pop())}
@@ -241,7 +324,7 @@ export function ScopeMessagesScreen(props: { project: string; workspace: string 
                       </Button>
                     </Tooltip>
                   </Show>
-                  <Show when={canMutate(tier()) && box() === "outbox"}>
+                  <Show when={canAdminWrite(tier()) && box() === "outbox"}>
                     <Tooltip content={t(() => m.messages_cancel())}>
                       <Button
                         aria-label={t(() => m.messages_cancel())}

@@ -44,8 +44,11 @@ bun.lock
 # Snapshots locais de SQLite (não versionar)
 .tmp/
 
-# CLI e2e (resultados) e engine de E2E local
-.e2e/
+# CLI e2e (resultados) e engine de E2E local. O cache de replay é
+# versionado (docs/cache.mdx, "Commit the replay cache"): `.e2e/*` ignora os
+# resultados da rodada e a exceção reinclude só `.e2e/cache/`.
+.e2e/*
+!.e2e/cache/
 .tmp/e2e-engine/
 
 __pycache__/

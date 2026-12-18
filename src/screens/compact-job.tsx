@@ -22,8 +22,9 @@ import {
   type CompactReport,
 } from "~/lib/admin-api";
 import type { StorageStatus } from "~/lib/admin-types";
-import { canMutate, tier } from "~/lib/auth";
+import { canAdminWrite, tier } from "~/lib/auth";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatBytes } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -48,7 +49,8 @@ function blockCompact(): void {
 }
 
 function failMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText).
+  return engineErrorText(error);
 }
 
 function ResultLine(props: { report: CompactReport }) {
@@ -215,7 +217,7 @@ export function CompactCard() {
         </div>
         <Button
           class="shrink-0"
-          disabled={!canMutate(tier()) || running() || blockedUntil() > 0}
+          disabled={!canAdminWrite(tier()) || running() || blockedUntil() > 0}
           type="button"
           variant="outline"
           onClick={openDialog}

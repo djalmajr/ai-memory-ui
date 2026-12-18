@@ -17,7 +17,7 @@ semeadas.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. No console, abre **Usuários** na navegação (grupo Administração) → a tabela lista as contas; a busca por username isola a conta pedida.
-2. (criar) **Novo usuário** → preenche Username, Nome e E-mail (papel fica em "Usuário") → **Criar usuário** → abre "Senha temporária de <username>" com a senha em destaque (aviso de que não será exibida de novo) → **Pronto** fecha; a linha nova aparece na grade com o papel "Usuário" e o estado "Troca de senha pendente" (senha temporária nunca trocada).
+2. (criar) **Novo usuário** → preenche Usuário, Nome e E-mail (papel fica em "Usuário") → **Criar usuário** → abre "Senha temporária de <username>" com a senha em destaque (aviso de que não será exibida de novo) → **Pronto** fecha; a linha nova aparece na grade com o papel "Usuário" e o estado "Troca de senha pendente" (senha temporária nunca trocada).
 3. (reset de senha) Na linha da conta, abre **Ações** → **Resetar senha** → o diálogo explica que a ação "invalida todas as sessões humanas ativas e gera uma nova senha temporária" e pede para digitar o nome → digita o nome → **Resetar senha** → abre "Senha temporária de <username>" (a senha aparece uma única vez).
 4. (diálogo) **Fecha com "Pronto"** → o diálogo fecha e a lista de contas continua na tela.
 5. (desabilitar) Na linha da conta, abre **Ações** → **Desabilitar** → o diálogo de confirmação explica que o usuário não poderá mais fazer login e pede para digitar o nome → digita o nome → **Desabilitar** → o diálogo fecha e o estado da linha vira "Desabilitado", sem recarregar a página.

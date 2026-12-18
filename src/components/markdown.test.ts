@@ -1,14 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import { renderMarkdown, resolveWikilink } from "./markdown";
+import { renderMarkdown, resolveRelativeDocLink, resolveWikilink } from "./markdown";
 
 const ENV = { workspace: "default", project: "scratch", basePath: "" };
+
+describe("scope-overview-health: os hrefs de wikilink e de link relativo usam o prefixo /s/", () => {
+  // J11-F2/r9-F10: o href legado `/projects/` funcionava por redirect, mas a
+  // UI emite href inconsistente com as rotas de escopo; B2 decide o prefixo
+  // `/s/` (a rota do leitor é `/s/$workspace/$project/pages/$`).
+  it("resolveWikilink e resolveRelativeDocLink emitem /s/ (não /projects/)", () => {
+    expect(resolveWikilink("notes/foo", ENV)?.href).toBe("/s/default/scratch/pages/notes/foo.md");
+    expect(
+      resolveRelativeDocLink("./x.md", { ...ENV, pagePath: "business/index.md" })?.href,
+    ).toBe("/s/default/scratch/pages/business/x.md");
+    // Cross-project: o escopo do alvo entra no /s/.
+    expect(resolveWikilink("other:notes/x", ENV)?.href).toBe("/s/default/other/pages/notes/x.md");
+  });
+});
 
 describe("resolveWikilink", () => {
   it("resolves a bare target against the current project and adds .md", () => {
     const r = resolveWikilink("notes/foo", ENV);
     expect(r).toMatchObject({
-      href: "/projects/default/scratch/pages/notes/foo.md",
+      href: "/s/default/scratch/pages/notes/foo.md",
       label: "notes/foo",
       workspace: "default",
       project: "scratch",
@@ -18,29 +32,29 @@ describe("resolveWikilink", () => {
 
   it("keeps an explicit extension and honours an explicit label", () => {
     expect(resolveWikilink("notes/foo.md|the foo", ENV)).toMatchObject({
-      href: "/projects/default/scratch/pages/notes/foo.md",
+      href: "/s/default/scratch/pages/notes/foo.md",
       label: "the foo",
     });
   });
 
   it("honours [[project:path]] and [[workspace/project:path]] scopes", () => {
     expect(resolveWikilink("other:notes/x", ENV)?.href).toBe(
-      "/projects/default/other/pages/notes/x.md",
+      "/s/default/other/pages/notes/x.md",
     );
     expect(resolveWikilink("ws2/proj2:y", ENV)?.href).toBe(
-      "/projects/ws2/proj2/pages/y.md",
+      "/s/ws2/proj2/pages/y.md",
     );
   });
 
   it("prefixes the router basePath", () => {
     expect(resolveWikilink("notes/foo", { ...ENV, basePath: "/wiki/web" })?.href).toBe(
-      "/wiki/web/projects/default/scratch/pages/notes/foo.md",
+      "/wiki/web/s/default/scratch/pages/notes/foo.md",
     );
   });
 
   it("percent-encodes segments", () => {
     expect(resolveWikilink("notes/a b#frag", ENV)?.href).toBe(
-      "/projects/default/scratch/pages/notes/a%20b.md",
+      "/s/default/scratch/pages/notes/a%20b.md",
     );
   });
 
@@ -56,7 +70,7 @@ describe("resolveWikilink", () => {
 describe("renderMarkdown wikilinks", () => {
   it("renders a wikilink as an anchor with data attributes", () => {
     const html = renderMarkdown("see [[notes/foo]] here", ENV);
-    expect(html).toContain('href="/projects/default/scratch/pages/notes/foo.md"');
+    expect(html).toContain('href="/s/default/scratch/pages/notes/foo.md"');
     expect(html).toContain('class="wikilink"');
     expect(html).toContain('data-ws="default"');
     expect(html).toContain('data-proj="scratch"');
@@ -117,7 +131,7 @@ describe("renderMarkdown relative `.md` links", () => {
     // Without this, the browser resolves `./rf001…` against the `<base href>`
     // and lands on `/wiki/web/rf001-cadastro.md` (outside the project route).
     const html = renderMarkdown("see [RF001](./rf001-cadastro.md)", PAGE_ENV);
-    expect(html).toContain('href="/projects/default/scratch/pages/business/rf001-cadastro.md"');
+    expect(html).toContain('href="/s/default/scratch/pages/business/rf001-cadastro.md"');
     expect(html).toContain('class="wikilink"');
     expect(html).toContain('data-path="business/rf001-cadastro.md"');
     expect(html).toContain(">RF001</a>");
@@ -125,7 +139,7 @@ describe("renderMarkdown relative `.md` links", () => {
 
   it("resolves `../` against the page dir", () => {
     const html = renderMarkdown("[x](../notes/y.md)", PAGE_ENV);
-    expect(html).toContain('href="/projects/default/scratch/pages/notes/y.md"');
+    expect(html).toContain('href="/s/default/scratch/pages/notes/y.md"');
   });
 
   it("leaves external, non-`.md` and anchor links as plain hrefs", () => {

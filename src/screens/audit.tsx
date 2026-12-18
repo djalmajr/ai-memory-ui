@@ -1,7 +1,7 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
 import type { JSX } from "@solidjs/web";
-import { Show, createSignal } from "solid-js";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button, buttonVariants } from "~/components/button";
@@ -22,10 +22,10 @@ import {
   type AuditEvent,
   type ScopeArgs,
 } from "~/lib/admin-api";
-import type { CuratorReport, LintReport } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
+import type { ContaminationReport, CuratorReport, LintReport } from "~/lib/admin-types";
 import { formatDateTime, fromMicros, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -43,9 +43,8 @@ const DEFAULT_PROJECT = "scratch";
 const DASH = "—";
 
 function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText).
+  return engineErrorText(error);
 }
 
 export function ScopeFilter(props: {
@@ -161,6 +160,34 @@ function ContaminationBlock() {
     };
   });
 
+  // Aplicar/limpar o escopo muda a chave da consulta. Em solid-query v6-rc
+  // o `placeholderData` na forma de função (`keepPreviousData`) computa do
+  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
+  // permanece montada com os dados anteriores enquanto a chave nova carrega
+  // (a visão não zera na troca de escopo — decisão 1 do brief A1).
+  // F7 (rodada 2): a retenção vale só para o MESMO escopo aplicado — o dado
+  // fica guardado com a chave do escopo e só é usado quando a chave guardada
+  // é igual à atual (o mecanismo do A-F2 nas telas de escopo). Aplicar outro
+  // escopo não mostra mais os achados do escopo anterior sob o filtro novo
+  // enquanto a nova carga não chega.
+  const heldKey = (): string => {
+    const scope = applied();
+    return scope ? `${scope.workspace}/${scope.project}` : "";
+  };
+  const [heldReport, setHeldReport] = createSignal<
+    { key: string; report: ContaminationReport } | undefined
+  >(undefined);
+  createEffect(
+    () => ({ key: heldKey(), report: q.data }),
+    (held) => {
+      if (held.report !== undefined) setHeldReport(held);
+    },
+  );
+  const heldForScope = (): ContaminationReport | undefined => {
+    const held = heldReport();
+    return held !== undefined && held.key === heldKey() ? held.report : undefined;
+  };
+
   const applyScope = () => {
     const ws = workspace().trim();
     const proj = project().trim();
@@ -181,11 +208,14 @@ function ContaminationBlock() {
     setApplied(undefined);
   };
 
-  const findings = () => q.data?.findings ?? [];
+  const findings = () => (q.data ?? heldForScope())?.findings ?? [];
 
   return (
     <section class="flex flex-col gap-4">
-      <Show when={!q.isPending} fallback={<LoadingBlock />}>
+      <Show
+        when={!(q.isPending && q.data === undefined && heldForScope() === undefined)}
+        fallback={<LoadingBlock />}
+      >
         <Show
           when={!(q.isError && q.data === undefined)}
           fallback={
@@ -196,6 +226,7 @@ function ContaminationBlock() {
           }
         >
           <DataGrid
+            busy={q.isPending}
             beforeSort={
               <ScopeFilter
                 applied={applied()}
@@ -209,7 +240,9 @@ function ContaminationBlock() {
               />
             }
             empty={t(() => m.audit_empty_contamination())}
+            emptyFiltered={t(() => m.table_no_results())}
             items={findings()}
+            persistKey="audit-contamination"
             columns={[
               { id: "check", label: t(() => m.audit_col_check()), class: "w-[140px]", search: (row) => `${row.check} ${row.entity_id}`, sortValue: (row) => row.check, cell: (row) => row.check },
               { id: "confidence", label: t(() => m.audit_col_confidence()), class: "w-[110px]", filter: { label: t(() => m.audit_col_confidence()), value: (row) => row.confidence }, sortValue: (row) => row.confidence, cell: (row) => row.confidence },
@@ -300,6 +333,7 @@ function ReportsBlock() {
           />
         }
         empty={lintReport() ? t(() => m.audit_empty_lint()) : t(() => m.audit_empty_reports())}
+        persistKey="audit-reports"
         rows={lintRows()}
       />
 
@@ -316,6 +350,7 @@ function ReportsBlock() {
             </p>
             <FindingsTable
               empty={t(() => m.audit_empty_curator())}
+              persistKey="audit-curator"
               rows={report().findings.map((finding) => ({
                 kind: finding.kind,
                 severity: finding.severity,
@@ -477,7 +512,9 @@ function LogTable(props: { empty: string; events: AuditEvent[] }) {
   return (
     <DataGrid
       empty={props.empty}
+      emptyFiltered={t(() => m.table_no_results())}
       items={props.events}
+      persistKey="audit-trail"
       columns={[
         { id: "at", label: t(() => m.audit_col_at()), class: "w-[160px] tabular-nums", sortValue: (event) => event.at, cell: (event) => formatDateTime(fromMicros(event.at)) },
         { id: "op", label: t(() => m.audit_col_op()), class: "w-[140px]", search: (event) => `${event.op} ${event.page_path ?? ""}`, filter: { label: t(() => m.audit_col_op()), value: (event) => event.op }, sortValue: (event) => event.op, cell: (event) => event.op },
@@ -493,13 +530,16 @@ function LogTable(props: { empty: string; events: AuditEvent[] }) {
 export function FindingsTable(props: {
   beforeSort?: JSX.Element;
   empty: string;
+  persistKey?: string;
   rows: { kind: string; severity: string; message: string; pages: string[]; detail: string | null }[];
 }) {
   return (
     <DataGrid
       beforeSort={props.beforeSort}
       empty={props.empty}
+      emptyFiltered={t(() => m.table_no_results())}
       items={props.rows}
+      persistKey={props.persistKey}
       columns={[
         { id: "kind", label: t(() => m.audit_col_kind()), class: "w-[120px]", search: (row) => row.message, sortValue: (row) => row.kind, cell: (row) => row.kind },
         { id: "severity", label: t(() => m.audit_col_severity()), class: "w-[110px]", filter: { label: t(() => m.audit_col_severity()), value: (row) => row.severity }, sortValue: (row) => row.severity, cell: (row) => <Badge variant={severityVariant(row.severity)}>{row.severity}</Badge> },

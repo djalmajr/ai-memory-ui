@@ -75,7 +75,9 @@ describe("audit-log-and-tabs", { session: "root" }, () => {
     ).toBeVisible();
 
     await search.fill("zzz-nao-existe");
-    await expect(screen.getByText("Nenhum evento na trilha.")).toBeVisible();
+    // B-F1: busca sem casamento mostra o vazio *filtrado* (A2) — o vazio
+    // nomeado "Nenhum evento na trilha." é o de lista sem eventos.
+    await expect(screen.getByText("Nenhum resultado para o filtro.")).toBeVisible();
 
     await search.fill("");
     await expect(
@@ -100,6 +102,7 @@ async function writeCheckpointProbe(): Promise<{ path: string; summary: string }
 describe("backups-checkpoints", { session: "root" }, () => {
   test("backups-checkpoints: wiki commits list and the restore dialog is informational only", async ({
     app,
+    browser,
     screen,
   }) => {
     const probe = await writeCheckpointProbe();
@@ -109,14 +112,18 @@ describe("backups-checkpoints", { session: "root" }, () => {
     // depender da posição.
     await screen.getByPlaceholder("Buscar…").fill(probe.path);
     await expect(screen.getByRole("row").filter({ hasText: probe.summary })).toBeVisible();
+    // A nota sobre checkpoints vive no popover de ajuda "Sobre backups" (B2):
+    // abre pelo botão e fecha com Esc antes do diálogo de restore.
+    await screen.getByRole("button", "Sobre backups").tap();
     await expect(
       screen.getByText("Checkpoints são commits git do wiki, não snapshots do banco."),
     ).toBeVisible();
+    await browser.keyboard.press("Escape");
 
     // Ação de leitura: o diálogo de restore explica que não há rota HTTP.
-    await screen.getByRole("button", "Restaurar").tap();
+    await screen.getByRole("button", "Como restaurar").tap();
     const dialog = screen.getByRole("dialog");
-    await expect(dialog.getByText("Não há rota de restore")).toBeVisible();
+    await expect(dialog.getByText("Restore do servidor e do wiki")).toBeVisible();
     await expect(dialog.getByText("ai-memory restore")).toBeVisible();
     await dialog.getByRole("button", "Entendi").tap();
     await expect(dialog).not.toBeVisible();
@@ -216,11 +223,11 @@ describe("users-list-and-search", { session: "root" }, () => {
     ).toContainText("Usuário");
 
     // Ação de leitura: busca por username isola a conta.
-    await screen.getByPlaceholder("Username").fill("e2e-common");
+    await screen.getByPlaceholder("Usuário").fill("e2e-common");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-common" })).toBeVisible();
     await expect(screen.getByRole("row").filter({ hasText: "e2e-root" })).toHaveCount(0);
 
-    await screen.getByPlaceholder("Username").fill("");
+    await screen.getByPlaceholder("Usuário").fill("");
     await expect(screen.getByRole("row").filter({ hasText: "e2e-root" })).toBeVisible();
   });
 
@@ -232,7 +239,7 @@ describe("users-list-and-search", { session: "root" }, () => {
 
     // Controle: a busca positiva mantém a linha semeada (um filtro que
     // sempre esconderia tudo morreria aqui).
-    await screen.getByPlaceholder("Username").fill("e2e-common");
+    await screen.getByPlaceholder("Usuário").fill("e2e-common");
     await expect(
       screen.getByRole("row").filter({ hasText: "e2e-common" }),
     ).toBeVisible();
@@ -240,13 +247,13 @@ describe("users-list-and-search", { session: "root" }, () => {
     // F9: busca sem casamento mostra o vazio *filtrado* ("Nenhum resultado
     // para o filtro."), não o de lista vazia — que sugeriria criar o
     // primeiro usuário quando há outros, só filtrados.
-    await screen.getByPlaceholder("Username").fill("zzz-nao-existe");
+    await screen.getByPlaceholder("Usuário").fill("zzz-nao-existe");
     await expect(
       screen.getByText("Nenhum resultado para o filtro."),
     ).toBeVisible();
 
     // Limpar a busca restaura a lista.
-    await screen.getByPlaceholder("Username").fill("");
+    await screen.getByPlaceholder("Usuário").fill("");
     await expect(
       screen.getByRole("row").filter({ hasText: "e2e-root" }),
     ).toBeVisible();

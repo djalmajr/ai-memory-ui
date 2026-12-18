@@ -22,6 +22,7 @@ vi.mock("~/lib/auth", () => ({
   authMe: () => ({ username: "root", name: "Root Operator" }),
   canManageUsers: () => true,
   isAdminTier: () => true,
+  canAdminWrite: () => true,
   signOut: vi.fn(async () => undefined),
   tier: () => "root",
 }));
