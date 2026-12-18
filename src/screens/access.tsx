@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -6,6 +7,7 @@ import { Button } from "~/components/button";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
@@ -129,9 +131,14 @@ function MyKeysBody() {
   // (`credential not found`) nunca pode virar esse estado.
   const disabled = () => isManagementRouteMissing(credsQ.error);
 
-  const confirmDelete = async () => {
+  // A trava é o `exclusive` compartilhado (mesmo padrão do `confirmPurge` de
+  // `my-sessions.tsx`): a escrita do sinal `deletePending` só é visível
+  // depois do flush (Solid 2), então dois cliques no mesmo tick revogavam a
+  // mesma chave duas vezes (corrida `access-double-revoke-same-tick` do
+  // Tear). O sinal continua desabilitando o botão.
+  const confirmDelete = exclusive(async () => {
     const d = dialog();
-    if (!d || d.kind !== "delete" || deletePending()) return;
+    if (!d || d.kind !== "delete") return;
     setDeletePending(true);
     setDeleteError(null);
     try {
@@ -143,7 +150,7 @@ function MyKeysBody() {
     } finally {
       setDeletePending(false);
     }
-  };
+  });
 
   return (
     <div class="flex flex-col gap-4">
@@ -269,10 +276,13 @@ export function CreateMyCredentialDialog(props: {
   const tooLong = () => label().trim().length > 128;
   const duplicate = () => isDuplicateActiveLabel(props.existingLabels, label());
 
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava): um segundo submit
+  // no mesmo tick, com a primeira escrita em voo, também tem o default
+  // prevenido — sem isso o navegador faria GET do formulário e recarregaria a
+  // página (revisão F3).
+  const submit = exclusive(async () => {
     const l = label().trim();
-    if (!l || tooLong() || duplicate() || pending()) return;
+    if (!l || tooLong() || duplicate()) return;
     setPending(true);
     setFormError(null);
     try {
@@ -283,11 +293,11 @@ export function CreateMyCredentialDialog(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
           <Input
@@ -418,6 +428,37 @@ export function AccessBody() {
   const rows = () => visibleCredentials(credsQ.data ?? []);
 
   const close = () => setDialog(null);
+
+  // Travas compartilhadas (`exclusive`) dos dois diálogos de confirmação
+  // admin: a guarda `props.pending` do diálogo lê o sinal escalonado, então
+  // um segundo clique no confirm no mesmo tick girava/excluía a chave duas
+  // vezes. O adapter no `onConfirm` mantém o tipo do diálogo
+  // (`() => Promise<void>`); a chamada ignorada resolve sem efeito.
+  const runRotate = exclusive(async (id: string) => {
+    setBusy(id);
+    try {
+      const result = await adminRotateApiCredential(id);
+      await credsQ.refetch();
+      setDialog({
+        kind: "secret",
+        label: result.credential.label,
+        token: result.token,
+        source: "rotate",
+      });
+    } finally {
+      setBusy(null);
+    }
+  });
+  const runAdminDelete = exclusive(async (id: string) => {
+    setBusy(id);
+    try {
+      await excludeApiCredential(id);
+      await credsQ.refetch();
+      close();
+    } finally {
+      setBusy(null);
+    }
+  });
 
   const userMap = () => {
     const map = new Map<string, string>();
@@ -561,19 +602,7 @@ export function AccessBody() {
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.credential.id);
-                try {
-                  const result = await adminRotateApiCredential(d.credential.id);
-                  await credsQ.refetch();
-                  setDialog({
-                    kind: "secret",
-                    label: result.credential.label,
-                    token: result.token,
-                    source: "rotate",
-                  });
-                } finally {
-                  setBusy(null);
-                }
+                await runRotate(d.credential.id);
               }}
             />
           );
@@ -593,14 +622,7 @@ export function AccessBody() {
               pending={busy() === d.credential.id}
               onClose={close}
               onConfirm={async () => {
-                setBusy(d.credential.id);
-                try {
-                  await excludeApiCredential(d.credential.id);
-                  await credsQ.refetch();
-                  close();
-                } finally {
-                  setBusy(null);
-                }
+                await runAdminDelete(d.credential.id);
               }}
             />
           );
@@ -708,11 +730,12 @@ export function CreateApiCredentialDialog(props: {
     );
   const tooLong = () => label().trim().length > 128;
 
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
+  // O `preventDefault` fica no `onSubmit` (fora da trava), como no
+  // `CreateMyCredentialDialog` (revisão F3).
+  const submit = exclusive(async () => {
     const l = label().trim();
     const u = username() || defaultUser();
-    if (!l || !u || duplicate() || tooLong() || pending()) return;
+    if (!l || !u || duplicate() || tooLong()) return;
 
     setPending(true);
     setFormError(null);
@@ -729,11 +752,11 @@ export function CreateApiCredentialDialog(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <Modal title={t(() => m.access_create_title())} onClose={props.onClose}>
-      <form class="flex flex-col gap-3.5" onSubmit={(event) => void submit(event)}>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
             {t(() => m.access_field_label())}
@@ -789,57 +812,6 @@ export function CreateApiCredentialDialog(props: {
           </Button>
         </div>
       </form>
-    </Modal>
-  );
-}
-
-function ConfirmNameDialog(props: {
-  title: string;
-  body: string;
-  target: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  pending?: boolean;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [error, setError] = createSignal<string | null>(null);
-
-  const submit = async () => {
-    if (props.pending) return;
-    setError(null);
-    try {
-      await props.onConfirm();
-    } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
-    }
-  };
-
-  return (
-    <Modal title={props.title} onClose={props.onClose}>
-      <div class="flex flex-col gap-4">
-        <p class="text-xs text-muted-foreground">{props.body}</p>
-        <Show when={error()}>
-          {(message) => (
-            <p class="text-xs text-destructive" role="alert">
-              {message()}
-            </p>
-          )}
-        </Show>
-        <div class="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={props.onClose}>
-            {t(() => m.users_cancel())}
-          </Button>
-          <Button
-            type="button"
-            variant={props.destructive ? "destructive" : "default"}
-            disabled={props.pending}
-            onClick={() => void submit()}
-          >
-            {props.confirmLabel}
-          </Button>
-        </div>
-      </div>
     </Modal>
   );
 }

@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
@@ -184,6 +185,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
             project={props.project}
             session={session()}
             onClose={() => setSelected(null)}
+            onListRefetch={() => void list$.refetch()}
           />
         )}
       </Show>
@@ -193,6 +195,7 @@ export function ScopeSessionsScreen(props: { workspace: string; project: string 
 
 function SessionOps(props: {
   onPurged: () => void;
+  onListRefetch: () => void;
   project: string;
   sessionId: string;
   workspace: string;
@@ -216,7 +219,10 @@ function SessionOps(props: {
     setError(caught instanceof ApiError ? caught.message : String(caught));
   };
 
-  const purge = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
+  // botões depois do flush; um segundo clique no confirm no mesmo tick
+  // purgava/movia a sessão duas vezes.
+  const purge = exclusive(async () => {
     setPending(true);
     setError(null);
     try {
@@ -225,6 +231,9 @@ function SessionOps(props: {
         props.sessionId,
       );
       props.onPurged();
+      // A lista recarrega sem recarregar a página: a linha da sessão purgada
+      // sai na hora (como o delete de my-sessions).
+      props.onListRefetch();
       return true;
     } catch (caught) {
       fail(caught);
@@ -232,9 +241,9 @@ function SessionOps(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
-  const move = async (confirm: boolean) => {
+  const move = exclusive(async (confirm: boolean) => {
     const project = destProject().trim();
     if (!project) return;
     setPending(true);
@@ -248,6 +257,9 @@ function SessionOps(props: {
           workspace: destWorkspace().trim() || undefined,
         }),
       );
+      // Move confirmado muda o dono da sessão: a lista deste projeto recarrega
+      // e a linha sai na hora (o dry-run não muda estado e não recarrega).
+      if (confirm) props.onListRefetch();
       return true;
     } catch (caught) {
       fail(caught);
@@ -255,7 +267,7 @@ function SessionOps(props: {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   return (
     <section class="flex flex-col gap-2 rounded-lg border border-hairline p-3">
@@ -292,7 +304,7 @@ function SessionOps(props: {
           pending={pending()}
           title={t(() => m.sessions_purge())}
           onClose={() => setPurgeOpen(false)}
-          onConfirm={() => void purge().then((ok) => { if (ok) setPurgeOpen(false); })}
+          onConfirm={() => void Promise.resolve(purge()).then((ok) => { if (ok) setPurgeOpen(false); })}
         />
       </Show>
       <Show when={moveOpen()}>
@@ -307,7 +319,7 @@ function SessionOps(props: {
           pending={pending()}
           title={t(() => m.sessions_move())}
           onClose={() => setMoveOpen(false)}
-          onConfirm={() => void move(true).then((ok) => { if (ok) setMoveOpen(false); })}
+          onConfirm={() => void Promise.resolve(move(true)).then((ok) => { if (ok) setMoveOpen(false); })}
         />
       </Show>
       <Show when={error()}>
@@ -331,6 +343,7 @@ function ObservationsDrawer(props: {
   project: string;
   session: SessionSummary;
   onClose: () => void;
+  onListRefetch: () => void;
 }) {
   const [order, setOrder] = createSignal<ObservationOrder>("asc");
   const [kind, setKind] = createSignal("");
@@ -392,6 +405,7 @@ function ObservationsDrawer(props: {
             sessionId={props.session.session_id}
             workspace={props.workspace}
             onPurged={props.onClose}
+            onListRefetch={props.onListRefetch}
           />
         </Show>
 

@@ -1,4 +1,4 @@
-import { useQuery as useSolidQuery } from "@tanstack/solid-query";
+import { useQuery as useSolidQuery, useQueryClient } from "@tanstack/solid-query";
 import { untrack } from "solid-js";
 
 // `@tanstack/solid-query@6` (Solid 2) projects `result.data` through an async
@@ -37,3 +37,17 @@ export const useQuery: typeof useSolidQuery = ((
     },
   });
 }) as typeof useSolidQuery;
+
+/**
+ * Invalidação por chave após uma escrita: marca as consultas afetadas como
+ * obsoletas e recarrega as ativas — a lista vizinha (ex.: a Wiki do escopo)
+ * refaz a consulta na próxima montagem em vez de esperar o `staleTime` de
+ * 15 s. Use só com a chave do que a escrita mudou (`["pages", ws, proj]` etc.);
+ * invalidar demais dispara refetch em telas não relacionadas.
+ */
+export function useInvalidate(): (queryKey: readonly unknown[]) => void {
+  const queryClient = useQueryClient();
+  return (queryKey: readonly unknown[]) => {
+    void queryClient.invalidateQueries({ queryKey });
+  };
+}

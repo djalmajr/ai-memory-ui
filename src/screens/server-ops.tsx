@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -138,7 +139,10 @@ export function ServerOpsScreen() {
   const [exportError, setExportError] = createSignal<string | null>(null);
   const [exportName, setExportName] = createSignal<string | null>(null);
 
-  const runBackup = async () => {
+  // Travas compartilhadas (`exclusive`) das cinco ações: o sinal de pendente
+  // só desabilita o botão depois do flush, então um segundo clique no mesmo
+  // tick disparava a ação duas vezes (duplicava a requisição/escrita).
+  const runBackup = exclusive(async () => {
     setBackupPending(true);
     setBackupError(null);
     try {
@@ -150,21 +154,21 @@ export function ServerOpsScreen() {
     } finally {
       setBackupPending(false);
     }
-  };
+  });
 
-  const runCheckpoints = async () => {
+  const runCheckpoints = exclusive(async () => {
     setCheckPending(true);
     setCheckError(null);
     try {
-      setCheckpoints(await adminCheckpoints(20));
+      setCheckpoints(await adminCheckpoints(100));
     } catch (error) {
       setCheckError(failMessage(error));
     } finally {
       setCheckPending(false);
     }
-  };
+  });
 
-  const runCommit = async () => {
+  const runCommit = exclusive(async () => {
     const message = commitMessage().trim();
     if (!message) return;
     setCommitPending(true);
@@ -173,16 +177,16 @@ export function ServerOpsScreen() {
       const result = await adminCommit(message);
       setCommitResult(result);
       if (checkpoints() !== null) {
-        setCheckpoints(await adminCheckpoints(20));
+        setCheckpoints(await adminCheckpoints(100));
       }
     } catch (error) {
       setCommitError(failMessage(error));
     } finally {
       setCommitPending(false);
     }
-  };
+  });
 
-  const runReorg = async () => {
+  const runReorg = exclusive(async () => {
     setReorgPending(true);
     setReorgError(null);
     try {
@@ -194,9 +198,9 @@ export function ServerOpsScreen() {
     } finally {
       setReorgPending(false);
     }
-  };
+  });
 
-  const runExport = async () => {
+  const runExport = exclusive(async () => {
     const project = exportProject().trim();
     const workspace = exportWs().trim();
     if (!workspace || !project) return;
@@ -211,7 +215,7 @@ export function ServerOpsScreen() {
     } finally {
       setExportPending(false);
     }
-  };
+  });
 
   return (
     <Shell
@@ -345,7 +349,7 @@ export function ServerOpsScreen() {
             pending={reorgPending()}
             title={t(() => m.ops_reorg_title())}
             onClose={() => setReorgOpen(false)}
-            onConfirm={() => void runReorg().then((ok) => { if (ok) setReorgOpen(false); })}
+            onConfirm={() => void Promise.resolve(runReorg()).then((ok) => { if (ok) setReorgOpen(false); })}
           />
         </Show>
 

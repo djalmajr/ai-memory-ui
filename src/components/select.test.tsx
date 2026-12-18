@@ -202,3 +202,66 @@ describe("Select: listbox operável por teclado (F12)", () => {
     dispose();
   });
 });
+
+// Defeito 4: o `<label>` que envolve o Select tomava o nome acessível do
+// gatilho no Chromium (nome = só o texto do rótulo) e o valor escolhido deixava
+// de ser anunciado. O gatilho passa a apontar `aria-labelledby` para o rótulo
+// e para o valor; o nome completo no Chromium real é coberto pelo e2e do Ops.
+describe("Select: nome acessível do gatilho (defeito 4)", () => {
+  const trigger = () =>
+    document.querySelector<HTMLElement>('button[aria-haspopup="listbox"]')!;
+  const labelledByIds = () =>
+    (trigger().getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+
+  it("com <label> wrapper, aria-labelledby aponta o rótulo e o valor", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const label = document.createElement("label");
+    host.appendChild(label);
+    label.textContent = "sessão";
+    const dispose = render(
+      () => <Select options={OPTIONS} value="desc" onChange={vi.fn()} />,
+      label,
+    );
+    await tick();
+    await tick();
+
+    const ids = labelledByIds();
+    expect(ids.length).toBe(2);
+    const labelEl = document.getElementById(ids[0]);
+    const valueEl = document.getElementById(ids[1]);
+    expect(labelEl).toBe(label);
+    expect(labelEl!.textContent).toContain("sessão");
+    expect(valueEl!.textContent).toContain("Desc");
+    dispose();
+  });
+
+  it("sem <label> wrapper, aria-labelledby aponta só o valor", async () => {
+    const { dispose } = mount("asc", vi.fn());
+    await tick();
+    await tick();
+
+    const ids = labelledByIds();
+    expect(ids.length).toBe(1);
+    expect(document.getElementById(ids[0])!.textContent).toContain("Asc");
+    dispose();
+  });
+
+  it("o valor anunciado é o da seleção atual", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const label = document.createElement("label");
+    host.appendChild(label);
+    label.textContent = "ordem";
+    const dispose = render(
+      () => <Select options={OPTIONS} value="desc" onChange={vi.fn()} />,
+      label,
+    );
+    await tick();
+    await tick();
+    const ids = labelledByIds();
+    const valueEl = document.getElementById(ids[1]);
+    expect(valueEl!.textContent).toContain("Desc");
+    dispose();
+  });
+});

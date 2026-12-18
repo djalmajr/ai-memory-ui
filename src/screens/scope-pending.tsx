@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
@@ -224,7 +225,10 @@ function ProposalCard(props: {
     return error instanceof Error ? error.message : t(() => m.state_error_title());
   };
 
-  const approve = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal `busy` só desabilita os
+  // botões depois do flush; um segundo clique no confirm do diálogo no mesmo
+  // tick aprovava/rejeitava a proposta duas vezes.
+  const approve = exclusive(async () => {
     setBusy(true);
     setActionError(null);
     try {
@@ -238,9 +242,9 @@ function ProposalCard(props: {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
-  const reject = async (note: string) => {
+  const reject = exclusive(async (note: string) => {
     setBusy(true);
     setActionError(null);
     try {
@@ -254,7 +258,7 @@ function ProposalCard(props: {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   const regenerate = () => reject(t(() => m.pending_regen_reason()));
 
@@ -408,7 +412,9 @@ function ProposalCard(props: {
             onConfirm={() => {
               const run =
                 kind() === "approve" ? approve() : kind() === "regen" ? regenerate() : reject(reason());
-              void run.then((ok) => {
+              // `Promise.resolve`: a chamada ignorada pelo `exclusive` devolve
+              // `undefined`, que não tem `.then`.
+              void Promise.resolve(run).then((ok) => {
                 if (ok) setAsk(null);
               });
             }}

@@ -80,7 +80,21 @@ function Root(props: {
         // A portaled select menu is not inside this panel. Keep the parent
         // open while the pointer is in any popover, including that menu.
         if (target instanceof Element && target.closest("[data-slot=popover-content]")) return;
+        const hadFocusInPanel = panel.contains(document.activeElement);
         props.onOpenChange(false);
+        // O mousedown num alvo não-focável joga o foco do painel para o
+        // `body` depois do pointerdown (default action), e o painel só
+        // desmonta no flush do Solid — depois disso o cleanup não encontra
+        // mais o foco no painel (corrida
+        // `popover-outside-pointerdown-focus-lost` do Tear). Devolve o foco
+        // à âncora só se nenhum controle focável tomou o foco: clique num
+        // botão/link externo conserva o foco nele. Mesmo padrão do
+        // `closePopover` do grafo (commit 2f6fca2).
+        if (hadFocusInPanel) {
+          setTimeout(() => {
+            if (document.activeElement === document.body) anchor.focus({ preventScroll: true });
+          }, 0);
+        }
       };
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.key !== "Escape") return;

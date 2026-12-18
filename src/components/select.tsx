@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, createUniqueId } from "solid-js";
+import { For, Show, createEffect, createSignal, createUniqueId, onSettled } from "solid-js";
 
 import { Check, ChevronDown } from "~/components/icons";
 import { ScrollArea } from "~/components/scroll-area";
@@ -30,8 +30,16 @@ export function Select<T extends string>(props: {
   // setas movem, Enter/Espaço escolhem e fecham; Esc fecha sem mudar (ouvinte
   // próprio do painel).
   const [activeIndex, setActiveIndex] = createSignal(0);
-  const optionUid = createUniqueId();
-  const optionId = (index: number) => `${optionUid}-option-${index}`;
+  const uid = createUniqueId();
+  const optionId = (index: number) => `${uid}-option-${index}`;
+  // Nome acessível do gatilho (defeito 4): precisa trazer o rótulo do campo —
+  // o `<label>` que envolve o Select — e o valor escolhido. Sem
+  // `aria-labelledby` próprio, o `<label>` toma o nome do botão no Chromium
+  // (nome = só o texto do rótulo) e o valor deixa de ser anunciado. O rótulo
+  // ganha um id (se não tiver) e o valor um id estável.
+  const valueId = `${uid}-value`;
+  const fieldLabelId = `${uid}-label`;
+  const [linkedLabelId, setLinkedLabelId] = createSignal<string | undefined>(undefined);
   const visible = () => {
     const text = query().trim().toLowerCase();
     if (!props.searchable || text.length === 0) return props.options;
@@ -90,6 +98,12 @@ export function Select<T extends string>(props: {
     },
   );
   let anchor: HTMLDivElement | undefined;
+  onSettled(() => {
+    const labelEl = anchor?.closest("label");
+    if (!labelEl) return;
+    if (!labelEl.id) labelEl.id = fieldLabelId;
+    setLinkedLabelId(labelEl.id);
+  });
   const measure = () => {
     if (anchor) setWidth(anchor.offsetWidth);
   };
@@ -100,11 +114,12 @@ export function Select<T extends string>(props: {
       <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
         <PopoverTrigger
           aria-haspopup="listbox"
+          aria-labelledby={[linkedLabelId(), valueId].filter(Boolean).join(" ")}
           class="flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap outline-none transition-colors select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50"
           disabled={props.disabled}
           onClick={measure}
         >
-          <span class={cn("line-clamp-1 flex-1 text-left", !label() && "text-muted-foreground")}>
+          <span id={valueId} class={cn("line-clamp-1 flex-1 text-left", !label() && "text-muted-foreground")}>
             {label() || props.placeholder}
           </span>
           <ChevronDown class="text-muted-foreground" size={16} />

@@ -326,14 +326,17 @@ export function adminUsers(): Promise<AdminUser[]> {
   return adminRequest<{ users: AdminUser[] }>("/users").then((r) => r.users);
 }
 
-/** 200 com a senha temporária em claro gerada pelo servidor; revelada uma única vez. */
+/** 200 com a senha temporária em claro gerada pelo servidor; revelada uma única vez.
+ *  O engine cria usuários humanos em `/admin/human-users` (`POST /admin/users` é
+ *  405 — D1 da fatia #32a; contrato de name/email/role confirmado por sonda na
+ *  imagem do harness `c473f342…`). */
 export function adminCreateUser(input: {
   username: string;
   name?: string;
   email?: string;
   role?: "root" | "user";
 }): Promise<UserWithPassword> {
-  return adminRequest<UserWithPassword>("/users", json(input));
+  return adminRequest<UserWithPassword>("/human-users", json(input));
 }
 
 export function adminResetUserPassword(username: string): Promise<UserWithPassword> {

@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
@@ -50,14 +51,18 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
     queryKey: ["api", "handoffs", props.workspace, props.project, state(), allOwners(), limit()],
   }));
 
+  // O botão de expirar só habilita com handoff aberto do PRÓPRIO usuário: o
+  // engine (`/admin/handoffs/expire`) só expira handoffs do chamador, e a
+  // lista sem `all_owners` é justamente o recorte por dono do chamador —
+  // esse dono é o que o engine considera. Com "todos os donos" ligado e só
+  // handoffs de outros, o botão fica desabilitado e um texto curto diz por quê.
   const open$ = useQuery(() => ({
     queryFn: () =>
       listHandoffs(props.workspace, props.project, {
-        all_owners: isAdminTier(tier()) || undefined,
         limit: 1,
         state: "open",
       }),
-    queryKey: ["api", "handoffs", props.workspace, props.project, "open-exists"],
+    queryKey: ["api", "handoffs", props.workspace, props.project, "open-own"],
   }));
   const hasOpen = () => (open$.data?.handoffs.length ?? 0) > 0;
 
@@ -67,7 +72,10 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
   const [expireError, setExpireError] = createSignal<string | null>(null);
   const [expiredCount, setExpiredCount] = createSignal<number | null>(null);
 
-  const expire = async () => {
+  // Trava compartilhada (`exclusive`): o sinal `expirePending` só desabilita
+  // o botão depois do flush; um segundo clique no confirm no mesmo tick
+  // expirava os handoffs duas vezes.
+  const expire = exclusive(async () => {
     setExpirePending(true);
     setExpireError(null);
     try {
@@ -81,7 +89,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
     } finally {
       setExpirePending(false);
     }
-  };
+  });
 
   return (
     <Shell
@@ -109,6 +117,11 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
               {t(() => m.ops_execute())}
             </Button>
           </div>
+          <Show when={allOwners() && !hasOpen() && rows().some((row) => row.state === "open")}>
+            <p class="text-xs text-muted-foreground">
+              {t(() => m.handoffs_expire_owner_hint())}
+            </p>
+          </Show>
             <Show when={expireOpen()}>
               <ConfirmDialog
                 body={t(() => m.handoffs_expire_desc())}
@@ -118,7 +131,7 @@ export function ScopeHandoffsScreen(props: { workspace: string; project: string 
                 pending={expirePending()}
                 title={t(() => m.handoffs_expire())}
                 onClose={() => setExpireOpen(false)}
-                onConfirm={() => void expire().then((ok) => { if (ok) setExpireOpen(false); })}
+                onConfirm={() => void Promise.resolve(expire()).then((ok) => { if (ok) setExpireOpen(false); })}
               />
             </Show>
             <Show when={expiredCount() !== null}>
