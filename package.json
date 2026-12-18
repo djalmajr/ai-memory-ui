@@ -8,7 +8,7 @@
     "i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --emit-ts-declarations",
     "build": "npm run i18n && tsr generate && tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "tsr generate && vitest run",
     "test:watch": "vitest",
     "test:e2e:fixtures": "e2e run --config e2e.fixtures.config.ts; a=$?; e2e run --config e2e.graph.config.ts; b=$?; if [ $a -gt $b ]; then exit $a; fi; exit $b",
     "design:lint": "npx -p @google/design.md designmd lint DESIGN.md",

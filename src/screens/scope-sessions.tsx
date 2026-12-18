@@ -117,7 +117,11 @@ export function ScopeSessionsScreen(props: {
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      <Show when={(list$.data !== undefined || heldForScope() !== undefined) && !list$.isError}>
+      {/* A retenção responde primeiro — a mesma correção do cartão de
+          propostas em scope-pending (F6 rodada 3): ler `list$.data` (o nó do
+          projection) numa condição de `Show` montada na troca de chave prendia
+          o commit do painel keyed numa transição que nunca soltava no Solid 2. */}
+      <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
         <div class="flex flex-col gap-2">
           <DataGrid
             busy={list$.isPending}

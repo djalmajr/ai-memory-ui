@@ -63,6 +63,13 @@ describe("F3 (rodada 2): a URL escrita pelo roteador real (createMemoryHistory)"
       "0.50",
       "true",
       "abc",
+      // F4 (rodada 3): textos que fecham como JSON. Com o `JSON.parse` do
+      // decode antigo o valor voltava array/objeto, `searchText` devolvia
+      // undefined e o campo da busca era apagado na volta.
+      "[]",
+      "[1]",
+      "{}",
+      '{"a":1}',
     ];
     for (const typed of PROBES) {
       await router.navigate({ to: "/users", search: { q: typed } });
@@ -71,7 +78,13 @@ describe("F3 (rodada 2): a URL escrita pelo roteador real (createMemoryHistory)"
         loc.searchStr,
         `a URL de ${JSON.stringify(typed)} leva o texto, sem aspas`,
       ).toContain(`q=${encodeURIComponent(typed)}`);
-      expect(loc.searchStr).not.toContain("%22");
+      // O "%22" detecta o mutante "sem stringifySearch" (o JSON.stringify
+      // cita a string). Para probes que são texto JSON ({} / {"a":1}), as
+      // aspas pertencem ao próprio texto e aparecem codificadas na URL — a
+      // identidade da volta abaixo é o que os discrimina.
+      if (!typed.includes('"')) {
+        expect(loc.searchStr).not.toContain("%22");
+      }
       expect(
         (loc.search as { q?: string }).q,
         `a volta de ${JSON.stringify(typed)} devolve o texto`,

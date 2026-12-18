@@ -272,9 +272,13 @@ describe("F1 (rodada 2): o parser próprio do roteador mantém texto como string
     expect(reparsed.q).toBe("123");
     expect(validate(UsersRoute, reparsed)).toEqual({ q: "123" });
 
-    // Objetos continuam JSON (o serializer só troca o comportamento das strings).
+    // Objetos continuam JSON na ESCRITA (o serializer só troca o
+    // comportamento das strings); na volta o parse string-only devolve o
+    // texto — ninguém passa objeto/vetor como search (F4 rodada 3).
     expect(searchSerializer({ filter: { a: 1 } })).toBe("?filter=%7B%22a%22%3A1%7D");
-    expect(parse(searchSerializer({ filter: { a: 1 } }))).toEqual({ filter: { a: 1 } });
+    expect(parse(searchSerializer({ filter: { a: 1 } }))).toEqual({
+      filter: '{"a":1}',
+    });
   });
 
   it("F1 (rodada 2): a sonda da revisão dá identidade em todos os casos", () => {
@@ -307,12 +311,20 @@ describe("F1 (rodada 2): o parser próprio do roteador mantém texto como string
     }
   });
 
-  it("JSON inválido começando com `{`/`[` permanece string (entrada hostil)", () => {
+  it("texto que fecha como JSON volta string — sem JSON.parse (F4 rodada 3)", () => {
+    // Entrada hostil: o parse nunca quebra e nunca muda o tipo.
     expect(parse("?q=%7Babc").q).toBe("{abc");
     expect(parse("?q=%5B1%2C").q).toBe("[1,");
-    // JSON válido de objeto/vetor continua interpretado.
-    expect(parse("?filter=%7B%22a%22%3A1%7D")).toEqual({ filter: { a: 1 } });
-    expect(parse("?tags=%5B%22a%22%5D")).toEqual({ tags: ["a"] });
+    // JSON válido também permanece string: o valor não vira array/objeto e
+    // o `searchText` da rota não o descarta (ida e volta exata).
+    expect(parse("?q=%5B%5D").q).toBe("[]");
+    expect(parse("?q=%5B1%5D").q).toBe("[1]");
+    expect(parse("?q=%7B%7D").q).toBe("{}");
+    expect(parse("?q=%7B%22a%22%3A1%7D").q).toBe('{"a":1}');
+    expect(validate(UsersRoute, parse("?q=%5B%5D"))).toEqual({ q: "[]" });
+    expect(validate(UsersRoute, parse("?q=%7B%22a%22%3A1%7D"))).toEqual({
+      q: '{"a":1}',
+    });
   });
 });
 

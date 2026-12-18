@@ -13,8 +13,9 @@ import { routeTree } from "./routeTree.gen";
 //
 // - `stringifySearch: searchSerializer` escreve strings sem aspas
 //   (`?q=2.0`, não `?q=%222.0%22`) — A-F1.
-// - `parseSearch` próprio só interpreta JSON em `{`/`[`, o resto fica string
-//   — F1 da rodada 2: a ida e volta da busca é a identidade para texto.
+// - `parseSearch` próprio é string-only (F1 da rodada 2, F4 da rodada 3):
+//   a ida e volta da busca é a identidade para qualquer texto, inclusive os
+//   que parecem JSON (`[]`, `{"a":1}`).
 // - `getScrollRestorationKey` por pathname: F5/refresh (ou um back suave)
 //   cai na posição em que o leitor estava, não no topo. O TanStack Router
 //   persiste o y-offset sob essa chave no sessionStorage e reproduz na

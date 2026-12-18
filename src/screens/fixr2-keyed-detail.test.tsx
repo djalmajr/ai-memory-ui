@@ -17,12 +17,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // Rejeitar, com a mensagem de "aprovada" de A.
 
 const state = vi.hoisted(() => ({
+  observations: {} as Record<string, { records: Array<Record<string, unknown>>; total: number }>,
+  projects: [] as Array<Record<string, unknown>>,
   proposals: [] as Array<Record<string, unknown>>,
   sessions: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("~/lib/query", () => ({
-  useQuery: (factory: () => { queryKey: unknown[] }) => {
+vi.mock("~/lib/query", () => {
+  const useQuery = (factory: () => { queryKey: unknown[] }) => {
     const cfg = factory();
     const key = (cfg.queryKey ?? []) as string[];
     const base = {
@@ -37,9 +39,34 @@ vi.mock("~/lib/query", () => ({
     if (key[0] === "api" && key[1] === "sessions") {
       return { ...base, data: { sessions: state.sessions, total: state.sessions.length } };
     }
+    if (key[0] === "management" && key[1] === "projects") {
+      return { ...base, data: state.projects };
+    }
+    if (key[0] === "management" && key[1] === "sessions") {
+      return { ...base, data: { sessions: state.sessions, total: state.sessions.length } };
+    }
+    if (key[0] === "management" && key[1] === "observations") {
+      // A chave leva o session_id na posição 4: cada sessão tem suas
+      // observações (o offset da posição 5 não muda a resposta aqui).
+      const obs = state.observations[key[4]];
+      return {
+        ...base,
+        data: obs === undefined ? undefined : { page_size: 50, records: obs.records, total: obs.total },
+      };
+    }
     return { ...base, data: undefined };
-  },
-  useInvalidate: () => vi.fn(),
+  };
+  return { useQuery, useInvalidate: () => vi.fn() };
+});
+
+vi.mock("~/lib/management-api", () => ({
+  isManagementRouteMissing: () => false,
+  myProjects: vi.fn(async () => state.projects),
+  mySessionObservations: vi.fn(async () => ({ page_size: 50, records: [], total: 0 })),
+  mySessions: vi.fn(async () => ({ page_size: 50, sessions: [], total: 0 })),
+  purgeMySession: vi.fn(async () => {
+    throw new Error("not used");
+  }),
 }));
 
 vi.mock("~/lib/admin-api", () => ({
@@ -83,6 +110,7 @@ vi.mock("~/components/shell", () => ({
   Shell: (props: { children?: unknown }) => <div>{props.children as never}</div>,
 }));
 
+import { MySessionsScreen } from "./my-sessions";
 import { ScopePendingScreen } from "./scope-pending";
 import { ScopeSessionsScreen } from "./scope-sessions";
 
@@ -186,8 +214,39 @@ const SESSION_B = {
   session_id: "sessbbbb000000000000000000000000000000000000000000000000000000000",
 };
 
+// F3 (rodada 3): o `MySessionsScreen` entra na mesma regressão do cartão de
+// propostas — o `ObservationsDrawer` remonta por sessão (`Show` keyed);
+// sem ele, o painel herdava o `offset` (página) da sessão anterior.
+const PROJECT_WS = {
+  last_activity: "",
+  last_updated: "",
+  observation_count: 0,
+  open_session_count: 0,
+  page_count: 0,
+  project_id: "pA",
+  project_name: "projA",
+  session_count: 0,
+  workspace_id: "wsA",
+  workspace_name: "wsA",
+};
+
+function obsRecords(count: number): Array<Record<string, unknown>> {
+  return Array.from({ length: count }, (_unused, i) => ({
+    body: `corpo ${i}`,
+    created_at: "2026-12-01T07:00:00Z",
+    kind: "observation",
+    title: `obs ${i}`,
+  }));
+}
+
+function viewButtons(): HTMLElement[] {
+  return Array.from(document.querySelectorAll('button[aria-label="View observations"]'));
+}
+
 afterEach(() => {
   document.body.innerHTML = "";
+  state.observations = {};
+  state.projects = [];
   state.proposals = [];
   state.sessions = [];
   vi.clearAllMocks();
@@ -257,5 +316,43 @@ describe("Regression e2e-cli (rodada 2): o painel de observações remonta por s
     );
     expect(searchB, "campo de busca do painel de B").not.toBeNull();
     expect(searchB!.value).toBe("");
+  });
+});
+
+describe("Regression e2e-cli (rodada 3): o painel de my-sessions remonta por sessão", () => {
+  it("my-sessions: trocar de sessão sem passar por null reinicia o offset do painel", async () => {
+    state.projects = [PROJECT_WS];
+    state.sessions = [SESSION_A, SESSION_B];
+    // A tem duas páginas (total 120, 1 registro por página de 50); B tem uma.
+    state.observations = {
+      [SESSION_A.session_id]: { records: obsRecords(1), total: 120 },
+      [SESSION_B.session_id]: { records: obsRecords(1), total: 1 },
+    };
+    await mount(() => <MySessionsScreen />);
+
+    // Abre o painel de A e avança para a página 2 (offset 50).
+    expect(viewButtons().length, "botões de ver observações").toBe(2);
+    viewButtons()[0]!.click();
+    await flush();
+    const drawer = () => document.querySelector('aside[role="dialog"]');
+    expect(drawer(), "painel de observações").not.toBeNull();
+    expect(drawer()!.textContent).toContain("Page 1");
+    const nextA = drawer()!.querySelector<HTMLButtonElement>('button[aria-label="next"]');
+    expect(nextA, "botão next do painel").toBeTruthy();
+    nextA!.click();
+    await flush();
+    expect(drawer()!.textContent).toContain("Page 2");
+
+    // Troca para B SEM fechar o painel (A → B sem `null` — em browser o
+    // overlay bloqueia o clique; o mecanismo provado é a troca de seleção).
+    viewButtons()[1]!.click();
+    await flush();
+
+    // O painel de B é fresco: o offset volta a 0 — "Page 1". Sem o `keyed`
+    // do Show, o painel mantinha a instância de A com offset=50 e mostraria
+    // "Page 2" sobre as observações de B.
+    expect(drawer()!.textContent).toContain("Page 1");
+    expect(drawer()!.textContent, "sem a página herdada de A").not.toContain("Page 2");
+    expect(drawer()!.textContent).toContain(SESSION_B.session_id);
   });
 });

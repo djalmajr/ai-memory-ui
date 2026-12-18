@@ -555,7 +555,12 @@ export function MySessionsScreen(props: {
           <Show
             when={
               scope() &&
-              (sessionsQ.data !== undefined || heldForProject() !== undefined) &&
+              // A retenção responde primeiro — a mesma correção do cartão de
+              // propostas em scope-pending (F6 rodada 3): ler `sessionsQ.data`
+              // (o nó do projection) numa condição de `Show` montada na troca
+              // de chave prendia o commit do painel keyed numa transição que
+              // nunca soltava no Solid 2.
+              (heldForProject() !== undefined || sessionsQ.data !== undefined) &&
               !sessionsQ.isError
             }
           >

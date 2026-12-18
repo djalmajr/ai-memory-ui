@@ -128,7 +128,16 @@ export function ScopePendingScreen(props: {
         <Show when={list$.isError}>
           <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
         </Show>
-        <Show when={(list$.data !== undefined || heldForScope() !== undefined) && !list$.isError}>
+        {/* A retenção responde primeiro: com linhas retidas do MESMO escopo,
+            a condição não lê o dado vivo da consulta. Ler `list$.data` (o nó
+            do projection de `~/lib/query`) numa condição de `Show` que
+            permanece montada na troca de chave (status/limite) prendia o
+            commit do cartão keyed numa transição que nunca soltava no Solid 2
+            — o `<li>` do cartão não entrava no DOM depois de trocar o filtro
+            (F6 da rodada 3, regression do e2e-cli). Com a retenção primeiro,
+            a leitura do projection só acontece antes da primeira carga do
+            escopo (a semântica da condição é a mesma: OR curto-circuita). */}
+        <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
           <DataGrid
             busy={list$.isPending}
             defaultQuery={props.query}

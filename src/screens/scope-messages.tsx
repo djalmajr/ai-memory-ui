@@ -263,7 +263,11 @@ export function ScopeMessagesScreen(props: {
       <Show when={list$.isError}>
         <p class="text-sm text-destructive">{engineErrorText(list$.error)}</p>
       </Show>
-      <Show when={(list$.data !== undefined || heldForScope() !== undefined) && !list$.isError}>
+      {/* A retenção responde primeiro — a mesma correção do cartão de
+          propostas em scope-pending (F6 rodada 3): ler `list$.data` (o nó do
+          projection) numa condição de `Show` montada na troca de chave prendia
+          o commit numa transição que nunca soltava no Solid 2. */}
+      <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
         <DataGrid
           busy={list$.isPending}
           defaultQuery={props.query}

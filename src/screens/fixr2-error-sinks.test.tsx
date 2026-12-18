@@ -116,14 +116,23 @@ vi.mock("~/lib/admin-api", async (importOriginal) => {
     adminActivityByClient: fn("adminActivityByClient"),
     adminApiCredentials: fn("adminApiCredentials"),
     adminAuditContamination: fn("adminAuditContamination"),
+    adminBackup: fn("adminBackup"),
+    adminCheckpoints: fn("adminCheckpoints"),
+    adminCommit: fn("adminCommit"),
     adminCompact: fn("adminCompact"),
     adminCompactStatus: fn("adminCompactStatus"),
     adminCreateApiCredential: fn("adminCreateApiCredential"),
     adminCreateUser: fn("adminCreateUser"),
     adminEnableUser: fn("adminEnableUser"),
+    adminExportOkf: fn("adminExportOkf"),
+    adminForgetSweep: fn("adminForgetSweep"),
+    adminProjects: fn("adminProjects"),
+    adminReorg: fn("adminReorg"),
+    adminRestorePage: fn("adminRestorePage"),
     adminStatus: fn("adminStatus"),
     adminUpdateUser: fn("adminUpdateUser"),
     adminUsers: fn("adminUsers"),
+    adminWritePage: fn("adminWritePage"),
   };
 });
 
@@ -174,13 +183,20 @@ import { ApiError } from "~/lib/api";
 import { switchLocale } from "~/lib/i18n";
 
 import { AuditScreen } from "~/screens/audit";
+import { BackupsScreen } from "~/screens/backups";
 import { CompactCard } from "~/screens/compact-job";
 import { GraphScreen } from "~/screens/graph";
 import { MySessionsScreen } from "~/screens/my-sessions";
 import { AccessScreen } from "~/screens/access";
+import { ScopeHandoffsScreen } from "~/screens/scope-handoffs";
+import { ScopeMessagesScreen } from "~/screens/scope-messages";
+import { ScopeOpsScreen } from "~/screens/scope-ops";
+import { ScopePageScreen } from "~/screens/scope-page";
+import { ScopePendingScreen } from "~/screens/scope-pending";
 import { ScopeSessionsScreen } from "~/screens/scope-sessions";
 import { ScopeWikiScreen } from "~/screens/scope-wiki";
 import { SessionsByAgentScreen } from "~/screens/sessions-by-agent";
+import { ServerOpsScreen } from "~/screens/server-ops";
 import { ServerOverviewScreen } from "~/screens/server-overview";
 import { UserOverviewScreen } from "~/screens/user-overview";
 import { UsersScreen } from "~/screens/users";
@@ -331,6 +347,39 @@ const PURGE_REPORT = {
   observations_deleted: 1,
   pages_deleted: 0,
   removed_paths: [],
+};
+
+// F2 (rodada 3): fixtures das telas da extensão — página do leitor/editor,
+// checkpoint do RestoreDialog e projeto do Select de export do /ops.
+const PAGE = {
+  backlinks: [],
+  body_markdown: "# Titulo\n\nconteudo\n",
+  created_at: "2026-12-01T07:00:00Z",
+  frontmatter: {},
+  kind: "note",
+  links: [],
+  path: "notes/x.md",
+  pinned: false,
+  project: "projA",
+  supersedes: null,
+  tier: "semantic",
+  title: "Titulo",
+  updated_at: "2026-12-01T07:00:00Z",
+  workspace: "wsA",
+};
+
+const CHECKPOINT = {
+  oid: "0123456789abcdef0123456789abcdef01234567",
+  short_oid: "0123456",
+  summary: "wsA/projA: notes/x.md",
+  time: 1,
+};
+
+const ADMIN_PROJECT = {
+  last_updated: null,
+  page_count: 1,
+  project_name: "projA",
+  workspace_name: "wsA",
 };
 
 afterEach(() => {
@@ -615,6 +664,201 @@ describe("F2 (rodada 2): cada ponto com engineErrorText mostra o catálogo, sem 
     switchLocale("pt-BR");
     h.errors = [{ error: ROOT_ERROR, match: (key) => key[0] === "api" && key[1] === "projects" }];
     await mount(() => <WorkspaceDetailScreen workspace="wsA" />);
+    expectAlertLocalized();
+  });
+});
+
+// F2 (rodada 3): os 11 sítios que a revisão da rodada 2 mutou sem nada
+// falhar (`engineErrorText(x)` → `x.message`, suíte inteira verde). Mesma
+// recusa `ApiError(403, ROOT_ONLY)`, mesmo contrato: o texto exibido é o do
+// catálogo em pt-BR e o inglês cru não aparece. Cada mutante do grupo
+// (`engineErrorText(x)` no sítio trocado por `x.message`) tem um caso aqui
+// que falha com ele.
+
+/** A `<section>` (OpCard ou seção do export) cujo h2 é o título dado. */
+function sectionByTitle(title: string): HTMLElement {
+  const section = Array.from(document.querySelectorAll("section")).find(
+    (element) => element.querySelector("h2")?.textContent?.trim() === title,
+  );
+  expect(section, `seção ${title}`).toBeTruthy();
+  return section!;
+}
+
+describe("F2 (rodada 3): os 11 sítios da revisão voltam ao catálogo quando mutados", () => {
+  it("backups.tsx:65 — o download com recusa root-only mostra o catálogo", async () => {
+    switchLocale("pt-BR");
+    h.answers = [
+      { data: [], match: (key) => key[0] === "admin" && key[1] === "checkpoints" },
+    ];
+    h.throws.adminBackup = ROOT_ERROR;
+    await mount(() => <BackupsScreen />);
+    buttonByExactText("Baixar backup").click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("server-ops.tsx:191 — os checkpoints com recusa mostram o catálogo", async () => {
+    switchLocale("pt-BR");
+    h.throws.adminCheckpoints = ROOT_ERROR;
+    await mount(() => <ServerOpsScreen />);
+    buttonByExactText("Executar", sectionByTitle("Checkpoints")).click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("server-ops.tsx:209 — o commit com recusa mostra o catálogo", async () => {
+    switchLocale("pt-BR");
+    h.throws.adminCommit = ROOT_ERROR;
+    await mount(() => <ServerOpsScreen />);
+    fill('input[placeholder="mensagem do commit"]', "commit do teste");
+    await flush();
+    buttonByExactText("Executar", sectionByTitle("Commit")).click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("server-ops.tsx:222 — o reorg (dry-run) com recusa mostra o catálogo", async () => {
+    switchLocale("pt-BR");
+    h.throws.adminReorg = ROOT_ERROR;
+    await mount(() => <ServerOpsScreen />);
+    // Dry-run ligado por padrão: o Executar roda direto, sem diálogo.
+    buttonByExactText("Executar", sectionByTitle("Reorg")).click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("server-ops.tsx:240 — o export OKF com recusa mostra o catálogo", async () => {
+    switchLocale("pt-BR");
+    h.answers = [
+      { data: [ADMIN_PROJECT], match: (key) => key[0] === "admin" && key[1] === "projects" },
+    ];
+    h.throws.adminExportOkf = ROOT_ERROR;
+    await mount(() => <ServerOpsScreen />);
+    const section = sectionByTitle("Exportar OKF");
+    // O botão só habilita com um projeto escolhido: abre o Select e escolhe.
+    const trigger = section.querySelector<HTMLButtonElement>(
+      'button[aria-haspopup="listbox"]',
+    )!;
+    expect(trigger, "gatilho do Select de export").toBeTruthy();
+    trigger.click();
+    await flush();
+    const option = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="option"]'),
+    ).find((element) => element.textContent?.trim() === "wsA / projA");
+    expect(option, "opção do projeto").toBeTruthy();
+    option!.click();
+    await flush();
+    buttonByExactText("Executar", section).click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("scope-handoffs.tsx:337 — a lista de handoffs com erro mostra o catálogo (QueryError)", async () => {
+    switchLocale("pt-BR");
+    h.errors = [
+      {
+        error: ROOT_ERROR,
+        // Só a lista (chave com estado/dono/limite); o open-own (chave de 5
+        // posições com "open-own") segue sem erro para isolar o sítio.
+        match: (key) => key[0] === "api" && key[1] === "handoffs" && key[4] !== "open-own",
+      },
+    ];
+    await mount(() => <ScopeHandoffsScreen project="projA" workspace="wsA" />);
+    expectAlertLocalized();
+  });
+
+  it("scope-page.tsx:391 — salvar a página com recusa root-only mostra o catálogo no editor", async () => {
+    switchLocale("pt-BR");
+    h.answers = [{ data: PAGE, match: (key) => key[0] === "page" }];
+    h.throws.adminWritePage = ROOT_ERROR;
+    await mount(
+      () => <ScopePageScreen editing path="notes/x.md" project="projA" workspace="wsA" />,
+    );
+    buttonByAriaLabel("Salvar").click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("scope-page.tsx:550 — restaurar do checkpoint com recusa mostra o catálogo no diálogo", async () => {
+    switchLocale("pt-BR");
+    h.errors = [
+      { error: new ApiError(404, "page not found"), match: (key) => key[0] === "page" },
+    ];
+    h.throws.adminRestorePage = ROOT_ERROR;
+    h.answers = [
+      {
+        data: [CHECKPOINT],
+        match: (key) => key[0] === "admin" && key[1] === "checkpoints",
+      },
+    ];
+    await mount(
+      () => <ScopePageScreen editing={false} path="notes/x.md" project="projA" workspace="wsA" />,
+    );
+    // 404 com histórico: a oferta de restauração abre o RestoreDialog.
+    buttonByExactText("Restaurar página do histórico").click();
+    await flush();
+    const restoreDialog = document.querySelector('[role="dialog"]');
+    expect(restoreDialog, "diálogo de restauração").not.toBeNull();
+    // O botão da linha é só ícone (aria-label "Restaurar", texto vazio).
+    const rowButton = restoreDialog!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Restaurar"]',
+    );
+    expect(rowButton, "botão Restaurar da linha").toBeTruthy();
+    rowButton!.click();
+    await flush();
+    // O ConfirmDialog portado pede a confirmação (texto "Restaurar" — o
+    // botão da linha tem texto vazio, não colide).
+    buttonByExactText("Restaurar").click();
+    await flush();
+    expectAlertLocalized();
+  });
+
+  it("scope-messages.tsx:264 — a lista de mensagens com erro mostra o catálogo", async () => {
+    switchLocale("pt-BR");
+    h.errors = [
+      { error: ROOT_ERROR, match: (key) => key[0] === "admin" && key[1] === "messages" },
+    ];
+    await mount(() => <ScopeMessagesScreen project="projA" workspace="wsA" />);
+    // O erro da lista é um `<p>` simples (sem role="alert"): a asserção é
+    // pelo texto da tela, não por alerta.
+    expectLocalized();
+  });
+
+  it("scope-pending.tsx:510 — a fila com erro mostra o catálogo (QueryError)", async () => {
+    switchLocale("pt-BR");
+    h.errors = [
+      {
+        error: ROOT_ERROR,
+        // Só a lista (status pendente, limite 50); o contador da Shell
+        // (limite 200) segue sem erro para isolar o sítio.
+        match: (key) =>
+          key[0] === "admin" &&
+          key[1] === "pending-writes" &&
+          key[4] === "pending" &&
+          key[5] === 50,
+      },
+    ];
+    await mount(() => <ScopePendingScreen project="projA" workspace="wsA" />);
+    expectAlertLocalized();
+  });
+
+  it("scope-ops.tsx:219 — o sweep real com recusa mostra o catálogo no diálogo de confirmação", async () => {
+    switchLocale("pt-BR");
+    h.throws.adminForgetSweep = ROOT_ERROR;
+    await mount(() => <ScopeOpsScreen project="projA" workspace="wsA" />);
+    const section = sectionByTitle("Varredura de esquecimento");
+    // Dry-run desligado: o Executar abre o diálogo de confirmação — o sítio
+    // do review é o `error=` do ConfirmDialog.
+    const checkbox = section.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox, "checkbox de dry-run").toBeTruthy();
+    checkbox!.click();
+    await flush();
+    buttonByExactText("Executar", section).click();
+    await flush();
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog, "diálogo do sweep").not.toBeNull();
+    buttonByExactText("Executar", dialog!).click();
+    await flush();
     expectAlertLocalized();
   });
 });
