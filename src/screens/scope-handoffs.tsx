@@ -195,10 +195,11 @@ export function ScopeHandoffsScreen(props: {
       <Show when={list$.isError}>
         <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
       </Show>
-      {/* A retenção responde primeiro — a mesma correção do cartão de
-          propostas em scope-pending (F6 rodada 3): ler `list$.data` (o nó do
-          projection) numa condição de `Show` montada na troca de chave prendia
-          o commit numa transição que nunca soltava no Solid 2. */}
+      {/* A retenção responde primeiro — a mesma ordem do cartão de
+          propostas em scope-pending (F6 rodada 3), onde ler o projection antes
+          prendia o commit do filho keyed numa transição do Solid 2. Aqui é
+          preventiva: nenhum gatilho tentado reproduziu com a ordem antiga
+          (#35). O OR curto-circuita; o valor é o mesmo. */}
       <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
         <DataGrid
           busy={list$.isPending}
