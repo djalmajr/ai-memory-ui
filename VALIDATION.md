@@ -43,6 +43,10 @@ toda a validação roda localmente, antes do PR.
 - design: `npm run design:lint`
 - e2e: `npm run test:e2e:cli` (CLI e2e, engine real pelo harness)
 - e2e-playwright-fixtures: `npm run test:e2e` (modo fixtures, sem engine)
+- tear: `npm run test:tear:short` (corridas de raça e modelos em
+  `src/**/*.tear.tsx` + `src/components/data-grid.system.ts` sobre o build de
+  fixtures; runtime Bun + `chromium-headless-shell` do `test:tear:install`).
+  A busca longa (`npm run test:tear`, 200 rodadas) é sob demanda, não gate.
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.
@@ -59,6 +63,9 @@ toda a validação roda localmente, antes do PR.
 6. `npm run test:e2e` (required) — suíte Playwright em modo fixtures verde.
 7. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
    `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
+8. `npm run test:tear:short` (required quando a mudança toca `src/components/`
+   ou `src/screens/`) — as corridas Tear verdes (20 rodadas por teste) sobre o
+   build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
 
 ## Evidence
 

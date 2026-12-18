@@ -2,6 +2,7 @@ import { Show, createSignal, onCleanup } from "solid-js";
 
 import { Button } from "~/components/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { exclusive } from "~/lib/exclusive";
 import {
   adminCompact,
   adminCompactStatus,
@@ -158,7 +159,10 @@ export function CompactCard() {
       .catch(() => undefined);
   };
 
-  const confirm = async () => {
+  // Trava compartilhada (`exclusive`): o sinal `pending` só desabilita o
+  // confirm depois do flush; um segundo clique no mesmo tick disparava o
+  // POST de compact duas vezes (mesma classe das corridas C4).
+  const confirm = exclusive(async () => {
     setPending(true);
     setStartError(null);
     try {
@@ -198,7 +202,7 @@ export function CompactCard() {
     } finally {
       setPending(false);
     }
-  };
+  });
 
   const running = () => shouldKeepPolling(job());
 
