@@ -4,7 +4,7 @@ import { Portal } from "@solidjs/web";
 import { Button } from "~/components/button";
 import { trapTabFocus } from "~/components/confirm-dialog";
 import { Input } from "~/components/input";
-import { ApiError } from "~/lib/api";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
@@ -41,7 +41,9 @@ export function ConfirmNameDialog(props: {
     try {
       await props.onConfirm();
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught.message : String(caught));
+      // B-F6: a falha do apagar (workspace, página, usuário, credencial) sai
+      // localizada — antes o `caught.message` cru do engine vazava em inglês.
+      setError(engineErrorText(caught));
     }
   };
 

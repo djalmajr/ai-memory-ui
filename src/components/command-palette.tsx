@@ -12,7 +12,6 @@ import {
 } from "~/components/icons";
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
 
-import { Tooltip } from "~/components/tooltip";
 import { KindBadge } from "~/components/ui-bits";
 import { ScrollArea } from "~/components/scroll-area";
 import { HighlightMatch } from "~/components/workspace-cascader";
@@ -168,11 +167,6 @@ export function CommandPalette(props: {
                         <span class="flex min-w-0 items-center gap-2">
                           <KindBadge kind={hit.kind} />
                           <strong class="min-w-0 flex-1 truncate text-sm leading-tight">{hit.title}</strong>
-                          <Tooltip content={`rank ${hit.rank}`}>
-                            <span class="shrink-0 text-[0.65rem] text-muted-foreground">
-                              {formatRank(hit.rank)}
-                            </span>
-                          </Tooltip>
                         </span>
                         <small class="truncate text-xs text-muted-foreground">
                           {hit.workspace}/{hit.project} ·{" "}
@@ -354,17 +348,6 @@ export function SearchScopeCascader(props: {
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>
   );
-}
-
-export function formatRank(rank: number): string {
-  if (!Number.isFinite(rank)) {
-    return "—";
-  }
-  const abs = Math.abs(rank);
-  if (abs === 0) {
-    return "0";
-  }
-  return abs < 0.001 ? rank.toExponential(1) : rank.toFixed(3);
 }
 
 export function renderSnippet(snippet: string) {

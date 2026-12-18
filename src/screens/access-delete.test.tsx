@@ -45,7 +45,7 @@ vi.mock("~/lib/management-api", () => ({
 vi.mock("~/lib/auth", () => ({
   authMe: () => ({ username: "ana" }),
   canManageUsers: () => true,
-  canMutate: () => true,
+  canAdminWrite: () => true,
   tier: () => "admin",
 }));
 

@@ -26,6 +26,7 @@ import type {
 import { ApiError } from "~/lib/api";
 import { isAdminTier, tier, type Tier } from "~/lib/auth";
 import { formatRelative, fromUnixSeconds } from "~/lib/datetime";
+import { engineErrorText } from "~/lib/engine-errors";
 import { t, useLocale } from "~/lib/i18n";
 import { UserOverviewScreen } from "~/screens/user-overview";
 import { formatBytes } from "~/lib/utils";
@@ -86,9 +87,9 @@ async function pendingForProject(project: AdminProjectSummary): Promise<Attentio
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
+  // B-F6: a recusa do engine sai localizada (engineErrorText); o texto cru só
+  // quando não é recusa do servidor (erro de rede etc.).
+  return engineErrorText(error);
 }
 
 function formatCompact(value: number): string {

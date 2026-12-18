@@ -1,5 +1,6 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal } from "solid-js";
+import { exclusive } from "~/lib/exclusive";
+import { Show, createEffect, createSignal } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button } from "~/components/button";
@@ -19,7 +20,8 @@ import {
 } from "~/lib/admin-api";
 import type { DecisionOutcome, ProposalStatus, ProposalSummary } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
-import { canMutate, isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromMicros } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import { labelIdentityKey } from "~/lib/scope-api";
@@ -39,7 +41,12 @@ const STATUSES: readonly ProposalStatus[] = [
   "failed",
 ];
 
-export function ScopePendingScreen(props: { workspace: string; project: string }) {
+export function ScopePendingScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ workspace: props.workspace, project: props.project });
   const [status, setStatus] = createSignal<ProposalStatus | "">("pending");
   const [limit, setLimit] = createSignal(50);
@@ -62,6 +69,35 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
     ],
   }));
 
+  // Trocar status/limite muda a chave da consulta. Em solid-query v6-rc o
+  // `placeholderData` na forma de função (`keepPreviousData`) computa do
+  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
+  // permanece montada com as linhas anteriores enquanto a chave nova
+  // carrega, em vez de trocar pelo esqueleto (decisão 1 do brief A1).
+  //
+  // A-F2: a retenção vale só para a MESMA chave de escopo — o dado fica
+  // guardado com a chave e só é usado quando a chave guardada é igual à
+  // atual. Trocar de projeto na mesma instância não mostra mais as propostas
+  // do projeto anterior enquanto a nova carga não chega (a tela oferece
+  // Aprovar/Rejeitar nessas linhas).
+  const scopeKey = () => `${props.workspace}/${props.project}`;
+  const [heldProposals, setHeldProposals] = createSignal<
+    { key: string; rows: readonly ProposalSummary[] } | undefined
+  >(undefined);
+  // F4 (rodada 2): a chave é lida no `compute` (escopo reativo rastreado);
+  // o `apply` só grava — ler `scopeKey()` no apply disparava
+  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
+  createEffect(
+    () => ({ key: scopeKey(), rows: list$.data }),
+    (held) => {
+      if (held.rows !== undefined) setHeldProposals(held);
+    },
+  );
+  const heldForScope = () => {
+    const held = heldProposals();
+    return held !== undefined && held.key === scopeKey() ? held.rows : undefined;
+  };
+
   const pendingCount$ = useQuery(() => ({
     enabled: isAdminTier(tier()),
     queryFn: () => adminPendingWrites(scope(), { status: "pending", limit: 200 }),
@@ -83,7 +119,7 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
           <EmptyState title={t(() => m.state_empty_title())} body={t(() => m.pending_admin_only())} />
         }
       >
-        <Show when={list$.isPending}>
+        <Show when={list$.isPending && list$.data === undefined && heldForScope() === undefined}>
           <div class="flex flex-col gap-2">
             <Skeleton class="h-24 w-full rounded-md" />
             <Skeleton class="h-24 w-full rounded-md" />
@@ -92,9 +128,21 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
         <Show when={list$.isError}>
           <QueryError error={list$.error} onRetry={() => void list$.refetch()} />
         </Show>
-        <Show when={!list$.isPending && !list$.isError}>
+        {/* A retenção responde primeiro: com linhas retidas do MESMO escopo,
+            a condição não lê o dado vivo da consulta. Ler `list$.data` (o nó
+            do projection de `~/lib/query`) numa condição de `Show` que
+            permanece montada na troca de chave (status/limite) prendia o
+            commit do cartão keyed numa transição que nunca soltava no Solid 2
+            — o `<li>` do cartão não entrava no DOM depois de trocar o filtro
+            (F6 da rodada 3, regression do e2e-cli). Com a retenção primeiro,
+            a leitura do projection só acontece antes da primeira carga do
+            escopo (a semântica da condição é a mesma: OR curto-circuita). */}
+        <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
           <DataGrid
+            busy={list$.isPending}
+            defaultQuery={props.query}
             empty={t(() => m.pending_empty())}
+            emptyFiltered={t(() => m.table_no_results())}
             filters={[
               {
                 label: t(() => m.pending_filter()),
@@ -119,8 +167,10 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
                 value: String(limit()),
               },
             ]}
-            items={list$.data ?? []}
+            items={list$.data ?? heldForScope() ?? []}
+            onQueryChange={props.onQueryChange}
             pager={false}
+            persistKey={`scope-pending:${props.workspace}/${props.project}`}
             tableClass="table-fixed"
             onRow={setSelected}
             columns={[
@@ -161,12 +211,17 @@ export function ScopePendingScreen(props: { workspace: string; project: string }
           />
           {/* O engine devolve um array puro, clamp 1..200, sem cursor. */}
           <p class="text-xs text-muted-foreground">{t(() => m.pending_no_cursor())}</p>
-          <Show when={selected()}>
+          {/* Regression do e2e-cli (rodada 2): `keyed` remonta o cartão quando
+              a proposta selecionada muda sem passar por `null` (aprovar A e
+              abrir B direto). Sem isto o cartão mantinha o estado local de A
+              (`outcome` aprovado, motivo, botões) sobre a proposta B — o
+              "aprovada" da anterior e o Rejeitar sumindo. */}
+          <Show when={selected()} keyed>
             {(proposal) => (
               <ProposalCard
                 expanded
                 project={props.project}
-                proposal={proposal()}
+                proposal={proposal}
                 workspace={props.workspace}
                 onSettled={() => {
                   void list$.refetch();
@@ -220,11 +275,13 @@ function ProposalCard(props: {
       // Approve/reject de proposta ausente ou não-pendente volta 500, não 404.
       return t(() => m.pending_missing());
     }
-    if (error instanceof ApiError) return error.message;
-    return error instanceof Error ? error.message : t(() => m.state_error_title());
+    return engineErrorText(error);
   };
 
-  const approve = async () => {
+  // Travas compartilhadas (`exclusive`): o sinal `busy` só desabilita os
+  // botões depois do flush; um segundo clique no confirm do diálogo no mesmo
+  // tick aprovava/rejeitava a proposta duas vezes.
+  const approve = exclusive(async () => {
     setBusy(true);
     setActionError(null);
     try {
@@ -238,9 +295,9 @@ function ProposalCard(props: {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
-  const reject = async (note: string) => {
+  const reject = exclusive(async (note: string) => {
     setBusy(true);
     setActionError(null);
     try {
@@ -254,7 +311,7 @@ function ProposalCard(props: {
     } finally {
       setBusy(false);
     }
-  };
+  });
 
   const regenerate = () => reject(t(() => m.pending_regen_reason()));
 
@@ -345,7 +402,7 @@ function ProposalCard(props: {
               type="button"
              
               variant="destructive"
-              disabled={busy() || !canMutate(tier())}
+              disabled={busy() || !canAdminWrite(tier())}
               onClick={() => setAsk("regen")}
             >
               {t(() => m.pending_conflict_regen())}
@@ -373,7 +430,7 @@ function ProposalCard(props: {
 
       <Show when={props.proposal.status === "pending" && !decided() && !isConflict()}>
         <div class="flex flex-wrap items-end gap-2">
-          <Button type="button" disabled={busy() || !canMutate(tier())} onClick={() => setAsk("approve")}>
+          <Button type="button" disabled={busy() || !canAdminWrite(tier())} onClick={() => setAsk("approve")}>
             {t(() => m.pending_approve())}
           </Button>
           <label class="flex min-w-48 flex-1 flex-col gap-1.5 text-sm font-medium">
@@ -388,7 +445,7 @@ function ProposalCard(props: {
             type="button"
            
             variant="outline"
-            disabled={busy() || !canMutate(tier())}
+            disabled={busy() || !canAdminWrite(tier())}
             onClick={() => setAsk("reject")}
           >
             {t(() => m.pending_reject())}
@@ -408,7 +465,9 @@ function ProposalCard(props: {
             onConfirm={() => {
               const run =
                 kind() === "approve" ? approve() : kind() === "regen" ? regenerate() : reject(reason());
-              void run.then((ok) => {
+              // `Promise.resolve`: a chamada ignorada pelo `exclusive` devolve
+              // `undefined`, que não tem `.then`.
+              void Promise.resolve(run).then((ok) => {
                 if (ok) setAsk(null);
               });
             }}
@@ -457,9 +516,7 @@ function opLabel(operation: "create" | "update"): string {
 
 function QueryError(props: { error: Error | null; onRetry: () => void }) {
   const message = () =>
-    props.error instanceof ApiError
-      ? props.error.message
-      : (props.error?.message ?? t(() => m.state_error_title()));
+    props.error ? engineErrorText(props.error) : t(() => m.state_error_title());
   return (
     <div class="flex flex-col items-start gap-2" role="alert">
       <p class="text-sm text-destructive">{message()}</p>

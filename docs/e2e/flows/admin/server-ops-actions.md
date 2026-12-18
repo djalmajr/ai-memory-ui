@@ -17,11 +17,11 @@ wiki de um projeto como bundle OKF — e ver o resultado de cada uma na tela.
 1. No console, abre **Operações** na navegação (grupo Administração) → os cartões Backup, Checkpoints, Commit, Reorg, a Compactação e o cartão “Exportar OKF” aparecem, com o bloco “O que NÃO está aqui”.
 2. (backup) No cartão **Backup**, clica em **Executar** → o navegador baixa o tarball (`backup.tar.gz`) e o cartão mostra “Arquivo salvo: backup.tar.gz”.
 3. (commit) No cartão **Commit**, o botão **Executar** começa desabilitado (mensagem obrigatória); digita uma mensagem única na linha “mensagem do commit” → o botão habilita → **Executar** → o cartão mostra o resultado do commit ( OID quando cria commit; a razão quando não há o que commitar — a wiki do engine está sempre limpa após o seed, então o resultado determinístico é “nothing to commit”).
-4. (reorg) No cartão **Reorg**, a caixa “Dry-run (não escreve)” começa marcada → **Executar** → o cartão mostra o relatório JSON com `"dry_run": true` e o resumo da planeação, sem escrever no engine.
+4. (reorg) No cartão **Reorg**, a caixa “Dry-run (não escreve)” começa marcada → **Executar** → o cartão mostra o resumo legível da prévia (“Dry-run: nenhuma escrita no engine.” + a contagem de sessões do plano) e o JSON do relatório no detalhe “Detalhes técnicos”, sem escrever no engine.
 5. (export OKF) No cartão **Exportar OKF**, abre o seletor **Projeto** e escolhe o projeto semeado (`e2e-ws / e2e-proj`) → **Executar** → o navegador baixa o bundle (`okf-bundle.tar.gz`) e o cartão mostra o nome do arquivo.
 
 ## Expected result
 Cada operação devolve um sinal observável na tela: o backup e o export
 baixam arquivos com nome mostrado no cartão; o commit mostra o resultado
-criado/razão; o reorg em dry-run mostra o relatório sem escrever. Nenhuma
-opção de escrita real (reorg não dry-run) é disparada.
+criado/razão; o reorg em dry-run mostra o resumo legível (JSON no detalhe) sem
+escrever. Nenhuma opção de escrita real (reorg não dry-run) é disparada.

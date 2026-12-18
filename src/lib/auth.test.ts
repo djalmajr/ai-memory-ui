@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 
 import {
   authMe,
+  canAdminWrite,
   canManageUsers,
   clearLegacyCredential,
   canMutate,
@@ -166,6 +167,31 @@ describe("capacidades por tier", () => {
     expect(isAdminTier("anonymous")).toBe(false);
     expect(isAdminTier("unauthenticated")).toBe(false);
     expect(isAdminTier("unreachable")).toBe(false);
+  });
+
+  it("canAdminWrite (gate de /admin/*): root e anonymous-admin sim, user não", () => {
+    // Fatia B2, item 6: o engine só recusa o perfil `user` no modo
+    // multiusuário ("admin operation is root-only in multi-user mode"); no
+    // modo anônimo single-user o anonymous-admin mantém as ações.
+    expect(canAdminWrite("root")).toBe(true);
+    expect(canAdminWrite("anonymous-admin")).toBe(true);
+    expect(canAdminWrite("user")).toBe(false);
+    expect(canAdminWrite("anonymous")).toBe(false);
+    expect(canAdminWrite("must-change-password")).toBe(false);
+    expect(canAdminWrite("unauthenticated")).toBe(false);
+    expect(canAdminWrite("unreachable")).toBe(false);
+    // Mesmo par de tiers do isAdminTier.
+    for (const current of [
+      "root",
+      "user",
+      "anonymous",
+      "anonymous-admin",
+      "must-change-password",
+      "unauthenticated",
+      "unreachable",
+    ] as const) {
+      expect(canAdminWrite(current)).toBe(isAdminTier(current));
+    }
   });
 
   it("canManageUsers é exclusivo do root", () => {

@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
@@ -13,8 +14,8 @@ import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { adminBackup, adminCheckpoints, adminCommit, adminExportOkf, adminProjects, adminReorg } from "~/lib/admin-api";
 import type { Checkpoint, CommitResult } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
-import { canMutate, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { canAdminWrite, tier } from "~/lib/auth";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -25,12 +26,6 @@ import { CompactCard } from "~/screens/compact-job";
 // commit e reorg. Lint/embed/forget-sweep/auto-improve exigem workspace+project
 // e vivem em `/s/.../ops`; restore-page exige path+rev git e vive no leitor.
 
-function failMessage(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
-}
-
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -40,6 +35,32 @@ function saveBlob(blob: Blob, filename: string): void {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+// O contrato de `POST /admin/reorg` é `unknown` (`adminReorg`): a prévia lê só
+// o que consegue confirmar — `dry_run` e `sessions_moved`, na raiz ou dentro
+// de `summary` — e monta o resumo legível; o JSON inteiro fica no `<details>`
+// (mesmo tratamento da prévia do Mover em scope-sessions.tsx, r3-F8).
+function reorgPreview(report: unknown): { dryRun: boolean | null; moved: number | null } {
+  if (typeof report !== "object" || report === null) return { dryRun: null, moved: null };
+  const record = report as Record<string, unknown>;
+  const summary =
+    typeof record.summary === "object" && record.summary !== null
+      ? (record.summary as Record<string, unknown>)
+      : {};
+  const dryRun =
+    typeof record.dry_run === "boolean"
+      ? record.dry_run
+      : typeof summary.dry_run === "boolean"
+        ? summary.dry_run
+        : null;
+  const movedRaw =
+    typeof record.sessions_moved === "number"
+      ? record.sessions_moved
+      : typeof summary.sessions_moved === "number"
+        ? summary.sessions_moved
+        : null;
+  return { dryRun, moved: movedRaw };
 }
 
 function OpCard(props: {
@@ -59,7 +80,7 @@ function OpCard(props: {
         </div>
         <Button
           class="shrink-0"
-          disabled={props.disabled || props.pending || !canMutate(tier())}
+          disabled={props.disabled || props.pending || !canAdminWrite(tier())}
           type="button"
           variant="outline"
           onClick={props.onRun}
@@ -76,6 +97,8 @@ function CheckpointTable(props: { items: Checkpoint[] }) {
   return (
     <DataGrid
       empty={t(() => m.ops_checkpoints_empty())}
+      emptyFiltered={t(() => m.table_no_results())}
+      persistKey="ops-checkpoints"
       items={props.items}
       columns={[
         {
@@ -126,6 +149,10 @@ export function ServerOpsScreen() {
   const [reorgReport, setReorgReport] = createSignal<unknown>(null);
 
   const [reorgOpen, setReorgOpen] = createSignal(false);
+  // Resumo legível da prévia do reorg: lê o relatório no momento da leitura
+  // (chamado dentro dos bindings de JSX — reativo; o callback do <Show>
+  // avaliaria o preview uma única vez, com o valor booleano do `when`).
+  const reorgSummary = () => reorgPreview(reorgReport());
 
   const [exportWs, setExportWs] = createSignal("");
   const [exportProject, setExportProject] = createSignal("");
@@ -138,7 +165,10 @@ export function ServerOpsScreen() {
   const [exportError, setExportError] = createSignal<string | null>(null);
   const [exportName, setExportName] = createSignal<string | null>(null);
 
-  const runBackup = async () => {
+  // Travas compartilhadas (`exclusive`) das cinco ações: o sinal de pendente
+  // só desabilita o botão depois do flush, então um segundo clique no mesmo
+  // tick disparava a ação duas vezes (duplicava a requisição/escrita).
+  const runBackup = exclusive(async () => {
     setBackupPending(true);
     setBackupError(null);
     try {
@@ -146,25 +176,25 @@ export function ServerOpsScreen() {
       saveBlob(blob, filename);
       setBackupName(filename);
     } catch (error) {
-      setBackupError(failMessage(error));
+      setBackupError(engineErrorText(error));
     } finally {
       setBackupPending(false);
     }
-  };
+  });
 
-  const runCheckpoints = async () => {
+  const runCheckpoints = exclusive(async () => {
     setCheckPending(true);
     setCheckError(null);
     try {
       setCheckpoints(await adminCheckpoints(100));
     } catch (error) {
-      setCheckError(failMessage(error));
+      setCheckError(engineErrorText(error));
     } finally {
       setCheckPending(false);
     }
-  };
+  });
 
-  const runCommit = async () => {
+  const runCommit = exclusive(async () => {
     const message = commitMessage().trim();
     if (!message) return;
     setCommitPending(true);
@@ -176,27 +206,27 @@ export function ServerOpsScreen() {
         setCheckpoints(await adminCheckpoints(100));
       }
     } catch (error) {
-      setCommitError(failMessage(error));
+      setCommitError(engineErrorText(error));
     } finally {
       setCommitPending(false);
     }
-  };
+  });
 
-  const runReorg = async () => {
+  const runReorg = exclusive(async () => {
     setReorgPending(true);
     setReorgError(null);
     try {
       setReorgReport(await adminReorg(dryRun()));
       return true;
     } catch (error) {
-      setReorgError(failMessage(error));
+      setReorgError(engineErrorText(error));
       return false;
     } finally {
       setReorgPending(false);
     }
-  };
+  });
 
-  const runExport = async () => {
+  const runExport = exclusive(async () => {
     const project = exportProject().trim();
     const workspace = exportWs().trim();
     if (!workspace || !project) return;
@@ -207,11 +237,11 @@ export function ServerOpsScreen() {
       saveBlob(blob, filename);
       setExportName(filename);
     } catch (error) {
-      setExportError(failMessage(error));
+      setExportError(engineErrorText(error));
     } finally {
       setExportPending(false);
     }
-  };
+  });
 
   return (
     <Shell
@@ -326,11 +356,48 @@ export function ServerOpsScreen() {
             )}
           </Show>
           <Show when={reorgReport() !== null}>
-            {/* Relatório cru: ReorgReport tem plan/summary, mas rotular
-                campos inventaria uma UI que o contrato não pede. */}
-            <ScrollArea class="rounded-md border border-hairline bg-sidebar-bg">
-              <pre class="whitespace-pre-wrap p-4 font-mono text-xs">{JSON.stringify(reorgReport(), null, 2)}</pre>
-            </ScrollArea>
+            {/* Resumo legível + JSON no <details> (r3-F8): antes o relatório
+                aparecia como `JSON.stringify` cru. O contrato é `unknown` —
+                `reorgPreview` lê só dry_run/sessions_moved quando existem. */}
+            <div class="flex flex-col gap-1.5 rounded-md border border-hairline p-3 text-sm">
+              <Show when={reorgSummary().dryRun !== null || reorgSummary().moved !== null}>
+                <p>
+                  {reorgSummary().dryRun === true
+                    ? t(() => m.ops_reorg_preview_dry())
+                    : reorgSummary().dryRun === false
+                      ? t(() => m.ops_reorg_preview_real())
+                      : null}
+                  <Show when={reorgSummary().moved !== null}>
+                    {" "}
+                    {reorgSummary().dryRun === false
+                      ? (reorgSummary().moved === 1
+                          ? t(() =>
+                              m.ops_reorg_preview_moved_one({ moved: reorgSummary().moved ?? 0 })
+                            )
+                          : t(() =>
+                              m.ops_reorg_preview_moved_n({ moved: reorgSummary().moved ?? 0 })
+                            ))
+                      : (reorgSummary().moved === 1
+                          ? t(() =>
+                              m.ops_reorg_preview_plan_one({ moved: reorgSummary().moved ?? 0 })
+                            )
+                          : t(() =>
+                              m.ops_reorg_preview_plan_n({ moved: reorgSummary().moved ?? 0 })
+                            ))}
+                  </Show>
+                </p>
+              </Show>
+              <details class="text-xs text-muted-foreground">
+                <summary class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                  {t(() => m.sessions_move_details())}
+                </summary>
+                <ScrollArea class="mt-1.5 max-h-80">
+                  <pre class="whitespace-pre-wrap p-4 font-mono text-xs">
+                    {JSON.stringify(reorgReport(), null, 2)}
+                  </pre>
+                </ScrollArea>
+              </details>
+            </div>
           </Show>
         </OpCard>
 
@@ -345,7 +412,7 @@ export function ServerOpsScreen() {
             pending={reorgPending()}
             title={t(() => m.ops_reorg_title())}
             onClose={() => setReorgOpen(false)}
-            onConfirm={() => void runReorg().then((ok) => { if (ok) setReorgOpen(false); })}
+            onConfirm={() => void Promise.resolve(runReorg()).then((ok) => { if (ok) setReorgOpen(false); })}
           />
         </Show>
 
@@ -356,7 +423,7 @@ export function ServerOpsScreen() {
               <p class="text-xs text-muted-foreground">{t(() => m.ops_export_okf_desc())}</p>
             </div>
             <Button
-              disabled={exportPending() || !canMutate(tier()) || exportProject().trim().length === 0}
+              disabled={exportPending() || !canAdminWrite(tier()) || exportProject().trim().length === 0}
               type="button"
               variant="outline"
               onClick={() => void runExport()}

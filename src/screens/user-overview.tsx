@@ -7,6 +7,7 @@ import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { t } from "~/lib/i18n";
+import { engineErrorText } from "~/lib/engine-errors";
 import { isManagementRouteMissing, myProjects } from "~/lib/management-api";
 import { useQuery } from "~/lib/query";
 import * as m from "~/paraglide/messages";
@@ -62,7 +63,7 @@ export function UserOverviewScreen() {
               <div class="flex flex-col items-start gap-2" role="alert">
                 <strong class="text-sm">{t(() => m.state_error_title())}</strong>
                 <p class="text-sm text-destructive">
-                  {projectsQ.error instanceof Error ? projectsQ.error.message : String(projectsQ.error)}
+                  {engineErrorText(projectsQ.error)}
                 </p>
                 <Button onClick={() => void projectsQ.refetch()} type="button" variant="outline">
                   {t(() => m.state_retry())}

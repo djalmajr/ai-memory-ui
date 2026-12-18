@@ -23,6 +23,11 @@ services:
       AI_MEMORY_ENABLE_SESSION_MANAGEMENT: "true"
       AI_MEMORY_AUTO_SCOPE__MODE: per_actor
       AI_MEMORY_AUTO_IMPROVE__SCHEDULER__ENABLED: "false"
+      # Sem embedder: o local (all-MiniLM-L6-v2) carrega o modelo sob demanda e
+      # o resultado de embed/lint dependeria do tempo de vida do engine (503
+      # "embedder not configured" num engine novo, relatório e achados de
+      # similaridade depois). As jornadas de /ops supõem o 503.
+      AI_MEMORY_EMBEDDING_PROVIDER: "none"
     volumes:
       - data:/data
       - ${AIMUI_E2E_DIST_HOST:?defina AIMUI_E2E_DIST_HOST (scripts/e2e-engine.sh faz isso)}:/web-ui:ro

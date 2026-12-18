@@ -8,14 +8,18 @@
     "i18n": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --emit-ts-declarations",
     "build": "npm run i18n && tsr generate && tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "tsr generate && vitest run",
     "test:watch": "vitest",
     "test:e2e:fixtures": "e2e run --config e2e.fixtures.config.ts; a=$?; e2e run --config e2e.graph.config.ts; b=$?; if [ $a -gt $b ]; then exit $a; fi; exit $b",
     "design:lint": "npx -p @google/design.md designmd lint DESIGN.md",
     "e2e:engine": "sh scripts/e2e-engine.sh",
     "test:e2e:cli": "e2e run --target chromium",
     "test:e2e:cli:browsers": "for t in chromium firefox webkit; do sh scripts/e2e-engine.sh seed >/dev/null && e2e run --target $t || exit 1; done",
-    "test:e2e:cli:agent": "AIMUI_E2E_AGENT=1 e2e run --target chromium"
+    "test:e2e:cli:agent": "AIMUI_E2E_AGENT=1 e2e run --target chromium",
+    "test:e2e:cli:agent:replay": "AIMUI_E2E_AGENT=1 e2e run --target chromium --strict-cache",
+    "test:tear:short": "TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 tear test src/components/popover.tear.tsx src/components/workspace-cascader.tear.tsx src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/data-grid.system.ts --runs 20",
+    "test:tear": "TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 tear test src/components/popover.tear.tsx src/components/workspace-cascader.tear.tsx src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/data-grid.system.ts --runs 200 --schedule pct",
+    "test:tear:install": "npx playwright-core@1.62.1 install chromium-headless-shell"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
@@ -43,7 +47,8 @@
   },
   "devDependencies": {
     "@ai-sdk/openai-compatible": "^3.0.100",
-    "@anomaly/tear": "0.3.1",
+    "@anomaly/tear": "0.4.0",
+    "@anomaly/tear-browser": "0.4.0",
     "@e2e-dev/html-reporter": "^0.0.4",
     "@e2e-dev/web": "^0.17.2",
     "@inlang/paraglide-js": "^2.18.1",

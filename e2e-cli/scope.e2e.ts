@@ -26,9 +26,10 @@ describe("scope-wiki-page-list", { session: "root" }, () => {
     await screen.getByPlaceholder("Buscar…").fill("e2e-seed");
     await expect(screen.getByRole("link", "notes/e2e-seed.md")).toBeVisible();
 
-    // Texto inexistente: estado vazio nomeado.
+    // B-F1: texto inexistente mostra o vazio *filtrado* (A2) — o vazio
+    // nomeado "Este projeto ainda não tem páginas." é o de wiki sem páginas.
     await screen.getByPlaceholder("Buscar…").fill("zzz-nao-existe");
-    await expect(screen.getByText("Este projeto ainda não tem páginas.")).toBeVisible();
+    await expect(screen.getByText("Nenhum resultado para o filtro.")).toBeVisible();
   });
 });
 
@@ -114,7 +115,9 @@ describe("scope-messages-inbox-outbox", { session: "root" }, () => {
     await screen.getByRole("tab", "Enviadas").tap();
     await expect(screen.getByRole("button", "Enviar")).toBeVisible();
     await expect(screen.getByPlaceholder("Workspace destino")).toBeVisible();
-    await expect(screen.getByText("Nenhuma mensagem pendente.")).toBeVisible();
+    // B-F1: o vazio da aba Enviadas é o seu próprio ("Nenhuma mensagem
+    // enviada."), não o da caixa de entrada.
+    await expect(screen.getByText("Nenhuma mensagem enviada.")).toBeVisible();
   });
 });
 
@@ -129,19 +132,19 @@ describe("scope-pending-status-filter", { session: "root" }, () => {
 
     await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
     // O gatilho do filtro mostra o valor selecionado (badge do botão
-    // "status <atual>"): um filtro no-op não mudaria o badge.
-    await expect(screen.getByRole("button", /^status /)).toContainText("pendente");
+    // "Status <atual>", B2): um filtro no-op não mudaria o badge.
+    await expect(screen.getByRole("button", /^Status /)).toContainText("pendente");
 
     // Ação de leitura: filtro de status para "todos" e volta (o gatilho é
-    // o botão do toolbar "status <atual>"; o cabeçalho da coluna não conta).
-    await screen.getByRole("button", /^status /).tap();
+    // o botão do toolbar "Status <atual>"; o cabeçalho da coluna não conta).
+    await screen.getByRole("button", /^Status /).tap();
     await screen.getByRole("button", "todos").tap();
-    await expect(screen.getByRole("button", /^status /)).toContainText("todos");
+    await expect(screen.getByRole("button", /^Status /)).toContainText("todos");
     await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
 
-    await screen.getByRole("button", /^status /).tap();
+    await screen.getByRole("button", /^Status /).tap();
     await screen.getByRole("button", "pendente").tap();
-    await expect(screen.getByRole("button", /^status /)).toContainText("pendente");
+    await expect(screen.getByRole("button", /^Status /)).toContainText("pendente");
     await expect(screen.getByText("Nenhuma proposta neste filtro.")).toBeVisible();
     await expect(screen.getByRole("alert")).toHaveCount(0);
   });
@@ -241,7 +244,7 @@ describe("scope-sessions-include-open", { session: "root" }, () => {
     // Ação de leitura: a linha encerrada abre o painel de observações com o
     // prompt semeado daquela sessão.
     await closedRow.tap();
-    const drawer = screen.getByRole("complementary");
+    const drawer = screen.getByRole("dialog", "Observações");
     await drawer.getByRole("heading", "Observações").waitFor();
     await expect(drawer.getByText(closedSess.prompt).first()).toBeVisible();
 

@@ -62,6 +62,7 @@ vi.mock("~/lib/admin-api", () => ({
 vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   isAdminTier: () => true,
+  canAdminWrite: () => true,
   tier: () => "root",
 }));
 
@@ -137,7 +138,9 @@ describe("Scope sessions: a lista recarrega após purgar/mover (defeito 1)", () 
     // ConfirmDialog (destrutivo): o confirmar leva o mesmo texto do gatilho —
     // o escopo é o diálogo (último na árvore).
     const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
-    expect(dialogs.length).toBe(1);
+    // Painel de observações (dialog modal desde a decisão 6 do brief A2) e o
+    // ConfirmDialog — o confirmar é o último na árvore.
+    expect(dialogs.length).toBe(2);
     const confirm = buttonByText("Purge session", dialogs[dialogs.length - 1]);
     expect(confirm, "confirmar do purge não encontrado").toBeTruthy();
     confirm!.click();
@@ -180,7 +183,9 @@ describe("Scope sessions: a lista recarrega após purgar/mover (defeito 1)", () 
     await tick();
 
     const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
-    expect(dialogs.length).toBe(1);
+    // Painel de observações (dialog modal desde a decisão 6 do brief A2) e o
+    // ConfirmDialog — o confirmar é o último na árvore.
+    expect(dialogs.length).toBe(2);
     const confirm = buttonByText("Move", dialogs[dialogs.length - 1]);
     expect(confirm, "confirmar do move não encontrado").toBeTruthy();
     confirm!.click();

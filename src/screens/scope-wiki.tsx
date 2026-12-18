@@ -1,16 +1,17 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createSignal } from "solid-js";
+import { Show } from "solid-js";
 
 import { Button } from "~/components/button";
-import { CircleHelp } from "~/components/icons";
 import { DataGrid } from "~/components/data-grid";
+import { HelpPopover } from "~/components/help-popover";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/skeleton";
 import { KindBadge } from "~/components/ui-bits";
 import { adminPendingWrites } from "~/lib/admin-api";
-import { ApiError, listPages } from "~/lib/api";
+import { listPages } from "~/lib/api";
 import { isAdminTier, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateShort } from "~/lib/datetime";
 import { pagesText, t } from "~/lib/i18n";
 import type { PageSummary } from "~/lib/types";
@@ -23,7 +24,12 @@ import * as m from "~/paraglide/messages";
 // histórico por página. O único caminho de histórico é o checkpoint git no
 // leitor (`POST /admin/restore-page` com `rev` = oid).
 
-export function ScopeWikiScreen(props: { project: string; query?: string; workspace: string }) {
+export function ScopeWikiScreen(props: {
+  onQueryChange?: (q: string) => void;
+  project: string;
+  query?: string;
+  workspace: string;
+}) {
   const scope = () => ({ project: props.project, workspace: props.workspace });
 
   const pages$ = useQuery(() => ({
@@ -69,7 +75,7 @@ export function ScopeWikiScreen(props: { project: string; query?: string; worksp
       <Show when={pages$.isError}>
         <div class="flex flex-col items-start gap-2 text-sm" role="alert">
           <strong>{t(() => m.state_error_title())}</strong>
-          <span class="text-destructive">{errorText(pages$.error)}</span>
+          <span class="text-destructive">{engineErrorText(pages$.error)}</span>
           <Button type="button" variant="outline" onClick={() => void pages$.refetch()}>
             {t(() => m.state_retry())}
           </Button>
@@ -79,6 +85,8 @@ export function ScopeWikiScreen(props: { project: string; query?: string; worksp
       <Show when={!pages$.isPending && !pages$.isError}>
           <WikiTable
             empty={t(() => m.wiki_empty_body())}
+            emptyFiltered={t(() => m.table_no_results())}
+            onQueryChange={props.onQueryChange}
             pages={pages$.data ?? []}
             query={props.query}
             scope={scope()}
@@ -89,38 +97,17 @@ export function ScopeWikiScreen(props: { project: string; query?: string; worksp
 }
 
 function WikiHelp() {
-  const [open, setOpen] = createSignal(false);
-  const id = "wiki-help";
   return (
-    <div class="relative" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <Button
-        aria-describedby={id}
-        aria-label={t(() => m.wiki_help())}
-        size="icon-xs"
-        type="button"
-        variant="ghost"
-        onBlur={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
-      >
-        <CircleHelp />
-      </Button>
-      <div
-        class={
-          open()
-            ? "absolute top-full left-0 z-50 mt-1.5 w-80 rounded-md bg-foreground px-3 py-2 text-xs text-background shadow-md"
-            : "sr-only"
-        }
-        id={id}
-        role="tooltip"
-      >
-        <p>{t(() => m.wiki_note_history())}</p>
-      </div>
-    </div>
+    <HelpPopover label={t(() => m.wiki_help())}>
+      <p>{t(() => m.wiki_note_history())}</p>
+    </HelpPopover>
   );
 }
 
 function WikiTable(props: {
   empty: string;
+  emptyFiltered: string;
+  onQueryChange?: (q: string) => void;
   pages: PageSummary[];
   query?: string;
   scope: { project: string; workspace: string };
@@ -130,7 +117,10 @@ function WikiTable(props: {
       countLabel={(total) => pagesText(total)}
       defaultQuery={props.query}
       empty={props.empty}
+      emptyFiltered={props.emptyFiltered}
       items={props.pages}
+      onQueryChange={props.onQueryChange}
+      persistKey={`scope-wiki:${props.scope.workspace}/${props.scope.project}`}
       tableClass="table-fixed"
       columns={[
         {
@@ -189,10 +179,4 @@ function WikiTable(props: {
       ]}
     />
   );
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return error.message;
-  if (error instanceof Error) return error.message;
-  return String(error);
 }
