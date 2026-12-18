@@ -17,8 +17,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // produção de `src/index.tsx`), como em `fixr3-pending-card.test.tsx`: os mocks
 // de `useQuery` dos outros testes são síncronos e não exercitavam o caminho.
 // A sequência é a fronteira da classe: carga inicial (retenção definida para a
-// chave), troca de chave da consulta ("incluir abertas" — o `queryKey` muda), e
-// o toque na linha DENTRO da transição da chave nova.
+// chave), troca de chave da consulta ("incluir abertas" — o `queryKey` muda, e
+// o teste confere que a chave nova foi consultada), e o toque na linha DENTRO
+// da transição: a resposta da chave nova fica segura até depois do toque, e a
+// linha que se toca é a retida.
 //
 // Com a ordem atual o painel monta; com a ordem antiga (`list$.data` primeiro)
 // o `<aside role="dialog">` nunca entra no DOM.
@@ -26,6 +28,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
   sessions: [] as Array<Record<string, unknown>>,
   calls: [] as string[],
+  gate: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("~/lib/scope-api", () => ({
@@ -38,6 +41,7 @@ vi.mock("~/lib/scope-api", () => ({
   })),
   listSessions: vi.fn(async (_ws: string, _proj: string, options: { include_open?: boolean }) => {
     h.calls.push(`list:${options.include_open ? "open" : "closed"}`);
+    if (options.include_open && h.gate) await h.gate;
     return { sessions: h.sessions };
   }),
 }));
@@ -171,6 +175,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   h.sessions = [];
   h.calls = [];
+  h.gate = undefined;
   vi.clearAllMocks();
 });
 
@@ -182,15 +187,26 @@ describe("or35: o painel de observações monta depois da troca de chave com a r
     await until(() => host.querySelectorAll("tbody tr").length === 1, "1ª linha");
     expect(h.calls).toContain("list:closed");
 
-    // Troca de chave da consulta: o `queryKey` ganha `include_open`.
+    // Troca de chave da consulta: o `queryKey` ganha `include_open`. A resposta
+    // da chave nova fica segura até depois do toque, para o toque cair dentro
+    // da transição.
+    let release!: () => void;
+    h.gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     includeOpenCheckbox(host).click();
+    await until(() => h.calls.includes("list:open"), "consulta da chave nova");
     // A grade segue montada pela retenção enquanto a chave nova carrega.
-    expect(host.querySelectorAll("tbody tr").length, "linha retida após a troca").toBe(1);
+    // (a linha vazia da grade também é um `tr`: procura a própria sessão)
+    rowById("sess-aaaaaaa1", host);
 
     // O toque dentro da transição: o `<Show when={selected()} keyed>` do painel
     // precisa commitar — sem a retenção primeiro, ele fica num hold.
     rowById("sess-aaaaaaa1", host).click();
+    release();
     await flush();
+    // A chave nova chegou e a linha continua na grade.
+    rowById("sess-aaaaaaa1", host);
 
     const drawer = document.querySelector("aside[role='dialog']");
     expect(drawer, "painel de observações (o filho keyed)").not.toBeNull();
