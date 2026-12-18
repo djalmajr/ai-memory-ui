@@ -75,7 +75,10 @@ toda a validação roda localmente, antes do PR.
 7. `npm run test:e2e:cli:browsers` (required quando a mudança toca a interface) — a suíte da CLI verde nos três browsers, com `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` apontando para o harness.
 8. `! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache` (required quando o cache do agente muda) — nenhum trecho de chave real no cache versionado; a prévia mascarada `aim_…XXXX` não casa.
 9. Regressão nova coberta por teste nomeado pelo `id` do fluxo em
-    `docs/e2e/flows/` (`<flow-id>: <critério>`), sem `agent.*` no gate.
+    `docs/e2e/flows/` (`<flow-id>: <critério>`), na suíte determinística
+    (`test:e2e:cli`, sem `agent.*`). Nenhum gate chama o modelo: o `agent.*`
+    vive só em `e2e-cli/agent/` e entra no gate apenas pelo replay estrito do
+    item 11.
 10. `npm run test:tear:short` (required quando a mudança toca `src/components/`
     ou `src/screens/`) — as corridas Tear verdes (20 rodadas por teste) sobre o
     build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
