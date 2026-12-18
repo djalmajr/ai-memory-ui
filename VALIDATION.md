@@ -43,6 +43,7 @@ toda a validação roda localmente, antes do PR.
 - design: `npm run design:lint`
 - e2e: `npm run test:e2e:cli` (CLI e2e no Chromium, engine real pelo harness)
 - e2e-browsers: `npm run test:e2e:cli:browsers` (a mesma suíte em Chromium, Firefox e WebKit, com um seed antes de cada browser, porque as jornadas de senha e de sessões consomem o estado semeado)
+- e2e-agent-replay: `npm run test:e2e:cli:agent:replay` (a variante `agent.act` de `own-key-lifecycle` repetida da gravação em `.e2e/cache` com `--strict-cache`: não chama o modelo e falha com `REPLAY_STALE` se a tela mudou; a gravação é chaveada por `app.identity`, não pela URL, então vale em qualquer porta e com ou sem `/web`)
 - e2e-fixtures: `npm run test:e2e:fixtures` (CLI e2e na SPA de fixtures, `e2e-fixtures/`, sem engine; roda as duas configs — `e2e.fixtures.config.ts` (fixtures, porta 5201) e `e2e.graph.config.ts` (spec do `/graph` sem fixtures, API mockada por rota, porta 5202) — e sai com o pior código)
 - tear: `npm run test:tear:short` (corridas de raça e modelos em
   `src/**/*.tear.tsx` + `src/components/data-grid.system.ts` sobre o build de
@@ -78,6 +79,11 @@ toda a validação roda localmente, antes do PR.
 10. `npm run test:tear:short` (required quando a mudança toca `src/components/`
     ou `src/screens/`) — as corridas Tear verdes (20 rodadas por teste) sobre o
     build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
+11. `npm run test:e2e:cli:agent:replay` (required quando a mudança toca a
+    `/access` ou o cache do agente) — o replay estrito passa sem chamar o
+    modelo. Se a tela mudou de propósito, regrave com
+    `npm run test:e2e:cli:agent` (modelo do dono) e versione a entrada nova
+    de `.e2e/cache`, apagando a antiga.
 
 ## Evidence
 

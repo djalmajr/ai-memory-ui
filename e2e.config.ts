@@ -49,6 +49,10 @@ function userCredentials(name: string) {
 // um alvo por browser, com o mesmo app. A suíte inteira roda nos três.
 const app = {
   url: process.env.AIMUI_E2E_BASE_URL ?? "http://127.0.0.1:49410/web",
+  // Identidade fixa para a chave da gravação do agent.act (.e2e/cache): sem
+  // ela a chave sai da URL, e a porta ou o prefixo /web do engine da rodada
+  // invalidavam a gravação (REPLAY_STALE com --strict-cache).
+  identity: "ai-memory-ui",
   // Clipboard do botão de copiar do breadcrumb em browser headless.
   permissions: "all" as const,
 };

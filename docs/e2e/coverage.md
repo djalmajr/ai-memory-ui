@@ -73,10 +73,12 @@ longa (200 rodadas, sob demanda).
   três, um por vez, com um seed antes de cada um (as jornadas consomem o
   estado semeado, então um alvo estragaria o seguinte no mesmo engine). As
   duas usam `AIMUI_E2E_PORT` e `AIMUI_E2E_BASE_URL` da porta da vez. A variante agentic da
-  jornada `own-key-lifecycle` fica em `e2e-cli/agent/` (fora do gate) e roda
-  por `npm run test:e2e:cli:agent` — a primeira rodada grava o cache de
-  replay versionado em `.e2e/cache/`; a segunda, com `npm run
-  test:e2e:cli:agent -- --strict-cache`, reproduz sem chamar o modelo. Cada
+  jornada `own-key-lifecycle` fica em `e2e-cli/agent/` e grava por
+  `npm run test:e2e:cli:agent` (com o modelo) o cache de replay versionado
+  em `.e2e/cache/`; o gate é `npm run test:e2e:cli:agent:replay`
+  (`--strict-cache`), que reproduz sem chamar o modelo. A chave da gravação
+  vem de `app.identity` (`ai-memory-ui`), não da URL, então o replay vale em
+  qualquer porta e com ou sem `/web`. Cada
   rodada também grava o relatório HTML em `.e2e/report.html` (ignorado pelo
   git; abre com `npx e2e report`). O contrato engine↔SPA das telas cobertas
   está em `e2e-cli/contract.e2e.ts` (títulos `contract:`, schema escrito a

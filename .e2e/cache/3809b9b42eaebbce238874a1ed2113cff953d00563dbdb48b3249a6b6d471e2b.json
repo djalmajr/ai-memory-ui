@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-17T16:38:46.571Z",
+  "createdAt": "2026-12-18T16:28:40.093Z",
   "payload": {
     "actions": [
       {
@@ -65,7 +65,7 @@
       "provider": "ai-01.chat",
       "model": "qwen4-35b-a3b"
     },
-    "summary": "Created API key \"e2e-agent-variant\" on the Access screen: clicked \"Nova chave\", typed the label, clicked \"Emitir credencial\"; the one-time secret dialog appeared (key aim_…WIfI) and was closed via \"Pronto\". Then opened \"Visão geral\" from the left nav; now at / showing overview content.",
+    "summary": "Created API key via \"Nova chave\" with label e2e-agent-variant; the row appeared (aim_…U_cI) and the secret dialog showed the key once, closed via \"Pronto\". Then opened \"Visão geral\" from the left nav; now on \"/\" showing the overview screen.",
     "startPath": "/access",
     "endPath": "/",
     "endAnchors": [
@@ -92,8 +92,7 @@
         "text": "e2e-other"
       },
       {
-        "role": "link",
-        "name": "Minhas chaves de API"
+        "text": "ckpt"
       }
     ],
     "goneAnchors": [
@@ -128,7 +127,7 @@
         "text": "Rótulo"
       }
     ],
-    "endWaitMs": 11300,
+    "endWaitMs": 11160,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",
@@ -136,7 +135,7 @@
       "platform": "web",
       "engineName": "web",
       "engineSpiVersion": 1,
-      "appIdentity": "1756ce2b09eff6c73fa9977ba6fb954fea17a4a4da436dac5716de36fcc7b4d1",
+      "appIdentity": "2412b3d798bda8852217dc68d15585fa97a6a73d8497a4a205a2310fe8786bc9",
       "agentContextDigest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }
   }
