@@ -443,6 +443,7 @@
   "overview_attention_empty": "No pending proposals.",
   "overview_attention_review": "Review",
   "overview_attention_row": "{count} pending writes awaiting review",
+  "overview_attention_row_failed": "Could not load pending proposals for {workspace}/{project}",
   "overview_backup": "Backup",
   "overview_client_unknown": "unnamed",
   "overview_client_unknown_hint": "MCP calls that arrived without a client name.",
