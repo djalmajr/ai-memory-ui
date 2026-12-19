@@ -59,7 +59,7 @@ const app = {
 
 // ---- Variante agentic (AIMUI_E2E_AGENT=1) ---------------------------------
 //
-// Modelo do dono: provedor `ai-01`, modelo `qwen4-35b-a3b`, lidos do perfil
+// Modelo do dono: provedor `ai-eveo`, modelo `qwen4-35b-a3b`, lidos do perfil
 // do OpenCode em tempo de execução, no mesmo padrão do `e2e.explore.config.ts`
 // (que é só referência de leitura; nenhum segredo vive aqui — a chave sai do
 // handle `{file:...}` do perfil a cada chamada). Sem modelo de reserva: se o
@@ -67,10 +67,10 @@ const app = {
 // o gate determinístico nunca lê o perfil nem declara modelo.
 
 function agentDefaults() {
-  const PROVIDER = process.env.E2E_MODEL_PROVIDER ?? "ai-01";
+  const PROVIDER = process.env.E2E_MODEL_PROVIDER ?? "ai-eveo";
   const MODEL_ID = process.env.E2E_MODEL_ID ?? "qwen4-35b-a3b";
-  // Teto medido em 2026-12-16 pelo erro de `max_tokens` do ai-01 (mesma nota
-  // do e2e.explore.config.ts): o teto efetivo é o do cliente, 1.000.000.
+  // Teto medido pelo erro de `max_tokens` (mesma nota do e2e.explore.config.ts):
+  // o teto efetivo é o do cliente, 1.000.000.
   const MAX_INPUT_TOKENS = Number(process.env.E2E_MAX_INPUT_TOKENS ?? 1_000_000);
 
   type ProviderProfile = {
@@ -107,7 +107,7 @@ function agentDefaults() {
   }
 
   // Envia `enable_thinking` só quando o perfil liga o raciocínio para este
-  // modelo (o ai-01 liga: body.chat_template_kwargs), igual ao
+  // modelo (o ai-eveo liga: body.chat_template_kwargs), igual ao
   // e2e.explore.config.ts.
   const enableThinking = provider?.body?.chat_template_kwargs?.enable_thinking === true;
 

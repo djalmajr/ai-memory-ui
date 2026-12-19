@@ -6,8 +6,9 @@ import { signIn } from "../helpers.js";
 // Variante agentic da jornada `access/own-key-lifecycle`
 // (docs/e2e/flows/access/own-key-lifecycle.md): os passos da jornada
 // (criar a chave com o modal do segredo, prévia na lista, excluir) passam
-// pelo `agent.act` com o modelo do dono (provedor `ai-01`, modelo
-// `qwen4-35b-a3b`, lidos do perfil do OpenCode), gravados no cache de
+// pelo `agent.act` com o modelo do dono (provedor `ai-eveo`, modelo
+// `qwen4-35b-a3b`, lidos do perfil do OpenCode; gravado em 2026-12-17 pelo
+// mesmo modelo no `ai-01`), gravados no cache de
 // replay `.e2e/cache/` (versionado) e reproduzidos sem modelo pela rodada
 // `--strict-cache` (node_modules/e2e/docs/cache.mdx). Este diretório fica
 // fora do gate determinístico (`e2e.config.ts` o exclui do glob sem

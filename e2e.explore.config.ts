@@ -1,7 +1,7 @@
 // Exploração por jornada (`e2e explore`) para o ai-memory-ui, copiada do
 // template da skill ux-flows (templates/e2e.explore.config.ts). Alvo,
 // credenciais e sessão são os mesmos do `e2e.config.ts` da suíte
-// determinística; o modelo é decidido pelo dono: provedor `ai-01`, modelo
+// determinística; o modelo é decidido pelo dono: provedor `ai-eveo`, modelo
 // `qwen4-35b-a3b`, lidos do perfil do OpenCode em tempo de execução.
 // Nenhum segredo vive aqui: a chave sai do handle `{file:...}` do perfil a
 // cada chamada. Rode com `--config e2e.explore.config.ts` no `e2e doctor` e
@@ -31,9 +31,10 @@ const RESIDUAL_FABRICATION_RULE =
 
 // Decidido pelo dono: provedor e modelo do perfil do OpenCode. MODEL_ID deve
 // ser uma das chaves de `providers.<provider>.models` do perfil.
-const PROVIDER = process.env.E2E_MODEL_PROVIDER ?? "ai-01";
+const PROVIDER = process.env.E2E_MODEL_PROVIDER ?? "ai-eveo";
 const MODEL_ID = process.env.E2E_MODEL_ID ?? "qwen4-35b-a3b";
-// Teto medido em 2026-12-16 pelo erro de `max_tokens` do ai-01:
+// Teto medido pelo erro de `max_tokens` no ai-01 (2026-12-16) e no ai-eveo
+// (2026-12-18), o mesmo nos dois:
 // "max_completion_tokens=2000000 cannot be greater than max_model_len=1048576".
 // O cliente e2e aceita no máximo 1.000.000 (docs/reference/config.mdx), então
 // o teto efetivo é o do cliente, abaixo do teto do serving.
@@ -73,7 +74,7 @@ function apiKeyFrom(value: string | undefined): string | (() => string) | undefi
 }
 
 // Envia `enable_thinking` e `thinking_token_budget` só quando o perfil liga o
-// raciocínio para este modelo (o ai-01 liga: body.chat_template_kwargs).
+// raciocínio para este modelo (o ai-eveo liga: body.chat_template_kwargs).
 const enableThinking = provider?.body?.chat_template_kwargs?.enable_thinking === true;
 
 const model = createOpenAICompatible({
@@ -84,7 +85,8 @@ const model = createOpenAICompatible({
   supportsStructuredOutputs: true,
   // Captura dentro de resultado de ferramenta vira parte image_url em vez de
   // texto JSON com base64 (medido: 11.983 tokens como texto contra 124 como
-  // imagem). O endpoint ai-01 aceita a extensão.
+  // imagem). O ai-eveo aceita a
+  // extensão (medido em 2026-12-18).
   supportsMultiPartToolContent: true,
   ...(enableThinking
     ? {
