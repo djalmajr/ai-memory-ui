@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-18T16:28:40.093Z",
+  "createdAt": "2026-12-19T01:24:32.942Z",
   "payload": {
     "actions": [
       {
@@ -62,10 +62,10 @@
       "agent": "default"
     },
     "recordedBy": {
-      "provider": "ai-01.chat",
+      "provider": "ai-eveo.chat",
       "model": "qwen4-35b-a3b"
     },
-    "summary": "Created API key via \"Nova chave\" with label e2e-agent-variant; the row appeared (aim_…U_cI) and the secret dialog showed the key once, closed via \"Pronto\". Then opened \"Visão geral\" from the left nav; now on \"/\" showing the overview screen.",
+    "summary": "Created API key \"e2e-agent-variant\" via \"Nova chave\" → \"Emitir credencial\"; the secret dialog \"Credencial de API para e2e-agent-variant\" appeared with the aim_ secret shown once, then closed via \"Pronto\". Navigated to \"Visão geral\" (/), which loaded showing projects and quick links.",
     "startPath": "/access",
     "endPath": "/",
     "endAnchors": [
@@ -92,7 +92,8 @@
         "text": "e2e-other"
       },
       {
-        "text": "ckpt"
+        "role": "link",
+        "name": "Minhas chaves de API"
       }
     ],
     "goneAnchors": [
@@ -127,7 +128,7 @@
         "text": "Rótulo"
       }
     ],
-    "endWaitMs": 11160,
+    "endWaitMs": 11031,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",
