@@ -443,6 +443,7 @@
   "overview_attention_empty": "Nenhuma proposta pendente.",
   "overview_attention_review": "Revisar",
   "overview_attention_row": "{count} pending writes aguardando revisão",
+  "overview_attention_row_failed": "Não foi possível consultar as propostas de {workspace}/{project}",
   "overview_backup": "Backup",
   "overview_client_unknown": "sem nome",
   "overview_client_unknown_hint": "Chamadas MCP que chegaram sem o nome do cliente.",

@@ -37,11 +37,11 @@ import * as m from "~/paraglide/messages";
 // `counts`. Disco, tamanho do banco e bytes recuperáveis vêm de `storage`
 // (`data_dir_free_bytes` pode ser null).
 
-interface AttentionRow {
-  pending: number;
-  project: string;
-  workspace: string;
-}
+/** Linha do quadro "Requer atenção": pendência de um projeto, ou falha ao
+ *  consultar um projeto (404 não gera linha; 401/403/rede derrubam a consulta). */
+type AttentionRow =
+  | { kind: "failed"; error: unknown; project: string; workspace: string }
+  | { kind: "pending"; pending: number; project: string; workspace: string };
 
 /** Fan-out limitado: o engine não agrega pending writes server-wide. */
 async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -75,6 +75,7 @@ async function pendingForProject(project: AdminProjectSummary): Promise<Attentio
     );
     if (writes.length === 0) return null;
     return {
+      kind: "pending",
       pending: writes.length,
       project: project.project_name,
       workspace: project.workspace_name,
@@ -82,7 +83,17 @@ async function pendingForProject(project: AdminProjectSummary): Promise<Attentio
   } catch (error) {
     // Escopo que 404 é ignorado (projeto sumiu entre /projects e a fila).
     if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
+    // 401/403 são estado global (sessão expirada, sem permissão) e erro que
+    // não é `ApiError` é de rede: os dois rejeitam a consulta inteira.
+    if (!(error instanceof ApiError) || error.status === 401 || error.status === 403) throw error;
+    // Qualquer outra recusa de UM projeto (400 de escopo ambíguo, 5xx…) vira
+    // linha própria no quadro, sem esconder as pendências dos outros projetos.
+    return {
+      kind: "failed",
+      error,
+      project: project.project_name,
+      workspace: project.workspace_name,
+    };
   }
 }
 
@@ -331,24 +342,42 @@ function AdminOverviewScreen() {
         >
           <div class="flex flex-col rounded-lg border border-hairline">
             <For each={attentionQ.data}>
-              {(row) => (
-                <div class="flex items-center gap-2.5 border-hairline px-3.5 py-2.5 not-last:border-b">
-                  <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-warning" />
-                  <span class="min-w-0 flex-1 truncate text-sm">
-                    {t(() => (row.pending === 1 ? m.overview_attention_row_one({ count: row.pending }) : m.overview_attention_row({ count: row.pending })))}
-                  </span>
-                  <span class="shrink-0 text-xs text-muted-foreground">
-                    {row.workspace}/{row.project}
-                  </span>
-                  <Link
-                    class="shrink-0 text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                    to="/s/$workspace/$project/pending"
-                    params={{ project: row.project, workspace: row.workspace }}
-                  >
-                    {t(() => m.overview_attention_review())}
-                  </Link>
-                </div>
-              )}
+              {(row) => {
+                if (row.kind === "failed") {
+                  // Sem "Revisar": a falha não tem fila para revisar. Tom de
+                  // erro (`bg-destructive`/`text-destructive`), não o de aviso.
+                  return (
+                    <div class="flex items-center gap-2.5 border-hairline px-3.5 py-2.5 not-last:border-b">
+                      <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-destructive" />
+                      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span class="truncate text-sm">
+                          {t(() => m.overview_attention_row_failed({ project: row.project, workspace: row.workspace }))}
+                        </span>
+                        <span class="truncate text-xs text-destructive">{errorText(row.error)}</span>
+                      </span>
+                    </div>
+                  );
+                }
+                const pending = row.pending;
+                return (
+                  <div class="flex items-center gap-2.5 border-hairline px-3.5 py-2.5 not-last:border-b">
+                    <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-warning" />
+                    <span class="min-w-0 flex-1 truncate text-sm">
+                      {t(() => (pending === 1 ? m.overview_attention_row_one({ count: pending }) : m.overview_attention_row({ count: pending })))}
+                    </span>
+                    <span class="shrink-0 text-xs text-muted-foreground">
+                      {row.workspace}/{row.project}
+                    </span>
+                    <Link
+                      class="shrink-0 text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      to="/s/$workspace/$project/pending"
+                      params={{ project: row.project, workspace: row.workspace }}
+                    >
+                      {t(() => m.overview_attention_review())}
+                    </Link>
+                  </div>
+                );
+              }}
             </For>
           </div>
         </QueryBlock>
