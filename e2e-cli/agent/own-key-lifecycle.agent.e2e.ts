@@ -7,8 +7,9 @@ import { signIn } from "../helpers.js";
 // (docs/e2e/flows/access/own-key-lifecycle.md): os passos da jornada
 // (criar a chave com o modal do segredo, prévia na lista, excluir) passam
 // pelo `agent.act` com o modelo do dono (provedor `ai-eveo`, modelo
-// `qwen4-35b-a3b`, lidos do perfil do OpenCode; gravado em 2026-12-17 pelo
-// mesmo modelo no `ai-01`), gravados no cache de
+// `qwen4-35b-a3b`, lidos do perfil do OpenCode; o passo de criação foi
+// regravado pelo `ai-eveo` em 2026-12-18 e o de exclusão segue gravado pelo
+// mesmo modelo no `ai-01`, como diz o `recordedBy` de cada entrada), gravados no cache de
 // replay `.e2e/cache/` (versionado) e reproduzidos sem modelo pela rodada
 // `--strict-cache` (node_modules/e2e/docs/cache.mdx). Este diretório fica
 // fora do gate determinístico (`e2e.config.ts` o exclui do glob sem
