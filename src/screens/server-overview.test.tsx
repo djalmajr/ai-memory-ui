@@ -1,4 +1,5 @@
 import { render } from "@solidjs/web";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -9,15 +10,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // mensagem do engine (`engineErrorText`); 404 segue ignorado em silêncio;
 // 401/403 e erro de rede (não-`ApiError`) seguem derrubando o bloco.
 //
-// O mock de `useQuery` exercita o `queryFn` REAL da chave `["admin",
-// "attention"]` sobre as APIs mockadas (o quadro é o único bloco com o
-// fan-out próprio); os demais blocos recebem dado fixo e saem do escopo.
+// Os testes montam a tela com o `QueryClient` REAL (wrapper `~/lib/query` de
+// verdade) sobre as APIs mockadas — caminho de produção, inclusive o refetch
+// (F1: as linhas precisam re-renderizar quando o cache muda).
 
 const AMBIGUOUS = "project 'beta' is ambiguous in workspace 'default': two projects share the name";
 
 const h = vi.hoisted(() => ({
   /** Resposta de `/admin/pending-writes` por `workspace/project`. */
   writes: new Map<string, { error?: unknown; pending?: unknown[] }>(),
+  client: null as unknown as QueryClient,
   // Só os campos que a tela lê do `status` (counts/providers) importam aqui.
   status: {
     counts: { observations: 0, pages_all: 0, pages_latest: 0, sessions: 0 },
@@ -46,53 +48,6 @@ vi.mock("~/lib/admin-api", async (importOriginal) => {
       }),
     ),
     adminStatus: vi.fn(async () => h.status),
-  };
-});
-
-vi.mock("~/lib/query", async () => {
-  const { createSignal } = await import("solid-js");
-  const ATTENTION = JSON.stringify(["admin", "attention"]);
-  return {
-    useQuery: (factory: () => { queryFn?: () => Promise<unknown>; queryKey?: unknown[] }) => {
-      const cfg = factory();
-      const key = JSON.stringify(cfg.queryKey ?? []);
-      const refetch = vi.fn(async () => undefined);
-      if (key !== ATTENTION) {
-        // Blocos de contexto (status, checkpoints, atividade): dado fixo.
-        const data = key === JSON.stringify(["admin", "status"]) ? h.status : [];
-        return { data, error: null, isError: false, isPending: false, refetch };
-      }
-      // O quadro exercita o `loadAttention` real sobre as APIs mockadas; o
-      // resultado assenta via signal (o getter é rastreado pelo `<For>`).
-      const [state, setState] = createSignal<{
-        data: unknown;
-        error: unknown;
-        isError: boolean;
-        isPending: boolean;
-      }>({ data: undefined, error: null, isError: false, isPending: true });
-      void (cfg.queryFn as () => Promise<unknown>)()
-        .then((data) => setState({ data, error: null, isError: false, isPending: false }))
-        .catch((error: unknown) => setState({ data: undefined, error, isError: true, isPending: false }));
-      return {
-        get data() {
-          return state().data;
-        },
-        get error() {
-          return state().error;
-        },
-        get isError() {
-          return state().isError;
-        },
-        get isFetching() {
-          return false;
-        },
-        get isPending() {
-          return state().isPending;
-        },
-        refetch,
-      };
-    },
-    useInvalidate: () => vi.fn(),
   };
 });
 
@@ -130,8 +85,17 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 async function mount(): Promise<void> {
   const host = document.createElement("div");
   document.body.appendChild(host);
-  render(() => <ServerOverviewScreen />, host);
-  for (let i = 0; i < 6; i += 1) await tick();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  h.client = client;
+  render(
+    () => (
+      <QueryClientProvider client={client}>
+        <ServerOverviewScreen />
+      </QueryClientProvider>
+    ),
+    host,
+  );
+  for (let i = 0; i < 20; i += 1) await tick();
 }
 
 /** A seção do quadro "Requer atenção" — o h2 nomeia o bloco (locator escopado). */
@@ -257,5 +221,54 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     expect(body).toContain("O servidor recusou a operação.");
     expect(body).not.toContain("internal error");
     expect(body).not.toContain("Nenhuma proposta pendente.");
+  });
+
+  // F1: com o QueryClient real, um refetch que troca o estado do projeto tem
+  // de re-renderizar a linha (leitura untracked no callback do `<For>`
+  // congelava o DOM na versão a78b1c4 — `STRICT_READ_UNTRACKED`).
+
+  it("refetch real: pendência vira linha de falha, sem Revisar", async () => {
+    switchLocale("pt-BR");
+    h.writes.set("default/alpha", { pending: [{ id: "1" }] });
+    await mount();
+    const section = attentionSection();
+    expect(section.textContent).toContain("default/alpha");
+    h.writes.set("default/alpha", { error: new ApiError(400, AMBIGUOUS) });
+    await h.client.refetchQueries({ queryKey: ["admin", "attention"] });
+    for (let i = 0; i < 6; i += 1) await tick();
+    const data = h.client.getQueryData<Array<{ kind: string }>>(["admin", "attention"]);
+    expect(data?.[0]?.kind).toBe("failed");
+    expect(section.textContent).toContain("Não foi possível consultar as propostas de default/alpha");
+    expect(section.textContent).not.toContain("aguardando revisão");
+    expect(section.querySelector("a"), "sem link Revisar após virar falha").toBeNull();
+  });
+
+  it("refetch real: falha vira pendência com Revisar", async () => {
+    switchLocale("pt-BR");
+    h.writes.set("default/alpha", { error: new ApiError(400, AMBIGUOUS) });
+    await mount();
+    const section = attentionSection();
+    expect(section.textContent).toContain("Não foi possível consultar as propostas de default/alpha");
+    h.writes.set("default/alpha", { pending: [{ id: "1" }, { id: "2" }] });
+    await h.client.refetchQueries({ queryKey: ["admin", "attention"] });
+    for (let i = 0; i < 6; i += 1) await tick();
+    const data = h.client.getQueryData<Array<{ kind: string }>>(["admin", "attention"]);
+    expect(data?.[0]?.kind).toBe("pending");
+    expect(section.textContent).toContain("2 pending writes aguardando revisão");
+    expect(section.textContent).not.toContain("Não foi possível consultar");
+    expect(section.querySelector("a"), "link Revisar volta").not.toBeNull();
+  });
+
+  it("refetch real: contagem atualiza de 1 para 2", async () => {
+    switchLocale("pt-BR");
+    h.writes.set("default/alpha", { pending: [{ id: "1" }] });
+    await mount();
+    const section = attentionSection();
+    expect(section.textContent).toContain("1 pending write aguardando revisão");
+    h.writes.set("default/alpha", { pending: [{ id: "1" }, { id: "2" }] });
+    await h.client.refetchQueries({ queryKey: ["admin", "attention"] });
+    for (let i = 0; i < 6; i += 1) await tick();
+    expect(section.textContent).toContain("2 pending writes aguardando revisão");
+    expect(section.textContent).not.toContain("1 pending write aguardando");
   });
 });
