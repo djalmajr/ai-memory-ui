@@ -913,5 +913,21 @@
   "graph_stats_one_link": "{projects} proyectos · {links} enlace",
   "graph_stats_one": "{projects} proyecto · {links} enlace",
   "graph_list_truncated_one": "Mostrando {shown} de {total} enlace — refina el filtro para ver el resto.",
-  "graph_minimap_title": "Minimapa del mapa de proyectos"
+  "graph_minimap_title": "Minimapa del mapa de proyectos",
+  "assistant_title": "Asistente",
+  "assistant_toggle": "Abrir el asistente",
+  "assistant_close": "Cerrar",
+  "assistant_scope_project": "En este proyecto: {workspace}/{project}",
+  "assistant_scope_global": "En todo lo que puedes leer",
+  "assistant_empty": "Pregunta lo que quieras sobre esta memoria.",
+  "assistant_thinking": "Pensando…",
+  "assistant_citations": "Fuentes",
+  "assistant_placeholder": "Pregunta sobre la memoria…",
+  "assistant_send": "Enviar",
+  "assistant_stop": "Detener",
+  "assistant_clear": "Borrar conversación",
+  "assistant_unavailable": "El asistente no está configurado en este servidor.",
+  "assistant_status_error": "No fue posible verificar el asistente en este servidor.",
+  "assistant_session_changed": "La sesión cambió; la conversación se borró.",
+  "assistant_session_check_failed": "No fue posible confirmar la sesión; no se envió nada."
 }

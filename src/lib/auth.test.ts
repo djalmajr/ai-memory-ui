@@ -1,6 +1,8 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import {
+  applyServerIdentity,
   authMe,
   canAdminWrite,
   canManageUsers,
@@ -11,7 +13,9 @@ import {
   deriveTierFromAuthMe,
   getCsrfToken,
   isAdminTier,
+  onIdentityChange,
   recovery,
+  setAuthMe,
   shouldRedirectToLogin,
   signIn,
   signOut,
@@ -329,5 +333,187 @@ describe("operações de autenticação HTTP", () => {
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("include");
     expect(init.headers["X-CSRF-Token"]).toBe("csrf_val");
+  });
+});
+
+describe("gancho de troca de identidade (F1)", () => {
+  const userA: AuthMe = {
+    username: "ana",
+    name: "Ana",
+    role: "user",
+    must_change_password: false,
+    via: "session",
+    capabilities: userCapabilities,
+  };
+  const userB: AuthMe = { ...userA, username: "bob", name: "Bob" };
+
+  afterEach(() => {
+    setAuthMe(null);
+  });
+
+  it("notifica quando a identidade troca ou é apagada; mesma identidade não notifica", () => {
+    setAuthMe(null); // estado inicial determinístico (outros testes mexem no sinal)
+    const seen: number[] = [];
+    const off = onIdentityChange(() => seen.push(1));
+    setAuthMe(userA); // null → ana: troca
+    setAuthMe(userA); // mesma identidade: não
+    setAuthMe(userB); // ana → bob: troca
+    setAuthMe(null); // apagada: troca
+    off();
+    setAuthMe(userA); // inscrito desligado: não
+    expect(seen).toHaveLength(3);
+    flush();
+    expect(authMe()).toBe(userA);
+  });
+
+  it("signOut (apaga a identidade) dispara o gancho uma vez", async () => {
+    setAuthMe(userA);
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    fetchMock.mockResolvedValue(jsonResponse({ success: true }));
+    await signOut();
+    off();
+    flush();
+    expect(changes).toBe(1);
+    expect(authMe()).toBeNull();
+  });
+
+  it("must_change_password ligado conta como troca de identidade", () => {
+    setAuthMe(null);
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    setAuthMe({ ...userA, must_change_password: false }); // null → ana
+    setAuthMe({ ...userA, must_change_password: false }); // mesma identidade
+    setAuthMe({ ...userA, must_change_password: true }); // troca (correção 2, F1)
+    off();
+    expect(changes).toBe(2);
+  });
+
+  it("applyServerIdentity: aplica authMe e tier na hora, sem requisição, e dispara o gancho", () => {
+    setAuthMe(null);
+    fetchMock.mockClear();
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    expect(applyServerIdentity(userA)).toBe("user");
+    flush();
+    expect(authMe()).toBe(userA);
+    expect(tier()).toBe("user");
+    expect(applyServerIdentity({ ...userA, must_change_password: true })).toBe(
+      "must-change-password",
+    );
+    flush();
+    expect(tier()).toBe("must-change-password");
+    expect(applyServerIdentity(null)).toBe("unauthenticated");
+    flush();
+    expect(authMe()).toBeNull();
+    expect(tier()).toBe("unauthenticated");
+    off();
+    expect(changes, "o gancho dispara a cada troca").toBe(3);
+    expect(fetchMock, "nenhuma requisição").not.toHaveBeenCalled();
+  });
+
+  it("changePassword do mesmo usuário não troca a identidade", async () => {
+    setAuthMe(userA);
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        username: "ana",
+        name: "Ana",
+        role: "user",
+        must_change_password: false,
+        via: "session",
+        capabilities: userCapabilities,
+      }),
+    );
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    await changePassword({
+      current_password: "x",
+      new_password: "y",
+      new_password_confirmation: "y",
+    });
+    off();
+    flush();
+    expect(changes).toBe(0);
+    expect(authMe()?.username).toBe("ana");
+  });
+});
+
+describe("tier resolvido: quem escreve a identidade evita um /auth/me extra em ensureTier", () => {
+  // `tierResolved` é estado de módulo (os testes acima já o deixam `true`):
+  // cada caso carrega um módulo novo, como a página recém-aberta.
+  const me: AuthMe = {
+    username: "ana",
+    name: "Ana",
+    role: "user",
+    must_change_password: false,
+    via: "session",
+    capabilities: userCapabilities,
+  };
+
+  async function fresh() {
+    vi.resetModules();
+    const solid = await import("solid-js");
+    const auth = await import("~/lib/auth");
+    expect(auth.tierResolved(), "módulo novo: ainda não resolvido").toBe(false);
+    return { auth, flush: solid.flush };
+  }
+
+  it("applyServerIdentity: ensureTier reutiliza o tier sem requisição", async () => {
+    const { auth, flush: flushFresh } = await fresh();
+    auth.applyServerIdentity(me);
+    flushFresh();
+    await expect(auth.ensureTier()).resolves.toBe("user");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("signIn (200): ensureTier reutiliza o tier sem outro /auth/me", async () => {
+    const { auth, flush: flushFresh } = await fresh();
+    fetchMock.mockResolvedValueOnce(jsonResponse(me));
+    await auth.signIn("ana", "senha");
+    flushFresh();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(auth.ensureTier()).resolves.toBe("user");
+    expect(fetchMock, "só o POST /auth/login").toHaveBeenCalledTimes(1);
+  });
+
+  it("signIn em modo fixtures: ensureTier reutiliza o tier sem rede", async () => {
+    vi.stubEnv("VITE_FIXTURES", "1");
+    try {
+      const { auth, flush: flushFresh } = await fresh();
+      await expect(auth.signIn("ana", "senha")).resolves.toBe("user");
+      flushFresh();
+      await expect(auth.ensureTier()).resolves.toBe("user");
+      expect(fetchMock, "fixtures: nenhuma requisição").not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("signOut: ensureTier reutiliza 'unauthenticated' sem /auth/me", async () => {
+    const { auth, flush: flushFresh } = await fresh();
+    fetchMock.mockResolvedValueOnce(jsonResponse({ success: true }));
+    await auth.signOut();
+    flushFresh();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(auth.ensureTier()).resolves.toBe("unauthenticated");
+    expect(fetchMock, "só o POST /auth/logout").toHaveBeenCalledTimes(1);
+  });
+
+  it("refreshTier com a rede fora: ensureTier reutiliza 'unreachable' sem nova tentativa", async () => {
+    const { auth, flush: flushFresh } = await fresh();
+    fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(auth.refreshTier()).resolves.toBe("unreachable");
+    flushFresh();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(auth.ensureTier()).resolves.toBe("unreachable");
+    expect(fetchMock, "nenhuma segunda tentativa").toHaveBeenCalledTimes(1);
   });
 });

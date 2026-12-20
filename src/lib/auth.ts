@@ -98,11 +98,48 @@ export function shouldRedirectToLogin(current: Tier, pathname: string): boolean 
   return false;
 }
 
-const [authMe, setAuthMe] = createSignal<AuthMe | null>(null);
+const [authMe, setAuthMeSignal] = createSignal<AuthMe | null>(null);
 const [tier, setTier] = createSignal<Tier>("unauthenticated");
 const [tierResolved, setTierResolved] = createSignal(false);
 
-export { authMe, setAuthMe, tier, tierResolved };
+/**
+ * Ponto ÚNICO em que a identidade trocada ou apagada: toda escrita no sinal
+ * `authMe` passa por `setAuthMe` (login, `/auth/me` de outro usuário, troca
+ * de sessão, `signOut`). Quando a chave de identidade muda, avisa os
+ * inscritos — é ali que o thread do assistente morre (F1: conversa não pode
+ * vazar entre usuários). `changePassword` com o MESMO usuário e sem
+ * `must_change_password` não dispara; `must_change_password` ligado conta
+ * como mudança de identidade (correção 2, F1).
+ */
+export function identityKey(me: AuthMe | null): string {
+  if (!me) return "anonymous";
+  return `${me.username ?? ""}\u0000${me.role ?? ""}\u0000${me.via ?? ""}\u0000${me.must_change_password ? "1" : "0"}`;
+}
+
+type IdentityChangeListener = () => void;
+const identityListeners = new Set<IdentityChangeListener>();
+// Chave da identidade POR ÚLTIMO SETADA, fora do sinal: a leitura do sinal
+// imediatamente após um `set` devolve o valor antigo até o flush (Solid 2), e
+// a comparação não pode depender de flush.
+let lastIdentityKey = identityKey(null);
+
+/** Registra limpeza na troca de identidade; devolve o cancelamento. */
+export function onIdentityChange(listener: IdentityChangeListener): () => void {
+  identityListeners.add(listener);
+  return () => {
+    identityListeners.delete(listener);
+  };
+}
+
+export function setAuthMe(next: AuthMe | null): void {
+  setAuthMeSignal(next);
+  const key = identityKey(next);
+  if (key === lastIdentityKey) return;
+  lastIdentityKey = key;
+  for (const listener of [...identityListeners]) listener();
+}
+
+export { authMe, tier, tierResolved };
 
 const USE_FIXTURES = import.meta.env.DEV && import.meta.env.VITE_FIXTURES === "1";
 let fixtureAuthMeOverride: AuthMe | null | undefined = undefined;
@@ -177,14 +214,25 @@ export async function fetchAuthMe(): Promise<AuthMe | null> {
   }
 }
 
+/**
+ * Aplica, de forma SÍNCRONA e sem nova requisição, a identidade que o servidor
+ * acabou de devolver (`/auth/me` já obtido por quem chama): atualiza `authMe`
+ * (o que dispara o gancho de identidade quando a chave muda) e o `tier`
+ * derivado de `me` por `deriveTierFromAuthMe`. É o único caminho que
+ * `refreshTier` e a checagem pré-envio do assistente usam — não há segunda
+ * resposta atrasada que possa reaplicar uma identidade velha por cima.
+ */
+export function applyServerIdentity(me: AuthMe | null): Tier {
+  setAuthMe(me);
+  const next = deriveTierFromAuthMe(me);
+  setTier(next);
+  setTierResolved(true);
+  return next;
+}
+
 export async function refreshTier(): Promise<Tier> {
   try {
-    const me = await fetchAuthMe();
-    setAuthMe(me);
-    const next = deriveTierFromAuthMe(me);
-    setTier(next);
-    setTierResolved(true);
-    return next;
+    return applyServerIdentity(await fetchAuthMe());
   } catch {
     setAuthMe(null);
     setTier("unreachable");

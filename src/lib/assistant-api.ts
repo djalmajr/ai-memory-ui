@@ -1,0 +1,311 @@
+// Cliente do assistente de IA (E4a): status + um turno de conversa em SSE.
+//
+// Contrato do engine (`crates/ai-memory-web/src/routes/assistant.rs`, fork
+// ai-memory `origin/main`):
+// - `GET /assistant/status` → `{available, reason}` (`reason: "ok"` quando há
+//   LLM configurado, `"not_configured"` num servidor zero-LLM);
+// - `POST /assistant/turn` com `{messages, scope}` responde SSE com os eventos
+//   `step {tool, summary}`, `delta {text}`, `answer {text, citations}`,
+//   `error {code, message}` e `done` — este último SEM `data`. Erros antes do
+//   primeiro modelo (400/401/403/503) vêm como JSON `{error}` no status HTTP.
+//
+// `EventSource` não faz POST, então o stream é `fetch` + `body.getReader()`
+// (precedente de `AbortSignal`: `admin-api.ts`). O POST exige CSRF:
+// `load_session` recusa todo método fora de GET/HEAD/OPTIONS sem
+// `x-csrf-token` (`human_auth.rs`).
+
+import { ApiError } from "~/lib/api";
+import { csrfHeaders } from "~/lib/auth";
+import { API_ROOT } from "~/lib/base-path";
+
+export interface AssistantStatus {
+  available: boolean;
+  reason: string;
+}
+
+/** Escopo da conversa: o projeto da tela atual, ou `null` fora de um projeto. */
+export interface TurnScope {
+  workspace: string;
+  project: string;
+}
+
+export interface TurnMessage {
+  role: "user" | "assistant";
+  text: string;
+}
+
+/** Uma fonte que o turno leu de verdade (campo `citations` do `answer`). */
+export interface AssistantCitation {
+  workspace: string;
+  project: string;
+  path: string;
+  title: string;
+}
+
+/** Um passo do turno: chamada de ferramenta com o resumo que o engine escreveu. */
+export interface AssistantStep {
+  tool: string;
+  summary: string;
+}
+
+/**
+ * Evento SSE tipado. `proposal` (fatia E4b) e qualquer nome desconhecido
+ * passam como `unknown` com o payload cru — um evento novo do engine não pode
+ * quebrar o painel.
+ */
+export type AssistantEvent =
+  | { type: "step"; tool: string; summary: string }
+  | { type: "delta"; text: string }
+  | { type: "answer"; text: string; citations: AssistantCitation[] }
+  | { type: "error"; code: string; message: string }
+  | { type: "done" }
+  | { type: "unknown"; event: string; data: string | null };
+
+/**
+ * Parser SSE incremental. Acumula bytes (TextDecoder em modo stream, então um
+ * caractere UTF-8 partido entre chunks sai certo), corta linhas em `\n`,
+ * `\r\n` e `\r` (um `\r` no fim do buffer espera o próximo chunk decidir se é
+ * `\r\n`), junta várias linhas `data:` com `\n`, ignora comentário (`:`) e
+ * despacha um evento a cada linha em branco. `done` chega sem `data`.
+ *
+ * Exportado para os testes alimentarem o parser com os chunks partidos que o
+ * transporte real produz.
+ */
+export class SseParser {
+  private buffer = "";
+  private readonly decoder = new TextDecoder();
+  private eventType = "";
+  private dataLines: string[] = [];
+
+  /** Um chunk da rede (ou texto pronto); devolve os eventos completos dele. */
+  feed(chunk: Uint8Array | string): AssistantEvent[] {
+    this.buffer += typeof chunk === "string" ? chunk : this.decoder.decode(chunk, { stream: true });
+    const events: AssistantEvent[] = [];
+    const lineEnd = /\r\n|\n|\r/g;
+    let lineStart = 0;
+    let match: RegExpExecArray | null;
+    while ((match = lineEnd.exec(this.buffer)) !== null) {
+      const line = this.buffer.slice(lineStart, match.index);
+      const terminator = match[0];
+      if (terminator === "\r" && lineEnd.lastIndex === this.buffer.length) {
+        // Pode ser a metade de um `\r\n` partido entre chunks: mantém a linha
+        // inteira no buffer até o próximo chunk decidir o terminador.
+        break;
+      }
+      const event = this.line(line);
+      if (event) events.push(event);
+      lineStart = lineEnd.lastIndex;
+    }
+    this.buffer = this.buffer.slice(lineStart);
+    return events;
+  }
+
+  /** Fim do stream: completa o decoder e trata o que ficou pendente. */
+  close(): AssistantEvent[] {
+    const events: AssistantEvent[] = [];
+    this.buffer += this.decoder.decode();
+    this.buffer = this.buffer.replace(/\r$/, "");
+    if (this.buffer.length > 0) {
+      const event = this.line(this.buffer);
+      this.buffer = "";
+      if (event) events.push(event);
+    }
+    const pending = this.dispatch();
+    if (pending) events.push(pending);
+    return events;
+  }
+
+  /** Uma linha SSE: campo `event`/`data`, comentário, ou linha em branco. */
+  private line(line: string): AssistantEvent | null {
+    if (line === "") return this.dispatch();
+    if (line.startsWith(":")) return null; // comentário (keep-alive)
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1); // um espaço inicial é opcional
+    if (field === "event") {
+      this.eventType = value;
+    } else if (field === "data") {
+      this.dataLines.push(value);
+    }
+    return null;
+  }
+
+  /** Linha em branco: despacha o bloco acumulado (sem payload vira `null`). */
+  private dispatch(): AssistantEvent | null {
+    const type = this.eventType;
+    const data = this.dataLines.length > 0 ? this.dataLines.join("\n") : null;
+    this.eventType = "";
+    this.dataLines = [];
+    if (!type && data === null) return null;
+    return toAssistantEvent(type, data);
+  }
+}
+
+function parseJson(value: string | null): Record<string, unknown> | null {
+  if (value === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function isCitation(value: unknown): value is AssistantCitation {
+  if (value === null || typeof value !== "object") return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.workspace === "string" &&
+    typeof record.project === "string" &&
+    typeof record.path === "string" &&
+    typeof record.title === "string"
+  );
+}
+
+function unknownEvent(type: string, data: string | null): AssistantEvent {
+  return { type: "unknown", event: type, data };
+}
+
+/** Converte o par `event:`/`data:` do fio em um evento tipado. Payload fora do
+ * contrato (JSON malformado, campo faltando, citação inválida) vira
+ * `unknown` — o painel ignora em vez de quebrar. */
+function toAssistantEvent(type: string, data: string | null): AssistantEvent {
+  const payload = parseJson(data);
+  switch (type) {
+    case "step": {
+      if (payload && typeof payload.tool === "string" && typeof payload.summary === "string") {
+        return { type: "step", tool: payload.tool, summary: payload.summary };
+      }
+      return unknownEvent(type, data);
+    }
+    case "delta": {
+      if (payload && typeof payload.text === "string") {
+        return { type: "delta", text: payload.text };
+      }
+      return unknownEvent(type, data);
+    }
+    case "answer": {
+      if (
+        payload &&
+        typeof payload.text === "string" &&
+        Array.isArray(payload.citations) &&
+        payload.citations.every(isCitation)
+      ) {
+        return { type: "answer", text: payload.text, citations: payload.citations };
+      }
+      return unknownEvent(type, data);
+    }
+    case "error": {
+      if (payload && typeof payload.code === "string" && typeof payload.message === "string") {
+        return { type: "error", code: payload.code, message: payload.message };
+      }
+      return unknownEvent(type, data);
+    }
+    case "done":
+      return { type: "done" };
+    default:
+      // `proposal` (E4b) e eventos futuros: passam sem interpretar.
+      return unknownEvent(type, data);
+  }
+}
+
+/** Erro HTTP antes do stream, no padrão de `api.ts` (`payload.error` vira a
+ * mensagem; corpo não-JSON mantém o fallback do status). */
+async function apiErrorFrom(response: Response): Promise<ApiError> {
+  let message = `${response.status} ${response.statusText}`;
+  try {
+    const payload = (await response.json()) as { error?: string };
+    if (payload.error) {
+      message = payload.error;
+    }
+  } catch {
+    // Keep the HTTP status fallback when the body is not JSON.
+  }
+  return new ApiError(response.status, message);
+}
+
+export function assistantStatus(): Promise<AssistantStatus> {
+  return fetch(`${API_ROOT}/assistant/status`, {
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  }).then(async (response) => {
+    if (!response.ok) {
+      throw await apiErrorFrom(response);
+    }
+    return (await response.json()) as AssistantStatus;
+  });
+}
+
+export interface AssistantTurnOptions {
+  /** Aborta a requisição e a leitura do stream (botão "Parar"/"Limpar"). */
+  signal?: AbortSignal;
+  onEvent: (event: AssistantEvent) => void;
+  /**
+   * Geração do turno (E4a-2): devolve `false` quando uma limpeza invalidou este
+   * turno. É conferida depois da resposta do `fetch`, antes e depois de cada
+   * leitura do stream e antes de cada evento: invalidado, o turno sai sem ler
+   * mais nada, sem lançar e sem chamar `onEvent` (o abort do `signal` cobre a
+   * rede real; esta conferência cobre o que o abort não alcança).
+   */
+  isCurrent?: () => boolean;
+}
+
+/**
+ * Um turno de conversa: POST autenticado por sessão (CSRF) com a conversa
+ * inteira e o escopo, lido como SSE evento a evento. Rejeita com `ApiError`
+ * quando o engine recusa antes do stream (400/401/403/503) e com o erro do
+ * signal quando abortado.
+ */
+export async function assistantTurn(
+  body: { messages: TurnMessage[]; scope: TurnScope | null },
+  options: AssistantTurnOptions,
+): Promise<void> {
+  const response = await fetch(`${API_ROOT}/assistant/turn`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      ...csrfHeaders(),
+    },
+    body: JSON.stringify(body),
+    signal: options.signal,
+  });
+  const isCurrent = options.isCurrent ?? (() => true);
+  // Turno invalidado enquanto a resposta voava: nem erro HTTP, nem leitura.
+  if (!isCurrent()) return;
+  if (!response.ok) {
+    throw await apiErrorFrom(response);
+  }
+
+  const parser = new SseParser();
+  const reader = response.body?.getReader();
+  if (!reader) {
+    return; // 204/sem corpo: nada a entregar.
+  }
+  try {
+    for (;;) {
+      // Antes da leitura: um `done` (ou Limpar) no meio do bloco anterior não
+      // deixa uma leitura pendurada num stream que o abort não matou.
+      if (!isCurrent()) return;
+      const { value, done } = await reader.read();
+      if (!isCurrent()) return;
+      if (done) break;
+      for (const event of parser.feed(value)) {
+        // Um evento do bloco pode invalidar o turno (`done`): o resto morre.
+        if (!isCurrent()) return;
+        options.onEvent(event);
+      }
+    }
+    // O `close()` (bloco final sem linha em branco) só roda depois da conferência
+    // que segue a leitura `done`: nenhum código corre entre as duas.
+    for (const event of parser.close()) {
+      options.onEvent(event);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}

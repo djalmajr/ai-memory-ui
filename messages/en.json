@@ -913,5 +913,21 @@
   "graph_stats_one_link": "{projects} projects · {links} link",
   "graph_stats_one": "{projects} project · {links} link",
   "graph_list_truncated_one": "Showing {shown} of {total} link — refine the filter to see the rest.",
-  "graph_minimap_title": "Project map minimap"
+  "graph_minimap_title": "Project map minimap",
+  "assistant_title": "Assistant",
+  "assistant_toggle": "Open the assistant",
+  "assistant_close": "Close",
+  "assistant_scope_project": "In this project: {workspace}/{project}",
+  "assistant_scope_global": "Across everything you can read",
+  "assistant_empty": "Ask anything about this memory.",
+  "assistant_thinking": "Thinking…",
+  "assistant_citations": "Sources",
+  "assistant_placeholder": "Ask about the memory…",
+  "assistant_send": "Send",
+  "assistant_stop": "Stop",
+  "assistant_clear": "Clear conversation",
+  "assistant_unavailable": "The assistant is not configured on this server.",
+  "assistant_status_error": "Could not check the assistant on this server.",
+  "assistant_session_changed": "The session changed; the conversation was cleared.",
+  "assistant_session_check_failed": "Could not confirm the session; nothing was sent."
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { renderMarkdown, resolveRelativeDocLink, resolveWikilink } from "./markdown";
+import { isSafeLinkHref, renderMarkdown, resolveRelativeDocLink, resolveWikilink } from "./markdown";
 
 const ENV = { workspace: "default", project: "scratch", basePath: "" };
 
@@ -158,3 +158,134 @@ describe("renderMarkdown relative `.md` links", () => {
     expect(renderMarkdown("[x](../../etc/passwd.md)", PAGE_ENV)).toContain('href="../../etc/passwd.md"');
   });
 });
+
+// E4a: a resposta do assistente é markdown de modelo (entrada não confiável).
+// Só http(s), mailto, relativos e as rotas internas reescritas passam; o
+// resto perde o href e vira texto.
+describe("allowlist de esquemas de link (Markdown)", () => {
+  it("[x](javascript:alert(1)) não gera href", () => {
+    const html = renderMarkdown("[x](javascript:alert(1))", ENV);
+    // O esquema pode aparecer como TEXTO literal; o que não pode é o link.
+    expect(html).not.toContain("href=");
+    expect(html).not.toContain("<a");
+  });
+
+  it("data:, vbscript: e esquemas desconhecidos (ftp:) perdem o href", () => {
+    expect(renderMarkdown("[x](data:text/html;base64,PHN2Zz4=)", ENV)).not.toContain("href=");
+    expect(renderMarkdown("[x](vbscript:msgbox(1))", ENV)).not.toContain("href=");
+    const ftp = renderMarkdown("[x](ftp://example.com/a)", ENV);
+    expect(ftp).not.toContain("href=");
+    expect(ftp).toContain(">x</a>"); // vira texto, sem href
+  });
+
+  it("http, https, mailto, relativos e âncoras seguem com href", () => {
+    expect(renderMarkdown("[a](https://example.com)", ENV)).toContain('href="https://example.com');
+    expect(renderMarkdown("[b](http://example.com)", ENV)).toContain('href="http://example.com');
+    expect(renderMarkdown("[c](mailto:a@b.c)", ENV)).toContain('href="mailto:a@b.c');
+    expect(renderMarkdown("[d](./y.md)", ENV)).toContain('href="./y.md"');
+    expect(renderMarkdown("[e](/abs/paths)", ENV)).toContain('href="/abs/paths"');
+    expect(renderMarkdown("[f](#sec)", ENV)).toContain('href="#sec"');
+  });
+
+  it("a sonda remove espaços/controles antes de ler o esquema (bypass java+quebra de linha+script:)", () => {
+    // O navegador normaliza espaços dentro de URLs: a sonda de `isSafeLinkHref`
+    // faz o mesmo antes de ler o esquema.
+    expect(isSafeLinkHref("java\nscript:alert(1)")).toBe(false);
+    expect(isSafeLinkHref("java\tscript:alert(1)")).toBe(false);
+    expect(isSafeLinkHref("JAVASCRIPT:alert(1)")).toBe(false);
+    expect(isSafeLinkHref("https://example.com")).toBe(true);
+    expect(isSafeLinkHref("mailto:a@b.c")).toBe(true);
+    expect(isSafeLinkHref("./x.md")).toBe(true);
+    expect(isSafeLinkHref("/s/default/scratch/pages/x.md")).toBe(true);
+    expect(isSafeLinkHref("#sec")).toBe(true);
+  });
+});
+
+// F2 (correção 1): a resolução de links relativos roda ANTES da allowlist de
+// esquemas — `foo:bar.md` e variantes voltam a resolver como em `ed598f2`;
+// esquemas perigosos (inclusive disfarçados de relativo) seguem sem href.
+describe("F2: dois-pontos em links relativos com contexto de página", () => {
+  const PAGE = { ...ENV, pagePath: "business/index.md" };
+
+  it("foo:bar.md resolve para a rota da página (como em ed598f2)", () => {
+    expect(renderMarkdown("[x](foo:bar.md)", PAGE)).toContain(
+      'href="/s/default/scratch/pages/business/foo%3Abar.md"',
+    );
+  });
+
+  it("dir:foo/bar.md, ./foo:bar.md, ../foo:bar.md e dir/foo:bar.md resolvem", () => {
+    expect(renderMarkdown("[x](dir:foo/bar.md)", PAGE)).toContain(
+      'href="/s/default/scratch/pages/business/dir%3Afoo/bar.md"',
+    );
+    expect(renderMarkdown("[x](./foo:bar.md)", PAGE)).toContain(
+      'href="/s/default/scratch/pages/business/foo%3Abar.md"',
+    );
+    expect(renderMarkdown("[x](../foo:bar.md)", PAGE)).toContain(
+      'href="/s/default/scratch/pages/foo%3Abar.md"',
+    );
+    expect(renderMarkdown("[x](dir/foo:bar.md)", PAGE)).toContain(
+      'href="/s/default/scratch/pages/business/dir/foo%3Abar.md"',
+    );
+  });
+
+  it("esquema real seguido de .md continua sem href de esquema (javascript:alert(1)//x.md)", () => {
+    const html = renderMarkdown("[x](javascript:alert(1)//x.md)", PAGE);
+    // O parêntese desbalanceado do `alert(1)` quebra o link do markdown-it (o
+    // resto vira texto + um artefato `//x.md` protocol-relative idêntico ao
+    // `ed598f2`); o invariável é não haver href de esquema perigoso.
+    expect(html).not.toContain('href="javascript');
+    expect(html).not.toContain('href="data:');
+  });
+
+  it("variantes hostis de esquema (entidades, espaços, unicode) nunca geram href executável", () => {
+    for (const source of [
+      "[x](JaVaScRiPt:alert(1))",
+      "[x](java&#x09;script:alert(1))",
+      "[x](java&Tab;script:alert(1))",
+      "[x](java&#9;script:alert(1))",
+      "[x](java&#x9;script:alert(1))",
+      "[x](javascript&colon;alert(1))",
+      "[x](java&NewLine;script:alert(1))",
+      "[x](java%0Ascript:alert(1))",
+      "[x](java script:alert(1))",
+      "[x](java\u00a0script:alert(1))",
+      "[x](vbscript:msgbox(1))",
+      "[x](data:text/html;base64,PHN2Zz4=)",
+    ]) {
+      const html = renderMarkdown(source, PAGE);
+      // Nenhum href com esquema executável cru. Variantes que o markdown-it
+      // codifica (`java%09script:`) são inertes: `%` invalida o esquema no
+      // navegador, que resolve tudo como caminho relativo.
+      expect(html, source).not.toContain('href="javascript');
+      expect(html, source).not.toContain('href="data:');
+      expect(html, source).not.toContain('href="vbscript');
+      expect(html, source).not.toContain('href="JaVaScRiPt');
+    }
+  });
+
+  it("sem contexto de página, href com dois-pontos vira texto (esquema não confiável)", () => {
+    // Sem `pagePath` não há como resolver: o href cru com esquema é descartado
+    // em vez de seguir para o navegador (default seguro; documentado no relatório).
+    expect(renderMarkdown("[x](foo:bar.md)", ENV)).not.toContain("href=");
+  });
+
+  it("wikilink com esquema perigoso nunca vira href de esquema", () => {
+    const html = renderMarkdown("[[vbscript:alert(1)]]", PAGE);
+    // O `resolveWikilink` trata `vbscript` como qualificador de escopo e emite
+    // rota interna (o rótulo do link pode conter o texto cru — seguro); o
+    // invariável é não haver href de esquema.
+    expect(html).not.toContain('href="vbscript');
+    if (html.includes("href=")) {
+      expect(html).toMatch(/href="\/s\//);
+    }
+  });
+});
+
+  it("pagePath \"\" (raiz do projeto, contexto do painel) resolve ./x.md", () => {
+    expect(renderMarkdown("[x](./x.md)", { ...ENV, pagePath: "" })).toContain(
+      'href="/s/default/scratch/pages/x.md"',
+    );
+    expect(renderMarkdown("[x](./dir/)", { ...ENV, pagePath: "" })).toContain(
+      'href="/s/default/scratch?q=dir%2F"',
+    );
+  });
