@@ -323,6 +323,12 @@ export function RenameCredentialDialog(props: {
       label(),
     );
 
+  // While the request is in flight the dialog stays: a late success would
+  // otherwise close whatever dialog the person opened meanwhile.
+  const close = () => {
+    if (!pending()) props.onClose();
+  };
+
   // Keep preventDefault outside the lock: a second submit in the same tick
   // must not turn into a browser GET while the first request is in flight.
   const submit = exclusive(async () => {
@@ -349,7 +355,7 @@ export function RenameCredentialDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.access_rename_title())} onClose={props.onClose} focusInput>
+    <Modal title={t(() => m.access_rename_title())} onClose={close} focusInput>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
@@ -383,7 +389,7 @@ export function RenameCredentialDialog(props: {
           )}
         </Show>
         <div class="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="ghost" onClick={props.onClose}>
+          <Button type="button" variant="ghost" disabled={pending()} onClick={close}>
             {t(() => m.users_cancel())}
           </Button>
           <Button
@@ -744,7 +750,7 @@ export function AccessBody() {
           return (
             <RenameCredentialDialog
               credential={d.credential}
-              credentials={rows()}
+              credentials={rows().filter((cred) => cred.user_id === d.credential.user_id)}
               rename={adminRenameApiCredential}
               isRouteMissing={isAdminRouteMissing}
               onClose={close}

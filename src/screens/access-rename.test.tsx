@@ -210,6 +210,78 @@ describe("rename API key on the mounted access screen", () => {
     expect(row("admin-new").textContent).toContain("admin-new");
   });
 
+  it("admin rename checks duplicates only among the same user's keys", async () => {
+    state.tier = "root";
+    state.adminCreds = [cred("k1", "alpha", null, "u1"), cred("k2", "beta", null, "u2"), cred("k3", "gamma", null, "u1")];
+    state.users = [
+      { id: "u1", username: "alice", name: "Alice" },
+      { id: "u2", username: "bob", name: "Bob" },
+    ];
+    mount("admin");
+    await flush();
+    await openRename("alpha");
+
+    type("gamma");
+    await flush();
+    expect(save().disabled).toBe(true);
+    expect(dialog().textContent).toContain("An active key already uses this label.");
+
+    type("beta");
+    await flush();
+    expect(save().disabled).toBe(false);
+    expect(dialog().textContent).not.toContain("An active key already uses this label.");
+    save().click();
+    await flush();
+
+    expect(adminRenameApiCredential).toHaveBeenCalledWith("k1", "beta");
+  });
+
+  it("sends the trimmed label", async () => {
+    state.myCreds = [cred("c1", "old-label")];
+    mount("my");
+    await flush();
+    await openRename("old-label");
+    type("  new-label  ");
+    await flush();
+    save().click();
+    await flush();
+
+    expect(renameMyCredential).toHaveBeenCalledWith("c1", "new-label");
+  });
+
+  it("keeps the dialog while the request is pending, so a late success closes only itself", async () => {
+    state.myCreds = [cred("c1", "old-label")];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(renameMyCredential).mockImplementationOnce(async (id, label) => {
+      await gate;
+      return { id, label };
+    });
+    mount("my");
+    await flush();
+    await openRename("old-label");
+    type("new-label");
+    await flush();
+    save().click();
+    await flush();
+
+    const cancel = Array.from(dialog().querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    expect(cancel.disabled).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+    release();
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(renameMyCredential).toHaveBeenCalledTimes(1);
+  });
+
   it("closes without a request when the label is unchanged", async () => {
     state.myCreds = [cred("c1", "same-label")];
     mount("my");
