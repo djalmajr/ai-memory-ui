@@ -20,6 +20,7 @@ import {
   assistantTurn,
   type AssistantCitation,
   type AssistantEvent,
+  type AssistantProposal,
   type AssistantStep,
   type TurnMessage,
   type TurnScope,
@@ -29,13 +30,32 @@ import {
  * turno volta 400, então o payload nunca passa de 40 mensagens. */
 export const TURN_MAX_MESSAGES = 40;
 
+export type ProposalStatus = "pending" | "running" | "done" | "failed" | "dismissed";
+
+export interface ProposalFailure {
+  /** `0` é falha de rede; os demais valores são os HTTP do engine. */
+  status: number;
+  code?: string;
+  message?: string;
+  routeMissing?: boolean;
+}
+
+export interface ThreadProposal extends AssistantProposal {
+  status: ProposalStatus;
+  error?: ProposalFailure | null;
+}
+
 export interface ThreadMessage {
+  /** Identidade estável da linha; mantém o `<For>` do painel durante updates. */
+  id?: string;
   role: "user" | "assistant";
   text: string;
   /** Passos (`step`) vistos enquanto a resposta do assistente é montada. */
   steps?: AssistantStep[];
   /** Citações do evento `answer` (fonte real da resposta). */
   citations?: AssistantCitation[];
+  /** Cartões de proposta ainda aguardando a pessoa confirmar. */
+  proposals?: ThreadProposal[];
   /** Erro do turno (`error` do engine ou falha de rede), como texto. */
   error?: string | null;
 }
@@ -46,6 +66,7 @@ const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
  * velho pelo sinal. O espelho é atualizado síncrono em toda escrita e é dele
  * que o payload do turno sai. */
 let latestMessages: ThreadMessage[] = [];
+let messageSequence = 0;
 const [streaming, setStreaming] = createSignal(false);
 /** Aviso i18n do painel quando o envio detecta troca de identidade ou falha
  * na checagem (`null` = sem aviso). */
@@ -82,8 +103,13 @@ function endTurn(turn: AbortController | undefined): void {
 
 /** Única escrita das mensagens: sinal (UI) + espelho plano (payload/F5). */
 function writeMessages(next: ThreadMessage[]): void {
-  latestMessages = next;
-  setMessages(next);
+  // IDs estáveis mantêm a linha do painel durante deltas e mudanças de
+  // proposals; mensagens criadas pelos testes antigos ganham id aqui.
+  const withIds = next.map((message) =>
+    message.id ? message : { ...message, id: `message-${++messageSequence}` },
+  );
+  latestMessages = withIds;
+  setMessages(withIds);
 }
 
 /** Apaga a conversa de forma SÍNCRONA: invalida a geração, aborta o turno,
@@ -118,6 +144,40 @@ function errorText(error: unknown): string {
   return String(error);
 }
 
+/** Atualiza um cartão em qualquer mensagem da conversa; ids são únicos por
+ * proposta, inclusive quando já existe um turno mais novo. */
+function updateProposal(
+  id: string,
+  update: (proposal: ThreadProposal) => ThreadProposal,
+): void {
+  const next = latestMessages.map((message) => {
+    if (!message.proposals) return message;
+    return {
+      ...message,
+      proposals: message.proposals.map((proposal) =>
+        proposal.id === id ? update(proposal) : proposal,
+      ),
+    };
+  });
+  writeMessages(next);
+}
+
+function setProposalStatus(
+  id: string,
+  status: ProposalStatus,
+  error: ProposalFailure | null = null,
+): void {
+  updateProposal(id, (proposal) => {
+    if (status === "failed") return { ...proposal, status, error };
+    const { error: _error, ...withoutError } = proposal;
+    return { ...withoutError, status };
+  });
+}
+
+function dismissProposal(id: string): void {
+  setProposalStatus(id, "dismissed");
+}
+
 function applyEvent(event: AssistantEvent): void {
   switch (event.type) {
     case "step":
@@ -138,6 +198,17 @@ function applyEvent(event: AssistantEvent): void {
     case "error":
       replaceLast((message) => ({ ...message, error: event.message }));
       break;
+    case "proposal": {
+      const { type: _type, ...proposal } = event;
+      replaceLast((message) => ({
+        ...message,
+        proposals: [
+          ...(message.proposals ?? []),
+          { ...proposal, status: "pending" as const },
+        ],
+      }));
+      break;
+    }
     case "done":
       // O engine fecha o stream logo depois, mas o turno morre AQUI: aborta o
       // leitor (stream que não fecha não vaza nem contamina o próximo turno)
@@ -146,7 +217,7 @@ function applyEvent(event: AssistantEvent): void {
       setStreaming(false);
       break;
     case "unknown":
-      // `proposal` (E4b) e desconhecidos são ignorados.
+      // Eventos desconhecidos são ignorados.
       break;
   }
 }
@@ -309,6 +380,8 @@ export interface AssistantThread {
   send: (text: string, scope: TurnScope | null) => boolean;
   stop: () => void;
   clear: () => void;
+  setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
+  dismissProposal: (id: string) => void;
 }
 
 /** Acesso aos sinais da conversa (mesmas instâncias do módulo em toda tela). */
@@ -320,5 +393,7 @@ export function useAssistantThread(): AssistantThread {
     send: sendAssistant,
     stop: stopAssistant,
     clear: clearAssistant,
+    setProposalStatus,
+    dismissProposal,
   };
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import {
+  confirmPageProposal,
   createMyCredential,
   isManagementRouteMissing,
   myCredentials,
@@ -169,6 +170,61 @@ describe("isManagementRouteMissing (recurso desligado)", () => {
     expect(isManagementRouteMissing(new ApiError(500, "boom"))).toBe(false);
     expect(isManagementRouteMissing(new Error("404 Not Found"))).toBe(false);
     expect(isManagementRouteMissing(null)).toBe(false);
+  });
+});
+
+describe("propostas de páginas", () => {
+  const proposal = {
+    id: "p1",
+    action: "write_page" as const,
+    workspace: "default",
+    project: "scratch",
+    path: "notes/x.md",
+    summary: "criar",
+    body: { content: "# X", create_only: true },
+  };
+
+  it("usa somente a rota fixa da ação, envia o body intacto e CSRF", async () => {
+    document.cookie = "ai_memory_csrf=csrf-proposal; path=/";
+    fetchMock.mockResolvedValueOnce(response({ page_id: "page-1" }));
+    await confirmPageProposal(proposal);
+    expect(lastUrl()).toBe("/management/v1/pages/write");
+    expect(lastInit().method).toBe("POST");
+    expect(lastInit().credentials).toBe("include");
+    expect(headers()["X-CSRF-Token"]).toBe("csrf-proposal");
+    expect(JSON.parse(lastInit().body as string)).toEqual(proposal.body);
+  });
+
+  it("mapeia patch e delete sem aceitar uma URL vinda do modelo", async () => {
+    for (const [action, route] of [
+      ["patch_page", "/management/v1/pages/patch"],
+      ["delete_page", "/management/v1/pages/delete"],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(response({}));
+      await confirmPageProposal({ ...proposal, action, body: { edits: [] } });
+      expect(lastUrl()).toBe(route);
+      expect(JSON.parse(lastInit().body as string)).toEqual({ edits: [] });
+    }
+  });
+
+  it("404 decide pelo code JSON; texto livre de proxy mantém rota ausente", async () => {
+    fetchMock.mockResolvedValueOnce(response({ error: "not_found" }, { status: 404 }));
+    const jsonError = await confirmPageProposal(proposal).catch((error: unknown) => error);
+    expect(isManagementRouteMissing(jsonError)).toBe(false);
+
+    fetchMock.mockResolvedValueOnce(response(null, { status: 404, text: "404 page not found" }));
+    const plainError = await confirmPageProposal(proposal).catch((error: unknown) => error);
+    expect(isManagementRouteMissing(plainError)).toBe(true);
+  });
+
+  it("404 de texto puro mantém o comportamento antigo de sessions/credentials", async () => {
+    fetchMock.mockResolvedValueOnce(response(null, { status: 404, text: "404 page not found" }));
+    const credentialsError = await myCredentials().catch((reason: unknown) => reason);
+    expect(isManagementRouteMissing(credentialsError)).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(response(null, { status: 404, text: "404 page not found" }));
+    const sessionsError = await mySessions("default", "scratch").catch((reason: unknown) => reason);
+    expect(isManagementRouteMissing(sessionsError)).toBe(true);
   });
 });
 

@@ -40,7 +40,7 @@ vi.mock("~/components/shell-search", () => ({
 import { ApiError } from "~/lib/api";
 import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
 import { Shell } from "~/components/shell";
-import { clearAssistant, sendAssistant } from "~/lib/assistant-thread";
+import { clearAssistant, sendAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 
 const encoder = new TextEncoder();
@@ -64,6 +64,9 @@ const h = vi.hoisted(() => ({
   turnController: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
   turnInit: undefined as RequestInit | undefined,
   turnCount: 0,
+  turnCalls: [] as Array<{ url: string; init?: RequestInit }>,
+  managementCalls: [] as Array<{ url: string; init?: RequestInit }>,
+  managementStatus: 200,
   // E4a-2: segura o `/auth/me` da checagem pré-envio no meio do voo.
   authGate: undefined as undefined | Promise<void>,
 }));
@@ -95,6 +98,7 @@ vi.stubGlobal(
     }
     if (url.endsWith("/assistant/turn")) {
       h.turnInit = init;
+      h.turnCalls.push({ url, init });
       h.turnCount += 1;
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -108,6 +112,18 @@ vi.stubGlobal(
         headers: { "Content-Type": "text/event-stream" },
         status: 200,
       });
+    }
+    if (url.includes("/management/v1/pages/")) {
+      h.managementCalls.push({ url, init });
+      return new Response(
+        JSON.stringify(
+          h.managementStatus === 200 ? { page_id: "page-1" } : { error: "boom", message: "boom" },
+        ),
+        {
+          headers: { "Content-Type": "application/json" },
+          status: h.managementStatus,
+        },
+      );
     }
     return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
   }),
@@ -185,6 +201,26 @@ function assistantHosts(host: HTMLElement): HTMLElement[] {
   return Array.from(host.querySelectorAll('[data-role="assistant"]'));
 }
 
+async function mountProposal(
+  m: ReturnType<typeof mountPanel>,
+  payload: Record<string, unknown> & { id: string },
+): Promise<HTMLElement> {
+  const textarea = m.host.querySelector("textarea")!;
+  typeInto(textarea, "oi");
+  flush();
+  press(textarea, { key: "Enter" });
+  await settle();
+  push(
+    "event: proposal" +
+      String.fromCharCode(10) +
+      `data: ${JSON.stringify(payload)}` +
+      String.fromCharCode(10) +
+      String.fromCharCode(10),
+  );
+  await settle();
+  return m.host.querySelector(`[data-proposal-id="${payload.id}"]`)!;
+}
+
 beforeEach(() => {
   clearAssistant();
   flush();
@@ -203,6 +239,9 @@ beforeEach(() => {
   h.turnController = undefined;
   h.turnInit = undefined;
   h.turnCount = 0;
+  h.turnCalls = [];
+  h.managementCalls = [];
+  h.managementStatus = 200;
   h.authGate = undefined;
   // Modo de produção: o app já mostra o usuário que o `/auth/me` do mock
   // devolve (a checagem pré-envio compara com `authMe`).
@@ -274,6 +313,289 @@ describe("assistant-panel: streaming da resposta", () => {
     push('event: delta\ndata: {"text":" mundo"}');
     await settle();
     expect(assistantHosts(m.host)[0]?.textContent).toContain("Olá mundo");
+  });
+
+  it("proposal event monta o cartão dentro da mensagem do assistente", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    const payload = {
+      id: "panel-proposal",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: '<img src=x onerror="globalThis.pwned=true">',
+      body: { content: "# Hello", create_only: true },
+    };
+    push(
+      "event: proposal" +
+        String.fromCharCode(10) +
+        `data: ${JSON.stringify(payload)}` +
+        String.fromCharCode(10) +
+        String.fromCharCode(10),
+    );
+    await settle();
+    const card = m.host.querySelector('[data-proposal-id="panel-proposal"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain("Create page");
+    expect(card?.textContent).toContain(payload.summary);
+    expect(card?.querySelector("img")).toBeNull();
+  });
+
+  it("confirmação do cartão no painel faz um POST e marca done", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    const payload = {
+      id: "panel-confirm-proposal",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    push(
+      "event: proposal" +
+        String.fromCharCode(10) +
+        `data: ${JSON.stringify(payload)}` +
+        String.fromCharCode(10) +
+        String.fromCharCode(10),
+    );
+    await settle();
+    const card = m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')!;
+    buttonByText(card, "Confirm")!.click();
+    await settle();
+    const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+    buttonByText(dialogs.at(-1)!, "Confirm")!.click();
+    await settle();
+    expect(h.managementCalls).toHaveLength(1);
+    expect(h.managementCalls[0]?.url).toBe("/management/v1/pages/write");
+    expect(JSON.parse(h.managementCalls[0]?.init?.body as string)).toEqual(payload.body);
+    expect(
+      m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')?.getAttribute("data-status"),
+    ).toBe("done");
+  });
+
+  it("E1/E2: retry mantém o cartão, abre o diálogo e devolve o foco", async () => {
+    const m = mountPanel();
+    await settle();
+    const payload = {
+      id: "fix-write-retry",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    const card0 = await mountProposal(m, payload);
+    h.managementStatus = 500;
+    buttonByText(card0, "Confirm")!.click();
+    await settle();
+    const firstDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    buttonByText(firstDialog, "Confirm")!.click();
+    await settle();
+    const card = () => m.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`)!;
+    expect(card()).toBe(card0);
+    expect(card().getAttribute("data-status")).toBe("failed");
+    expect(card().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+
+    h.managementStatus = 200;
+    buttonByText(card(), "Try again")!.click();
+    await settle();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
+    expect(card()).toBe(card0);
+    const retryDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    buttonByText(retryDialog, "Confirm")!.click();
+    await settle();
+    expect(h.managementCalls).toHaveLength(2);
+    expect(card().getAttribute("data-status")).toBe("done");
+    expect(card().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("E3: pedir de novo para o assistente para o turno e envia prompt com escopo", async () => {
+    const m = mountPanel();
+    await settle();
+    const payload = {
+      id: "fix-ask-again",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    const card = await mountProposal(m, payload);
+    h.managementStatus = 409;
+    buttonByText(card, "Confirm")!.click();
+    await settle();
+    const firstDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    buttonByText(firstDialog, "Confirm")!.click();
+    await settle();
+    buttonByText(card, "Ask the assistant again")!.click();
+    await settle();
+
+    expect(h.turnCalls).toHaveLength(2);
+    expect(h.turnCalls[0]?.init?.signal?.aborted).toBe(true);
+    const body = JSON.parse(h.turnCalls[1]?.init?.body as string);
+    expect(body.scope).toEqual(SCOPE);
+    expect(body.messages.at(-1).text).toBe(
+      "The previous page proposal conflicted. Please propose an updated version.",
+    );
+  });
+
+  it("E1 delete: o nome digitado sobrevive às transições de status", async () => {
+    const m = mountPanel();
+    await settle();
+    const payload = {
+      id: "fix-delete-stable",
+      action: "delete_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "apagar",
+      body: { expected_page_id: "version-1" },
+    };
+    const card0 = await mountProposal(m, payload);
+    buttonByText(card0, "Confirm")!.click();
+    await settle();
+    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    input.value = payload.path;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    const thread = useAssistantThread();
+    thread.setProposalStatus(payload.id, "running");
+    await settle();
+    expect(m.host.querySelector(`[data-proposal-id="${payload.id}"]`)).toBe(card0);
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector("input")?.value,
+    ).toBe(payload.path);
+    thread.setProposalStatus(payload.id, "failed", { status: 500 });
+    await settle();
+    thread.setProposalStatus(payload.id, "pending");
+    await settle();
+    expect(m.host.querySelector(`[data-proposal-id="${payload.id}"]`)).toBe(card0);
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector("input")?.value,
+    ).toBe(payload.path);
+  });
+
+  it("F7: Descartar em pending e em failed deixa o foco no cartão, dentro do painel", async () => {
+    const m = mountPanel();
+    await settle();
+    const base = {
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    const pending = await mountProposal(m, { ...base, id: "f7-dismiss-pending" });
+    buttonByText(pending, "Discard")!.focus();
+    buttonByText(pending, "Discard")!.click();
+    await settle();
+    expect(pending.getAttribute("data-status")).toBe("dismissed");
+    expect(document.activeElement).toBe(pending);
+
+    const failed = await mountProposal(m, { ...base, id: "f7-dismiss-failed" });
+    h.managementStatus = 500;
+    buttonByText(failed, "Confirm")!.click();
+    await settle();
+    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    buttonByText(dialog, "Confirm")!.click();
+    await settle();
+    expect(failed.getAttribute("data-status")).toBe("failed");
+    buttonByText(failed, "Discard")!.focus();
+    buttonByText(failed, "Discard")!.click();
+    await settle();
+    expect(failed.getAttribute("data-status")).toBe("dismissed");
+    expect(document.activeElement).toBe(failed);
+  });
+
+  it("E4: delete concluído não mostra link para a página apagada", async () => {
+    const m = mountPanel();
+    await settle();
+    const payload = {
+      id: "fix-delete-link",
+      action: "delete_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "apagar",
+      body: { expected_page_id: "version-1" },
+    };
+    const card = await mountProposal(m, payload);
+    buttonByText(card, "Confirm")!.click();
+    await settle();
+    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    input.value = payload.path;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+    buttonByText(dialog, "Confirm")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(card.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
+    expect(document.activeElement).toBe(card);
+  });
+
+  it("E5: criação pendente não mostra link para a página", async () => {
+    const m = mountPanel();
+    await settle();
+    const payload = {
+      id: "fix-no-link-create",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/new.md",
+      summary: "criar",
+      body: { content: "# New", create_only: true },
+    };
+    const card = await mountProposal(m, payload);
+    expect(card.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
+  });
+
+  it("E5: running não abre diálogo nem permite descartar", async () => {
+    const m = mountPanel();
+    await settle();
+    const payload = {
+      id: "fix-running-guards",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    const card = await mountProposal(m, payload);
+    useAssistantThread().setProposalStatus(payload.id, "running");
+    await settle();
+    const confirm = buttonByText(card, "Confirm")!;
+    const discard = buttonByText(card, "Discard")!;
+    expect(confirm.disabled).toBe(true);
+    expect(discard.disabled).toBe(true);
+    confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    discard.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    confirm.click();
+    discard.click();
+    await settle();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(card.getAttribute("data-status")).toBe("running");
+    expect(h.managementCalls).toHaveLength(0);
   });
 
   it("answer substitui o texto e mostra as citações como links para a página", async () => {
