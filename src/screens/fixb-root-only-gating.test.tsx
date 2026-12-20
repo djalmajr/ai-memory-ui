@@ -166,9 +166,7 @@ describe("legacy-project-url-cutover: o perfil user não vê a zona de risco nem
     ));
 
     expect(document.querySelector('button[aria-label="Edit"]')).toBeNull();
-    expect(
-      document.querySelector('button[aria-label="Restore from a wiki git checkpoint"]'),
-    ).toBeNull();
+    expect(document.querySelector('#page-body-actions button[aria-label="Actions"]')).toBeNull();
     dispose();
 
     document.body.innerHTML = "";
@@ -177,6 +175,7 @@ describe("legacy-project-url-cutover: o perfil user não vê a zona de risco nem
       <ScopePageScreen editing={false} path="notes/a.md" project="e2e-proj" workspace="e2e-ws" />
     ));
     expect(document.querySelector('button[aria-label="Edit"]')).not.toBeNull();
+    expect(document.querySelector('#page-body-actions button[aria-label="Actions"]')).not.toBeNull();
     disposeRoot();
   });
 

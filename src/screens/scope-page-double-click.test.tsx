@@ -166,10 +166,10 @@ describe("scope-page: duplo clique no mesmo tick (revisão F4)", () => {
   });
 
   it("remove: duplo clique no confirm do diálogo de nome apaga uma vez só", async () => {
-    const dispose = await renderPage(true);
+    const dispose = await renderPage(false);
 
     // O item "Delete page" vive no popover do menu (gatilho Ellipsis, aria-
-    // label "Actions") da barra de ações do editor.
+    // label "Actions") da barra de ações da leitura.
     const menuTrigger = document.querySelector<HTMLButtonElement>(
       '#page-body-actions button[aria-label="Actions"]',
     );

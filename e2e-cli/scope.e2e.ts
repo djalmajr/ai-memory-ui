@@ -170,9 +170,8 @@ describe("scope-page-reader", { session: "root" }, () => {
 
     // As ações de escrita do root existem no leitor, mas não são executadas.
     await expect(screen.getByRole("button", "Editar")).toBeVisible();
-    await expect(
-      screen.getByRole("button", "Restaurar de um checkpoint do wiki (git)"),
-    ).toBeVisible();
+    // Restaurar e Apagar ficam no menu Ações, ao lado do Editar.
+    await expect(screen.getByRole("button", "Ações")).toBeVisible();
   });
 });
 

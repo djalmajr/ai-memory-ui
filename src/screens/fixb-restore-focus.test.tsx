@@ -109,6 +109,25 @@ async function mount(): Promise<() => void> {
   return dispose;
 }
 
+async function openRestore(): Promise<HTMLButtonElement> {
+  const trigger = document.querySelector<HTMLButtonElement>(
+    '#page-body-actions button[aria-label="Actions"]',
+  );
+  expect(trigger, "gatilho do menu da leitura").not.toBeNull();
+  trigger!.focus();
+  trigger!.click();
+  await tick();
+  await tick();
+  const restore = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find(
+    (button) => (button.textContent ?? "").trim() === "Restore…",
+  );
+  expect(restore, "item Restore… do menu").toBeDefined();
+  restore!.click();
+  await tick();
+  await tick();
+  return trigger!;
+}
+
 afterEach(() => {
   document.body.innerHTML = "";
   vi.clearAllMocks();
@@ -118,17 +137,7 @@ describe("backups-checkpoints: o foco volta ao botão Restaurar do leitor ao fec
   it("abrir → Esc → o foco está de volta no gatilho (não no body)", async () => {
     const dispose = await mount();
 
-    const trigger = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Restore from a wiki git checkpoint"]',
-    );
-    expect(trigger).not.toBeNull();
-    // No browser o gatilho fica focado quando o diálogo abre; o jsdom não
-    // faz o default do clique, então o foco é dado antes (é o estado que o
-    // cleanup do diálogo precisa encontrar).
-    trigger?.focus();
-    trigger?.click();
-    await tick();
-    await tick();
+    const trigger = await openRestore();
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
@@ -148,13 +157,7 @@ describe("backups-checkpoints: o foco volta ao botão Restaurar do leitor ao fec
   it("controle: fechar pelo botão de fechar também devolve o foco ao gatilho", async () => {
     const dispose = await mount();
 
-    const trigger = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Restore from a wiki git checkpoint"]',
-    );
-    trigger?.focus();
-    trigger?.click();
-    await tick();
-    await tick();
+    const trigger = await openRestore();
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog).not.toBeNull();
