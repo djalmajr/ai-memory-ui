@@ -2,6 +2,7 @@ import { ApiError } from "~/lib/api";
 import { csrfHeaders } from "~/lib/auth";
 import { BASE_PATH } from "~/lib/base-path";
 import type {
+  AdminDeleteUserResult,
   AdminProjectSummary,
   AdminUser,
   AgentSessionCount,
@@ -384,6 +385,13 @@ export function isAdminRouteMissing(error: unknown): boolean {
   if (error.status === 405) return true;
   if (error.status !== 404) return false;
   return !ADMIN_CREDENTIAL_NOT_FOUND_MESSAGES.has(error.message);
+}
+
+/** Exclusão de um usuário já desabilitado; o corpo é deliberadamente vazio. */
+export function adminDeleteUser(username: string): Promise<AdminDeleteUserResult> {
+  return adminRequest<AdminDeleteUserResult>(`/users/${encodeURIComponent(username)}`, {
+    method: "DELETE",
+  });
 }
 
 /* ---------- credenciais programáticas nativas (aim_) ---------- */

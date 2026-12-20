@@ -105,7 +105,7 @@ export function ConfirmNameDialog(props: {
               )}
             </Show>
             <div class="flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={props.onClose}>
+              <Button type="button" variant="ghost" disabled={props.pending} onClick={props.onClose}>
                 {t(() => m.users_cancel())}
               </Button>
               <Button

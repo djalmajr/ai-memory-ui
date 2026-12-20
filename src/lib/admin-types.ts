@@ -271,6 +271,15 @@ export interface UserWithPassword {
 
 export type UserWithToken = UserWithPassword;
 
+/** `DELETE /admin/users/{username}` — a exclusão remove também os vínculos. */
+export interface AdminDeleteUserResult {
+  deleted: boolean;
+  credentials_removed: number;
+  sessions_removed: number;
+  grants_removed: number;
+  profile_project: string | null;
+}
+
 /** Credencial programática nativa (`aim_`) do engine. */
 export interface ApiCredential {
   id: string;
