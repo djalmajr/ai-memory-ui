@@ -91,7 +91,9 @@ const SCOPE_NOT_FOUND_MESSAGES = new Set([
 type ManagementError = ApiError & { code?: string; detail?: string };
 
 export function isManagementRouteMissing(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 404) return false;
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 405) return true;
+  if (error.status !== 404) return false;
   const managementError = error as ManagementError;
   // Só o code JSON do engine distingue "recurso inexistente" de rota
   // ausente. Texto livre de proxy não deve mudar o comportamento antigo.
@@ -193,6 +195,20 @@ export function myCredentials(): Promise<MyCredential[]> {
 
 export function createMyCredential(label: string): Promise<CreatedMyCredential> {
   return managementRequest<CreatedMyCredential>("/credentials", json({ label }));
+}
+
+export function renameMyCredential(
+  id: string,
+  label: string,
+): Promise<{ id: string; label: string }> {
+  return managementRequest<{ id: string; label: string }>(
+    `/credentials/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label }),
+    },
+  );
 }
 
 /** 404 = chave de outro usuário, desconhecida ou já revogada (não vaza existência). */

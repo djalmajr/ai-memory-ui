@@ -80,7 +80,14 @@ const FIXTURE_USER = {
   via: "session",
 } as const;
 
-type ActInner = { op: "open-delete" } | { op: "confirm" } | { op: "double-confirm" };
+type ActInner =
+  | { op: "open-delete" }
+  | { op: "confirm" }
+  | { op: "double-confirm" }
+  | { op: "open-rename" }
+  | { op: "type-rename" }
+  | { op: "save-rename" }
+  | { op: "double-save-rename" };
 type EngineReply = { call: string; part: { json?: unknown; status: number } };
 type Act = { ui: ActInner } | { engine: EngineReply } | TestAction;
 
@@ -95,6 +102,10 @@ type State = {
   confirmSent: boolean;
   credsReplies: number;
   dialogOpened: boolean;
+  renameOpened: boolean;
+  renameReplied: boolean;
+  renameSent: boolean;
+  renameTyped: boolean;
   revokeReplied: boolean;
 };
 
@@ -102,6 +113,8 @@ const isRevoke = (c: { method: string; path: string }) =>
   c.method === "POST" && c.path.includes("/revoke");
 const isCredsGet = (c: { method: string; path: string }) =>
   c.method === "GET" && c.path.includes("/credentials") && !c.path.includes("/revoke");
+const isRenamePatch = (c: { method: string; path: string }) =>
+  c.method === "PATCH" && c.path.includes("/credentials/");
 
 export const ui = browser<void, ActInner, Snap>({
   build: "vite",
@@ -115,6 +128,37 @@ export const ui = browser<void, ActInner, Snap>({
         );
         row?.click();
       });
+    }
+    if (a.op === "open-rename") {
+      return page.evaluate(() => {
+        const row = Array.from(document.querySelectorAll("tbody tr")).find((tr) =>
+          tr.textContent?.includes("deploy-key"),
+        );
+        const button = Array.from(row?.querySelectorAll("button") ?? []).find(
+          (b) => b.getAttribute("aria-label") === "Rename",
+        );
+        button?.click();
+      });
+    }
+    if (a.op === "type-rename") {
+      return page.evaluate(() => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const input = dialog?.querySelector<HTMLInputElement>("input");
+        if (input) {
+          input.value = "renamed-key";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+    }
+    if (a.op === "save-rename" || a.op === "double-save-rename") {
+      return page.evaluate((isDouble) => {
+        const dialog = document.querySelector('[role="dialog"]');
+        const buttons = Array.from(dialog?.querySelectorAll("button") ?? []).filter(
+          (b) => (b.textContent ?? "").trim() === "Save",
+        );
+        buttons[0]?.click();
+        if (isDouble) buttons[0]?.click();
+      }, a.op === "double-save-rename");
     }
     if (a.op === "confirm") {
       // Um clique só: o fluxo normal — a guarda vale para cliques em tasks
@@ -157,20 +201,25 @@ export const ui = browser<void, ActInner, Snap>({
 
 export default test<Act, State, { ui: typeof ui }>({
   id: "access-delete-race",
-  maxSteps: 14,
+  maxSteps: 24,
+  cover: { rename: 0 },
   hosts: { ui },
   services: ["engine"],
   state: () => ({
     confirmSent: false,
     credsReplies: 0,
     dialogOpened: false,
+    renameOpened: false,
+    renameReplied: false,
+    renameSent: false,
+    renameTyped: false,
     revokeReplied: false,
   }),
   choices(w): Choice<Act>[] {
     // `w.snapshots.ui` tipado via cast: o `BrowserHost` não declara
     // `snapshotType` (ver o comentário no `popover.tear.tsx`).
     const { dialog, grid } = w.snapshots.ui as Snap;
-    const { confirmSent, credsReplies, dialogOpened, revokeReplied } = w.state;
+    const { confirmSent, credsReplies, dialogOpened, renameOpened, renameReplied, renameSent, renameTyped, revokeReplied } = w.state;
     const calls = w.calls;
     const out: Choice<Act>[] = [];
 
@@ -183,8 +232,20 @@ export default test<Act, State, { ui: typeof ui }>({
         ),
       );
     }
-    if (credsReplies > 0 && grid && !dialogOpened && !dialog) {
-      out.push(choice<Act>({ ui: { op: "open-delete" } }, 3));
+    if (credsReplies > 0 && grid && !dialogOpened && !renameOpened && !dialog) {
+      out.push(
+        choice<Act>({ ui: { op: "open-delete" } }, 3),
+        choice<Act>({ ui: { op: "open-rename" } }, 2),
+      );
+    }
+    if (dialog && renameOpened && !renameTyped) {
+      out.push(choice<Act>({ ui: { op: "type-rename" } }, 4));
+    }
+    if (dialog && renameTyped && !renameSent) {
+      out.push(
+        choice<Act>({ ui: { op: "save-rename" } }, 4),
+        choice<Act>({ ui: { op: "double-save-rename" } }, 1),
+      );
     }
     if (dialog && dialogOpened) {
       // Os dois caminhos de confirmação: o duplo-clique no mesmo tick (a
@@ -200,21 +261,36 @@ export default test<Act, State, { ui: typeof ui }>({
     for (const call of calls.filter(isRevoke)) {
       out.push(choice<Act>({ engine: { call: call.id, part: { status: 204 } } }, 2));
     }
+    if (!renameReplied) {
+      for (const call of calls.filter(isRenamePatch)) {
+        out.push(
+          choice<Act>(
+            { engine: { call: call.id, part: { json: { id: "cred-1", label: "renamed-key" }, status: 200 } } },
+            3,
+          ),
+        );
+      }
+    }
     // O refetch da lista responde o que o serviço sabe no momento da
-    // resposta: antes do revoke resolvido, a lista pré-escrita (a escrita
-    // ainda não comitou); depois, a pós-escrita. Com o código real o refetch
-    // só abre depois do revoke; com o defeito plantado (refetch antes do
-    // await) ele abre em voo e recebe a lista pré-escrita — a chave continua
-    // na grade e a invariante falha.
+    // resposta: antes da escrita resolvida, a lista pré-escrita; depois, a
+    // pós-escrita. Com o código real o refetch só abre depois da escrita.
     const refetch = calls.find(isCredsGet);
-    if (refetch && confirmSent && credsReplies >= 1) {
+    if (refetch && (confirmSent || renameSent) && credsReplies >= 1) {
       out.push(
         choice<Act>(
           {
             engine: {
               call: refetch.id,
               part: {
-                json: { credentials: revokeReplied ? [CRED_2] : [CRED_1, CRED_2] },
+                json: {
+                  credentials: renameSent
+                    ? renameReplied
+                      ? [{ ...CRED_1, label: "renamed-key" }, CRED_2]
+                      : [CRED_1, CRED_2]
+                    : revokeReplied
+                      ? [CRED_2]
+                      : [CRED_1, CRED_2],
+                },
                 status: 200,
               },
             },
@@ -230,6 +306,9 @@ export default test<Act, State, { ui: typeof ui }>({
     if (whole.ui) {
       const inner = whole.ui;
       if (inner.op === "open-delete") w.state.dialogOpened = true;
+      if (inner.op === "open-rename") w.state.renameOpened = true;
+      if (inner.op === "type-rename") w.state.renameTyped = true;
+      if (inner.op === "save-rename" || inner.op === "double-save-rename") w.state.renameSent = true;
       if (inner.op === "confirm" || inner.op === "double-confirm") w.state.confirmSent = true;
       w.hosts.ui.send(inner);
       return;
@@ -237,18 +316,19 @@ export default test<Act, State, { ui: typeof ui }>({
     if (whole.engine) {
       const reply = whole.engine;
       const json = reply.part.json as
-        | { credentials?: unknown[]; username?: string }
+        | { credentials?: unknown[]; username?: string; label?: string }
         | undefined;
       if (reply.part.status === 200 && Array.isArray(json?.credentials)) {
         w.state.credsReplies += 1;
       }
       if (reply.part.status === 204) w.state.revokeReplied = true;
+      if (reply.part.status === 200 && json?.label === "renamed-key") w.state.renameReplied = true;
       w.services.engine.reply(reply.call, reply.part);
     }
   },
   check(w) {
     const { credLabels, dialog, grid } = w.snapshots.ui as Snap;
-    const { confirmSent, credsReplies, dialogOpened } = w.state;
+    const { confirmSent, credsReplies, dialogOpened, renameOpened, renameReplied, renameSent } = w.state;
     const calls = w.calls;
     // Alcance: o fluxo até o dialog de delete de fato aconteceu (ação
     // inalcançável passaria vazia).
@@ -258,6 +338,21 @@ export default test<Act, State, { ui: typeof ui }>({
         "flow-reached-grid",
         `creds=${credsReplies} grid=${grid}`,
       );
+    }
+    if (renameOpened) {
+      assert(credsReplies > 0 && grid, "rename-flow-reached-grid", `creds=${credsReplies} grid=${grid}`);
+    }
+    if (renameSent) {
+      w.collect("rename");
+      if (dialog) {
+        const patches = calls.filter(isRenamePatch);
+        assert(patches.length <= 1, "double-rename-same-tick", `patches=${patches.length}`);
+        return;
+      }
+      assert(renameReplied, "rename-request-replied", `replied=${renameReplied}`);
+      assert(credsReplies >= 2, "rename-refetch-happened", `creds=${credsReplies}`);
+      assert(credLabels.includes("renamed-key"), "list-reflects-rename", `labels=${JSON.stringify(credLabels)}`);
+      return;
     }
     if (!confirmSent) return;
 
