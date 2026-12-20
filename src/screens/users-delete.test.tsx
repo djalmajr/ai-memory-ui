@@ -8,7 +8,7 @@ import type { AdminUser } from "~/lib/admin-types";
 const state = vi.hoisted(() => ({
   users: [] as AdminUser[],
   canManage: true,
-  deleteError: null as null | "conflict" | "route" | "missing-user",
+  deleteError: null as null | "conflict" | "route" | "route-404" | "missing-user",
   deleteGate: null as null | {
     promise: Promise<unknown>;
     resolve: (value: unknown) => void;
@@ -78,6 +78,8 @@ beforeEach(() => {
     }
     if (state.deleteError === "route")
       throw new ApiError(405, "route not found");
+    if (state.deleteError === "route-404")
+      throw new ApiError(404, "404 Not Found");
     if (state.deleteError === "missing-user")
       throw new ApiError(404, "user not found");
     state.users = state.users.filter((user) => user.username !== username);
@@ -330,6 +332,24 @@ describe("users: delete disabled users", () => {
     );
   });
 
+  it("explains a missing route when the server returns 404 Not Found", async () => {
+    state.deleteError = "route-404";
+    state.users = [seededUser("bob")];
+    await renderUsers();
+    const { dialog, confirm, input } = await openDelete("bob");
+    type(input, "bob");
+    await flush();
+    confirm.click();
+    await flush();
+
+    expect(dialog.textContent).toContain(
+      "This server does not support user deletion.",
+    );
+    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBe(
+      dialog,
+    );
+  });
+
   it("keeps a user-not-found 404 as the engine error", async () => {
     state.deleteError = "missing-user";
     state.users = [seededUser("bob")];
@@ -380,15 +400,42 @@ describe("users: delete disabled users", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("renders a hostile username as text, not HTML", async () => {
+  it("renders hostile values as text, closes the dialog, and focuses the result", async () => {
     const username = '<img src=x onerror="alert(1)">';
+    const project = '<img src=x onerror="alert(2)">';
+    state.deleteResult.profile_project = project;
     state.users = [seededUser(username)];
     await renderUsers();
-    const { dialog, input } = await openDelete(username);
+    const { dialog, confirm, input } = await openDelete(username);
     type(input, username);
     await flush();
-
     expect(dialog.querySelector("img")).toBeNull();
     expect(dialog.textContent).toContain(username);
+    confirm.click();
+    await flush();
+
+    const notice = document.querySelector<HTMLElement>('[role="status"]');
+    expect(notice).not.toBeNull();
+    expect(notice?.querySelector("img")).toBeNull();
+    expect(notice?.textContent).toContain(username);
+    expect(notice?.textContent).toContain(project);
+    expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+    expect(notice?.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(notice);
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("clears the previous result when another delete is opened", async () => {
+    state.users = [seededUser("bob"), seededUser("alice")];
+    await renderUsers();
+    const first = await openDelete("bob");
+    type(first.input, "bob");
+    await flush();
+    first.confirm.click();
+    await flush();
+    expect(document.querySelector('[role="status"]')).not.toBeNull();
+
+    await openDelete("alice");
+    expect(document.querySelector('[role="status"]')).toBeNull();
   });
 });

@@ -17,6 +17,7 @@ function openDialog(
   onClose: () => void;
   onConfirm: () => Promise<void>;
   confirmButton: () => HTMLButtonElement | undefined;
+  cancelButton: () => HTMLButtonElement | undefined;
   input: () => HTMLInputElement | null;
   dialog: () => HTMLElement | null;
 } {
@@ -42,6 +43,10 @@ function openDialog(
     confirmButton: () =>
       Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) =>
         /Desabilitar|Disable/i.test(b.textContent ?? ""),
+      ) as HTMLButtonElement | undefined,
+    cancelButton: () =>
+      Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) =>
+        /Cancelar|Cancel/i.test(b.textContent ?? ""),
       ) as HTMLButtonElement | undefined,
     input: () => document.querySelector<HTMLInputElement>('[role="dialog"] input'),
     dialog: () => document.querySelector<HTMLElement>('[role="dialog"]'),
@@ -161,6 +166,18 @@ describe("ConfirmNameDialog: digitação exige o nome exato", () => {
     type("alice");
     await tick();
     expect(d.confirmButton()?.disabled, "pending bloqueia o confirmar").toBe(true);
+  });
+
+  it("pending desabilita o cancelar e não chama onClose", async () => {
+    const onClose = vi.fn();
+    const d = openDialog({ pending: true, onClose });
+    await tick();
+    const cancel = d.cancelButton();
+    expect(cancel).toBeDefined();
+    expect(cancel?.disabled).toBe(true);
+    cancel?.click();
+    await tick();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("erro de onConfirm aparece no diálogo, que continua aberto", async () => {

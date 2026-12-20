@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { exclusive, exclusiveBy } from "~/lib/exclusive";
-import { Show, Switch, Match, createMemo, createSignal, onSettled } from "solid-js";
+import { Show, Switch, Match, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
@@ -221,6 +221,14 @@ export function UsersBody(props: {
     (AdminDeleteUserResult & { username: string }) | null
   >(null);
   let deleteTrigger: HTMLButtonElement | null = null;
+  let deleteNoticeRef: HTMLDivElement | undefined;
+
+  createEffect(
+    () => deleteNotice(),
+    (notice) => {
+      if (notice) queueMicrotask(() => deleteNoticeRef?.focus());
+    },
+  );
 
   const rows = () => q.data ?? [];
 
@@ -337,7 +345,12 @@ export function UsersBody(props: {
 
       <Show when={deleteNotice()}>
         {(notice) => (
-          <div class="flex flex-col gap-1 text-xs text-muted-foreground" role="status">
+          <div
+            ref={deleteNoticeRef}
+            class="flex flex-col gap-1 text-xs text-muted-foreground"
+            role="status"
+            tabindex="-1"
+          >
             <p>
               {t(() =>
                 m.users_delete_success({
