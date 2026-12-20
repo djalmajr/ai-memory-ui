@@ -41,7 +41,7 @@ import { ApiError } from "~/lib/api";
 import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
 import { Shell } from "~/components/shell";
 import { clearAssistant, sendAssistant } from "~/lib/assistant-thread";
-import { setAuthMe } from "~/lib/auth";
+import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 
 const encoder = new TextEncoder();
 const SCOPE = { workspace: "default", project: "scratch" };
@@ -186,9 +186,6 @@ function assistantHosts(host: HTMLElement): HTMLElement[] {
 }
 
 beforeEach(() => {
-  // Estado de autenticação do app é de módulo: cada teste começa sem
-  // identidade mostrada (a checagem pré-envio compara com `authMe`).
-  setAuthMe(null);
   clearAssistant();
   flush();
   h.statusBody = JSON.stringify({ available: true, reason: "ok" });
@@ -207,6 +204,10 @@ beforeEach(() => {
   h.turnInit = undefined;
   h.turnCount = 0;
   h.authGate = undefined;
+  // Modo de produção: o app já mostra o usuário que o `/auth/me` do mock
+  // devolve (a checagem pré-envio compara com `authMe`).
+  applyServerIdentity(h.authMe as AuthMe);
+  flush();
 });
 
 afterEach(() => {
@@ -845,5 +846,33 @@ describe("E4a-2 complemento Q3: foco ao reabilitar o composer", () => {
     await settle();
     expect(textarea.disabled).toBe(false);
     expect(document.activeElement).toBe(m.trigger);
+  });
+});
+
+describe("E4a-2 correção 1: app sem identidade e servidor devolvendo alguém", () => {
+  it("o painel aplica a identidade, mostra o aviso uma vez e não envia; o reenvio sai", async () => {
+    applyServerIdentity(null);
+    flush();
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "primeira");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+
+    expect(h.turnCount, "nenhum POST").toBe(0);
+    const alerts = Array.from(m.host.querySelectorAll('[role="alert"]')).filter((element) =>
+      element.textContent?.includes("session changed"),
+    );
+    expect(alerts, "aviso uma vez").toHaveLength(1);
+    expect(textarea.disabled, "composer livre").toBe(false);
+
+    typeInto(textarea, "primeira");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(m.host.querySelectorAll('[role="alert"]').length, "aviso some no envio aceito").toBe(0);
   });
 });

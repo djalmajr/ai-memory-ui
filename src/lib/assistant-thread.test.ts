@@ -1,7 +1,15 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authMe, refreshTier, setAuthMe, signOut, tier } from "~/lib/auth";
+import {
+  applyServerIdentity,
+  authMe,
+  refreshTier,
+  setAuthMe,
+  signOut,
+  tier,
+  type AuthMe,
+} from "~/lib/auth";
 import {
   TURN_MAX_MESSAGES,
   buildTurnMessages,
@@ -12,14 +20,7 @@ import {
 
 const encoder = new TextEncoder();
 
-interface FakeAuthMe {
-  username: string;
-  name: string;
-  role: string;
-  must_change_password: boolean;
-  via: string;
-  capabilities: Record<string, boolean>;
-}
+type FakeAuthMe = AuthMe;
 
 // Estado compartilhado do fetch falso: o turno real (`assistantTurn`) corre por
 // cima deste mock — caminho de produção, com o stream sob controle do teste.
@@ -31,6 +32,7 @@ const h = vi.hoisted(() => ({
   signals: [] as AbortSignal[],
   turnCount: 0,
   bodies: [] as string[],
+  authCalls: 0,
   authMe: null as FakeAuthMe | null,
   abortKillsStream: true,
   mode: "stream" as "stream" | "network" | "http",
@@ -47,6 +49,7 @@ vi.stubGlobal(
   vi.fn(async (url: string, init?: RequestInit) => {
     const target = String(url);
     if (target.endsWith("/auth/me")) {
+      h.authCalls += 1;
       const gate = h.authGates.shift();
       if (gate) await gate;
       return new Response(JSON.stringify(h.authMe), {
@@ -120,10 +123,11 @@ async function settle(times = 12): Promise<void> {
 }
 
 beforeEach(() => {
-  // O estado de autenticação do app é de módulo: cada teste começa sem
-  // identidade mostrada (a checagem pré-envio compara com `authMe`).
-  setAuthMe(null);
   clearAssistant();
+  // Modo de produção: o app já mostra o usuário que o `/auth/me` devolve (a
+  // checagem pré-envio compara com `authMe`); os testes que precisam de
+  // `authMe` nulo declaram isso (`signedOut()`).
+  applyServerIdentity(USER_A);
   flush();
   h.controller = undefined;
   h.controllers = [];
@@ -131,6 +135,7 @@ beforeEach(() => {
   h.signals = [];
   h.turnCount = 0;
   h.bodies = [];
+  h.authCalls = 0;
   h.authGates = [];
   h.turnGates = [];
   h.authMe = USER_A;
@@ -429,7 +434,16 @@ describe("assistente: identidade conferida a cada envio (correção 2)", () => {
     flush();
     expect(authMe(), "401 atualiza auth pelo caminho do app (setAuthMe(null))").toBeNull();
 
+    expect(tier(), "o 401 também leva o tier ao do servidor").toBe("unauthenticated");
+
     h.authMe = BOB;
+    thread.send("next user question", null);
+    await settle();
+    // O app não mostrava ninguém e o servidor devolveu Bob: troca de
+    // identidade — aplica Bob, avisa e NÃO envia; Bob reenvia já visto.
+    expect(h.turnCount).toBe(1);
+    expect(authMe()?.username).toBe("bob");
+    expect(thread.notice()).toBe("session_changed");
     thread.send("next user question", null);
     await settle();
     expect(h.turnCount).toBe(2);
@@ -479,7 +493,12 @@ describe("assistente: identidade conferida a cada envio (correção 2)", () => {
     setAuthMe(null); // gancho limpa; setMessages é staged no Solid 2
     thread.send("next user question", null); // mesmo tick, sem flush
     await settle();
+    // App sem identidade e servidor com usuário: troca, nada sai.
+    expect(h.turnCount).toBe(1);
+    expect(thread.messages()).toEqual([]);
 
+    thread.send("next user question", null);
+    await settle();
     expect(h.turnCount).toBe(2);
     expect(String(h.lastInit?.body)).not.toContain("private conversation");
     expect(JSON.parse(h.lastInit?.body as string).messages).toEqual([
@@ -496,7 +515,11 @@ describe("assistente: identidade conferida a cada envio (correção 2)", () => {
     await signOut();
     thread.send("next user question", null); // sem flush intermediário
     await settle();
+    expect(h.turnCount, "app sem identidade: troca, nada sai").toBe(1);
+    expect(thread.messages()).toEqual([]);
 
+    thread.send("next user question", null);
+    await settle();
     expect(h.turnCount).toBe(2);
     expect(String(h.lastInit?.body)).not.toContain("private conversation");
   });
@@ -805,5 +828,117 @@ describe("E4a-2 complemento Q1/Q2: tier e identidade diferente da mostrada", () 
     await settle();
     expect(h.turnCount).toBe(1);
     expect(thread.notice()).toBeNull();
+  });
+});
+
+describe("E4a-2 correção 1: uma função aplica a identidade do servidor, sem segundo /auth/me", () => {
+  const ROOT: AuthMe = {
+    ...USER_A,
+    username: "root",
+    name: "Root",
+    role: "root",
+    capabilities: { normal_read: true, normal_write: true, admin: true, user_management: true },
+  };
+  const BOB = { ...USER_A, username: "bob", name: "Bob" };
+  /** Segura QUALQUER requisição `/auth/me` além da primeira (nunca resolve). */
+  const holdAnySecondRequest = () => h.authGates.push(Promise.resolve(), new Promise<void>(() => {}));
+
+  function signedOut(): void {
+    applyServerIdentity(null);
+    flush();
+    expect(authMe()).toBeNull();
+  }
+
+  it("F1: root → bob (papel diferente): o tier vira o de bob na hora e o envio não sai", async () => {
+    h.authMe = ROOT;
+    applyServerIdentity(ROOT);
+    flush();
+    expect(tier()).toBe("root");
+
+    h.authMe = BOB;
+    holdAnySecondRequest();
+    thread.send("next", null);
+    await settle();
+    expect(h.authCalls, "uma checagem por envio, nenhuma segunda").toBe(1);
+    expect(h.turnCount).toBe(0);
+    expect(authMe()?.username).toBe("bob");
+    expect(tier(), "tier de bob, sem esperar outra resposta").toBe("user");
+    expect(thread.notice()).toBe("session_changed");
+  });
+
+  it("F2: sessão expirada seguida de novo envio: um /auth/me por envio e o turno novo sobrevive", async () => {
+    h.authMe = null;
+    holdAnySecondRequest(); // uma segunda requisição (o refreshTier antigo) ficaria pendurada
+    thread.send("first", null);
+    await settle();
+    expect(h.authCalls, "o pré-envio não faz segundo /auth/me").toBe(1);
+    expect(h.turnCount).toBe(0);
+
+    // O usuário entra de novo nesta aba e envia: o turno novo corre até o fim.
+    h.authGates.length = 0;
+    h.authMe = USER_A;
+    applyServerIdentity(USER_A);
+    flush();
+    thread.send("second", null);
+    await settle();
+    expect(h.authCalls, "um /auth/me por envio").toBe(2);
+    expect(h.turnCount).toBe(1);
+    expect(thread.streaming()).toBe(true);
+    pushAt(0, 'event: delta\ndata: {"text":"resposta"}');
+    await settle();
+    expect(thread.messages().map((message) => message.text)).toEqual(["second", "resposta"]);
+  });
+
+  it("F3: app sem identidade (depois de um 401) e servidor devolvendo alguém: aplica, avisa, não envia", async () => {
+    signedOut();
+    h.authMe = USER_A;
+    thread.send("primeira", null);
+    await settle();
+    expect(h.turnCount, "nenhum POST").toBe(0);
+    expect(authMe()?.username, "o app passa a mostrar quem o servidor devolveu").toBe("ana");
+    expect(tier()).toBe("user");
+    expect(thread.notice()).toBe("session_changed");
+    expect(thread.messages()).toEqual([]);
+    expect(thread.streaming()).toBe(false);
+
+    thread.send("primeira", null); // reenvia já vendo quem é
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(thread.notice()).toBeNull();
+  });
+
+  it("F3: caminho feliz autenticado: um /auth/me, um POST, sem aviso, identidade e tier intactos", async () => {
+    expect(authMe()?.username).toBe("ana");
+    expect(tier()).toBe("user");
+    thread.send("oi", null);
+    await settle();
+    expect(h.authCalls).toBe(1);
+    expect(h.turnCount).toBe(1);
+    expect(thread.notice()).toBeNull();
+    expect(authMe()?.username).toBe("ana");
+    expect(tier()).toBe("user");
+  });
+
+  it("F4: 401 na checagem aplica authMe e tier na hora, com a segunda requisição presa", async () => {
+    h.authMe = null;
+    holdAnySecondRequest();
+    thread.send("next", null);
+    await settle();
+    expect(h.authCalls).toBe(1);
+    expect(authMe(), "authMe nulo já na checagem").toBeNull();
+    expect(tier(), "tier já na checagem").toBe("unauthenticated");
+    expect(h.turnCount).toBe(0);
+  });
+
+  it("F4: must_change_password aplica authMe e tier na hora, com a segunda requisição presa", async () => {
+    h.authMe = { ...USER_A, must_change_password: true };
+    holdAnySecondRequest();
+    thread.send("next", null);
+    await settle();
+    expect(h.authCalls).toBe(1);
+    expect(authMe()?.must_change_password, "authMe já na checagem").toBe(true);
+    expect(tier(), "tier já na checagem").toBe("must-change-password");
+    expect(h.turnCount).toBe(0);
+    expect(thread.notice()).toBe("session_changed");
   });
 });

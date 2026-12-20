@@ -2,6 +2,7 @@ import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import {
+  applyServerIdentity,
   authMe,
   canAdminWrite,
   canManageUsers,
@@ -390,6 +391,31 @@ describe("gancho de troca de identidade (F1)", () => {
     setAuthMe({ ...userA, must_change_password: true }); // troca (correção 2, F1)
     off();
     expect(changes).toBe(2);
+  });
+
+  it("applyServerIdentity: aplica authMe e tier na hora, sem requisição, e dispara o gancho", () => {
+    setAuthMe(null);
+    fetchMock.mockClear();
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    expect(applyServerIdentity(userA)).toBe("user");
+    flush();
+    expect(authMe()).toBe(userA);
+    expect(tier()).toBe("user");
+    expect(applyServerIdentity({ ...userA, must_change_password: true })).toBe(
+      "must-change-password",
+    );
+    flush();
+    expect(tier()).toBe("must-change-password");
+    expect(applyServerIdentity(null)).toBe("unauthenticated");
+    flush();
+    expect(authMe()).toBeNull();
+    expect(tier()).toBe("unauthenticated");
+    off();
+    expect(changes, "o gancho dispara a cada troca").toBe(3);
+    expect(fetchMock, "nenhuma requisição").not.toHaveBeenCalled();
   });
 
   it("changePassword do mesmo usuário não troca a identidade", async () => {

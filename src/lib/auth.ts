@@ -214,14 +214,25 @@ export async function fetchAuthMe(): Promise<AuthMe | null> {
   }
 }
 
+/**
+ * Aplica, de forma SÍNCRONA e sem nova requisição, a identidade que o servidor
+ * acabou de devolver (`/auth/me` já obtido por quem chama): atualiza `authMe`
+ * (o que dispara o gancho de identidade quando a chave muda) e o `tier`
+ * derivado de `me` por `deriveTierFromAuthMe`. É o único caminho que
+ * `refreshTier` e a checagem pré-envio do assistente usam — não há segunda
+ * resposta atrasada que possa reaplicar uma identidade velha por cima.
+ */
+export function applyServerIdentity(me: AuthMe | null): Tier {
+  setAuthMe(me);
+  const next = deriveTierFromAuthMe(me);
+  setTier(next);
+  setTierResolved(true);
+  return next;
+}
+
 export async function refreshTier(): Promise<Tier> {
   try {
-    const me = await fetchAuthMe();
-    setAuthMe(me);
-    const next = deriveTierFromAuthMe(me);
-    setTier(next);
-    setTierResolved(true);
-    return next;
+    return applyServerIdentity(await fetchAuthMe());
   } catch {
     setAuthMe(null);
     setTier("unreachable");

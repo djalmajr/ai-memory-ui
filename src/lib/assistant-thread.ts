@@ -10,12 +10,11 @@ import { createSignal } from "solid-js";
 
 import { ApiError } from "~/lib/api";
 import {
+  applyServerIdentity,
   authMe,
   fetchAuthMe,
   identityKey,
   onIdentityChange,
-  refreshTier,
-  setAuthMe,
 } from "~/lib/auth";
 import {
   assistantTurn,
@@ -174,10 +173,10 @@ async function runTurn(
   } catch (error) {
     if (!isCurrent()) return;
     if (error instanceof ApiError && error.status === 401) {
-      // Sessão recusada/expirada: a conversa morre e a autenticação é
-      // atualizada pelo caminho existente do app (`setAuthMe(null)` — o gancho
-      // de identidade dispara e limpa de novo, idempotente).
-      setAuthMe(null);
+      // Sessão recusada/expirada: a conversa morre e o app passa a refletir o
+      // servidor (`authMe` e `tier` nulos — o gancho de identidade dispara e
+      // limpa de novo, idempotente).
+      applyServerIdentity(null);
       resetConversation();
       return;
     }
@@ -230,19 +229,16 @@ async function checkIdentityAndSend(
   }
   if (gen !== generation) return;
   if (me === null) {
-    // Sem sessão: a autenticação do app reflete o servidor, a conversa morre e
-    // o envio não sai (o brief não pede aviso neste caso — só nos dois
-    // seguintes). `resetConversation` solta a trava e o composer.
-    setAuthMe(null);
-    // O tier também reflete o servidor (o app reage como a uma sessão
-    // expirada: redireciona ao login). `refreshTier` nunca rejeita.
-    void refreshTier();
+    // Sem sessão: `authMe` e `tier` refletem o servidor NA HORA (síncrono, sem
+    // segundo `/auth/me`), a conversa morre e o envio não sai (o brief não pede
+    // aviso neste caso — só nos dois seguintes). `resetConversation` solta a
+    // trava e o composer.
+    applyServerIdentity(null);
     resetConversation();
     return;
   }
   if (me.must_change_password) {
-    setAuthMe(me);
-    void refreshTier(); // tier `must-change-password`: o app vai à troca de senha.
+    applyServerIdentity(me); // tier `must-change-password`: o app vai à troca de senha.
     resetConversation();
     setIdentityNotice("session_changed");
     return;
@@ -251,16 +247,17 @@ async function checkIdentityAndSend(
   // Troca de identidade: ou a conversa tem dona e é outra, ou o app mostra uma
   // identidade (`authMe`) diferente da que o servidor devolveu — mesmo com a
   // conversa vazia, o usuário reenvia já vendo a identidade certa. `authMe`
-  // nulo (app sem identidade resolvida) não conta como divergência.
+  // nulo (o app não mostra ninguém, ex.: depois de um 401) com o servidor
+  // devolvendo alguém também é troca: aplica a identidade e não envia.
   const shown = authMe();
   const ownerChanged = ownerKey !== null && key !== ownerKey;
-  const shownChanged = shown !== null && identityKey(shown) !== key;
+  const shownChanged = shown === null || identityKey(shown) !== key;
   if (ownerChanged || shownChanged) {
     // A conversa pertence a outra pessoa: o app passa a refletir o servidor, a
     // conversa morre, com aviso. O gancho de identidade (disparado por
-    // `setAuthMe`) limpa primeiro; a segunda limpeza é idempotente e o aviso
-    // é escrito depois dela.
-    setAuthMe(me);
+    // `applyServerIdentity`) limpa primeiro; a segunda limpeza é idempotente e
+    // o aviso é escrito depois dela.
+    applyServerIdentity(me);
     resetConversation();
     setIdentityNotice("session_changed");
     return;
