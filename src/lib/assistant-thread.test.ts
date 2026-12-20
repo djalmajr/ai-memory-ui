@@ -942,3 +942,82 @@ describe("E4a-2 correção 1: uma função aplica a identidade do servidor, sem 
     expect(thread.notice()).toBe("session_changed");
   });
 });
+
+describe("E4a-2 correção 2: depois do pré-envio, ensureTier reutiliza o tier (sem 2º /auth/me)", () => {
+  // `tierResolved` é estado de módulo e os testes acima já o deixam `true`;
+  // por isso cada caso carrega módulos novos (como a página recém-aberta) e
+  // conta as chamadas do fetch falso por URL.
+  const ME_USER: AuthMe = { ...USER_A, username: "carol", name: "Carol" };
+
+  async function freshApp(opts: { turnStatus?: number }) {
+    vi.resetModules();
+    const original = globalThis.fetch;
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const target = String(url);
+        calls.push(target);
+        if (target.endsWith("/auth/me")) {
+          return new Response(JSON.stringify(ME_USER), {
+            headers: { "Content-Type": "application/json" },
+            status: 200,
+          });
+        }
+        return new Response(JSON.stringify({ error: "session expired" }), {
+          status: opts.turnStatus ?? 401,
+        });
+      }),
+    );
+    const solid = await import("solid-js");
+    const auth = await import("~/lib/auth");
+    const threadModule = await import("~/lib/assistant-thread");
+    const settleFresh = async () => {
+      for (let i = 0; i < 12; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        solid.flush();
+      }
+    };
+    const authCalls = () => calls.filter((target) => target.endsWith("/auth/me")).length;
+    const restore = () => {
+      vi.stubGlobal("fetch", original);
+    };
+    return { auth, solid, thread: threadModule.useAssistantThread(), settleFresh, authCalls, restore };
+  }
+
+  it("pré-envio com o app sem identidade: aplica a do servidor e ensureTier não busca de novo", async () => {
+    const app = await freshApp({});
+    try {
+      expect(app.auth.tierResolved(), "página recém-aberta: tier ainda não resolvido").toBe(false);
+      app.thread.send("oi", null);
+      await app.settleFresh();
+      expect(app.authCalls(), "o pré-envio fez a única checagem").toBe(1);
+      expect(app.auth.authMe()?.username).toBe("carol");
+      expect(app.auth.tierResolved(), "a identidade aplicada marca o tier como resolvido").toBe(true);
+      await expect(app.auth.ensureTier()).resolves.toBe("user");
+      expect(app.authCalls(), "ensureTier reutiliza o tier: nenhum /auth/me a mais").toBe(1);
+    } finally {
+      app.restore();
+    }
+  });
+
+  it("401 no turno: aplica 'sem sessão' e ensureTier não busca de novo", async () => {
+    const app = await freshApp({ turnStatus: 401 });
+    try {
+      // O app já mostra Carol (igual ao servidor), então o pré-envio libera o
+      // turno; `setAuthMe` não marca `tierResolved`, só o 401 do turno marca.
+      app.auth.setAuthMe(ME_USER);
+      app.solid.flush();
+      expect(app.auth.tierResolved()).toBe(false);
+      app.thread.send("oi", null);
+      await app.settleFresh();
+      expect(app.authCalls(), "uma checagem pré-envio").toBe(1);
+      expect(app.auth.authMe(), "o 401 do turno apaga a identidade").toBeNull();
+      expect(app.auth.tierResolved(), "o 401 marca o tier como resolvido").toBe(true);
+      await expect(app.auth.ensureTier()).resolves.toBe("unauthenticated");
+      expect(app.authCalls(), "ensureTier reutiliza o tier: nenhum /auth/me a mais").toBe(1);
+    } finally {
+      app.restore();
+    }
+  });
+});
