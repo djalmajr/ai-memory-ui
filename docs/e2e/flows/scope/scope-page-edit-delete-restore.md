@@ -26,7 +26,7 @@ cada estado sem recarregar a página.
 3. (leitor) **clica em Editar** (lápis) → o editor abre em `?mode=edit`.
 4. (editor) **troca para a aba Markdown (código-fonte) e substitui o corpo** por "# Titulo v2 / Conteudo v2 editado." → o código reflete o novo texto.
 5. (editor) **clica em Salvar** → a tela volta ao leitor com "Conteudo v2 editado." e sem "Conteudo v1.".
-6. (leitor) **clica em Editar > Ações (…) > "Apagar página"** → o diálogo de confirmação abre com "Apagar" desabilitado; **digita o caminho da página** no campo "Digite <caminho> para confirmar" → "Apagar" habilita; **confirma com "Apagar"**.
+6. (leitor) **clica em Ações (…) > "Apagar página"** → o diálogo de confirmação abre com "Apagar" desabilitado; **digita o caminho da página** no campo "Digite <caminho> para confirmar" → "Apagar" habilita; **confirma com "Apagar"**.
 7. (lista) **a tela navega de volta à Wiki** → a página saiu da lista e o estado vazio "Este projeto ainda não tem páginas." aparece (a escrita invalidou a consulta da lista — sem esperar o `staleTime` de 15 s).
 8. **abre a URL da página apagada** (`/s/<ws>/<proj>/pages/<caminho>`) → o leitor mostra o estado de erro ("Não foi possível carregar") e, como o wiki tem histórico do caminho, a oferta **"Restaurar página do histórico"**.
 9. (erro do leitor) **clica em "Restaurar página do histórico"** → o mesmo RestoreDialog do leitor lista os checkpoints do wiki; a linha do write-page original (resumo `write-page e2e-ws/<projeto>: <caminho>`, a mais antiga) mostra o botão Restaurar.
