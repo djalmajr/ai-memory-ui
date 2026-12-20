@@ -20,11 +20,13 @@ import {
   assistantTurn,
   type AssistantCitation,
   type AssistantEvent,
+  type AssistantOperationProposal,
   type AssistantProposal,
   type AssistantStep,
   type TurnMessage,
   type TurnScope,
 } from "~/lib/assistant-api";
+import type { OperationResult } from "~/lib/operation-actions";
 
 /** Teto do engine (`MAX_TURN_MESSAGES` em `assistant.rs`): mais que isso o
  * turno volta 400, então o payload nunca passa de 40 mensagens. */
@@ -38,12 +40,24 @@ export interface ProposalFailure {
   code?: string;
   message?: string;
   routeMissing?: boolean;
+  /** Operation cards distinguish network/500 retries from job failures. */
+  retryable?: boolean;
+}
+
+interface ProposalState {
+  status: ProposalStatus;
+  error?: ProposalFailure | null;
 }
 
 export interface ThreadProposal extends AssistantProposal {
   status: ProposalStatus;
   error?: ProposalFailure | null;
 }
+
+export type PageThreadProposal = ThreadProposal;
+export type OperationThreadProposal = AssistantOperationProposal &
+  ProposalState & { result?: OperationResult | null };
+export type AnyThreadProposal = ThreadProposal | OperationThreadProposal;
 
 export interface ThreadMessage {
   /** Identidade estável da linha; mantém o `<For>` do painel durante updates. */
@@ -55,7 +69,7 @@ export interface ThreadMessage {
   /** Citações do evento `answer` (fonte real da resposta). */
   citations?: AssistantCitation[];
   /** Cartões de proposta ainda aguardando a pessoa confirmar. */
-  proposals?: ThreadProposal[];
+  proposals?: AnyThreadProposal[];
   /** Erro do turno (`error` do engine ou falha de rede), como texto. */
   error?: string | null;
 }
@@ -148,7 +162,7 @@ function errorText(error: unknown): string {
  * proposta, inclusive quando já existe um turno mais novo. */
 function updateProposal(
   id: string,
-  update: (proposal: ThreadProposal) => ThreadProposal,
+  update: (proposal: AnyThreadProposal) => AnyThreadProposal,
 ): void {
   const next = latestMessages.map((message) => {
     if (!message.proposals) return message;
@@ -176,6 +190,13 @@ function setProposalStatus(
 
 function dismissProposal(id: string): void {
   setProposalStatus(id, "dismissed");
+}
+
+function setProposalResult(id: string, result: OperationResult | null): void {
+  updateProposal(id, (proposal) => {
+    if (proposal.action !== "operation") return proposal;
+    return { ...proposal, result };
+  });
 }
 
 function applyEvent(event: AssistantEvent): void {
@@ -381,6 +402,7 @@ export interface AssistantThread {
   stop: () => void;
   clear: () => void;
   setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
+  setProposalResult: (id: string, result: OperationResult | null) => void;
   dismissProposal: (id: string) => void;
 }
 
@@ -394,6 +416,7 @@ export function useAssistantThread(): AssistantThread {
     stop: stopAssistant,
     clear: clearAssistant,
     setProposalStatus,
+    setProposalResult,
     dismissProposal,
   };
 }

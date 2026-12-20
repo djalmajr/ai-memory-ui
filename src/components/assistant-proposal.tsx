@@ -2,6 +2,7 @@ import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/button";
+import { AssistantOperation } from "~/components/assistant-operation";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import type { ScopeRef } from "~/components/shell";
@@ -15,14 +16,16 @@ import {
 import { useInvalidate } from "~/lib/query";
 import {
   useAssistantThread,
+  type AnyThreadProposal,
+  type OperationThreadProposal,
+  type PageThreadProposal,
   type ProposalFailure,
   type ProposalStatus,
-  type ThreadProposal,
 } from "~/lib/assistant-thread";
 import * as m from "~/paraglide/messages";
 
 export interface AssistantProposalProps {
-  proposal: ThreadProposal;
+  proposal: AnyThreadProposal;
   /** Escopo da tela entregue ao adaptador de nova proposta. */
   scope?: ScopeRef | null;
   /** Adaptadores opcionais para testes/integração; o padrão é o thread do módulo. */
@@ -57,9 +60,35 @@ function failureFrom(error: unknown): ProposalFailure {
   };
 }
 
+type PageAssistantProposalProps = Omit<AssistantProposalProps, "proposal"> & {
+  proposal: PageThreadProposal;
+};
+
+/** Dispatch without changing the original page proposal implementation. */
+export function AssistantProposal(props: AssistantProposalProps) {
+  return (
+    <Show
+      when={
+        props.proposal.action === "operation"
+          ? (props.proposal as OperationThreadProposal)
+          : undefined
+      }
+      fallback={<PageAssistantProposal {...props} proposal={props.proposal as PageThreadProposal} />}
+    >
+      {(operation) => (
+        <AssistantOperation
+          proposal={operation()}
+          onStatusChange={props.onStatusChange}
+          onDismiss={props.onDismiss}
+        />
+      )}
+    </Show>
+  );
+}
+
 /** Cartão de uma proposta de página. Todo conteúdo é renderizado como
  * texto/JSX, sem renderer de markdown. */
-export function AssistantProposal(props: AssistantProposalProps) {
+function PageAssistantProposal(props: PageAssistantProposalProps) {
   const thread = useAssistantThread();
   const invalidate = useInvalidate();
   const [status, setStatus] = createSignal<ProposalStatus>(props.proposal.status);

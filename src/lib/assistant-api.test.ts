@@ -470,3 +470,144 @@ describe("cliente do assistente: geração do turno (E4a-2)", () => {
     expect(live.reads, "nenhuma leitura nova depois da invalidação").toBe(readsAfterDone);
   });
 });
+
+describe("operation proposals (E3b contract)", () => {
+  const valid = [
+    {
+      id: "op-commit",
+      action: "operation",
+      operation: "commit",
+      summary: "commit",
+      target: {},
+      body: { message: "update pages" },
+      preview: false,
+    },
+    {
+      id: "op-reorg",
+      action: "operation",
+      operation: "reorg",
+      summary: "reorg",
+      target: {},
+      body: { dry_run: false },
+      preview: true,
+    },
+    {
+      id: "op-lint",
+      action: "operation",
+      operation: "lint",
+      summary: "lint",
+      target: { workspace: "default", project: "scratch" },
+      body: { workspace: "default", project: "scratch", dry_run: false, no_llm: false },
+      preview: true,
+    },
+    {
+      id: "op-embed",
+      action: "operation",
+      operation: "embed",
+      summary: "embed",
+      target: { workspace: "default", project: "scratch" },
+      body: {
+        workspace: "default",
+        project: "scratch",
+        reembed: true,
+        dry_run: false,
+        all_projects: false,
+      },
+      preview: true,
+    },
+    {
+      id: "op-sweep",
+      action: "operation",
+      operation: "forget_sweep",
+      summary: "sweep",
+      target: { workspace: "default", project: "scratch" },
+      body: { workspace: "default", project: "scratch", dry_run: false },
+      preview: true,
+    },
+    {
+      id: "op-compact",
+      action: "operation",
+      operation: "compact",
+      summary: "compact",
+      target: {},
+      body: { confirm: true, background: true },
+      preview: false,
+    },
+    {
+      id: "op-approve",
+      action: "operation",
+      operation: "approve_pending",
+      summary: "approve",
+      target: { workspace: "default", project: "scratch", path: "notes/x.md" },
+      body: { workspace: "default", project: "scratch", id: "pending/1" },
+      preview: false,
+    },
+    {
+      id: "op-reject",
+      action: "operation",
+      operation: "reject_pending",
+      summary: "reject",
+      target: { workspace: "default", project: "scratch", path: "notes/x.md" },
+      body: { workspace: "default", project: "scratch", id: "pending/1", reason: "no" },
+      preview: false,
+    },
+  ];
+
+  for (const payload of valid) {
+    it(`parses ${payload.operation} without changing its body`, () => {
+      const wire = `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`;
+      expect(parse([wire])).toEqual([{ type: "proposal", ...payload }]);
+    });
+  }
+
+  it("ignores unknown operations, wrong targets, and missing bodies", () => {
+    const invalid = [
+      { ...valid[0], operation: "not_an_operation" },
+      { ...valid[2], target: { workspace: "default" } },
+      { ...valid[0], body: undefined },
+      { ...valid[0], preview: true },
+    ];
+    for (const payload of invalid) {
+      const wire = `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`;
+      expect(parse([wire])).toEqual([
+        { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+      ]);
+    }
+  });
+
+  it("rejects an operation target/body scope mismatch", () => {
+    const payload = { ...valid[2], target: { workspace: "other", project: "scratch" } };
+    const wire = `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`;
+    expect(parse([wire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+    ]);
+  });
+
+  it("enforces the 500-character pending reject reason limit", () => {
+    const accepted = {
+      ...valid[7],
+      body: { ...valid[7].body, reason: "x".repeat(500) },
+    };
+    const acceptedWire = `event: proposal\ndata: ${JSON.stringify(accepted)}\n\n`;
+    expect(parse([acceptedWire])).toEqual([{ type: "proposal", ...accepted }]);
+    const rejected = {
+      ...accepted,
+      body: { ...accepted.body, reason: "x".repeat(501) },
+    };
+    const rejectedWire = `event: proposal\ndata: ${JSON.stringify(rejected)}\n\n`;
+    expect(parse([rejectedWire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(rejected) },
+    ]);
+  });
+
+  it("enforces the 200-character commit message limit", () => {
+    const accepted = { ...valid[0], body: { message: "x".repeat(200) } };
+    const acceptedWire = `event: proposal\ndata: ${JSON.stringify(accepted)}\n\n`;
+    expect(parse([acceptedWire])).toEqual([{ type: "proposal", ...accepted }]);
+    const rejected = { ...accepted, body: { message: "x".repeat(201) } };
+    const rejectedWire = `event: proposal\ndata: ${JSON.stringify(rejected)}\n\n`;
+    expect(parse([rejectedWire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(rejected) },
+    ]);
+  });
+});
