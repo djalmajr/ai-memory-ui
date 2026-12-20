@@ -101,10 +101,17 @@ describe("Scope page: o Esc do RestoreDialog fecha com preventDefault", () => {
     await tick();
     await tick();
 
-    const restore = document.querySelector<HTMLButtonElement>(
-      'button[aria-label="Restore from a wiki git checkpoint"]',
+    const menuTrigger = document.querySelector<HTMLButtonElement>(
+      '#page-body-actions button[aria-label="Actions"]',
     );
-    expect(restore, "botão de restore não encontrado").not.toBeNull();
+    expect(menuTrigger, "gatilho do menu da leitura").not.toBeNull();
+    menuTrigger!.click();
+    await tick();
+    await tick();
+    const restore = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find(
+      (button) => (button.textContent ?? "").trim() === "Restore…",
+    );
+    expect(restore, "item Restore… do menu").toBeDefined();
     restore!.click();
     await tick();
     await tick();

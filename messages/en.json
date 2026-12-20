@@ -463,6 +463,7 @@
   "page_col_date": "Date",
   "page_col_summary": "Summary",
   "page_restore_action": "Restore",
+  "page_restore_menu": "Restore…",
   "page_restore_empty": "No git checkpoints in this wiki.",
   "page_restore_hint": "This is the wiki-wide checkpoint list, not this page's history. rev is a git revision (oid). A commit where the file did not exist will fail; the engine's reason appears in the alert, with the original text in a details element.",
   "page_restore_ok": "Restored from {oid}.",

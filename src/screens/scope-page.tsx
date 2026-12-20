@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/solid-router";
 import { useInvalidate, useQuery } from "~/lib/query";
-import { Archive, Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
+import { Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
 import { Show, createSignal, onSettled, untrack } from "solid-js";
 
@@ -44,6 +44,11 @@ export function ScopePageScreen(props: {
 }) {
   const navigate = useNavigate();
   const [restoreOpen, setRestoreOpen] = createSignal(false);
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [deleteOpen, setDeleteOpen] = createSignal(false);
+  const [deletePending, setDeletePending] = createSignal(false);
+  let menuTrigger: HTMLButtonElement | undefined;
+  let deleteRunning = false;
   // Escrita de página invalida a lista da Wiki do escopo (a página mesma é
   // recarregada pelo `refetch` dos callbacks) — sem isso, a lista vizinha só
   // refletiria a mudança quando o `staleTime` de 15 s expirasse.
@@ -79,6 +84,35 @@ export function ScopePageScreen(props: {
       to: "/s/$workspace/$project/pages/$",
     });
   };
+
+  const openRestore = () => {
+    setDeleteOpen(false);
+    setRestoreOpen(true);
+  };
+
+  const openDelete = () => {
+    setRestoreOpen(false);
+    setDeleteOpen(true);
+  };
+
+  // O erro fica no `ConfirmNameDialog`; a trava impede dois cliques no mesmo
+  // tick de apagarem a página duas vezes.
+  const remove = exclusive(async () => {
+    deleteRunning = true;
+    setDeletePending(true);
+    try {
+      await adminDeletePage({ project: props.project, workspace: props.workspace }, props.path);
+      setDeleteOpen(false);
+      invalidate(pagesKey);
+      void navigate({
+        params: { project: props.project, workspace: props.workspace },
+        to: "/s/$workspace/$project",
+      });
+    } finally {
+      deleteRunning = false;
+      setDeletePending(false);
+    }
+  });
 
   const page$ = useQuery(() => ({
     enabled: props.path.length > 0,
@@ -137,22 +171,10 @@ export function ScopePageScreen(props: {
               </div>
             </Show>
             <div class="-my-2 ml-auto flex shrink-0 items-center gap-0.5" id="page-body-actions">
-              {/* Editar/Restaurar usam `/admin/*` (write-page, restore-page,
-                  checkpoints) — só perfis admin no modo multiusuário
-                  (r12-F13); o engine recusa o perfil `user`, que não vê os
-                  botões. */}
+              {/* Editar e o menu usam `/admin/*` (write-page, restore-page,
+                  checkpoints, delete-page) — só perfis admin no modo
+                  multiusuário (r12-F13); o engine recusa o perfil `user`. */}
               <Show when={!props.editing && props.path && canAdminWrite(tier())}>
-                <Tooltip content={t(() => m.page_restore_title())}>
-                  <Button
-                    aria-label={t(() => m.page_restore_title())}
-                    size="icon"
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setRestoreOpen(true)}
-                  >
-                    <Archive class="size-3.5" size={14} />
-                  </Button>
-                </Tooltip>
                 <Tooltip content={t(() => m.page_edit())}>
                   <Button
                     aria-label={t(() => m.page_edit())}
@@ -164,6 +186,46 @@ export function ScopePageScreen(props: {
                     <Pencil class="size-3.5" size={14} />
                   </Button>
                 </Tooltip>
+                <PopoverRoot gutter={4} open={menuOpen()} placement="bottom-end" onOpenChange={setMenuOpen}>
+                  <PopoverTrigger
+                    aria-label={t(() => m.users_actions())}
+                    class="inline-flex size-8 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    onClick={(event) => {
+                      menuTrigger = event.currentTarget;
+                    }}
+                  >
+                    <Ellipsis class="size-3.5" size={14} />
+                  </PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent class="w-44 gap-0.5 p-1" role="menu">
+                      <button
+                        class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-muted"
+                        type="button"
+                        onClick={() => {
+                          // Keep the trigger as the dialog's return-focus target
+                          // after the menu item unmounts.
+                          menuTrigger?.focus();
+                          setMenuOpen(false);
+                          openRestore();
+                        }}
+                      >
+                        <History size={16} />
+                        {t(() => m.page_restore_menu())}
+                      </button>
+                      <button
+                        class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-destructive outline-none hover:bg-destructive/10 [&_svg]:size-4"
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          openDelete();
+                        }}
+                      >
+                        <Trash2 size={16} />
+                        {t(() => m.page_delete())}
+                      </button>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
               </Show>
             </div>
           </div>
@@ -191,7 +253,6 @@ export function ScopePageScreen(props: {
           title=""
           workspace={props.workspace}
           onBack={closeEdit}
-          onDeleted={closeEdit}
           onSaved={(path) => {
             openWritten(path);
             invalidate(pagesKey);
@@ -220,7 +281,7 @@ export function ScopePageScreen(props: {
         <Show when={notFound() && canAdminWrite(tier()) && hasHistory()}>
           <div class="flex flex-col items-start gap-2 text-sm">
             <p class="text-muted-foreground">{t(() => m.page_restore_404_hint())}</p>
-            <Button type="button" variant="outline" onClick={() => setRestoreOpen(true)}>
+            <Button type="button" variant="outline" onClick={openRestore}>
               {t(() => m.page_restore_404_action())}
             </Button>
           </div>
@@ -264,7 +325,7 @@ export function ScopePageScreen(props: {
                     });
                   }}
                 />
-                <Show when={restoreOpen() && canAdminWrite(tier())}>
+                <Show when={restoreOpen() && !deleteOpen() && canAdminWrite(tier())}>
                   <RestoreDialog
                     onClose={() => setRestoreOpen(false)}
                     onRestored={() => {
@@ -290,13 +351,6 @@ export function ScopePageScreen(props: {
               title={page().title}
               workspace={props.workspace}
               onBack={closeEdit}
-              onDeleted={() => {
-                invalidate(pagesKey);
-                void navigate({
-                  params: { project: props.project, workspace: props.workspace },
-                  to: "/s/$workspace/$project",
-                });
-              }}
               onSaved={(path) => {
                 openWritten(path);
                 void page$.refetch();
@@ -305,6 +359,22 @@ export function ScopePageScreen(props: {
             />
           </Show>
         )}
+      </Show>
+      <Show when={deleteOpen() && props.path && canAdminWrite(tier())}>
+        <ConfirmNameDialog
+          body={t(() => m.page_delete_hint())}
+          confirmLabel={t(() => m.page_delete_confirm())}
+          destructive
+          pending={deletePending()}
+          target={props.path}
+          title={t(() => m.page_delete())}
+          onClose={() => {
+            if (!deleteRunning && !deletePending()) setDeleteOpen(false);
+          }}
+          onConfirm={async () => {
+            await remove();
+          }}
+        />
       </Show>
     </Shell>
   );
@@ -333,7 +403,6 @@ function PageEditor(props: {
   body: string;
   kind: string;
   onBack: () => void;
-  onDeleted: () => void;
   onSaved: (path: string) => void;
   path: string;
   pinned: boolean;
@@ -351,8 +420,6 @@ function PageEditor(props: {
   const front = frontmatterBlock(initial.body);
   const [path, setPath] = createSignal(initial.path);
   const [markdown, setMarkdown] = createSignal(stripFrontmatter(initial.body));
-  const [deleteOpen, setDeleteOpen] = createSignal(false);
-  const [menuOpen, setMenuOpen] = createSignal(false);
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [actionSlot, setActionSlot] = createSignal<HTMLElement>();
@@ -362,9 +429,8 @@ function PageEditor(props: {
     if (slot) setActionSlot(slot);
   });
 
-  // Travas compartilhadas (`exclusive`): o sinal `pending` só desabilita os
-  // botões depois do flush; um segundo clique no mesmo tick gravava/apagava
-  // a página duas vezes.
+  // O sinal `pending` só desabilita o botão depois do flush; a trava
+  // `exclusive` fecha a janela de um segundo clique no mesmo tick.
   const save = exclusive(async () => {
     const nextPath = path().trim();
     const nextMarkdown = markdown().trim();
@@ -394,20 +460,6 @@ function PageEditor(props: {
     }
   });
 
-  // O erro do apagar aparece dentro do diálogo: `ConfirmNameDialog` captura a
-  // rejeição e mostra a mensagem.
-  const remove = exclusive(async () => {
-    setPending(true);
-    setError(null);
-    try {
-      await adminDeletePage({ project: props.project, workspace: props.workspace }, path());
-      setDeleteOpen(false);
-      props.onDeleted();
-    } finally {
-      setPending(false);
-    }
-  });
-
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-4" data-testid="page-editor">
       <Show when={props.path.length === 0}>
@@ -423,6 +475,17 @@ function PageEditor(props: {
       <Show when={actionSlot()}>
         {(slot) => (
           <Portal mount={slot()}>
+            <Tooltip content={t(() => m.confirm_cancel())}>
+              <Button
+                aria-label={t(() => m.confirm_cancel())}
+                size="icon"
+                type="button"
+                variant="ghost"
+                onClick={props.onBack}
+              >
+                <X class="size-3.5" size={14} />
+              </Button>
+            </Tooltip>
             <Tooltip content={t(() => m.page_write_save())}>
               <Button
                 aria-label={t(() => m.page_write_save())}
@@ -435,63 +498,10 @@ function PageEditor(props: {
                 <Save class="size-3.5" size={14} />
               </Button>
             </Tooltip>
-            <Tooltip content={t(() => m.confirm_cancel())}>
-              <Button
-                aria-label={t(() => m.confirm_cancel())}
-                size="icon"
-                type="button"
-                variant="ghost"
-                onClick={props.onBack}
-              >
-                <X class="size-3.5" size={14} />
-              </Button>
-            </Tooltip>
-            <Show when={props.path.length > 0}>
-              <PopoverRoot gutter={4} open={menuOpen()} placement="bottom-end" onOpenChange={setMenuOpen}>
-                <PopoverTrigger
-                  aria-label={t(() => m.users_actions())}
-                  class="inline-flex size-8 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  disabled={pending()}
-                >
-                  <Ellipsis class="size-3.5" size={14} />
-                </PopoverTrigger>
-                <PopoverPortal>
-                  <PopoverContent class="w-44 gap-0.5 p-1" role="menu">
-                    <button
-                      class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-destructive outline-none hover:bg-destructive/10 [&_svg]:size-4"
-                      type="button"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setDeleteOpen(true);
-                      }}
-                    >
-                      <Trash2 size={16} />
-                      {t(() => m.page_delete())}
-                    </button>
-                  </PopoverContent>
-                </PopoverPortal>
-              </PopoverRoot>
-            </Show>
           </Portal>
         )}
       </Show>
       <MarkdownEditor initial={stripFrontmatter(initial.body)} onChange={setMarkdown} />
-      <Show when={deleteOpen()}>
-        <ConfirmNameDialog
-          body={t(() => m.page_delete_hint())}
-          confirmLabel={t(() => m.page_delete_confirm())}
-          destructive
-          pending={pending()}
-          target={path()}
-          title={t(() => m.page_delete())}
-          onClose={() => setDeleteOpen(false)}
-          onConfirm={async () => {
-            // Adapter: `remove` agora é `exclusive` (devolve `undefined` quando
-            // ignorada); o tipo do diálogo é `() => Promise<void>`.
-            await remove();
-          }}
-        />
-      </Show>
       <Show when={error()}>
         {(message) => (
           <p class="text-sm text-destructive" role="alert">

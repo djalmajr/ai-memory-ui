@@ -463,6 +463,7 @@
   "page_col_date": "Data",
   "page_col_summary": "Resumo",
   "page_restore_action": "Restaurar",
+  "page_restore_menu": "Restaurar…",
   "page_restore_empty": "Nenhum checkpoint git neste wiki.",
   "page_restore_hint": "Esta é a lista de checkpoints do wiki inteiro, não o histórico desta página. rev é uma revisão git (oid). Um commit em que o arquivo não existia falha; o motivo do engine aparece no alerta, com o texto original em um detalhe.",
   "page_restore_ok": "Restaurada a partir de {oid}.",

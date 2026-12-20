@@ -55,20 +55,17 @@ describe("scope-page-edit-delete-restore", { session: "root" }, () => {
         .locator('[data-testid="markdown-source"] .cm-content')
         .fill("# Titulo v2\n\nConteudo v2 editado.\n");
       await screen.getByRole("button", "Salvar").tap();
-      // Salvar navega de volta ao leitor; a barra de ações do leitor (botão
-      // Restaurar) só existe fora do modo edição — é o sinal de que a tela
+      // Salvar navega de volta ao leitor; o menu Ações do leitor (Restaurar e
+      // Apagar) só existe fora do modo edição — é o sinal de que a tela
       // virou. Sem esperar, o editor montado (visual + código) tem o texto nas
       // duas metades e a asserção encontra dois nós.
-      await expect(
-        screen.getByRole("button", "Restaurar de um checkpoint do wiki (git)"),
-      ).toBeVisible();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
       await expect(screen.getByText("Conteudo v2 editado.")).toBeVisible();
       await expect(screen.getByText("Conteudo v1.")).toHaveCount(0);
 
-      // Apagar: editor > Ações > “Apagar página” > confirmar. A escrita
+      // Apagar: leitor > Ações > “Apagar página” > confirmar. A escrita
       // invalida a lista da Wiki (correção do defeito 3): a navegação
       // pós-apagar recarrega a consulta — sem guard de staleTime.
-      await screen.getByRole("button", "Editar").tap();
       await screen.getByRole("button", "Ações").tap();
       await screen.getByRole("button", "Apagar página").tap();
       // O diálogo só habilita o Apagar com o caminho digitado.
