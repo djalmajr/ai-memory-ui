@@ -52,6 +52,7 @@ const h = vi.hoisted(() => ({
   statusStatus: 200,
   turnController: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
   turnInit: undefined as RequestInit | undefined,
+  turnCount: 0,
 }));
 
 vi.stubGlobal(
@@ -66,6 +67,7 @@ vi.stubGlobal(
     }
     if (url.endsWith("/assistant/turn")) {
       h.turnInit = init;
+      h.turnCount += 1;
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           h.turnController = controller;
@@ -162,6 +164,7 @@ beforeEach(() => {
   h.statusStatus = 200;
   h.turnController = undefined;
   h.turnInit = undefined;
+  h.turnCount = 0;
 });
 
 afterEach(() => {
@@ -414,5 +417,143 @@ describe("assistant-thread no painel: envio direto do módulo", () => {
     const m = mountPanel();
     await settle();
     expect(m.host.querySelector('[data-role="user"]')?.textContent).toContain("oi");
+  });
+});
+// Probes da revisão (assistant-ui-rev-20261220T021649) convertidos em testes
+// permanentes: F3 (contexto de markdown), F4 (foco com composer desabilitado),
+// F5 (IME) e F6 (turnos sobrepostos no painel).
+describe("correção 1: foco, IME, turnos sobrepostos e contexto", () => {
+  it("F6: dois Enters no mesmo tick produzem um turno e uma bolha de usuário", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(m.host.querySelectorAll('[data-role="user"]')).toHaveLength(1);
+  });
+
+  it("F6: Enter numa task e Enter na task seguinte (stream aberto) não duplica", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+    typeInto(textarea, "oi de novo");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(m.host.querySelectorAll('[data-role="user"]')).toHaveLength(1);
+  });
+
+  it("F6: Enter e clique em Enviar no mesmo tick produzem um turno só", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    buttonByText(m.host, "Send")?.click();
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(m.host.querySelectorAll('[data-role="user"]')).toHaveLength(1);
+  });
+
+  it("F5: Enter durante composição IME não envia e preserva o rascunho", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "composing");
+    flush();
+    expect(press(textarea, { key: "Enter", isComposing: true })).toBe(true); // sem preventDefault
+    await settle();
+    expect(h.turnInit, "IME não dispara o turno").toBeUndefined();
+    expect(textarea.value).toBe("composing");
+  });
+
+  it("F4: com o assistente indisponível o foco fica dentro do modal", async () => {
+    h.statusBody = JSON.stringify({ available: false, reason: "not_configured" });
+    const m = mountPanel();
+    m.trigger.focus();
+    await settle();
+    expect(m.host.contains(document.activeElement), "foco dentro do aside").toBe(true);
+    expect(m.host.querySelector("textarea")!.disabled).toBe(true);
+  });
+
+  it("F3: com o projeto aberto, wikilink da resposta vira link in-app", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push('event: answer\ndata: {"text":"[[notes/foo]] and [x](./x.md)","citations":[]}');
+    push("event: done");
+    await settle();
+    const assistant = assistantHosts(m.host)[0]!;
+    const wiki = assistant.querySelector("a.wikilink");
+    expect(wiki, "wikilink resolvido com o escopo do painel").not.toBeNull();
+    expect(wiki!.getAttribute("href")).toBe("/s/default/scratch/pages/notes/foo.md");
+    // Sem página atual, o link relativo resolve contra a RAIZ do projeto
+    // (pagePath "" do painel): também vira rota in-app.
+    expect(assistant.innerHTML).toContain('href="/s/default/scratch/pages/x.md"');
+  });
+
+  it("F3: sem escopo, wikilink fica como texto (comportamento sem contexto do componente)", async () => {
+    const m = mountPanel(null);
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push('event: answer\ndata: {"text":"[[notes/foo]]","citations":[]}');
+    push("event: done");
+    await settle();
+    const assistant = assistantHosts(m.host)[0]!;
+    expect(assistant.querySelector("a.wikilink")).toBeNull();
+    expect(assistant.textContent).toContain("[[notes/foo]]");
+  });
+
+  it("troca de escopo com o painel aberto: o turno seguinte leva o novo escopo", async () => {
+    const [scope, setScope] = createSignal(SCOPE);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <AssistantPanel onClose={() => {}} scope={scope()} />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    const textarea = host.querySelector("textarea")!;
+    typeInto(textarea, "first");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push("event: done");
+    await settle();
+    setScope({ workspace: "other", project: "new" });
+    flush();
+    typeInto(textarea, "second");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(JSON.parse(h.turnInit?.body as string).scope).toEqual({
+      workspace: "other",
+      project: "new",
+    });
+    dispose();
   });
 });

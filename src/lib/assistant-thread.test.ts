@@ -1,6 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { refreshTier, signOut } from "~/lib/auth";
 import {
   TURN_MAX_MESSAGES,
   buildTurnMessages,
@@ -11,11 +12,25 @@ import {
 
 const encoder = new TextEncoder();
 
+interface FakeAuthMe {
+  username: string;
+  name: string;
+  role: string;
+  must_change_password: boolean;
+  via: string;
+  capabilities: Record<string, boolean>;
+}
+
 // Estado compartilhado do fetch falso: o turno real (`assistantTurn`) corre por
 // cima deste mock — caminho de produção, com o stream sob controle do teste.
+// `/auth/me` e `/auth/logout` respondem a identidade falsa dos testes de F1.
 const h = vi.hoisted(() => ({
   controller: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
+  controllers: [] as ReadableStreamDefaultController<Uint8Array>[],
   lastInit: undefined as RequestInit | undefined,
+  signals: [] as AbortSignal[],
+  turnCount: 0,
+  authMe: null as FakeAuthMe | null,
   mode: "stream" as "stream" | "network" | "http",
   httpStatus: 503,
   httpMessage: "assistant unavailable",
@@ -23,15 +38,28 @@ const h = vi.hoisted(() => ({
 
 vi.stubGlobal(
   "fetch",
-  vi.fn(async (_url: string, init?: RequestInit) => {
+  vi.fn(async (url: string, init?: RequestInit) => {
+    const target = String(url);
+    if (target.endsWith("/auth/me")) {
+      return new Response(JSON.stringify(h.authMe), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      });
+    }
+    if (target.endsWith("/auth/logout")) {
+      return new Response("{}", { status: 200 });
+    }
     h.lastInit = init;
+    h.turnCount += 1;
     if (h.mode === "network") throw new TypeError("Failed to fetch");
     if (h.mode === "http") {
       return new Response(JSON.stringify({ error: h.httpMessage }), { status: h.httpStatus });
     }
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
+        h.controllers.push(controller);
         h.controller = controller;
+        if (init?.signal) h.signals.push(init.signal);
         init?.signal?.addEventListener("abort", () =>
           controller.error(init.signal?.reason ?? new DOMException("aborted", "AbortError")),
         );
@@ -52,6 +80,10 @@ function push(payload: string): void {
   h.controller?.enqueue(encoder.encode(sse(payload)));
 }
 
+function pushAt(index: number, payload: string): void {
+  h.controllers[index]?.enqueue(encoder.encode(sse(payload)));
+}
+
 async function settle(times = 12): Promise<void> {
   for (let i = 0; i < times; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -63,7 +95,11 @@ beforeEach(() => {
   clearAssistant();
   flush();
   h.controller = undefined;
+  h.controllers = [];
   h.lastInit = undefined;
+  h.signals = [];
+  h.turnCount = 0;
+  h.authMe = null;
   h.mode = "stream";
   h.httpStatus = 503;
   h.httpMessage = "assistant unavailable";
@@ -133,7 +169,11 @@ describe("assistant-thread: estado da conversa", () => {
     // morre aqui, e não no `finally` do fim do turno).
     await settle();
     expect(thread.streaming()).toBe(false);
-    h.controller?.close();
+    try {
+      h.controller?.close(); // `done` já abortou o leitor; close em stream em erro é no-op esperado.
+    } catch {
+      // stream em estado de erro — o turno já morreu no `done`.
+    }
     await settle();
   });
 
@@ -156,7 +196,11 @@ describe("assistant-thread: estado da conversa", () => {
     await settle();
     expect(thread.messages()[1]!.error).toBe("a ferramenta falhou");
     push("event: done");
-    h.controller?.close();
+    try {
+      h.controller?.close(); // `done` já abortou o leitor; close em stream em erro é no-op esperado.
+    } catch {
+      // stream em estado de erro — o turno já morreu no `done`.
+    }
     await settle();
     expect(thread.streaming()).toBe(false);
   });
@@ -235,5 +279,74 @@ describe("assistant-thread: estado da conversa", () => {
     const again = useAssistantThread();
     expect(again.messages()[1]!.text).toBe("continua");
     again.stop();
+  });
+});
+describe("assistente: identidade e turnos sobrepostos (F1/F6)", () => {
+  const USER_A = {
+    username: "ana",
+    name: "Ana",
+    role: "user",
+    must_change_password: false,
+    via: "session",
+    capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
+  };
+
+  it("F1: logout → login de outro usuário: o próximo POST não contém o texto anterior", async () => {
+    h.authMe = USER_A;
+    await refreshTier(); // caminho real: GET /auth/me → setAuthMe
+    flush();
+    thread.send("private conversation", null);
+    await settle();
+
+    await signOut(); // caminho real: POST /auth/logout → setAuthMe(null)
+    await settle();
+    expect(thread.messages()).toEqual([]);
+    expect(thread.streaming()).toBe(false);
+    // O stream do turno velho foi abortado pela troca de identidade.
+    expect(() => pushAt(0, "event: delta\ndata: {\"text\":\"x\"}")).toThrow();
+
+    h.authMe = { ...USER_A, username: "bob", name: "Bob" };
+    await refreshTier(); // "/auth/me devolvendo outro usuário"
+    await settle();
+    thread.send("next user question", null);
+    await settle();
+
+    expect(String(h.lastInit?.body)).not.toContain("private conversation");
+    expect(JSON.parse(h.lastInit?.body as string).messages).toEqual([
+      { role: "user", text: "next user question" },
+    ]);
+  });
+
+  it("F6: dois envios síncronos no mesmo tick produzem um POST só", async () => {
+    thread.send("first", null);
+    thread.send("second", null); // mesmo tick: a trava síncrona barra
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(thread.messages()).toHaveLength(2); // user + assistant, sem duplicar
+  });
+
+  it("F6: done aborta o leitor; o stream atrasado não contamina o turno seguinte", async () => {
+    thread.send("first", null);
+    await settle();
+    pushAt(0, 'event: delta\ndata: {"text":"first-"}');
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+    expect(thread.streaming()).toBe(false);
+
+    thread.send("second", null);
+    await settle();
+    pushAt(1, 'event: delta\ndata: {"text":"second"}');
+    await settle();
+
+    // O leitor velho foi abortado pelo `done` (enqueue estoura); mesmo que um
+    // evento atrasado chegasse, o id do turno o descartaria.
+    try {
+      pushAt(0, 'event: delta\ndata: {"text":"STALE"}');
+    } catch {
+      // stream em estado de erro — esperado após o abort do `done`.
+    }
+    await settle();
+    expect(thread.messages().at(-1)?.text).toBe("second");
   });
 });

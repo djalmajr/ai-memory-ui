@@ -98,11 +98,47 @@ export function shouldRedirectToLogin(current: Tier, pathname: string): boolean 
   return false;
 }
 
-const [authMe, setAuthMe] = createSignal<AuthMe | null>(null);
+const [authMe, setAuthMeSignal] = createSignal<AuthMe | null>(null);
 const [tier, setTier] = createSignal<Tier>("unauthenticated");
 const [tierResolved, setTierResolved] = createSignal(false);
 
-export { authMe, setAuthMe, tier, tierResolved };
+/**
+ * Ponto ÚNICO em que a identidade trocada ou apagada: toda escrita no sinal
+ * `authMe` passa por `setAuthMe` (login, `/auth/me` de outro usuário, troca
+ * de sessão, `signOut`). Quando a chave de identidade muda, avisa os
+ * inscritos — é ali que o thread do assistente morre (F1: conversa não pode
+ * vazar entre usuários). `changePassword` reescreve o mesmo usuário e não
+ * dispara.
+ */
+function identityKey(me: AuthMe | null): string {
+  if (!me) return "anonymous";
+  return `${me.username ?? ""}\u0000${me.role ?? ""}\u0000${me.via ?? ""}`;
+}
+
+type IdentityChangeListener = () => void;
+const identityListeners = new Set<IdentityChangeListener>();
+// Chave da identidade POR ÚLTIMO SETADA, fora do sinal: a leitura do sinal
+// imediatamente após um `set` devolve o valor antigo até o flush (Solid 2), e
+// a comparação não pode depender de flush.
+let lastIdentityKey = identityKey(null);
+
+/** Registra limpeza na troca de identidade; devolve o cancelamento. */
+export function onIdentityChange(listener: IdentityChangeListener): () => void {
+  identityListeners.add(listener);
+  return () => {
+    identityListeners.delete(listener);
+  };
+}
+
+export function setAuthMe(next: AuthMe | null): void {
+  setAuthMeSignal(next);
+  const key = identityKey(next);
+  if (key === lastIdentityKey) return;
+  lastIdentityKey = key;
+  for (const listener of [...identityListeners]) listener();
+}
+
+export { authMe, tier, tierResolved };
 
 const USE_FIXTURES = import.meta.env.DEV && import.meta.env.VITE_FIXTURES === "1";
 let fixtureAuthMeOverride: AuthMe | null | undefined = undefined;

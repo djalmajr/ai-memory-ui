@@ -9,6 +9,7 @@
 import { createSignal } from "solid-js";
 
 import { ApiError } from "~/lib/api";
+import { onIdentityChange } from "~/lib/auth";
 import {
   assistantTurn,
   type AssistantCitation,
@@ -36,6 +37,23 @@ export interface ThreadMessage {
 const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
 const [streaming, setStreaming] = createSignal(false);
 let controller: AbortController | undefined;
+/**
+ * Trava SÍNCRONA do turno (F6): lida e escrita no mesmo tick, sem depender do
+ * flush do Solid 2 — dois `sendAssistant` no mesmo tick produzem um POST só.
+ * `streaming()` é o espelho reativo para a UI.
+ */
+let turnActive = false;
+/** Id do turno em curso: eventos de um turno anterior (stream atrasado após
+ * `done`, leitor não abortado a tempo) são ignorados. */
+let turnSeq = 0;
+
+function endTurn(turn: AbortController | undefined): void {
+  const current = turn ?? controller;
+  controller = undefined;
+  turnActive = false;
+  turnSeq += 1; // eventos já enfileirados deste stream morrem aqui.
+  current?.abort();
+}
 
 /**
  * Monta as mensagens do turno: as últimas 40 de TEXTO da conversa (o teto do
@@ -82,8 +100,10 @@ function applyEvent(event: AssistantEvent): void {
       replaceLast((message) => ({ ...message, error: event.message }));
       break;
     case "done":
-      // O engine fecha o stream logo depois; marcar aqui também protege de um
-      // stream que não fecha (o composer voltaria a ficar travado).
+      // O engine fecha o stream logo depois, mas o turno morre AQUI: aborta o
+      // leitor (stream que não fecha não vaza nem contamina o próximo turno)
+      // e libera o composer (F6).
+      endTurn(controller);
       setStreaming(false);
       break;
     case "unknown":
@@ -96,6 +116,7 @@ async function runTurn(
   payload: TurnMessage[],
   scope: TurnScope | null,
   turn: AbortController,
+  turnId: number,
 ): Promise<void> {
   try {
     await assistantTurn(
@@ -103,7 +124,8 @@ async function runTurn(
       {
         signal: turn.signal,
         onEvent: (event) => {
-          if (turn.signal.aborted) return;
+          // Turno velho (novo começou ou `done` já veio) e abortado: ignora.
+          if (turnId !== turnSeq || turn.signal.aborted) return;
           applyEvent(event);
         },
       },
@@ -117,16 +139,22 @@ async function runTurn(
   } finally {
     if (controller === turn) {
       controller = undefined;
+      turnActive = false;
       setStreaming(false);
     }
   }
 }
 
-/** Envia a mensagem do usuário e abre o turno em streaming. Silencioso
- * enquanto já há um turno em curso (o composer fica desabilitado, mas a
- * trava evita duplo envio por teclado/programático). */
+/** Envia a mensagem do usuário e abre o turno em streaming. A trava síncrona
+ * `turnActive` descarta um segundo envio no mesmo tick (Enter duplo,
+ * Enter+clique) sem depender do flush do Solid. */
 export function sendAssistant(text: string, scope: TurnScope | null): void {
-  if (streaming()) return;
+  if (turnActive) return;
+  ensureIdentityHook();
+  // Turno anterior rezagado (sem `done`): aborta antes de abrir o novo.
+  if (controller) endTurn(controller);
+  turnActive = true;
+  const turnId = ++turnSeq;
   const history = [...messages(), { role: "user" as const, text }];
   const payload = buildTurnMessages(history);
   setMessages((current) => [
@@ -137,24 +165,36 @@ export function sendAssistant(text: string, scope: TurnScope | null): void {
   setStreaming(true);
   const turn = new AbortController();
   controller = turn;
-  void runTurn(payload, scope, turn);
+  void runTurn(payload, scope, turn, turnId);
 }
 
 /** "Parar": aborta a leitura (a resposta parcial fica na tela). */
 export function stopAssistant(): void {
-  const current = controller;
-  controller = undefined;
-  current?.abort();
+  endTurn(controller);
   setStreaming(false);
 }
 
 /** "Limpar conversa": aborta o turno em curso e zera tudo. */
 export function clearAssistant(): void {
-  const current = controller;
-  controller = undefined;
-  current?.abort();
+  endTurn(controller);
   setMessages([]);
   setStreaming(false);
+}
+
+// F1: a conversa morre na troca de identidade (signOut, login de outra
+// pessoa sem reload, `/auth/me` devolvendo outro usuário) — o gancho único
+// vive em `~/lib/auth` (`setAuthMe` → `onIdentityChange`). O registro é
+// LAZY (no primeiro envio): antes do primeiro turno não há conversa a limpar,
+// e testes que mockam `~/lib/auth` parcialmente não quebram na importação.
+let identityHookRegistered = false;
+function ensureIdentityHook(): void {
+  if (identityHookRegistered) return;
+  identityHookRegistered = true;
+  onIdentityChange(() => {
+    endTurn(controller);
+    setMessages([]);
+    setStreaming(false);
+  });
 }
 
 export interface AssistantThread {

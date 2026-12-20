@@ -181,7 +181,9 @@ export function resolveRelativeDocLink(href: string, env: WikiEnv): ResolvedWiki
   ) {
     return null;
   }
-  if (!env.pagePath || !env.workspace || !env.project) return null;
+  // `pagePath` ausente (`undefined`) = sem contexto (href cru); `""` = raiz
+  // do projeto (contexto do painel do assistente, sem página atual).
+  if (env.pagePath === undefined || !env.workspace || !env.project) return null;
 
   const pathPart = href.split(/[#?]/)[0] ?? "";
   // Só reescreve links de PÁGINA (`.md`); imagens/assets relativos ficam crus.
@@ -216,7 +218,7 @@ export function resolveRelativeDirLink(
   href: string,
   env: WikiEnv,
 ): { href: string; prefix: string; project: string; workspace: string } | null {
-  if (!href || !env.pagePath || !env.workspace || !env.project) return null;
+  if (!href || env.pagePath === undefined || !env.workspace || !env.project) return null;
   const lower = href.toLowerCase();
   if (
     href.startsWith("/") ||
@@ -303,40 +305,47 @@ const defaultLinkOpen =
   ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = tokens[idx].attrGet("href") ?? "";
-  if (!isSafeLinkHref(href)) {
-    // Esquema fora da allowlist: sem href, o âncora é texto. O Token do
-    // markdown-it não tem `attrDelete`: splice no array de atributos.
-    const hrefIndex = tokens[idx].attrIndex("href");
-    if (hrefIndex >= 0) tokens[idx].attrs?.splice(hrefIndex, 1);
-    return self.renderToken(tokens, idx, options);
-  }
   if (/^https?:\/\//i.test(href)) {
     tokens[idx].attrSet("target", "_blank");
     tokens[idx].attrSet("rel", "noreferrer noopener");
+    return defaultLinkOpen(tokens, idx, options, env, self);
+  }
+  // Links Markdown relativos `[t](./outra.md)` → rota in-app, resolvidos
+  // contra o dir da página. (Os `[[wikilinks]]` da regra inline acima já têm
+  // href absoluto começando com `/`, então `resolveRelativeDocLink` os ignora
+  // e não há reescrita dupla.) `class="wikilink"` + data-attrs fazem o mesmo
+  // soft-nav que os wikilinks (handler em PageReader).
+  //
+  // F2: a resolução relativa roda ANTES da allowlist de esquemas — sem isto,
+  // `foo:bar.md` (dois-pontos de nome de arquivo wiki) era classificado como
+  // esquema e perdia o href; em `ed598f2` ele resolve para a rota da página.
+  const wikiEnv = (env as WikiEnv) ?? {};
+  const rel = resolveRelativeDocLink(href, wikiEnv);
+  if (rel) {
+    tokens[idx].attrSet("href", rel.href);
+    tokens[idx].attrSet("class", "wikilink");
+    tokens[idx].attrSet("data-ws", rel.workspace);
+    tokens[idx].attrSet("data-proj", rel.project);
+    tokens[idx].attrSet("data-path", rel.path);
   } else {
-    // Links Markdown relativos `[t](./outra.md)` → rota in-app, resolvidos
-    // contra o dir da página. (Os `[[wikilinks]]` da regra inline acima já têm
-    // href absoluto começando com `/`, então `resolveRelativeDocLink` os ignora
-    // e não há reescrita dupla.) `class="wikilink"` + data-attrs fazem o mesmo
-    // soft-nav que os wikilinks (handler em PageReader).
-    const wikiEnv = (env as WikiEnv) ?? {};
-    const rel = resolveRelativeDocLink(href, wikiEnv);
-    if (rel) {
-      tokens[idx].attrSet("href", rel.href);
+    const dir = resolveRelativeDirLink(href, wikiEnv);
+    if (dir) {
+      tokens[idx].attrSet("href", dir.href);
       tokens[idx].attrSet("class", "wikilink");
-      tokens[idx].attrSet("data-ws", rel.workspace);
-      tokens[idx].attrSet("data-proj", rel.project);
-      tokens[idx].attrSet("data-path", rel.path);
-    } else {
-      const dir = resolveRelativeDirLink(href, wikiEnv);
-      if (dir) {
-        tokens[idx].attrSet("href", dir.href);
-        tokens[idx].attrSet("class", "wikilink");
-        tokens[idx].attrSet("data-ws", dir.workspace);
-        tokens[idx].attrSet("data-proj", dir.project);
-        tokens[idx].attrSet("data-q", dir.prefix);
-      }
+      tokens[idx].attrSet("data-ws", dir.workspace);
+      tokens[idx].attrSet("data-proj", dir.project);
+      tokens[idx].attrSet("data-q", dir.prefix);
     }
+  }
+  // Depois da reescrita in-app, o href cru restante passa pela allowlist:
+  // relativos/âncoras seguem; `javascript:`, `data:`, `vbscript:` e esquema
+  // desconhecido (inclusive `javascript:alert(1)//x.md`, que termina em .md)
+  // perdem o href e viram texto.
+  const finalHref = tokens[idx].attrGet("href") ?? "";
+  if (!isSafeLinkHref(finalHref)) {
+    const hrefIndex = tokens[idx].attrIndex("href");
+    if (hrefIndex >= 0) tokens[idx].attrs?.splice(hrefIndex, 1);
+    return self.renderToken(tokens, idx, options);
   }
   return defaultLinkOpen(tokens, idx, options, env, self);
 };

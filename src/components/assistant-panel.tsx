@@ -44,7 +44,7 @@ export function assistantRouteMissing(error: unknown): boolean {
  * wrapper evita isso. Enquanto o chunk não chega, o texto vai em `pre-wrap`
  * simples — os deltas continuam visíveis, só sem formatação.
  */
-function AssistantMarkdown(props: { source: string }) {
+function AssistantMarkdown(props: { source: string; scope: ScopeRef | null }) {
   const [loaded, setLoaded] = createSignal<{ Component: MarkdownComponent } | undefined>(
     undefined,
   );
@@ -61,7 +61,14 @@ function AssistantMarkdown(props: { source: string }) {
       keyed
       when={loaded()}
     >
-      {(component) => <component.Component source={props.source} />}
+      {(component) => (
+        <component.Component
+          pagePath={props.scope ? "" : undefined}
+          project={props.scope?.project}
+          source={props.source}
+          workspace={props.scope?.workspace}
+        />
+      )}
     </Show>
   );
 }
@@ -84,6 +91,7 @@ export function AssistantPanel(props: {
   // Sinal (não `let`): o foco inicial precisa reagir à ordem ref/available —
   // se o status resolver antes do ref do textarea, o `let` ficaria sem evento.
   const [composer, setComposer] = createSignal<HTMLTextAreaElement | undefined>(undefined);
+  const [asideEl, setAsideEl] = createSignal<HTMLElement | undefined>(undefined);
 
   const available = () => status.data?.available === true;
   const canType = () => available() && !thread.streaming();
@@ -101,6 +109,23 @@ export function AssistantPanel(props: {
       if (ready && !composerFocused) {
         composerFocused = true;
         composer()?.focus();
+      }
+    },
+  );
+  // F4: com o composer desabilitado (indisponível ou status já resolvido sem
+  // ele), o foco fica DENTRO do modal — no próprio `aside` (tabindex -1) —,
+  // em vez de ficar no botão externo do cabeçalho.
+  let fallbackFocused = false;
+  createEffect(
+    () =>
+      !canType() &&
+      (status.data !== undefined || (status.error !== undefined && status.error !== null)) &&
+      asideEl() !== undefined &&
+      !composerFocused,
+    (needsFallback) => {
+      if (needsFallback && !fallbackFocused) {
+        fallbackFocused = true;
+        asideEl()?.focus();
       }
     },
   );
@@ -133,8 +158,10 @@ export function AssistantPanel(props: {
           }}
           ref={(element) => {
             aside = element;
+            setAsideEl(element);
           }}
           role="dialog"
+          tabindex="-1"
         >
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
@@ -199,7 +226,7 @@ export function AssistantPanel(props: {
                           )}
                         </For>
                         <Show when={message.text !== ""}>
-                          <AssistantMarkdown source={message.text} />
+                          <AssistantMarkdown scope={props.scope ?? null} source={message.text} />
                         </Show>
                         <Show when={(message.citations?.length ?? 0) > 0}>
                           <div class="flex flex-col gap-0.5">
@@ -264,7 +291,14 @@ export function AssistantPanel(props: {
               onInput={(event) => setDraft(event.currentTarget.value)}
               onKeyDown={(event) => {
                 // Enter envia; Shift+Enter quebra a linha (default do textarea).
-                if (event.key === "Enter" && !event.shiftKey) {
+                // Enter de composição IME (`isComposing`, ou o `keyCode 229`
+                // legado) confirma o texto em vez de enviar (F5).
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.isComposing &&
+                  event.keyCode !== 229
+                ) {
                   event.preventDefault();
                   submit();
                 }

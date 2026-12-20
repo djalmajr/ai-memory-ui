@@ -1,3 +1,4 @@
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import {
@@ -11,7 +12,9 @@ import {
   deriveTierFromAuthMe,
   getCsrfToken,
   isAdminTier,
+  onIdentityChange,
   recovery,
+  setAuthMe,
   shouldRedirectToLogin,
   signIn,
   signOut,
@@ -329,5 +332,77 @@ describe("operações de autenticação HTTP", () => {
     expect(init.method).toBe("POST");
     expect(init.credentials).toBe("include");
     expect(init.headers["X-CSRF-Token"]).toBe("csrf_val");
+  });
+});
+
+describe("gancho de troca de identidade (F1)", () => {
+  const userA: AuthMe = {
+    username: "ana",
+    name: "Ana",
+    role: "user",
+    must_change_password: false,
+    via: "session",
+    capabilities: userCapabilities,
+  };
+  const userB: AuthMe = { ...userA, username: "bob", name: "Bob" };
+
+  afterEach(() => {
+    setAuthMe(null);
+  });
+
+  it("notifica quando a identidade troca ou é apagada; mesma identidade não notifica", () => {
+    setAuthMe(null); // estado inicial determinístico (outros testes mexem no sinal)
+    const seen: number[] = [];
+    const off = onIdentityChange(() => seen.push(1));
+    setAuthMe(userA); // null → ana: troca
+    setAuthMe(userA); // mesma identidade: não
+    setAuthMe(userB); // ana → bob: troca
+    setAuthMe(null); // apagada: troca
+    off();
+    setAuthMe(userA); // inscrito desligado: não
+    expect(seen).toHaveLength(3);
+    flush();
+    expect(authMe()).toBe(userA);
+  });
+
+  it("signOut (apaga a identidade) dispara o gancho uma vez", async () => {
+    setAuthMe(userA);
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    fetchMock.mockResolvedValue(jsonResponse({ success: true }));
+    await signOut();
+    off();
+    flush();
+    expect(changes).toBe(1);
+    expect(authMe()).toBeNull();
+  });
+
+  it("changePassword do mesmo usuário não troca a identidade", async () => {
+    setAuthMe(userA);
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        username: "ana",
+        name: "Ana",
+        role: "user",
+        must_change_password: false,
+        via: "session",
+        capabilities: userCapabilities,
+      }),
+    );
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    await changePassword({
+      current_password: "x",
+      new_password: "y",
+      new_password_confirmation: "y",
+    });
+    off();
+    flush();
+    expect(changes).toBe(0);
+    expect(authMe()?.username).toBe("ana");
   });
 });
