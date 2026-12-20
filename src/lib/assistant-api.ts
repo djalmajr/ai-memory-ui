@@ -243,6 +243,14 @@ export interface AssistantTurnOptions {
   /** Aborta a requisição e a leitura do stream (botão "Parar"/"Limpar"). */
   signal?: AbortSignal;
   onEvent: (event: AssistantEvent) => void;
+  /**
+   * Geração do turno (E4a-2): devolve `false` quando uma limpeza invalidou este
+   * turno. É conferida depois da resposta do `fetch`, antes e depois de cada
+   * leitura do stream e antes de cada evento: invalidado, o turno sai sem ler
+   * mais nada, sem lançar e sem chamar `onEvent` (o abort do `signal` cobre a
+   * rede real; esta conferência cobre o que o abort não alcança).
+   */
+  isCurrent?: () => boolean;
 }
 
 /**
@@ -266,6 +274,9 @@ export async function assistantTurn(
     body: JSON.stringify(body),
     signal: options.signal,
   });
+  const isCurrent = options.isCurrent ?? (() => true);
+  // Turno invalidado enquanto a resposta voava: nem erro HTTP, nem leitura.
+  if (!isCurrent()) return;
   if (!response.ok) {
     throw await apiErrorFrom(response);
   }
@@ -277,12 +288,20 @@ export async function assistantTurn(
   }
   try {
     for (;;) {
+      // Antes da leitura: um `done` (ou Limpar) no meio do bloco anterior não
+      // deixa uma leitura pendurada num stream que o abort não matou.
+      if (!isCurrent()) return;
       const { value, done } = await reader.read();
+      if (!isCurrent()) return;
       if (done) break;
       for (const event of parser.feed(value)) {
+        // Um evento do bloco pode invalidar o turno (`done`): o resto morre.
+        if (!isCurrent()) return;
         options.onEvent(event);
       }
     }
+    // O `close()` (bloco final sem linha em branco) só roda depois da conferência
+    // que segue a leitura `done`: nenhum código corre entre as duas.
     for (const event of parser.close()) {
       options.onEvent(event);
     }

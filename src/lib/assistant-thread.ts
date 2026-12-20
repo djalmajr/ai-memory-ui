@@ -9,7 +9,14 @@
 import { createSignal } from "solid-js";
 
 import { ApiError } from "~/lib/api";
-import { fetchAuthMe, identityKey, onIdentityChange, setAuthMe } from "~/lib/auth";
+import {
+  authMe,
+  fetchAuthMe,
+  identityKey,
+  onIdentityChange,
+  refreshTier,
+  setAuthMe,
+} from "~/lib/auth";
 import {
   assistantTurn,
   type AssistantCitation,
@@ -56,15 +63,21 @@ let controller: AbortController | undefined;
  * `streaming()` é o espelho reativo para a UI.
  */
 let turnActive = false;
-/** Id do turno em curso: eventos de um turno anterior (stream atrasado após
- * `done`, leitor não abortado a tempo) são ignorados. */
-let turnSeq = 0;
+/**
+ * GERAÇÃO (E4a-2): contador de módulo, não sinal. Toda limpeza (`endTurn` —
+ * Limpar, Parar, `done`, troca de identidade, 401) o incrementa de forma
+ * síncrona; `sendAssistant` o captura no começo e cada continuação assíncrona
+ * (`/auth/me`, resposta do turno, leitura do stream) compara a captura com o
+ * valor atual — mudou, sai sem escrever nada. É também o id do turno: eventos
+ * de um turno anterior (stream atrasado após `done`) falham na mesma conferência.
+ */
+let generation = 0;
 
 function endTurn(turn: AbortController | undefined): void {
   const current = turn ?? controller;
   controller = undefined;
   turnActive = false;
-  turnSeq += 1; // eventos já enfileirados deste stream morrem aqui.
+  generation += 1; // toda continuação assíncrona pendente morre aqui.
   current?.abort();
 }
 
@@ -74,8 +87,9 @@ function writeMessages(next: ThreadMessage[]): void {
   setMessages(next);
 }
 
-/** Apaga a conversa de forma SÍNCRONA: aborta o turno, zera espelho+sinal,
- * libera o composer e devolve a propriedade da conversa. */
+/** Apaga a conversa de forma SÍNCRONA: invalida a geração, aborta o turno,
+ * solta a trava, zera espelho+sinal, libera o composer e devolve a propriedade
+ * da conversa. */
 function resetConversation(): void {
   endTurn(controller);
   writeMessages([]);
@@ -144,24 +158,21 @@ async function runTurn(
   turn: AbortController,
   turnId: number,
 ): Promise<void> {
+  const isCurrent = () => turnId === generation;
   try {
     await assistantTurn(
       { messages: payload, scope },
       {
         signal: turn.signal,
-        onEvent: (event) => {
-          // Descarte por ID de turno: todo caminho que invalida um turno
-          // (`endTurn`) incrementa `turnSeq`, então este único guarda cobre
-          // abort (`done`/Parar/Limpar/identidade) e eventos atrasados de um
-          // stream que continua vivo no mock — sem checagem redundante de
-          // `aborted` (o mutante sem a guarda morre no teste do stream vivo).
-          if (turnId !== turnSeq) return;
-          applyEvent(event);
-        },
+        // Todo caminho que invalida um turno (`endTurn`) incrementa a
+        // geração: `isCurrent` cobre abort (`done`/Parar/Limpar/identidade),
+        // a resposta do fetch e eventos atrasados de um stream ainda vivo.
+        isCurrent,
+        onEvent: applyEvent,
       },
     );
   } catch (error) {
-    if (turn.signal.aborted) return;
+    if (!isCurrent()) return;
     if (error instanceof ApiError && error.status === 401) {
       // Sessão recusada/expirada: a conversa morre e a autenticação é
       // atualizada pelo caminho existente do app (`setAuthMe(null)` — o gancho
@@ -185,60 +196,85 @@ async function runTurn(
 /** Envia a mensagem do usuário e abre o turno em streaming. A trava síncrona
  * `turnActive` descarta um segundo envio no mesmo tick (Enter duplo,
  * Enter+clique, ou um envio enquanto a checagem de identidade voa) sem
- * depender do flush do Solid. Antes de qualquer POST, a identidade é
+ * depender do flush do Solid; nesse caso devolve `false` e o chamador mantém o
+ * rascunho. `streaming` vale desde já (checagem + stream): o composer fica
+ * desabilitado desde o início do envio. Antes de qualquer POST, a identidade é
  * conferida no servidor (`fetchAuthMe`, sem cache) — correção 2, F1. */
-export function sendAssistant(text: string, scope: TurnScope | null): void {
-  if (turnActive) return;
+export function sendAssistant(text: string, scope: TurnScope | null): boolean {
+  if (turnActive) return false;
   ensureIdentityHook();
   turnActive = true;
-  void checkIdentityAndSend(text, scope);
+  setStreaming(true);
+  void checkIdentityAndSend(text, scope, generation);
+  return true;
 }
 
-async function checkIdentityAndSend(text: string, scope: TurnScope | null): Promise<void> {
+async function checkIdentityAndSend(
+  text: string,
+  scope: TurnScope | null,
+  gen: number,
+): Promise<void> {
   // Defesa contra "login em outra aba": esta aba não recebe notificação
   // alguma; descobre a troca no `/auth/me` do envio seguinte.
   let me: Awaited<ReturnType<typeof fetchAuthMe>>;
   try {
     me = await fetchAuthMe();
   } catch {
+    // Limpar/troca de identidade durante a checagem: não escreve nada.
+    if (gen !== generation) return;
     // Sem confirmar a sessão, não sai nada (fail-closed); o painel avisa.
     turnActive = false;
+    setStreaming(false);
     setIdentityNotice("check_failed");
     return;
   }
+  if (gen !== generation) return;
   if (me === null) {
-    // Sem sessão: limpa a conversa e o envio não sai (o brief não pede aviso
-    // neste caso — só nos dois seguintes).
+    // Sem sessão: a autenticação do app reflete o servidor, a conversa morre e
+    // o envio não sai (o brief não pede aviso neste caso — só nos dois
+    // seguintes). `resetConversation` solta a trava e o composer.
+    setAuthMe(null);
+    // O tier também reflete o servidor (o app reage como a uma sessão
+    // expirada: redireciona ao login). `refreshTier` nunca rejeita.
+    void refreshTier();
     resetConversation();
-    turnActive = false;
     return;
   }
   if (me.must_change_password) {
+    setAuthMe(me);
+    void refreshTier(); // tier `must-change-password`: o app vai à troca de senha.
     resetConversation();
     setIdentityNotice("session_changed");
-    turnActive = false;
     return;
   }
   const key = identityKey(me);
-  if (ownerKey !== null && key !== ownerKey) {
-    // A conversa pertence a outra pessoa: morre, com aviso.
+  // Troca de identidade: ou a conversa tem dona e é outra, ou o app mostra uma
+  // identidade (`authMe`) diferente da que o servidor devolveu — mesmo com a
+  // conversa vazia, o usuário reenvia já vendo a identidade certa. `authMe`
+  // nulo (app sem identidade resolvida) não conta como divergência.
+  const shown = authMe();
+  const ownerChanged = ownerKey !== null && key !== ownerKey;
+  const shownChanged = shown !== null && identityKey(shown) !== key;
+  if (ownerChanged || shownChanged) {
+    // A conversa pertence a outra pessoa: o app passa a refletir o servidor, a
+    // conversa morre, com aviso. O gancho de identidade (disparado por
+    // `setAuthMe`) limpa primeiro; a segunda limpeza é idempotente e o aviso
+    // é escrito depois dela.
+    setAuthMe(me);
     resetConversation();
     setIdentityNotice("session_changed");
-    turnActive = false;
     return;
   }
   ownerKey = key;
   setIdentityNotice(null);
-  // Turno anterior rezagado (sem `done`): aborta antes de abrir o novo.
-  if (controller) endTurn(controller);
-  const turnId = ++turnSeq;
+  // `controller` e `turnActive` andam juntos: com a trava tomada por este
+  // envio, não há turno anterior vivo a abortar aqui.
   const history = [...latestMessages, { role: "user" as const, text }];
   const payload = buildTurnMessages(history);
   writeMessages([...history, { role: "assistant", text: "", steps: [] }]);
-  setStreaming(true);
   const turn = new AbortController();
   controller = turn;
-  void runTurn(payload, scope, turn, turnId);
+  void runTurn(payload, scope, turn, gen);
 }
 
 /** "Parar": aborta a leitura (a resposta parcial fica na tela). */
@@ -272,7 +308,8 @@ export interface AssistantThread {
   streaming: () => boolean;
   /** Aviso do painel após envio bloqueado por identidade/checagem. */
   notice: () => "session_changed" | "check_failed" | null;
-  send: (text: string, scope: TurnScope | null) => void;
+  /** `false` quando o envio foi recusado (trava ocupada): o rascunho fica. */
+  send: (text: string, scope: TurnScope | null) => boolean;
   stop: () => void;
   clear: () => void;
 }

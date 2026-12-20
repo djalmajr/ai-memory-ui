@@ -41,6 +41,7 @@ import { ApiError } from "~/lib/api";
 import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
 import { Shell } from "~/components/shell";
 import { clearAssistant, sendAssistant } from "~/lib/assistant-thread";
+import { setAuthMe } from "~/lib/auth";
 
 const encoder = new TextEncoder();
 const SCOPE = { workspace: "default", project: "scratch" };
@@ -63,6 +64,8 @@ const h = vi.hoisted(() => ({
   turnController: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
   turnInit: undefined as RequestInit | undefined,
   turnCount: 0,
+  // E4a-2: segura o `/auth/me` da checagem pré-envio no meio do voo.
+  authGate: undefined as undefined | Promise<void>,
 }));
 
 vi.stubGlobal(
@@ -82,6 +85,7 @@ vi.stubGlobal(
       });
     }
     if (url.endsWith("/auth/me")) {
+      if (h.authGate) await h.authGate;
       // A checagem de identidade pré-envio (correção 2, F1) corre no caminho
       // de produção: fetchAuthMe → GET /auth/me.
       return new Response(JSON.stringify(h.authMe), {
@@ -156,7 +160,7 @@ function mountPanel(scope: typeof SCOPE | null = SCOPE) {
     ),
     host,
   );
-  return { dispose, host, setOpen, trigger };
+  return { client, dispose, host, setOpen, trigger };
 }
 
 async function mountShell() {
@@ -182,6 +186,9 @@ function assistantHosts(host: HTMLElement): HTMLElement[] {
 }
 
 beforeEach(() => {
+  // Estado de autenticação do app é de módulo: cada teste começa sem
+  // identidade mostrada (a checagem pré-envio compara com `authMe`).
+  setAuthMe(null);
   clearAssistant();
   flush();
   h.statusBody = JSON.stringify({ available: true, reason: "ok" });
@@ -199,6 +206,7 @@ beforeEach(() => {
   h.turnController = undefined;
   h.turnInit = undefined;
   h.turnCount = 0;
+  h.authGate = undefined;
 });
 
 afterEach(() => {
@@ -678,5 +686,164 @@ describe("correção 2: foco pendente, keyCode 229 e aviso de identidade", () =>
     expect(m.host.querySelector('[role="alert"]')?.textContent).toContain("session changed");
     expect(m.host.querySelectorAll("[data-role]"), "conversa limpa").toHaveLength(0);
     expect(m.host.querySelector("textarea")!.disabled, "composer livre após o aviso").toBe(false);
+  });
+});
+
+describe("E4a-2 F3: o rascunho não se perde enquanto a checagem confere a sessão", () => {
+  it("o composer fica desabilitado desde o início do envio e o segundo texto fica no composer", async () => {
+    let release!: () => void;
+    h.authGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "primeira");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle(); // a checagem de /auth/me segue pendente
+    expect(h.turnCount).toBe(0);
+    expect(textarea.disabled, "desabilitado durante a checagem").toBe(true);
+    expect(textarea.value, "o envio aceito limpou o rascunho").toBe("");
+
+    // O usuário digita a segunda mensagem em outra task e tenta enviar.
+    typeInto(textarea, "segunda");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(textarea.value, "o segundo texto continua no composer").toBe("segunda");
+
+    release();
+    await settle();
+    expect(h.turnCount, "só a primeira mensagem saiu").toBe(1);
+    expect(String(h.turnInit?.body)).not.toContain("segunda");
+  });
+
+  it("envio recusado pela trava (mesmo tick, composer ainda habilitado) mantém o rascunho", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "meu rascunho");
+    flush();
+    // Outro caminho (fora do painel) toma a trava no mesmo tick: o sinal
+    // `streaming` ainda não foi liberado pelo flush, o composer parece livre.
+    sendAssistant("direto", null);
+    press(textarea, { key: "Enter" });
+    expect(textarea.disabled, "estado visível ainda é o velho").toBe(false);
+    await settle();
+    expect(textarea.value, "recusado: o rascunho fica").toBe("meu rascunho");
+    expect(h.turnCount, "só o envio direto saiu").toBe(1);
+    expect(String(h.turnInit?.body)).not.toContain("meu rascunho");
+  });
+});
+
+describe("E4a-2 F4: foco nas transições do composer", () => {
+  it("available → unavailable com o foco no composer: o foco vai para o aside", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    expect(document.activeElement).toBe(textarea);
+
+    h.statusBody = JSON.stringify({ available: false, reason: "no provider" });
+    await m.client.invalidateQueries({ queryKey: ["assistant", "status"] });
+    await settle();
+    expect(textarea.disabled).toBe(true);
+    expect(document.activeElement, "foco dentro do modal, não em BODY").toBe(
+      m.host.querySelector("aside"),
+    );
+  });
+
+  it("início de turno com o composer focado leva o foco ao aside; fim do turno devolve ao composer", async () => {
+    let release!: () => void;
+    h.authGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    expect(document.activeElement).toBe(textarea);
+    typeInto(textarea, "pergunta");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(textarea.disabled).toBe(true);
+    expect(document.activeElement, "início do envio: foco no aside").toBe(
+      m.host.querySelector("aside"),
+    );
+
+    release();
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(document.activeElement, "durante o stream segue no aside").toBe(
+      m.host.querySelector("aside"),
+    );
+    push("event: done");
+    await settle();
+    expect(textarea.disabled).toBe(false);
+    expect(document.activeElement, "fim do turno: foco volta ao composer").toBe(textarea);
+  });
+
+  it("foco perdido no BODY quando o composer desabilita vai para o aside", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    textarea.blur();
+    expect(document.activeElement).toBe(document.body);
+    sendAssistant("direto", null);
+    await settle();
+    expect(textarea.disabled).toBe(true);
+    expect(document.activeElement).toBe(m.host.querySelector("aside"));
+  });
+
+  it("foco fora do painel (outro overlay) nunca é roubado, na ida nem na volta", async () => {
+    const m = mountPanel();
+    await settle();
+    m.trigger.focus();
+    sendAssistant("direto", null);
+    await settle();
+    expect(m.host.querySelector("textarea")!.disabled).toBe(true);
+    expect(document.activeElement, "início do turno").toBe(m.trigger);
+
+    push("event: done");
+    await settle();
+    expect(m.host.querySelector("textarea")!.disabled).toBe(false);
+    expect(document.activeElement, "fim do turno").toBe(m.trigger);
+  });
+});
+
+describe("E4a-2 complemento Q3: foco ao reabilitar o composer", () => {
+  it("depois de Parar (botão que some, foco no BODY) o foco volta ao composer", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "pergunta");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(h.turnCount).toBe(1);
+    const stop = buttonByText(m.host, "Stop")!;
+    expect(stop, "botão Parar visível durante o stream").toBeDefined();
+    stop.focus();
+    expect(document.activeElement).toBe(stop);
+    stop.click();
+    await settle();
+    expect(buttonByText(m.host, "Stop"), "o botão some").toBeUndefined();
+    expect(textarea.disabled).toBe(false);
+    expect(document.activeElement, "foco recuperado no composer, não no BODY").toBe(textarea);
+  });
+
+  it("foco em outro overlay ao reabilitar continua sem ser roubado", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "pergunta");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    m.trigger.focus(); // outro overlay
+    push("event: done");
+    await settle();
+    expect(textarea.disabled).toBe(false);
+    expect(document.activeElement).toBe(m.trigger);
   });
 });

@@ -241,3 +241,146 @@ describe("cliente do assistente", () => {
     expect(events).toHaveLength(1);
   });
 });
+
+describe("cliente do assistente: geração do turno (E4a-2)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** Stream VIVO que ignora o abort: só `isCurrent` pode parar a leitura. */
+  function liveStreamFetch() {
+    const handle: { controller?: ReadableStreamDefaultController<Uint8Array>; reads: number } = {
+      reads: 0,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(c) {
+            handle.controller = c;
+          },
+          pull() {
+            handle.reads += 1;
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }),
+    );
+    return handle;
+  }
+
+  it("geração mudou na resposta do fetch: nem lê o stream, nem lança o erro HTTP", async () => {
+    let current = true;
+    let resolveFetch!: (response: Response) => void;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      ),
+    );
+    const events: AssistantEvent[] = [];
+    const pending = assistantTurn(
+      { messages: [], scope: null },
+      { isCurrent: () => current, onEvent: (event) => events.push(event) },
+    );
+    current = false; // Limpar enquanto a resposta voava
+    resolveFetch(new Response(JSON.stringify({ error: "auth required" }), { status: 401 }));
+    await expect(pending, "sem ApiError 401 de um turno invalidado").resolves.toBeUndefined();
+    expect(events).toEqual([]);
+
+    // Controle: o mesmo 401 com a geração intacta continua sendo ApiError.
+    current = true;
+    const controlled = assistantTurn(
+      { messages: [], scope: null },
+      { isCurrent: () => current, onEvent: () => undefined },
+    );
+    resolveFetch(new Response(JSON.stringify({ error: "auth required" }), { status: 401 }));
+    await expect(controlled).rejects.toMatchObject({ status: 401 });
+  });
+
+  it("geração mudou durante a leitura: um bloco sem evento completo encerra o turno com o stream vivo", async () => {
+    let current = true;
+    const live = liveStreamFetch();
+    const events: AssistantEvent[] = [];
+    const pending = assistantTurn(
+      { messages: [], scope: null },
+      { isCurrent: () => current, onEvent: (event) => events.push(event) },
+    );
+    await vi.waitFor(() => expect(live.controller).toBeDefined());
+    live.controller!.enqueue(encoder.encode('event: delta\ndata: {"text":"antes"}\n\n'));
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+
+    current = false; // Limpar com a leitura pendurada no stream vivo
+    live.controller!.enqueue(encoder.encode("event: delta\ndata: {"));
+    // Sem a conferência depois da leitura o laço volta a `read()` num stream
+    // que nunca fecha e a promessa não resolve.
+    await expect(pending).resolves.toBeUndefined();
+    expect(events).toHaveLength(1);
+  });
+
+  it("geração mudou durante a leitura que termina o stream: o bloco final sem linha em branco não é entregue", async () => {
+    let current = true;
+    const live = liveStreamFetch();
+    const events: AssistantEvent[] = [];
+    const pending = assistantTurn(
+      { messages: [], scope: null },
+      { isCurrent: () => current, onEvent: (event) => events.push(event) },
+    );
+    await vi.waitFor(() => expect(live.controller).toBeDefined());
+    // Bloco inacabado (sem linha em branco) já lido com a geração válida: só
+    // o `close()` do parser o despacharia.
+    live.controller!.enqueue(encoder.encode('event: delta\ndata: {"text":"STALE"}'));
+    await vi.waitFor(() => expect(live.reads).toBeGreaterThan(1)); // nova leitura pendurada
+    current = false; // Limpar com a leitura pendente
+    live.controller!.close(); // a leitura termina com `done`
+    await expect(pending).resolves.toBeUndefined();
+    expect(events).toEqual([]);
+  });
+
+  it("geração mudou no meio do bloco: os eventos seguintes do mesmo chunk não são entregues", async () => {
+    let current = true;
+    const live = liveStreamFetch();
+    const events: AssistantEvent[] = [];
+    const pending = assistantTurn(
+      { messages: [], scope: null },
+      {
+        isCurrent: () => current,
+        onEvent: (event) => {
+          events.push(event);
+          if (event.type === "done") current = false; // `done` encerra o turno no thread
+        },
+      },
+    );
+    await vi.waitFor(() => expect(live.controller).toBeDefined());
+    live.controller!.enqueue(
+      encoder.encode(
+        'event: delta\ndata: {"text":"a"}\n\nevent: done\n\nevent: delta\ndata: {"text":"STALE"}\n\n',
+      ),
+    );
+    await expect(pending).resolves.toBeUndefined();
+    expect(events.map((event) => event.type)).toEqual(["delta", "done"]);
+  });
+
+  it("geração mudou antes da leitura (done no bloco anterior): não pendura outra leitura", async () => {
+    let current = true;
+    const live = liveStreamFetch();
+    const pending = assistantTurn(
+      { messages: [], scope: null },
+      {
+        isCurrent: () => current,
+        onEvent: () => {
+          current = false;
+        },
+      },
+    );
+    await vi.waitFor(() => expect(live.controller).toBeDefined());
+    live.controller!.enqueue(encoder.encode("event: done\n\n"));
+    await expect(pending).resolves.toBeUndefined();
+    const readsAfterDone = live.reads;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(live.reads, "nenhuma leitura nova depois da invalidação").toBe(readsAfterDone);
+  });
+});

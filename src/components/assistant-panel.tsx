@@ -97,35 +97,44 @@ export function AssistantPanel(props: {
   const canType = () => available() && !thread.streaming();
   const canSubmit = () => canType() && draft().trim() !== "";
 
-  // UI lifecycle: abrir foca o composer; fechar (Esc/backdrop/botão) devolve o
-  // foco ao botão do cabeçalho — mesmo padrão do `AboutDialog`.
-  // F2/F4: com o status pendente ou o assistente indisponível, o composer
-  // fica `disabled` (textarea desabilitado ignora `focus()`), então o foco
-  // primeiro vai para o próprio `aside` — sempre dentro do modal. O efeito é
-  // adiado um microtask e reconfere no disparo: cobre também o botão externo
-  // focado logo após a abertura (o clique no gatilho).
-  let asideFocused = false;
+  // UI lifecycle — UM efeito decide o foco enquanto o painel está aberto
+  // (E4a-2, F4). Abrir tira o foco do gatilho externo: composer se habilitado,
+  // senão o próprio `aside` (textarea desabilitado ignora `focus()`; o efeito
+  // é adiado um microtask e reconfere no disparo, o que cobre o botão externo
+  // focado logo após a abertura). Depois disso, só nas TRANSIÇÕES de
+  // `canType`: habilitado→desabilitado com o foco no composer (ou perdido no
+  // `BODY`) leva ao `aside`; desabilitado→habilitado com o foco no `aside`
+  // ou perdido no `BODY` leva ao composer. Foco em qualquer outro lugar (outro overlay) nunca é
+  // roubado. Fechar devolve o foco ao botão do cabeçalho (`AboutDialog`).
+  let focusSettled = false;
+  let focusScheduled = false;
+  let previousCanType: boolean | undefined;
+  let latest: { root: HTMLElement; field: HTMLTextAreaElement; can: boolean } | undefined;
   createEffect(
-    () => asideEl() !== undefined,
-    () => {
-      queueMicrotask(() => {
-        const el = asideEl();
-        if (!el || asideFocused || el.contains(document.activeElement)) return;
-        asideFocused = true;
-        el.focus();
-      });
-    },
-  );
-  // Quando o status chega `available`, o foco passa ao composer SÓ se ainda
-  // estiver no `aside` (não rouba se o usuário levou o foco para outro lado).
-  let composerFocused = false;
-  createEffect(
-    () => canType() && composer() !== undefined,
-    (ready) => {
-      if (!ready || composerFocused) return;
-      if (document.activeElement !== asideEl()) return;
-      composerFocused = true;
-      composer()?.focus();
+    () => ({ root: asideEl(), field: composer(), can: canType() }),
+    ({ root, field, can }) => {
+      if (!root || !field) return;
+      latest = { root, field, can };
+      const wasCan = previousCanType;
+      previousCanType = can;
+      if (!focusSettled) {
+        if (focusScheduled) return;
+        focusScheduled = true;
+        queueMicrotask(() => {
+          focusSettled = true;
+          if (!latest || latest.root.contains(document.activeElement)) return;
+          (latest.can ? latest.field : latest.root).focus();
+        });
+        return;
+      }
+      if (wasCan === can) return;
+      const active = document.activeElement;
+      if (!can) {
+        if (active === field || active === document.body || active === null) root.focus();
+      } else if (active === root || active === document.body || active === null) {
+        // Também o foco perdido no `BODY` (ex.: Parar, cujo botão some).
+        field.focus();
+      }
     },
   );
   onSettled(() => () => props.returnFocusTo?.focus());
@@ -133,8 +142,10 @@ export function AssistantPanel(props: {
   const submit = () => {
     const text = draft();
     if (!canSubmit()) return;
+    // Recusado (trava ocupada, ex.: segundo Enter no mesmo tick): o rascunho
+    // fica no composer; só um envio aceito o limpa.
+    if (!thread.send(text, props.scope ?? null)) return;
     setDraft("");
-    thread.send(text, props.scope ?? null);
   };
 
   return (

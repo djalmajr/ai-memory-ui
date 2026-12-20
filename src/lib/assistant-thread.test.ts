@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authMe, refreshTier, setAuthMe, signOut } from "~/lib/auth";
+import { authMe, refreshTier, setAuthMe, signOut, tier } from "~/lib/auth";
 import {
   TURN_MAX_MESSAGES,
   buildTurnMessages,
@@ -30,11 +30,16 @@ const h = vi.hoisted(() => ({
   lastInit: undefined as RequestInit | undefined,
   signals: [] as AbortSignal[],
   turnCount: 0,
+  bodies: [] as string[],
   authMe: null as FakeAuthMe | null,
   abortKillsStream: true,
   mode: "stream" as "stream" | "network" | "http",
   httpStatus: 503,
   httpMessage: "assistant unavailable",
+  // E4a-2: portões para segurar `/auth/me` e a resposta do turno no meio do
+  // voo (promessas que o teste resolve/rejeita quando quer).
+  authGates: [] as Promise<void>[],
+  turnGates: [] as Promise<Response | void>[],
 }));
 
 vi.stubGlobal(
@@ -42,6 +47,8 @@ vi.stubGlobal(
   vi.fn(async (url: string, init?: RequestInit) => {
     const target = String(url);
     if (target.endsWith("/auth/me")) {
+      const gate = h.authGates.shift();
+      if (gate) await gate;
       return new Response(JSON.stringify(h.authMe), {
         headers: { "Content-Type": "application/json" },
         status: 200,
@@ -52,6 +59,12 @@ vi.stubGlobal(
     }
     h.lastInit = init;
     h.turnCount += 1;
+    h.bodies.push(String(init?.body));
+    const turnGate = h.turnGates.shift();
+    if (turnGate) {
+      const held = await turnGate;
+      if (held) return held;
+    }
     if (h.mode === "network") throw new TypeError("Failed to fetch");
     if (h.mode === "http") {
       return new Response(JSON.stringify({ error: h.httpMessage }), { status: h.httpStatus });
@@ -107,6 +120,9 @@ async function settle(times = 12): Promise<void> {
 }
 
 beforeEach(() => {
+  // O estado de autenticação do app é de módulo: cada teste começa sem
+  // identidade mostrada (a checagem pré-envio compara com `authMe`).
+  setAuthMe(null);
   clearAssistant();
   flush();
   h.controller = undefined;
@@ -114,6 +130,9 @@ beforeEach(() => {
   h.lastInit = undefined;
   h.signals = [];
   h.turnCount = 0;
+  h.bodies = [];
+  h.authGates = [];
+  h.turnGates = [];
   h.authMe = USER_A;
   h.abortKillsStream = true;
   h.mode = "stream";
@@ -438,6 +457,8 @@ describe("assistente: identidade conferida a cada envio (correção 2)", () => {
   });
 
   it("sem sessão (/auth/me null): limpa e o envio não sai", async () => {
+    await refreshTier(); // o app mostra a identidade (a troca para null limpa pelo gancho)
+    flush();
     thread.send("private conversation", null);
     await settle();
     h.authMe = null;
@@ -495,5 +516,294 @@ describe("assistente: identidade conferida a cada envio (correção 2)", () => {
     pushAt(0, 'event: delta\ndata: {"text":"STALE"}');
     await settle();
     expect(thread.messages().at(-1)?.text).toBe("first-");
+  });
+});
+
+/** Portão: `open()` libera a promessa que o fetch falso está segurando. */
+function gate<T = void>() {
+  let open!: (value: T) => void;
+  let fail!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolve, reject) => {
+    open = resolve;
+    fail = reject;
+  });
+  return { promise, open, fail };
+}
+
+describe("E4a-2 F1: geração — Limpar, troca de identidade e 401 invalidam envios pendentes", () => {
+  const BOB = { ...USER_A, username: "bob", name: "Bob" };
+
+  it("Limpar com o /auth/me pendente: nenhum POST sai", async () => {
+    const auth = gate();
+    h.authGates.push(auth.promise);
+    expect(thread.send("private from A", null)).toBe(true);
+    thread.clear();
+    auth.open();
+    await settle();
+
+    expect(h.turnCount, "nenhum POST depois de Limpar").toBe(0);
+    expect(thread.messages()).toEqual([]);
+    expect(thread.streaming()).toBe(false);
+    expect(thread.notice(), "continuação velha não escreve aviso").toBeNull();
+  });
+
+  it("Limpar com o /auth/me pendente e histórico existente: nenhum segundo POST", async () => {
+    thread.send("first", null);
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(thread.messages()).toHaveLength(2);
+
+    const auth = gate();
+    h.authGates.push(auth.promise);
+    thread.send("second", null);
+    thread.clear();
+    auth.open();
+    await settle();
+
+    expect(h.turnCount, "o segundo envio morreu com Limpar").toBe(1);
+    expect(thread.messages(), "o histórico não renasce").toEqual([]);
+  });
+
+  it("logout e login como B com o /auth/me pendente: nenhum POST leva o texto de A", async () => {
+    await refreshTier();
+    flush();
+    const auth = gate();
+    h.authGates.push(auth.promise);
+    thread.send("private from A", null);
+    await signOut();
+    h.authMe = BOB;
+    await refreshTier(); // login de B: gancho de identidade
+    flush();
+    auth.open();
+    await settle();
+
+    expect(h.turnCount).toBe(0);
+    expect(h.bodies.join("")).not.toContain("private from A");
+    expect(thread.messages()).toEqual([]);
+
+    // Controle: o próximo envio, já como B, sai limpo.
+    thread.send("question from B", null);
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(JSON.parse(h.bodies[0]).messages).toEqual([{ role: "user", text: "question from B" }]);
+  });
+
+  it("a continuação velha não solta a trava de um envio novo", async () => {
+    const stale = gate();
+    h.authGates.push(stale.promise);
+    thread.send("old", null);
+    thread.clear();
+    expect(thread.send("new", null), "Limpar soltou a trava").toBe(true);
+    await settle();
+    expect(h.turnCount).toBe(1);
+
+    stale.open(); // a checagem velha volta com a trava já nas mãos do envio novo
+    await settle();
+    expect(h.turnCount, "a velha não envia").toBe(1);
+    expect(thread.streaming(), "a velha não desliga o stream do novo").toBe(true);
+    expect(thread.send("third", null), "a trava continua tomada pelo novo").toBe(false);
+  });
+
+  it("falha do /auth/me depois de Limpar: sem aviso check_failed", async () => {
+    const auth = gate();
+    h.authGates.push(auth.promise.then(() => Promise.reject(new Error("network down"))));
+    thread.send("x", null);
+    thread.clear();
+    auth.open();
+    await settle();
+    expect(thread.notice()).toBeNull();
+    expect(h.turnCount).toBe(0);
+  });
+
+  it("Limpar com a resposta do turno em voo: a resposta velha não escreve nada", async () => {
+    const response = gate<Response>();
+    h.turnGates.push(response.promise);
+    thread.send("first", null);
+    await settle();
+    expect(h.turnCount, "POST já saiu").toBe(1);
+    thread.clear();
+    response.open(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(encoder.encode(sse('event: delta\ndata: {"text":"STALE"}')));
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+    await settle();
+    expect(thread.messages()).toEqual([]);
+  });
+
+  it("401 de um turno já invalidado não derruba a autenticação nem a conversa nova", async () => {
+    h.authMe = USER_A;
+    await refreshTier();
+    flush();
+    const response = gate<Response>();
+    h.turnGates.push(response.promise);
+    thread.send("old", null);
+    await settle();
+    thread.clear();
+    thread.send("new", null);
+    await settle();
+    expect(h.turnCount).toBe(2);
+
+    response.open(new Response(JSON.stringify({ error: "auth required" }), { status: 401 }));
+    await settle();
+    flush();
+    expect(authMe()?.username, "401 velho não chama setAuthMe(null)").toBe("ana");
+    expect(thread.messages().at(0)?.text, "conversa nova intacta").toBe("new");
+  });
+
+  it("falha de rede de um turno invalidado não escreve erro na conversa nova", async () => {
+    const response = gate<Response>();
+    h.turnGates.push(response.promise);
+    thread.send("old", null);
+    await settle();
+    thread.clear();
+    thread.send("new", null);
+    await settle();
+
+    response.fail(new TypeError("Failed to fetch"));
+    await settle();
+    expect(thread.messages().at(-1)?.error ?? null, "erro velho não vaza").toBeNull();
+    expect(thread.streaming(), "stream novo segue vivo").toBe(true);
+  });
+
+  it("leitura do stream depois de Limpar: o evento velho de um stream vivo não escreve", async () => {
+    h.abortKillsStream = false;
+    thread.send("first", null);
+    await settle();
+    pushAt(0, 'event: delta\ndata: {"text":"antes"}');
+    await settle();
+    thread.clear();
+    pushAt(0, 'event: delta\ndata: {"text":"STALE"}');
+    await settle();
+    expect(thread.messages()).toEqual([]);
+  });
+});
+
+describe("E4a-2 F2: a checagem pré-envio sincroniza o estado de autenticação", () => {
+  const BOB = { ...USER_A, username: "bob", name: "Bob" };
+
+  async function signedInAsAna(): Promise<void> {
+    h.authMe = USER_A;
+    await refreshTier();
+    flush();
+    expect(authMe()?.username).toBe("ana");
+  }
+
+  it("401 na checagem: setAuthMe(null) — o app reflete o servidor, sem POST", async () => {
+    await signedInAsAna();
+    h.authMe = null;
+    thread.send("next", null);
+    await settle();
+    expect(authMe()).toBeNull();
+    expect(h.turnCount).toBe(0);
+    expect(thread.streaming()).toBe(false);
+  });
+
+  it("must_change_password: setAuthMe(me) — o app reflete a troca de senha obrigatória", async () => {
+    await signedInAsAna();
+    h.authMe = { ...USER_A, must_change_password: true };
+    thread.send("next", null);
+    await settle();
+    expect(authMe()?.must_change_password).toBe(true);
+    expect(h.turnCount).toBe(0);
+    expect(thread.notice()).toBe("session_changed");
+  });
+
+  it("outro usuário na checagem: setAuthMe(me) — o app passa a Bob, o aviso aparece e nada sai", async () => {
+    await signedInAsAna();
+    thread.send("private conversation", null);
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+
+    h.authMe = BOB;
+    thread.send("next", null);
+    await settle();
+    expect(authMe()?.username).toBe("bob");
+    expect(h.turnCount).toBe(1);
+    expect(thread.messages()).toEqual([]);
+    expect(thread.notice(), "o aviso sobrevive à segunda limpeza").toBe("session_changed");
+    expect(thread.streaming()).toBe(false);
+  });
+});
+
+describe("E4a-2 F3: trava e rascunho", () => {
+  it("send devolve false quando a trava está ocupada e true quando aceita", async () => {
+    const auth = gate();
+    h.authGates.push(auth.promise);
+    expect(thread.send("one", null)).toBe(true);
+    flush();
+    expect(thread.streaming(), "streaming cobre a checagem").toBe(true);
+    expect(thread.send("two", null)).toBe(false);
+    auth.open();
+    await settle();
+    expect(h.turnCount).toBe(1);
+  });
+});
+
+describe("E4a-2 complemento Q1/Q2: tier e identidade diferente da mostrada", () => {
+  const BOB = { ...USER_A, username: "bob", name: "Bob" };
+
+  async function signedInAsAna(): Promise<void> {
+    h.authMe = USER_A;
+    await refreshTier();
+    flush();
+    expect(authMe()?.username).toBe("ana");
+    expect(tier()).toBe("user");
+  }
+
+  it("Q1: 401 na checagem pré-envio leva o tier a unauthenticated (redireciona ao login)", async () => {
+    await signedInAsAna();
+    h.authMe = null;
+    thread.send("next", null);
+    await settle();
+    expect(authMe()).toBeNull();
+    expect(tier(), "o tier reflete o servidor, como numa sessão expirada").toBe("unauthenticated");
+    expect(h.turnCount).toBe(0);
+  });
+
+  it("Q1: must_change_password na checagem pré-envio leva o tier a must-change-password", async () => {
+    await signedInAsAna();
+    h.authMe = { ...USER_A, must_change_password: true };
+    thread.send("next", null);
+    await settle();
+    expect(tier(), "o app vai à troca de senha").toBe("must-change-password");
+    expect(authMe()?.must_change_password).toBe(true);
+    expect(h.turnCount).toBe(0);
+  });
+
+  it("Q2: conversa vazia e /auth/me de outra identidade que a mostrada: troca, aviso, nada sai", async () => {
+    await signedInAsAna();
+    expect(thread.messages()).toEqual([]);
+    h.authMe = BOB; // o cookie mudou em outra aba; esta aba ainda mostra Ana
+    thread.send("primeira de Bob", null);
+    await settle();
+    expect(h.turnCount, "o envio não sai").toBe(0);
+    expect(authMe()?.username, "o app passa a mostrar Bob").toBe("bob");
+    expect(thread.notice()).toBe("session_changed");
+    expect(thread.messages()).toEqual([]);
+    expect(thread.streaming()).toBe(false);
+
+    // Reenvio já vendo a identidade certa: sai e limpa o aviso.
+    thread.send("primeira de Bob", null);
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(JSON.parse(h.bodies[0]).messages).toEqual([{ role: "user", text: "primeira de Bob" }]);
+    expect(thread.notice()).toBeNull();
+  });
+
+  it("Q2: identidade igual à mostrada não é troca (controle)", async () => {
+    await signedInAsAna();
+    thread.send("oi", null);
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(thread.notice()).toBeNull();
   });
 });
