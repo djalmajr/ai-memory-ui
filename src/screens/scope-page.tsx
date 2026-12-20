@@ -614,6 +614,9 @@ function RestoreDialog(props: {
           <DataGrid
             empty={t(() => m.page_restore_empty())}
             persistKey={`scope-checkpoints:${props.workspace}/${props.project}`}
+            // Layout fixo: sem ele o `truncate` do resumo não limita a coluna, e um
+            // resumo longo alarga a tabela e abre scroll horizontal no diálogo.
+            tableClass="table-fixed"
             items={checkpoints$.data ?? []}
             scrollClass="max-h-[calc(85vh-16rem)]"
             columns={[
