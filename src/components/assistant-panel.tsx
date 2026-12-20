@@ -238,38 +238,38 @@ export function AssistantPanel(props: {
           <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-1">
             <Show
               fallback={
-                <For each={thread.messages()}>
+                <For each={thread.messages()} keyed={(message) => message.id}>
                   {(message) => (
-                    <div class="flex flex-col gap-1.5" data-role={message.role}>
-                      <Show when={message.role === "user"}>
+                    <div class="flex flex-col gap-1.5" data-role={message().role}>
+                      <Show when={message().role === "user"}>
                         <div class="self-end rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap">
-                          {message.text}
+                          {message().text}
                         </div>
                       </Show>
-                      <Show when={message.role === "assistant"}>
-                        <For each={message.steps ?? []}>
+                      <Show when={message().role === "assistant"}>
+                        <For each={message().steps ?? []}>
                           {(step) => (
                             <p class="text-xs text-muted-foreground">{step.summary}</p>
                           )}
                         </For>
-                        <For each={message.proposals ?? []}>
+                        <For each={message().proposals ?? []} keyed={(proposal) => proposal.id}>
                           {(proposal) => (
                             <AssistantProposal
-                              proposal={proposal}
+                              proposal={proposal()}
                               scope={props.scope ?? null}
                               onAskAgain={askAgain}
                             />
                           )}
                         </For>
-                        <Show when={message.text !== ""}>
-                          <AssistantMarkdown scope={props.scope ?? null} source={message.text} />
+                        <Show when={message().text !== ""}>
+                          <AssistantMarkdown scope={props.scope ?? null} source={message().text} />
                         </Show>
-                        <Show when={(message.citations?.length ?? 0) > 0}>
+                        <Show when={(message().citations?.length ?? 0) > 0}>
                           <div class="flex flex-col gap-0.5">
                             <span class="text-xs font-medium text-muted-foreground">
                               {t(() => m.assistant_citations())}
                             </span>
-                            <For each={message.citations ?? []}>
+                            <For each={message().citations ?? []}>
                               {(citation) => (
                                 <Link
                                   class="truncate text-xs text-primary hover:underline"
@@ -286,7 +286,7 @@ export function AssistantPanel(props: {
                             </For>
                           </div>
                         </Show>
-                        <Show when={message.error}>
+                        <Show when={message().error}>
                           {(text) => (
                             <p class="text-sm text-destructive" role="alert">
                               {text()}

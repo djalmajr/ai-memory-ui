@@ -299,6 +299,28 @@ describe("assistant-thread: estado da conversa", () => {
     expect(thread.messages().at(-1)?.proposals ?? []).toEqual([]);
   });
 
+  it("transição não-failed remove o erro antigo da proposta", async () => {
+    thread.send("oi", SCOPE);
+    await settle();
+    const payload = {
+      id: "proposal-error",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# X", create_only: true },
+    };
+    push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+    await settle();
+    thread.setProposalStatus(payload.id, "failed", { status: 500, code: "internal_error" });
+    await settle();
+    expect(thread.messages()[1]?.proposals?.[0]?.error?.status).toBe(500);
+    thread.setProposalStatus(payload.id, "pending");
+    await settle();
+    expect(thread.messages()[1]?.proposals?.[0]?.error).toBeUndefined();
+  });
+
   it("falha de rede marca a mensagem e libera o composer", async () => {
     h.mode = "network";
     thread.send("oi", SCOPE);

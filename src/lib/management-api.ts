@@ -93,17 +93,10 @@ type ManagementError = ApiError & { code?: string; detail?: string };
 export function isManagementRouteMissing(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status !== 404) return false;
   const managementError = error as ManagementError;
-  const text = [error.message, managementError.code, managementError.detail]
-    .filter((value): value is string => typeof value === "string")
-    .join(" ")
-    .toLowerCase();
+  // Só o code JSON do engine distingue "recurso inexistente" de rota
+  // ausente. Texto livre de proxy não deve mudar o comportamento antigo.
+  if (managementError.code === "not_found") return false;
   if (SCOPE_NOT_FOUND_MESSAGES.has(error.message)) return false;
-  if (
-    text.includes("not_found") ||
-    /project not found or not readable|page(?:\s+'[^']*'?)?\s+not found|page not found/.test(text)
-  ) {
-    return false;
-  }
   return true;
 }
 

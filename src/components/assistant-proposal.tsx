@@ -67,7 +67,6 @@ export function AssistantProposal(props: AssistantProposalProps) {
     props.proposal.error ?? null,
   );
   const [dialog, setDialog] = createSignal<"confirm" | "name" | null>(null);
-  let confirmButton: HTMLButtonElement | undefined;
   let card: HTMLDivElement | undefined;
 
   // O thread é a fonte entre renderizações; o espelho local mantém o cartão
@@ -93,7 +92,17 @@ export function AssistantProposal(props: AssistantProposalProps) {
 
   const closeDialog = () => {
     setDialog(null);
-    queueMicrotask(() => (confirmButton ?? card)?.focus());
+    queueMicrotask(() => {
+      const root = card;
+      if (!root?.isConnected) return;
+      // O botão de Confirmar pode ter saído com running/done. Foca o primeiro
+      // controle ainda montado; se não houver, o próprio cartão está focável.
+      const target =
+        root.querySelector<HTMLElement>("button:not([disabled])") ??
+        root.querySelector<HTMLElement>("a[href]") ??
+        root;
+      target.focus();
+    });
   };
 
   const run = exclusive(async () => {
@@ -150,9 +159,10 @@ export function AssistantProposal(props: AssistantProposalProps) {
   };
 
   const pageExists = () =>
-    status() === "done" ||
-    props.proposal.action !== "write_page" ||
-    props.proposal.body.create_only !== true;
+    (props.proposal.action !== "delete_page" || status() !== "done") &&
+    (status() === "done" ||
+      props.proposal.action !== "write_page" ||
+      props.proposal.body.create_only !== true);
 
   const edits = () => {
     const value = props.proposal.body.edits;
@@ -166,7 +176,9 @@ export function AssistantProposal(props: AssistantProposalProps) {
     if (current.routeMissing) return t(() => m.assistant_proposal_route_missing());
     switch (current.status) {
       case 403:
-        return t(() => m.assistant_proposal_error_no_write());
+        return current.code === "no_write_access"
+          ? t(() => m.assistant_proposal_error_no_write())
+          : t(() => m.assistant_proposal_error_generic());
       case 409:
         return t(() => m.assistant_proposal_error_conflict());
       case 422:
@@ -190,6 +202,7 @@ export function AssistantProposal(props: AssistantProposalProps) {
           card = element;
         }}
         class="flex flex-col gap-2 rounded-lg border border-hairline bg-card p-3"
+        tabindex="-1"
         data-proposal-id={props.proposal.id}
         data-status={status()}
       >
@@ -272,9 +285,6 @@ export function AssistantProposal(props: AssistantProposalProps) {
         <Show when={status() === "pending" || status() === "running"}>
           <div class="flex gap-2">
             <Button
-              ref={(element) => {
-                confirmButton = element;
-              }}
               disabled={status() === "running"}
               onClick={openDialog}
               size="sm"

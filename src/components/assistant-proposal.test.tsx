@@ -262,6 +262,7 @@ describe("assistant proposal cards", () => {
   it("shows localized errors and only offers retry where it makes sense", async () => {
     const cases = [
       { status: 403, error: "no_write_access", text: "you do not have write access here", retry: false },
+      { status: 403, error: "csrf", text: "generic error", retry: false },
       { status: 409, error: "conflict", text: "the page changed since the proposal", retry: false },
       { status: 422, error: "rejected", text: "refused by the admission policy", retry: false },
       { status: 404, error: "not_found", text: "project or page not found", retry: false },

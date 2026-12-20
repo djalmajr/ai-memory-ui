@@ -46,6 +46,8 @@ export interface ThreadProposal extends AssistantProposal {
 }
 
 export interface ThreadMessage {
+  /** Identidade estável da linha; mantém o `<For>` do painel durante updates. */
+  id?: string;
   role: "user" | "assistant";
   text: string;
   /** Passos (`step`) vistos enquanto a resposta do assistente é montada. */
@@ -64,6 +66,7 @@ const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
  * velho pelo sinal. O espelho é atualizado síncrono em toda escrita e é dele
  * que o payload do turno sai. */
 let latestMessages: ThreadMessage[] = [];
+let messageSequence = 0;
 const [streaming, setStreaming] = createSignal(false);
 /** Aviso i18n do painel quando o envio detecta troca de identidade ou falha
  * na checagem (`null` = sem aviso). */
@@ -100,8 +103,13 @@ function endTurn(turn: AbortController | undefined): void {
 
 /** Única escrita das mensagens: sinal (UI) + espelho plano (payload/F5). */
 function writeMessages(next: ThreadMessage[]): void {
-  latestMessages = next;
-  setMessages(next);
+  // IDs estáveis mantêm a linha do painel durante deltas e mudanças de
+  // proposals; mensagens criadas pelos testes antigos ganham id aqui.
+  const withIds = next.map((message) =>
+    message.id ? message : { ...message, id: `message-${++messageSequence}` },
+  );
+  latestMessages = withIds;
+  setMessages(withIds);
 }
 
 /** Apaga a conversa de forma SÍNCRONA: invalida a geração, aborta o turno,

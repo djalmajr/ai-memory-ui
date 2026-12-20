@@ -161,6 +161,42 @@ describe("parser SSE (fio do turno)", () => {
     ]);
   });
 
+  it("proposal com body array vira unknown", () => {
+    const payload = {
+      id: "p-array",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "array",
+      body: [],
+    };
+    const wire = ["event: proposal", `data: ${JSON.stringify(payload)}`, "", ""].join(
+      String.fromCharCode(10),
+    );
+    expect(parse([wire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+    ]);
+  });
+
+  it("proposal com body null vira unknown", () => {
+    const payload = {
+      id: "p-null",
+      action: "delete_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "null",
+      body: null,
+    };
+    const wire = ["event: proposal", `data: ${JSON.stringify(payload)}`, "", ""].join(
+      String.fromCharCode(10),
+    );
+    expect(parse([wire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+    ]);
+  });
+
   it("payload fora do contrato vira unknown em vez de quebrar", () => {
     expect(parse(["event: delta\ndata: não-json\n\n"])).toEqual([
       { type: "unknown", event: "delta", data: "não-json" },
