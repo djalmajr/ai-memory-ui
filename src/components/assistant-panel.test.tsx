@@ -493,6 +493,39 @@ describe("assistant-panel: streaming da resposta", () => {
     ).toBe(payload.path);
   });
 
+  it("F7: Descartar em pending e em failed deixa o foco no cartão, dentro do painel", async () => {
+    const m = mountPanel();
+    await settle();
+    const base = {
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    const pending = await mountProposal(m, { ...base, id: "f7-dismiss-pending" });
+    buttonByText(pending, "Discard")!.focus();
+    buttonByText(pending, "Discard")!.click();
+    await settle();
+    expect(pending.getAttribute("data-status")).toBe("dismissed");
+    expect(document.activeElement).toBe(pending);
+
+    const failed = await mountProposal(m, { ...base, id: "f7-dismiss-failed" });
+    h.managementStatus = 500;
+    buttonByText(failed, "Confirm")!.click();
+    await settle();
+    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
+    buttonByText(dialog, "Confirm")!.click();
+    await settle();
+    expect(failed.getAttribute("data-status")).toBe("failed");
+    buttonByText(failed, "Discard")!.focus();
+    buttonByText(failed, "Discard")!.click();
+    await settle();
+    expect(failed.getAttribute("data-status")).toBe("dismissed");
+    expect(document.activeElement).toBe(failed);
+  });
+
   it("E4: delete concluído não mostra link para a página apagada", async () => {
     const m = mountPanel();
     await settle();

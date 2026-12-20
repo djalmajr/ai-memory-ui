@@ -138,6 +138,11 @@ export function AssistantProposal(props: AssistantProposalProps) {
     setFailure(null);
     if (props.onDismiss) props.onDismiss(props.proposal.id);
     else thread.dismissProposal(props.proposal.id);
+    // O botão Descartar sai com o status; o cartão (tabindex -1) segura o foco
+    // para o Esc e o Tab continuarem dentro do painel.
+    queueMicrotask(() => {
+      if (card?.isConnected) card.focus();
+    });
   };
 
   const retry = () => {
