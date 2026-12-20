@@ -281,12 +281,35 @@ md.inline.ruler.before("link", "wikilink", (state, silent) => {
   return true;
 });
 
+// Allowlist de esquemas de link (E4a): a resposta do assistente é markdown de
+// modelo — entrada não confiável. Só `http:`, `https:`, `mailto:`, relativos
+// (incluindo `/raiz` e `#âncora`) e as rotas internas reescritas abaixo
+// passam. `javascript:`, `data:`, `vbscript:` e esquema desconhecido (`ftp:`,
+// …) perdem o href e viram texto puro. O navegador normaliza espaços e
+// caracteres de controle dentro de URLs, então a sonda os remove antes de
+// ler o esquema (nega o bypass `java\nscript:`).
+const LINK_SAFE_SCHEME = /^(?:https?|mailto):/i;
+
+export function isSafeLinkHref(href: string): boolean {
+  const probe = href.replace(/[\u0000-\u0020]/g, "");
+  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.exec(probe);
+  if (!scheme) return true; // relativo: `/path`, `#âncora`, `./x.md`.
+  return LINK_SAFE_SCHEME.test(probe);
+}
+
 // Links http(s) abrem em nova aba com rel seguro; relativos (.md internos) ficam.
 const defaultLinkOpen =
   md.renderer.rules.link_open ??
   ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   const href = tokens[idx].attrGet("href") ?? "";
+  if (!isSafeLinkHref(href)) {
+    // Esquema fora da allowlist: sem href, o âncora é texto. O Token do
+    // markdown-it não tem `attrDelete`: splice no array de atributos.
+    const hrefIndex = tokens[idx].attrIndex("href");
+    if (hrefIndex >= 0) tokens[idx].attrs?.splice(hrefIndex, 1);
+    return self.renderToken(tokens, idx, options);
+  }
   if (/^https?:\/\//i.test(href)) {
     tokens[idx].attrSet("target", "_blank");
     tokens[idx].attrSet("rel", "noreferrer noopener");

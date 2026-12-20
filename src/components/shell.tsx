@@ -31,6 +31,8 @@ import { For, Show, createMemo, createSignal, onCleanup, onSettled } from "solid
 import { Portal, type JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
+import { assistantStatus } from "~/lib/assistant-api";
+import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
 import { Button } from "~/components/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
@@ -689,6 +691,17 @@ export function Shell(props: ShellProps) {
   // atalho ⌘K, em vez de cada tela montar a própria paleta.
   const search = useShellSearch();
   const [mobileNavOpen, setMobileNavOpen] = createSignal(false);
+  // Assistente (E4a): o status decide se o botão aparece — um engine sem a
+  // rota `/assistant/*` (404) não oferece o painel; `available: false` é
+  // decisão do painel (avisa e trava o envio). O botão vive na área de ações
+  // do cabeçalho, presente em toda tela.
+  const assistantStatusQuery = useQuery(() => ({
+    queryFn: assistantStatus,
+    queryKey: ["assistant", "status"],
+    retry: false,
+  }));
+  const [assistantOpen, setAssistantOpen] = createSignal(false);
+  let assistantButton: HTMLButtonElement | undefined;
   // Registered in the component body, not in `onSettled`: that hook waits for
   // the shell's queries to settle, and a keypress before then was lost.
   const closeMobileNav = (event: KeyboardEvent) => {
@@ -797,6 +810,22 @@ export function Shell(props: ShellProps) {
               <Show when={props.actions}>
                 <div class="flex items-center gap-2 text-xs text-muted-foreground">{props.actions}</div>
               </Show>
+              <Show when={!assistantRouteMissing(assistantStatusQuery.error)}>
+                <Tooltip content={t(() => m.assistant_toggle())} side="bottom">
+                  <button
+                    aria-expanded={assistantOpen() ? "true" : "false"}
+                    aria-label={t(() => m.assistant_toggle())}
+                    class="rounded-md p-1.5 text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
+                    ref={(element) => {
+                      assistantButton = element;
+                    }}
+                    type="button"
+                    onClick={() => setAssistantOpen((value) => !value)}
+                  >
+                    <Brain size={16} />
+                  </button>
+                </Tooltip>
+              </Show>
               <div class="flex items-center gap-0.5">
                 <LanguageSwitcher />
                 <ThemeToggle />
@@ -822,6 +851,13 @@ export function Shell(props: ShellProps) {
 
       {/* Overlay: último filho do artboard, fora do card — como no protótipo. */}
       {search.palette()}
+      <Show when={assistantOpen() && !assistantRouteMissing(assistantStatusQuery.error)}>
+        <AssistantPanel
+          onClose={() => setAssistantOpen(false)}
+          returnFocusTo={assistantButton ?? null}
+          scope={props.level === "scope" ? (props.scope ?? null) : null}
+        />
+      </Show>
     </div>
   );
 }

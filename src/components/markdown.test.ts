@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { renderMarkdown, resolveRelativeDocLink, resolveWikilink } from "./markdown";
+import { isSafeLinkHref, renderMarkdown, resolveRelativeDocLink, resolveWikilink } from "./markdown";
 
 const ENV = { workspace: "default", project: "scratch", basePath: "" };
 
@@ -156,5 +156,47 @@ describe("renderMarkdown relative `.md` links", () => {
 
   it("rejects traversal past the project root", () => {
     expect(renderMarkdown("[x](../../etc/passwd.md)", PAGE_ENV)).toContain('href="../../etc/passwd.md"');
+  });
+});
+
+// E4a: a resposta do assistente é markdown de modelo (entrada não confiável).
+// Só http(s), mailto, relativos e as rotas internas reescritas passam; o
+// resto perde o href e vira texto.
+describe("allowlist de esquemas de link (Markdown)", () => {
+  it("[x](javascript:alert(1)) não gera href", () => {
+    const html = renderMarkdown("[x](javascript:alert(1))", ENV);
+    // O esquema pode aparecer como TEXTO literal; o que não pode é o link.
+    expect(html).not.toContain("href=");
+    expect(html).not.toContain("<a");
+  });
+
+  it("data:, vbscript: e esquemas desconhecidos (ftp:) perdem o href", () => {
+    expect(renderMarkdown("[x](data:text/html;base64,PHN2Zz4=)", ENV)).not.toContain("href=");
+    expect(renderMarkdown("[x](vbscript:msgbox(1))", ENV)).not.toContain("href=");
+    const ftp = renderMarkdown("[x](ftp://example.com/a)", ENV);
+    expect(ftp).not.toContain("href=");
+    expect(ftp).toContain(">x</a>"); // vira texto, sem href
+  });
+
+  it("http, https, mailto, relativos e âncoras seguem com href", () => {
+    expect(renderMarkdown("[a](https://example.com)", ENV)).toContain('href="https://example.com');
+    expect(renderMarkdown("[b](http://example.com)", ENV)).toContain('href="http://example.com');
+    expect(renderMarkdown("[c](mailto:a@b.c)", ENV)).toContain('href="mailto:a@b.c');
+    expect(renderMarkdown("[d](./y.md)", ENV)).toContain('href="./y.md"');
+    expect(renderMarkdown("[e](/abs/paths)", ENV)).toContain('href="/abs/paths"');
+    expect(renderMarkdown("[f](#sec)", ENV)).toContain('href="#sec"');
+  });
+
+  it("a sonda remove espaços/controles antes de ler o esquema (bypass java+quebra de linha+script:)", () => {
+    // O navegador normaliza espaços dentro de URLs: a sonda de `isSafeLinkHref`
+    // faz o mesmo antes de ler o esquema.
+    expect(isSafeLinkHref("java\nscript:alert(1)")).toBe(false);
+    expect(isSafeLinkHref("java\tscript:alert(1)")).toBe(false);
+    expect(isSafeLinkHref("JAVASCRIPT:alert(1)")).toBe(false);
+    expect(isSafeLinkHref("https://example.com")).toBe(true);
+    expect(isSafeLinkHref("mailto:a@b.c")).toBe(true);
+    expect(isSafeLinkHref("./x.md")).toBe(true);
+    expect(isSafeLinkHref("/s/default/scratch/pages/x.md")).toBe(true);
+    expect(isSafeLinkHref("#sec")).toBe(true);
   });
 });

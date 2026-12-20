@@ -913,5 +913,19 @@
   "graph_stats_one_link": "{projects} projetos · {links} ligação",
   "graph_stats_one": "{projects} projeto · {links} ligação",
   "graph_list_truncated_one": "Mostrando {shown} de {total} ligação — refine o filtro para ver o resto.",
-  "graph_minimap_title": "Minimapa do mapa de projetos"
+  "graph_minimap_title": "Minimapa do mapa de projetos",
+  "assistant_title": "Assistente",
+  "assistant_toggle": "Abrir o assistente",
+  "assistant_close": "Fechar",
+  "assistant_scope_project": "Neste projeto: {workspace}/{project}",
+  "assistant_scope_global": "Em tudo que você pode ler",
+  "assistant_empty": "Pergunte qualquer coisa sobre esta memória.",
+  "assistant_thinking": "Pensando…",
+  "assistant_citations": "Fontes",
+  "assistant_placeholder": "Pergunte sobre a memória…",
+  "assistant_send": "Enviar",
+  "assistant_stop": "Parar",
+  "assistant_clear": "Limpar conversa",
+  "assistant_unavailable": "O assistente não está configurado neste servidor.",
+  "assistant_status_error": "Não foi possível verificar o assistente neste servidor."
 }
