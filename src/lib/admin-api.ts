@@ -373,6 +373,19 @@ export function adminUpdateUser(
   }).then((r) => r.user);
 }
 
+const ADMIN_CREDENTIAL_NOT_FOUND_MESSAGES = new Set([
+  "credential not found",
+  "credential is revoked",
+]);
+
+/** distinguishing a missing PATCH route from a missing credential matters here. */
+export function isAdminRouteMissing(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 405) return true;
+  if (error.status !== 404) return false;
+  return !ADMIN_CREDENTIAL_NOT_FOUND_MESSAGES.has(error.message);
+}
+
 /* ---------- credenciais programáticas nativas (aim_) ---------- */
 
 export function adminApiCredentials(): Promise<ApiCredential[]> {
@@ -386,6 +399,20 @@ export function adminCreateApiCredential(input: {
   label: string;
 }): Promise<CreatedApiCredential> {
   return adminRequest<CreatedApiCredential>("/api-credentials", json(input));
+}
+
+export function adminRenameApiCredential(
+  id: string,
+  label: string,
+): Promise<{ credential: ApiCredential }> {
+  return adminRequest<{ credential: ApiCredential }>(
+    `/api-credentials/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label }),
+    },
+  );
 }
 
 export function adminRotateApiCredential(id: string): Promise<CreatedApiCredential> {

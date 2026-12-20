@@ -9,6 +9,7 @@ import {
   mySessionObservations,
   mySessions,
   purgeMySession,
+  renameMyCredential,
   revokeMyCredential,
 } from "~/lib/management-api";
 import { ApiError } from "~/lib/api";
@@ -71,6 +72,20 @@ describe("chaves próprias", () => {
     expect(lastUrl()).toBe("/management/v1/credentials");
     expect(lastInit().method).toBe("POST");
     expect(JSON.parse(lastInit().body as string)).toEqual({ label: "laptop" });
+  });
+
+  it("renameMyCredential faz PATCH com id escapado, corpo e CSRF", async () => {
+    document.cookie = "ai_memory_csrf=csrf-rename; path=/";
+    fetchMock.mockResolvedValueOnce(response({ id: "a/b", label: "new-label" }));
+    await expect(renameMyCredential("a/b", "new-label")).resolves.toEqual({
+      id: "a/b",
+      label: "new-label",
+    });
+    expect(lastUrl()).toBe("/management/v1/credentials/a%2Fb");
+    expect(lastInit().method).toBe("PATCH");
+    expect(lastInit().credentials).toBe("include");
+    expect(headers()["X-CSRF-Token"]).toBe("csrf-rename");
+    expect(JSON.parse(lastInit().body as string)).toEqual({ label: "new-label" });
   });
 
   it("revokeMyCredential faz POST em /credentials/{id}/revoke, com id escapado", async () => {
@@ -157,6 +172,7 @@ describe("isManagementRouteMissing (recurso desligado)", () => {
   it("404 genérico (rota ausente) conta como desligado", () => {
     expect(isManagementRouteMissing(new ApiError(404, "404 Not Found"))).toBe(true);
     expect(isManagementRouteMissing(new ApiError(404, "not found"))).toBe(true);
+    expect(isManagementRouteMissing(new ApiError(405, "Method Not Allowed"))).toBe(true);
   });
 
   it("404 com error de escopo NÃO conta como desligado (vira erro comum)", () => {

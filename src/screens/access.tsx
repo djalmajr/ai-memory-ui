@@ -9,7 +9,7 @@ import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { CircleHelp, RefreshCw, Trash2 } from "~/components/icons";
+import { CircleHelp, Pencil, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
@@ -18,9 +18,11 @@ import { EmptyState } from "~/components/ui-bits";
 import {
   adminApiCredentials,
   adminCreateApiCredential,
+  adminRenameApiCredential,
   adminRevokeApiCredential,
   adminRotateApiCredential,
   adminUsers,
+  isAdminRouteMissing,
 } from "~/lib/admin-api";
 import type { AdminUser, ApiCredential, CreatedApiCredential } from "~/lib/admin-types";
 import { BASE_PATH } from "~/lib/base-path";
@@ -28,6 +30,7 @@ import {
   createMyCredential,
   isManagementRouteMissing,
   myCredentials,
+  renameMyCredential,
   revokeMyCredential,
   type MyCredential,
 } from "~/lib/management-api";
@@ -39,6 +42,7 @@ import * as m from "~/paraglide/messages";
 
 type Dialog =
   | { kind: "create" }
+  | { kind: "rename"; credential: ApiCredential }
   | { kind: "rotate"; credential: ApiCredential }
   | { kind: "delete"; credential: ApiCredential }
   | { kind: "secret"; label: string; token: string; source: "create" | "rotate" };
@@ -113,6 +117,7 @@ export function AccessScreen() {
 
 type MyDialog =
   | { kind: "create" }
+  | { kind: "rename"; credential: MyCredential }
   | { kind: "delete"; credential: MyCredential }
   | { kind: "secret"; label: string; token: string };
 
@@ -203,10 +208,21 @@ function MyKeysBody() {
             {
               id: "actions",
               label: t(() => m.table_actions()),
-              class: "w-12 text-right",
+              class: "w-[72px] text-right",
               hideable: false,
               cell: (cred) => (
-                <div class="flex justify-end">
+                <div class="flex justify-end gap-1">
+                  <Tooltip content={t(() => m.access_rename_action())}>
+                  <Button
+                    aria-label={t(() => m.access_rename_action())}
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setDialog({ kind: "rename", credential: cred })}
+                  >
+                    <Pencil size={16} />
+                  </Button>
+                  </Tooltip>
                   <Tooltip content={t(() => m.access_action_delete())}>
                   <Button
                     aria-label={t(() => m.access_action_delete())}
@@ -239,6 +255,25 @@ function MyKeysBody() {
         />
       </Show>
 
+      <Show when={dialog()?.kind === "rename" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<MyDialog, { kind: "rename" }>;
+          return (
+            <RenameCredentialDialog
+              credential={d.credential}
+              credentials={rows()}
+              rename={renameMyCredential}
+              isRouteMissing={isManagementRouteMissing}
+              onClose={() => setDialog(null)}
+              onRenamed={() => {
+                void credsQ.refetch();
+                setDialog(null);
+              }}
+            />
+          );
+        }}
+      </Show>
+
       <Show when={dialog()?.kind === "secret" ? dialog() : null}>
         {(current) => {
           const d = current() as Extract<MyDialog, { kind: "secret" }>;
@@ -264,6 +299,102 @@ function MyKeysBody() {
         }}
       </Show>
     </div>
+  );
+}
+
+export function RenameCredentialDialog(props: {
+  credential: { id: string; label: string; revoked_at?: number | null };
+  credentials: readonly { id: string; label: string; revoked_at?: number | null }[];
+  rename: (id: string, label: string) => Promise<unknown>;
+  isRouteMissing?: (error: unknown) => boolean;
+  onClose: () => void;
+  onRenamed: () => void;
+}) {
+  const [label, setLabel] = createSignal(props.credential.label);
+  const [pending, setPending] = createSignal(false);
+  const [formError, setFormError] = createSignal<string | null>(null);
+  const tooLong = () => label().trim().length > 128;
+  const unchanged = () => label().trim() === props.credential.label;
+  const duplicate = () =>
+    isDuplicateActiveLabel(
+      props.credentials
+        .filter((cred) => cred.id !== props.credential.id && cred.revoked_at == null)
+        .map((cred) => cred.label),
+      label(),
+    );
+
+  // Keep preventDefault outside the lock: a second submit in the same tick
+  // must not turn into a browser GET while the first request is in flight.
+  const submit = exclusive(async () => {
+    const next = label().trim();
+    if (unchanged()) {
+      props.onClose();
+      return;
+    }
+    if (!next || tooLong() || duplicate()) return;
+    setPending(true);
+    setFormError(null);
+    try {
+      await props.rename(props.credential.id, next);
+      props.onRenamed();
+    } catch (error) {
+      if (props.isRouteMissing?.(error)) {
+        setFormError(t(() => m.access_rename_unsupported()));
+      } else {
+        setFormError(engineErrorText(error));
+      }
+    } finally {
+      setPending(false);
+    }
+  });
+
+  return (
+    <Modal title={t(() => m.access_rename_title())} onClose={props.onClose} focusInput>
+      <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        <label class="flex flex-col gap-1.5">
+          <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
+          <Input
+            autofocus
+            autocomplete="off"
+            disabled={pending()}
+            placeholder={t(() => m.access_label_placeholder())}
+            value={label()}
+            onInput={(event) => setLabel(event.currentTarget.value)}
+          />
+          <Show
+            when={tooLong()}
+            fallback={<span class="text-xs text-muted-foreground">{t(() => m.access_self_label_hint())}</span>}
+          >
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_self_label_too_long())}
+            </span>
+          </Show>
+          <Show when={duplicate()}>
+            <span class="text-xs text-destructive" role="alert">
+              {t(() => m.access_label_duplicate())}
+            </span>
+          </Show>
+        </label>
+        <Show when={formError()}>
+          {(message) => (
+            <p class="text-xs text-destructive" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+        <div class="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="ghost" onClick={props.onClose}>
+            {t(() => m.users_cancel())}
+          </Button>
+          <Button
+            type="submit"
+            disabled={pending() || (!unchanged() && (label().trim().length === 0 || tooLong() || duplicate()))}
+          >
+            {t(() => m.access_rename_save())}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -541,10 +672,23 @@ export function AccessBody() {
             {
               id: "actions",
               label: t(() => m.table_actions()),
-              class: "w-[72px] text-right",
+              class: "w-[108px] text-right",
               hideable: false,
               cell: (cred) => (
                 <div class="flex justify-end gap-1">
+                  <Show when={canManageUsers(tier())}>
+                    <Tooltip content={t(() => m.access_rename_action())}>
+                    <Button
+                      aria-label={t(() => m.access_rename_action())}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setDialog({ kind: "rename", credential: cred })}
+                    >
+                      <Pencil size={16} />
+                    </Button>
+                    </Tooltip>
+                  </Show>
                   <Tooltip content={t(() => m.access_action_rotate())}>
                   <Button
                     aria-label={t(() => m.access_action_rotate())}
@@ -592,6 +736,25 @@ export function AccessBody() {
             });
           }}
         />
+      </Show>
+
+      <Show when={dialog()?.kind === "rename" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<Dialog, { kind: "rename" }>;
+          return (
+            <RenameCredentialDialog
+              credential={d.credential}
+              credentials={rows()}
+              rename={adminRenameApiCredential}
+              isRouteMissing={isAdminRouteMissing}
+              onClose={close}
+              onRenamed={() => {
+                void credsQ.refetch();
+                close();
+              }}
+            />
+          );
+        }}
       </Show>
 
       <Show when={dialog()?.kind === "rotate" ? dialog() : null}>
@@ -650,12 +813,18 @@ export function AccessBody() {
   );
 }
 
-function Modal(props: { title: string; onClose: () => void; children: JSX.Element }) {
+function Modal(props: {
+  title: string;
+  onClose: () => void;
+  children: JSX.Element;
+  focusInput?: boolean;
+}) {
   let dialog!: HTMLDivElement;
   const previousFocus =
     typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
   onSettled(() => {
-    dialog.focus();
+    const target = props.focusInput ? dialog.querySelector<HTMLInputElement>("input") : dialog;
+    target?.focus();
     return () => previousFocus?.focus();
   });
 

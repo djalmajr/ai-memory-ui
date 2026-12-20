@@ -24,6 +24,7 @@ import {
   adminPendingWrites,
   adminPurgeProject,
   adminPurgeSession,
+  adminRenameApiCredential,
   adminReorg,
   adminResetUserPassword,
   adminRestorePage,
@@ -36,6 +37,7 @@ import {
   adminUsers,
   adminWritePage,
   createCompactPoll,
+  isAdminRouteMissing,
   elapsedSince,
   formatApproxDuration,
   formatElapsed,
@@ -247,6 +249,18 @@ describe("operações de credenciais de API (aim_)", () => {
     });
   });
 
+  it("adminRenameApiCredential envia PATCH com id escapado, corpo e CSRF", async () => {
+    document.cookie = "ai_memory_csrf=csrf-admin-rename; path=/";
+    const credential = { id: "a/b", label: "new-label" };
+    fetchMock.mockResolvedValueOnce(response({ credential }));
+    await expect(adminRenameApiCredential("a/b", "new-label")).resolves.toEqual({ credential });
+    expect(lastUrl()).toBe("/admin/api-credentials/a%2Fb");
+    expect(lastInit().method).toBe("PATCH");
+    expect(lastInit().credentials).toBe("include");
+    expect((lastInit().headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-admin-rename");
+    expect(JSON.parse(lastInit().body as string)).toEqual({ label: "new-label" });
+  });
+
   it("adminRotateApiCredential chama /rotate", async () => {
     fetchMock.mockResolvedValueOnce(
       response({
@@ -257,6 +271,14 @@ describe("operações de credenciais de API (aim_)", () => {
     const result = await adminRotateApiCredential("c1");
     expect(result.token).toBe("aim_rotated_token_67890");
     expect(lastUrl()).toBe("/admin/api-credentials/c1/rotate");
+  });
+
+  it("isAdminRouteMissing distingue rota ausente de credential not found", () => {
+    expect(isAdminRouteMissing(new ApiError(404, "404 Not Found"))).toBe(true);
+    expect(isAdminRouteMissing(new ApiError(405, "Method Not Allowed"))).toBe(true);
+    expect(isAdminRouteMissing(new ApiError(404, "credential not found"))).toBe(false);
+    expect(isAdminRouteMissing(new ApiError(409, "credential is revoked"))).toBe(false);
+    expect(isAdminRouteMissing(new ApiError(403, "root-only"))).toBe(false);
   });
 
   it("adminRevokeApiCredential chama /revoke", async () => {
