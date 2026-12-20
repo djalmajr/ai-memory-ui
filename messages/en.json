@@ -981,5 +981,8 @@
   "assistant_operation_result_compact": "{before} before · {after} after · {reclaimed} reclaimed",
   "assistant_operation_result_approved": "Approved · page {id}",
   "assistant_operation_result_rejected": "Proposal rejected.",
-  "assistant_operation_result_conflict": "Conflict"
+  "assistant_operation_result_conflict": "Conflict",
+  "assistant_operation_network_error": "Network error",
+  "assistant_operation_server_error": "Server error",
+  "assistant_operation_dim": "dim"
 }

@@ -233,4 +233,42 @@ describe("operation-actions contract map", () => {
       vi.useRealTimers();
     }
   });
+
+  it("stops compact polling when the abort signal fires", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const running = {
+      job_id: "job-1",
+      state: "running",
+      started_at: null,
+      finished_at: null,
+      elapsed_ms: null,
+      database_bytes_at_start: 100,
+      reclaimable_bytes_at_start: 20,
+      previous_duration_ms: null,
+      report: null,
+      error: null,
+    };
+    const report = { bytes_before: 100, bytes_after: 80, bytes_reclaimed: 20 };
+    const succeeded = { ...running, state: "succeeded", report };
+    let statusCalls = 0;
+    fetchMock.mockImplementation(async (_input: unknown, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return new Response(JSON.stringify(running), { status: 202 });
+      }
+      statusCalls += 1;
+      return new Response(JSON.stringify(succeeded), { status: 200 });
+    });
+    const pending = runOperation(proposals.compact, false, controller.signal);
+    const observed = pending.catch(() => undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(statusCalls).toBe(0);
+    } finally {
+      await observed;
+      vi.useRealTimers();
+    }
+  });
 });

@@ -574,4 +574,40 @@ describe("operation proposals (E3b contract)", () => {
       ]);
     }
   });
+
+  it("rejects an operation target/body scope mismatch", () => {
+    const payload = { ...valid[2], target: { workspace: "other", project: "scratch" } };
+    const wire = `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`;
+    expect(parse([wire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+    ]);
+  });
+
+  it("enforces the 500-character pending reject reason limit", () => {
+    const accepted = {
+      ...valid[7],
+      body: { ...valid[7].body, reason: "x".repeat(500) },
+    };
+    const acceptedWire = `event: proposal\ndata: ${JSON.stringify(accepted)}\n\n`;
+    expect(parse([acceptedWire])).toEqual([{ type: "proposal", ...accepted }]);
+    const rejected = {
+      ...accepted,
+      body: { ...accepted.body, reason: "x".repeat(501) },
+    };
+    const rejectedWire = `event: proposal\ndata: ${JSON.stringify(rejected)}\n\n`;
+    expect(parse([rejectedWire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(rejected) },
+    ]);
+  });
+
+  it("enforces the 200-character commit message limit", () => {
+    const accepted = { ...valid[0], body: { message: "x".repeat(200) } };
+    const acceptedWire = `event: proposal\ndata: ${JSON.stringify(accepted)}\n\n`;
+    expect(parse([acceptedWire])).toEqual([{ type: "proposal", ...accepted }]);
+    const rejected = { ...accepted, body: { message: "x".repeat(201) } };
+    const rejectedWire = `event: proposal\ndata: ${JSON.stringify(rejected)}\n\n`;
+    expect(parse([rejectedWire])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(rejected) },
+    ]);
+  });
 });

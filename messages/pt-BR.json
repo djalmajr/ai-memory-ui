@@ -981,5 +981,8 @@
   "assistant_operation_result_compact": "{before} antes · {after} depois · {reclaimed} reclamados",
   "assistant_operation_result_approved": "Aprovado · página {id}",
   "assistant_operation_result_rejected": "Proposta rejeitada.",
-  "assistant_operation_result_conflict": "Conflito"
+  "assistant_operation_result_conflict": "Conflito",
+  "assistant_operation_network_error": "Erro de rede",
+  "assistant_operation_server_error": "Erro do servidor",
+  "assistant_operation_dim": "dim"
 }

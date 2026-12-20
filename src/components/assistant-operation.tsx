@@ -59,9 +59,14 @@ function failureFrom(error: unknown): ProposalFailure {
 }
 
 function failureText(failure: ProposalFailure): string {
-  if (failure.status === 0) return failure.message ?? failure.code ?? "Network error";
+  if (failure.status === 0) {
+    return failure.message ?? failure.code ?? t(() => m.assistant_operation_network_error());
+  }
   return engineErrorText(
-    new ApiError(failure.status, failure.message ?? failure.code ?? "Server error"),
+    new ApiError(
+      failure.status,
+      failure.message ?? failure.code ?? t(() => m.assistant_operation_server_error()),
+    ),
   );
 }
 
@@ -174,7 +179,7 @@ function OperationResultView(props: { result: OperationResult }) {
               />
             </StatStrip>
             <p class="text-xs text-muted-foreground">
-              {current().value.provider} · {current().value.model} · dim {current().value.dim}
+              {current().value.provider} · {current().value.model} · {t(() => m.assistant_operation_dim())} {current().value.dim}
             </p>
           </div>
         )}
@@ -324,7 +329,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     props.proposal.operation !== "forget_sweep" ||
     previewResult()?.operation === "forget_sweep";
   const executeDisabled = () =>
-    status() === "running" || !canAdmin() || !previewReady();
+    status() === "running" || !canAdmin() || !previewReady() || previewing();
   const canRetry = () => failure()?.retryable === true;
 
   const closeDialog = () => {
@@ -336,8 +341,16 @@ export function AssistantOperation(props: AssistantOperationProps) {
     });
   };
 
+  const closeRunDialog = () => {
+    setDialog(false);
+    queueMicrotask(() => {
+      if (!disposed && card?.isConnected) card.focus();
+    });
+  };
+
   const run = exclusive(async (mode: "preview" | "execute") => {
     if (!canAdmin()) return;
+    if (mode === "execute" && status() !== "pending") return;
     if (mode === "execute" && !previewReady()) return;
     if (mode === "preview" && (previewing() || status() === "running")) return;
     activeController?.abort();
@@ -349,6 +362,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       setPreviewResult(null);
     } else {
       changeStatus("running");
+      closeRunDialog();
       changeResult(null);
     }
     try {
@@ -375,8 +389,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
       const nextFailure = failureFrom(caught);
       if (mode === "preview") setPreviewFailure(nextFailure);
       else {
+        if (props.proposal.operation === "forget_sweep") setPreviewResult(null);
         changeStatus("failed", nextFailure);
-        setDialog(false);
+        closeRunDialog();
       }
     } finally {
       if (!disposed) setPreviewing(false);
@@ -454,9 +469,29 @@ export function AssistantOperation(props: AssistantOperationProps) {
             {failure() ? failureText(failure()!) : ""}
           </p>
           <div class="flex flex-wrap gap-2">
-            <Show when={canRetry()}>
+            <Show when={canRetry() && previewReady()}>
               <Button onClick={retry} size="sm" type="button" variant="outline">
                 {t(() => m.assistant_operation_retry())}
+              </Button>
+            </Show>
+            <Show when={!previewReady()}>
+              <Button
+                disabled={previewing() || status() === "running"}
+                onClick={() => void run("preview")}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {t(() => m.assistant_operation_preview())}
+              </Button>
+              <Button
+                disabled={executeDisabled()}
+                onClick={openDialog}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {t(() => m.assistant_operation_execute())}
               </Button>
             </Show>
             <Button onClick={dismiss} size="sm" type="button" variant="ghost">
