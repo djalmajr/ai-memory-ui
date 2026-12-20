@@ -1,0 +1,540 @@
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+
+import { Button } from "~/components/button";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { StatCell, StatStrip } from "~/components/stat-strip";
+import { ApiError } from "~/lib/api";
+import { canAdminWrite, tier } from "~/lib/auth";
+import { engineErrorText } from "~/lib/engine-errors";
+import { exclusive } from "~/lib/exclusive";
+import { t } from "~/lib/i18n";
+import { useInvalidate } from "~/lib/query";
+import { runOperation, type OperationResult } from "~/lib/operation-actions";
+import {
+  useAssistantThread,
+  type OperationThreadProposal,
+  type ProposalFailure,
+  type ProposalStatus,
+} from "~/lib/assistant-thread";
+import { formatBytes } from "~/lib/utils";
+import * as m from "~/paraglide/messages";
+
+type CommitOperationResult = Extract<OperationResult, { operation: "commit" }>;
+type ReorgOperationResult = Extract<OperationResult, { operation: "reorg" }>;
+type LintOperationResult = Extract<OperationResult, { operation: "lint" }>;
+type EmbedOperationResult = Extract<OperationResult, { operation: "embed" }>;
+type SweepOperationResult = Extract<OperationResult, { operation: "forget_sweep" }>;
+type CompactOperationResult = Extract<OperationResult, { operation: "compact" }>;
+type PendingOperationResult = Extract<
+  OperationResult,
+  { operation: "approve_pending" | "reject_pending" }
+>;
+
+export interface AssistantOperationProps {
+  proposal: OperationThreadProposal;
+  onStatusChange?: (
+    id: string,
+    status: ProposalStatus,
+    error?: ProposalFailure | null,
+  ) => void;
+  onDismiss?: (id: string) => void;
+  onResultChange?: (id: string, result: OperationResult | null) => void;
+}
+
+function failureFrom(error: unknown): ProposalFailure {
+  if (error instanceof ApiError) {
+    return {
+      status: error.status,
+      code: error.message,
+      message: error.message,
+      retryable: error.status === 0 || error.status === 500,
+    };
+  }
+  return {
+    status: 0,
+    code: error instanceof TypeError ? "network" : "operation",
+    message: error instanceof Error ? error.message : String(error),
+    retryable: error instanceof TypeError,
+  };
+}
+
+function failureText(failure: ProposalFailure): string {
+  if (failure.status === 0) return failure.message ?? failure.code ?? "Network error";
+  return engineErrorText(
+    new ApiError(failure.status, failure.message ?? failure.code ?? "Server error"),
+  );
+}
+
+function reorgSummary(value: unknown): { dryRun: boolean | null; moved: number | null } {
+  if (value === null || typeof value !== "object") return { dryRun: null, moved: null };
+  const report = value as Record<string, unknown>;
+  const summary =
+    report.summary !== null && typeof report.summary === "object"
+      ? (report.summary as Record<string, unknown>)
+      : {};
+  const dryRun =
+    typeof report.dry_run === "boolean"
+      ? report.dry_run
+      : typeof summary.dry_run === "boolean"
+        ? summary.dry_run
+        : null;
+  const moved =
+    typeof report.sessions_moved === "number"
+      ? report.sessions_moved
+      : typeof summary.sessions_moved === "number"
+        ? summary.sessions_moved
+        : null;
+  return { dryRun, moved };
+}
+
+function OperationResultView(props: { result: OperationResult }) {
+  const result = () => props.result;
+  return (
+    <div class="flex flex-col gap-2" data-operation-result={result().operation}>
+      <Show
+        when={result().operation === "commit" ? (result() as CommitOperationResult) : undefined}
+      >
+        {(current) => {
+          const value = current().value;
+          return value.committed ? (
+            <p class="text-sm">
+              {t(() => m.assistant_operation_result_commit({ oid: value.oid }))}
+            </p>
+          ) : (
+            <p class="text-sm text-muted-foreground">
+              {t(() => m.assistant_operation_result_commit_noop({ reason: value.reason }))}
+            </p>
+          );
+        }}
+      </Show>
+      <Show
+        when={result().operation === "reorg" ? (result() as ReorgOperationResult) : undefined}
+      >
+        {(current) => {
+          const summary = reorgSummary(current().value);
+          return (
+            <div class="flex flex-col gap-1">
+              <p class="text-sm">
+                {t(() =>
+                  m.assistant_operation_result_reorg({
+                    dryRun: String(summary.dryRun),
+                    moved: String(summary.moved ?? "—"),
+                  }),
+                )}
+              </p>
+              <pre class="max-h-48 overflow-auto whitespace-pre-wrap text-xs">
+                {JSON.stringify(current().value, null, 2)}
+              </pre>
+            </div>
+          );
+        }}
+      </Show>
+      <Show
+        when={result().operation === "lint" ? (result() as LintOperationResult) : undefined}
+      >
+        {(current) => (
+          <div class="flex flex-col gap-2">
+            <p class="text-sm">
+              {t(() =>
+                m.assistant_operation_result_lint({ count: current().value.findings.length }),
+              )}
+            </p>
+            <Show
+              when={current().value.findings.length > 0}
+              fallback={<p class="text-xs text-muted-foreground">{t(() => m.ops_no_findings())}</p>}
+            >
+              <ul class="flex flex-col gap-2 text-sm">
+                <For each={current().value.findings}>
+                  {(finding) => (
+                    <li class="rounded-md border border-hairline p-2">
+                      <div class="text-xs text-muted-foreground">
+                        {finding.severity} · {finding.kind}
+                      </div>
+                      <p>{finding.message}</p>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show
+        when={result().operation === "embed" ? (result() as EmbedOperationResult) : undefined}
+      >
+        {(current) => (
+          <div class="flex flex-col gap-2">
+            <StatStrip>
+              <StatCell label={t(() => m.ops_embedded())} value={current().value.embedded} />
+              <StatCell label={t(() => m.ops_skipped())} value={current().value.skipped} />
+              <StatCell label={t(() => m.ops_failed())} value={current().value.failed} />
+              <StatCell
+                label={t(() => m.ops_would_embed())}
+                value={current().value.would_embed}
+              />
+            </StatStrip>
+            <p class="text-xs text-muted-foreground">
+              {current().value.provider} · {current().value.model} · dim {current().value.dim}
+            </p>
+          </div>
+        )}
+      </Show>
+      <Show
+        when={result().operation === "forget_sweep" ? (result() as SweepOperationResult) : undefined}
+      >
+        {(current) => (
+          <StatStrip>
+            <StatCell
+              label={t(() => m.ops_candidates())}
+              value={current().value.candidates_evaluated}
+            />
+            <StatCell label={t(() => m.ops_evicted())} value={current().value.evicted.length} />
+            <StatCell label={t(() => m.ops_expired())} value={current().value.expired.length} />
+            <StatCell
+              label={t(() => m.ops_hard_deleted())}
+              value={current().value.hard_deleted}
+            />
+          </StatStrip>
+        )}
+      </Show>
+      <Show
+        when={result().operation === "compact" ? (result() as CompactOperationResult) : undefined}
+      >
+        {(current) => (
+          <p class="text-sm">
+            {t(() =>
+              m.assistant_operation_result_compact({
+                before: formatBytes(current().value.bytes_before),
+                after: formatBytes(current().value.bytes_after),
+                reclaimed: formatBytes(current().value.bytes_reclaimed),
+              }),
+            )}
+          </p>
+        )}
+      </Show>
+      <Show
+        when={
+          result().operation === "approve_pending" || result().operation === "reject_pending"
+            ? (result() as PendingOperationResult)
+            : undefined
+        }
+      >
+        {(current) => {
+          const value = current().value;
+          return (
+            <p class="text-sm">
+              {value.status === "approved"
+                ? t(() => m.assistant_operation_result_approved({ id: value.page_id }))
+                : value.status === "rejected"
+                  ? t(() => m.assistant_operation_result_rejected())
+                  : t(() => m.assistant_operation_result_conflict())}
+            </p>
+          );
+        }}
+      </Show>
+    </div>
+  );
+}
+
+/** A server-operation proposal. All model-provided values are JSX text. */
+export function AssistantOperation(props: AssistantOperationProps) {
+  const thread = useAssistantThread();
+  const invalidate = useInvalidate();
+  const [status, setStatus] = createSignal<ProposalStatus>(props.proposal.status);
+  const [failure, setFailure] = createSignal<ProposalFailure | null>(
+    props.proposal.error ?? null,
+  );
+  const [result, setResult] = createSignal<OperationResult | null>(
+    props.proposal.result ?? null,
+  );
+  const [dialog, setDialog] = createSignal(false);
+  const [previewing, setPreviewing] = createSignal(false);
+  const [previewResult, setPreviewResult] = createSignal<OperationResult | null>(null);
+  const [previewFailure, setPreviewFailure] = createSignal<ProposalFailure | null>(null);
+  let card: HTMLDivElement | undefined;
+  let executeButton: HTMLButtonElement | undefined;
+  let activeController: AbortController | undefined;
+  let disposed = false;
+
+  createEffect(
+    () => ({
+      status: props.proposal.status,
+      error: props.proposal.error ?? null,
+      result: props.proposal.result ?? null,
+    }),
+    ({ status: nextStatus, error, result: nextResult }) => {
+      setStatus(nextStatus);
+      setFailure(error);
+      setResult(nextResult);
+    },
+  );
+
+  onCleanup(() => {
+    disposed = true;
+    activeController?.abort();
+  });
+
+  const canAdmin = () => canAdminWrite(tier());
+  const changeStatus = (next: ProposalStatus, error: ProposalFailure | null = null) => {
+    setStatus(next);
+    setFailure(error);
+    if (props.onStatusChange) props.onStatusChange(props.proposal.id, next, error);
+    else thread.setProposalStatus(props.proposal.id, next, error);
+  };
+  const changeResult = (next: OperationResult | null) => {
+    setResult(next);
+    if (props.onResultChange) props.onResultChange(props.proposal.id, next);
+    else thread.setProposalResult(props.proposal.id, next);
+  };
+
+  const targetLabel = () => {
+    switch (props.proposal.operation) {
+      case "commit":
+      case "reorg":
+      case "compact":
+        return t(() => m.assistant_operation_target_server());
+      case "approve_pending":
+      case "reject_pending":
+        return `${props.proposal.target.workspace}/${props.proposal.target.project}/${props.proposal.target.path}`;
+      default:
+        return `${props.proposal.target.workspace}/${props.proposal.target.project}/`;
+    }
+  };
+  const operationTitle = () => {
+    switch (props.proposal.operation) {
+      case "commit":
+        return t(() => m.assistant_operation_commit());
+      case "reorg":
+        return t(() => m.assistant_operation_reorg());
+      case "lint":
+        return t(() => m.assistant_operation_lint());
+      case "embed":
+        return t(() => m.assistant_operation_embed());
+      case "forget_sweep":
+        return t(() => m.assistant_operation_forget_sweep());
+      case "compact":
+        return t(() => m.assistant_operation_compact());
+      case "approve_pending":
+        return t(() => m.assistant_operation_approve_pending());
+      case "reject_pending":
+        return t(() => m.assistant_operation_reject_pending());
+    }
+  };
+  const previewReady = () =>
+    props.proposal.operation !== "forget_sweep" ||
+    previewResult()?.operation === "forget_sweep";
+  const executeDisabled = () =>
+    status() === "running" || !canAdmin() || !previewReady();
+  const canRetry = () => failure()?.retryable === true;
+
+  const closeDialog = () => {
+    setDialog(false);
+    queueMicrotask(() => {
+      if (disposed) return;
+      if (executeButton?.isConnected) executeButton.focus();
+      else card?.focus();
+    });
+  };
+
+  const run = exclusive(async (mode: "preview" | "execute") => {
+    if (!canAdmin()) return;
+    if (mode === "execute" && !previewReady()) return;
+    if (mode === "preview" && (previewing() || status() === "running")) return;
+    activeController?.abort();
+    const controller = new AbortController();
+    activeController = controller;
+    setPreviewFailure(null);
+    if (mode === "preview") {
+      setPreviewing(true);
+      setPreviewResult(null);
+    } else {
+      changeStatus("running");
+      changeResult(null);
+    }
+    try {
+      const outcome = await runOperation(props.proposal, mode === "preview", controller.signal);
+      if (disposed) return;
+      if (mode === "preview") {
+        setPreviewResult(outcome);
+      } else {
+        setPreviewResult(null);
+        changeResult(outcome);
+        changeStatus("done");
+        const operation = props.proposal.operation;
+        if (operation === "approve_pending" || operation === "reject_pending") {
+          invalidate(["admin", "pending-writes", props.proposal.target.workspace, props.proposal.target.project]);
+          invalidate(["pages", props.proposal.target.workspace, props.proposal.target.project]);
+        } else if (operation === "forget_sweep") {
+          invalidate(["pages", props.proposal.target.workspace, props.proposal.target.project]);
+        } else if (operation === "commit") {
+          invalidate(["admin", "checkpoints"]);
+        }
+      }
+    } catch (caught) {
+      if (disposed) return;
+      const nextFailure = failureFrom(caught);
+      if (mode === "preview") setPreviewFailure(nextFailure);
+      else {
+        changeStatus("failed", nextFailure);
+        setDialog(false);
+      }
+    } finally {
+      if (!disposed) setPreviewing(false);
+      if (activeController === controller) activeController = undefined;
+    }
+  });
+
+  const openDialog = () => {
+    if (executeDisabled() || (status() !== "pending" && status() !== "failed")) return;
+    if (status() === "failed") changeStatus("pending");
+    setDialog(true);
+  };
+
+  const dismiss = () => {
+    if (status() === "running" || previewing()) return;
+    activeController?.abort();
+    setDialog(false);
+    setStatus("dismissed");
+    setFailure(null);
+    if (props.onDismiss) props.onDismiss(props.proposal.id);
+    else thread.dismissProposal(props.proposal.id);
+    queueMicrotask(() => {
+      if (card?.isConnected) card.focus();
+    });
+  };
+
+  const retry = () => {
+    if (!canRetry()) return;
+    openDialog();
+  };
+
+  return (
+    <>
+      <div
+        ref={(element) => {
+          card = element;
+        }}
+        class="flex flex-col gap-2 rounded-lg border border-hairline bg-card p-3"
+        tabindex="-1"
+        data-proposal-id={props.proposal.id}
+        data-status={status()}
+        data-operation={props.proposal.operation}
+      >
+        <div class="flex items-start justify-between gap-2">
+          <h3 class="text-sm font-medium">{operationTitle()}</h3>
+          <Show when={status() === "done"}>
+            <span class="text-xs text-success-foreground">{t(() => m.assistant_operation_done())}</span>
+          </Show>
+          <Show when={status() === "dismissed"}>
+            <span class="text-xs text-muted-foreground">{t(() => m.assistant_operation_dismissed())}</span>
+          </Show>
+        </div>
+        <div class="text-xs text-muted-foreground">{targetLabel()}</div>
+        <p class="text-sm whitespace-pre-wrap">{props.proposal.summary}</p>
+        <details class="rounded-md border border-hairline p-2">
+          <summary class="cursor-pointer text-xs text-muted-foreground">
+            {t(() => m.assistant_operation_details())}
+          </summary>
+          <For each={Object.entries(props.proposal.body)}>
+            {([key, value]) => (
+              <div class="mt-2 flex flex-col gap-0.5">
+                <span class="text-xs text-muted-foreground">{key}</span>
+                <pre class="whitespace-pre-wrap text-xs">
+                  {typeof value === "string" ? value : JSON.stringify(value)}
+                </pre>
+              </div>
+            )}
+          </For>
+        </details>
+        <Show when={!canAdmin()}>
+          <p class="text-sm text-muted-foreground">{t(() => m.assistant_operation_only_admin())}</p>
+        </Show>
+        <Show when={status() === "failed"}>
+          <p class="text-sm text-destructive" role="alert">
+            {failure() ? failureText(failure()!) : ""}
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <Show when={canRetry()}>
+              <Button onClick={retry} size="sm" type="button" variant="outline">
+                {t(() => m.assistant_operation_retry())}
+              </Button>
+            </Show>
+            <Button onClick={dismiss} size="sm" type="button" variant="ghost">
+              {t(() => m.assistant_operation_discard())}
+            </Button>
+          </div>
+        </Show>
+        <Show when={status() === "pending" || status() === "running"}>
+          <div class="flex flex-wrap gap-2">
+            <Show when={canAdmin()}>
+            <Show when={props.proposal.preview}>
+              <Button
+                disabled={!canAdmin() || previewing() || status() === "running"}
+                onClick={() => void run("preview")}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {previewing()
+                  ? t(() => m.assistant_operation_previewing())
+                  : t(() => m.assistant_operation_preview())}
+              </Button>
+            </Show>
+            <Button
+              ref={(element) => {
+                executeButton = element;
+              }}
+              disabled={executeDisabled()}
+              onClick={openDialog}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {status() === "running" ? t(() => m.assistant_operation_running()) : t(() => m.assistant_operation_execute())}
+            </Button>
+            </Show>
+            <Button
+              disabled={status() === "running" || previewing()}
+              onClick={dismiss}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {t(() => m.assistant_operation_discard())}
+            </Button>
+          </div>
+        </Show>
+        <Show when={previewFailure()}>
+          {(error) => <p class="text-sm text-destructive" role="alert">{failureText(error())}</p>}
+        </Show>
+        <Show when={previewResult()}>
+          {(current) => <OperationResultView result={current()} />}
+        </Show>
+        <Show when={status() === "done" && result()}>
+          {(current) => <OperationResultView result={current()} />}
+        </Show>
+      </div>
+      <Show when={dialog()}>
+        <ConfirmDialog
+          body={t(() =>
+            m.assistant_operation_confirm_body({
+              operation: operationTitle(),
+              summary: props.proposal.summary,
+              target: targetLabel(),
+            }),
+          )}
+          confirmLabel={t(() => m.assistant_operation_execute())}
+          destructive={
+            props.proposal.operation === "forget_sweep" ||
+            props.proposal.operation === "compact" ||
+            props.proposal.operation === "reject_pending"
+          }
+          pending={status() === "running"}
+          title={t(() => m.assistant_operation_confirm_title())}
+          onClose={closeDialog}
+          onConfirm={() => void run("execute")}
+        />
+      </Show>
+    </>
+  );
+}

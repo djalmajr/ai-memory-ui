@@ -1,0 +1,471 @@
+import { render } from "@solidjs/web";
+import type { JSX } from "@solidjs/web";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
+import { flush } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@tanstack/solid-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/solid-router")>();
+  return {
+    ...actual,
+    Link: (props: { children?: JSX.Element }) => <a>{props.children}</a>,
+  };
+});
+
+import { AssistantPanel } from "~/components/assistant-panel";
+import { applyServerIdentity, type AuthMe } from "~/lib/auth";
+import { clearAssistant } from "~/lib/assistant-thread";
+
+const encoder = new TextEncoder();
+const ROOT: AuthMe = {
+  username: "root",
+  name: "Root",
+  role: "root",
+  must_change_password: false,
+  via: "session",
+  capabilities: { normal_read: true, normal_write: true, admin: true, user_management: true },
+};
+const USER: AuthMe = {
+  ...ROOT,
+  username: "ana",
+  role: "user",
+  capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
+};
+const scope = { workspace: "default", project: "scratch" };
+
+const h = vi.hoisted(() => ({
+  authMe: null as AuthMe | null,
+  turnController: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
+  adminCalls: [] as Array<{ url: string; init?: RequestInit }>,
+  adminReply: { body: {} as unknown, status: 200 },
+}));
+
+const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+  const url = String(input);
+  if (url.endsWith("/assistant/status")) {
+    return new Response(JSON.stringify({ available: true, reason: "ok" }), {
+      headers: { "Content-Type": "application/json" },
+      status: 200,
+    });
+  }
+  if (url.endsWith("/auth/me")) {
+    return new Response(JSON.stringify(h.authMe), {
+      headers: { "Content-Type": "application/json" },
+      status: 200,
+    });
+  }
+  if (url.endsWith("/assistant/turn")) {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        h.turnController = controller;
+        init?.signal?.addEventListener("abort", () =>
+          controller.error(init.signal?.reason ?? new DOMException("aborted", "AbortError")),
+        );
+      },
+    });
+    return new Response(stream, { headers: { "Content-Type": "text/event-stream" }, status: 200 });
+  }
+  if (url.includes("/admin/")) {
+    h.adminCalls.push({ url, init });
+    return new Response(JSON.stringify(h.adminReply.body), {
+      headers: { "Content-Type": "application/json" },
+      status: h.adminReply.status,
+    });
+  }
+  return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
+});
+vi.stubGlobal("fetch", fetchMock);
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+async function settle(times = 20): Promise<void> {
+  for (let index = 0; index < times; index += 1) {
+    await tick();
+    flush();
+  }
+}
+function push(payload: string): void {
+  h.turnController?.enqueue(encoder.encode(`${payload}\n\n`));
+}
+function typeInto(textarea: HTMLTextAreaElement, value: string): void {
+  textarea.value = value;
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+function buttonByText(root: ParentNode, label: string): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll("button")).find(
+    (element) => element.textContent?.trim() === label,
+  );
+}
+function dialog(): HTMLElement {
+  const element = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1);
+  if (!element) throw new Error("dialog not found");
+  return element;
+}
+
+const disposers: Array<() => void> = [];
+let lastClient: QueryClient | undefined;
+function mountPanel() {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  lastClient = client;
+  const dispose = render(
+    () => (
+      <QueryClientProvider client={client}>
+        <AssistantPanel onClose={() => undefined} scope={scope} />
+      </QueryClientProvider>
+    ),
+    host,
+  );
+  disposers.push(dispose);
+  return { host, client, dispose };
+}
+async function mountProposal(payload: Record<string, unknown> & { id: string }): Promise<HTMLElement> {
+  const mounted = mountPanel();
+  await settle();
+  const textarea = mounted.host.querySelector("textarea")!;
+  typeInto(textarea, "run an operation");
+  flush();
+  textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await settle();
+  push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+  await settle();
+  const card = mounted.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`);
+  if (!card) throw new Error(`proposal card not mounted: ${payload.id}`);
+  return card;
+}
+
+beforeEach(() => {
+  clearAssistant();
+  h.authMe = ROOT;
+  h.turnController = undefined;
+  h.adminCalls = [];
+  h.adminReply = { body: {}, status: 200 };
+  applyServerIdentity(ROOT);
+  flush();
+  fetchMock.mockClear();
+});
+
+afterEach(() => {
+  while (disposers.length > 0) disposers.pop()?.();
+  clearAssistant();
+  flush();
+  document.body.innerHTML = "";
+  fetchMock.mockClear();
+});
+
+const operationCases = [
+  {
+    name: "commit",
+    payload: {
+      id: "case-commit",
+      action: "operation",
+      operation: "commit",
+      summary: "commit summary",
+      target: {},
+      body: { message: "update pages" },
+      preview: false,
+    },
+    url: "/admin/commit",
+    body: { message: "update pages" },
+    response: { committed: true, oid: "abc123" },
+  },
+  {
+    name: "reorg",
+    payload: {
+      id: "case-reorg",
+      action: "operation",
+      operation: "reorg",
+      summary: "reorg summary",
+      target: {},
+      body: { dry_run: false },
+      preview: true,
+    },
+    url: "/admin/reorg",
+    body: { dry_run: false },
+    response: { dry_run: false, summary: { sessions_moved: 2 } },
+  },
+  {
+    name: "lint",
+    payload: {
+      id: "case-lint",
+      action: "operation",
+      operation: "lint",
+      summary: "lint summary",
+      target: scope,
+      body: { ...scope, dry_run: false, no_llm: false },
+      preview: true,
+    },
+    url: "/admin/lint",
+    body: { ...scope, dry_run: false, no_llm: false },
+    response: { findings: [] },
+  },
+  {
+    name: "embed",
+    payload: {
+      id: "case-embed",
+      action: "operation",
+      operation: "embed",
+      summary: "embed summary",
+      target: scope,
+      body: { ...scope, reembed: false, dry_run: false, all_projects: false },
+      preview: true,
+    },
+    url: "/admin/embed",
+    body: { ...scope, reembed: false, dry_run: false, all_projects: false },
+    response: {
+      embedded: 1,
+      skipped: 2,
+      failed: 0,
+      would_embed: 3,
+      provider: "p",
+      model: "m",
+      dim: 4,
+    },
+  },
+  {
+    name: "forget_sweep",
+    payload: {
+      id: "case-sweep",
+      action: "operation",
+      operation: "forget_sweep",
+      summary: "sweep summary",
+      target: scope,
+      body: { ...scope, dry_run: false },
+      preview: true,
+    },
+    url: "/admin/forget-sweep",
+    body: { ...scope, dry_run: false },
+    response: {
+      dry_run: false,
+      candidates_evaluated: 4,
+      evicted: [],
+      expired: [],
+      hard_deleted: 1,
+    },
+  },
+  {
+    name: "compact",
+    payload: {
+      id: "case-compact",
+      action: "operation",
+      operation: "compact",
+      summary: "compact summary",
+      target: {},
+      body: { confirm: true, background: true },
+      preview: false,
+    },
+    url: "/admin/compact",
+    body: { confirm: true, background: true },
+    response: { bytes_before: 100, bytes_after: 80, bytes_reclaimed: 20 },
+  },
+  {
+    name: "approve_pending",
+    payload: {
+      id: "case-approve",
+      action: "operation",
+      operation: "approve_pending",
+      summary: "approve summary",
+      target: { ...scope, path: "notes/x.md" },
+      body: { ...scope, id: "pending/1" },
+      preview: false,
+    },
+    url: "/admin/pending-writes/pending%2F1/approve?workspace=default&project=scratch",
+    response: { status: "approved", page_id: "page-1" },
+  },
+  {
+    name: "reject_pending",
+    payload: {
+      id: "case-reject",
+      action: "operation",
+      operation: "reject_pending",
+      summary: "reject summary",
+      target: { ...scope, path: "notes/x.md" },
+      body: { ...scope, id: "pending/1", reason: "not safe" },
+      preview: false,
+    },
+    url: "/admin/pending-writes/pending%2F1/reject?workspace=default&project=scratch",
+    body: { reason: "not safe" },
+    response: { status: "rejected" },
+  },
+];
+
+describe("assistant operation cards in the mounted panel", () => {
+  for (const item of operationCases.filter((candidate) => candidate.name !== "forget_sweep")) {
+    it(`${item.name}: Execute opens a dialog and sends one exact request`, async () => {
+      h.adminReply = { body: item.response, status: 200 };
+      const card = await mountProposal(item.payload);
+      buttonByText(card, "Execute")!.click();
+      await settle();
+      expect(h.adminCalls).toHaveLength(0);
+      buttonByText(dialog(), "Execute")!.click();
+      await settle();
+      expect(h.adminCalls).toHaveLength(1);
+      const { url, init } = h.adminCalls[0]!;
+      expect(url).toBe(item.url);
+      expect(init?.method).toBe("POST");
+      if (item.body === undefined) expect(init?.body).toBeUndefined();
+      else expect(JSON.parse(String(init?.body))).toEqual(item.body);
+      expect(card.getAttribute("data-status")).toBe("done");
+      expect(card.querySelector("[data-operation-result]")).not.toBeNull();
+    });
+  }
+
+  it("forget_sweep requires a successful preview and sends dry_run=true first", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
+    h.adminReply = { body: item.response, status: 200 };
+    const card = await mountProposal(item.payload);
+    const execute = () => buttonByText(card, "Execute")!;
+    expect(execute().disabled).toBe(true);
+    buttonByText(card, "Preview")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(1);
+    expect(JSON.parse(String(h.adminCalls[0]!.init?.body))).toEqual({ ...scope, dry_run: true });
+    expect(execute().disabled).toBe(false);
+    execute().click();
+    await settle();
+    buttonByText(dialog(), "Execute")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(2);
+    expect(h.adminCalls[1]!.url).toBe(item.url);
+    expect(JSON.parse(String(h.adminCalls[1]!.init?.body))).toEqual({ ...scope, dry_run: false });
+  });
+
+  it("hides both actions and sends nothing without the admin tier", async () => {
+    h.authMe = USER;
+    applyServerIdentity(USER);
+    flush();
+    const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
+    const card = await mountProposal(item.payload);
+    expect(buttonByText(card, "Preview")).toBeUndefined();
+    expect(buttonByText(card, "Execute")).toBeUndefined();
+    expect(card.textContent).toContain("Only administrators can run server operations");
+    expect(h.adminCalls).toHaveLength(0);
+  });
+
+  it("discard and double confirmation do not duplicate the request", async () => {
+    const item = operationCases[0]!;
+    h.adminReply = { body: item.response, status: 200 };
+    const discarded = await mountProposal({ ...item.payload, id: "discard-operation" });
+    buttonByText(discarded, "Discard")!.click();
+    await settle();
+    expect(discarded.getAttribute("data-status")).toBe("dismissed");
+    expect(h.adminCalls).toHaveLength(0);
+
+    const card = await mountProposal(item.payload);
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    const confirm = buttonByText(dialog(), "Execute")!;
+    confirm.click();
+    confirm.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(1);
+  });
+
+  it("renders summary, target, reason, and result as text rather than HTML", async () => {
+    const payload = {
+      id: "xss-operation",
+      action: "operation",
+      operation: "reject_pending",
+      summary: '<img src=x onerror="globalThis.summaryPwned=true">',
+      target: { ...scope, path: '<img src=x onerror="globalThis.targetPwned=true">.md' },
+      body: { ...scope, id: "pending/x", reason: '<img src=x onerror="globalThis.reasonPwned=true">' },
+      preview: false,
+    };
+    h.adminReply = { body: { status: "rejected" }, status: 200 };
+    const card = await mountProposal(payload);
+    expect(card.querySelector("img")).toBeNull();
+    expect(card.textContent).toContain(payload.summary);
+    expect(card.textContent).toContain(payload.target.path);
+    expect(card.textContent).toContain(payload.body.reason);
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    expect(dialog().querySelector("img")).toBeNull();
+    expect(dialog().textContent).toContain(payload.summary);
+  });
+
+  it("renders a malicious lint finding message as text", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "lint")!;
+    h.adminReply = {
+      body: {
+        findings: [
+          {
+            severity: "error",
+            kind: "xss",
+            message: '<img src=x onerror="globalThis.resultPwned=true">',
+            pages: [],
+            detail: null,
+          },
+        ],
+      },
+      status: 200,
+    };
+    const card = await mountProposal(item.payload);
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    buttonByText(dialog(), "Execute")!.click();
+    await settle();
+    expect(card.querySelector("img")).toBeNull();
+    expect(card.textContent).toContain('<img src=x onerror="globalThis.resultPwned=true">');
+  });
+
+  it("cancel returns focus to Execute without sending", async () => {
+    const item = operationCases[0]!;
+    const card = await mountProposal(item.payload);
+    const execute = buttonByText(card, "Execute")!;
+    execute.focus();
+    execute.click();
+    await settle();
+    buttonByText(dialog(), "Cancel")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("pending");
+    expect(document.activeElement).toBe(execute);
+    expect(h.adminCalls).toHaveLength(0);
+  });
+
+  it("offers retry after a network failure", async () => {
+    const item = operationCases[0]!;
+    const card = await mountProposal(item.payload);
+    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    buttonByText(dialog(), "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
+    expect(buttonByText(card, "Try again")).toBeDefined();
+  });
+
+  it("invalidates pending writes and pages after a pending-write decision", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "approve_pending")!;
+    h.adminReply = { body: item.response, status: 200 };
+    const card = await mountProposal(item.payload);
+    const invalidate = vi.spyOn(lastClient!, "invalidateQueries");
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    buttonByText(dialog(), "Execute")!.click();
+    await settle();
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["admin", "pending-writes", "default", "scratch"],
+    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["pages", "default", "scratch"] });
+  });
+
+  it("offers retry only for network or 500 failures", async () => {
+    const item = operationCases[0]!;
+    h.adminReply = { body: { error: "boom" }, status: 500 };
+    const card = await mountProposal(item.payload);
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    buttonByText(dialog(), "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
+    expect(buttonByText(card, "Try again")).toBeDefined();
+
+    h.adminReply = { body: { error: "bad request" }, status: 400 };
+    buttonByText(card, "Try again")!.click();
+    await settle();
+    buttonByText(dialog(), "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
+    expect(buttonByText(card, "Try again")).toBeUndefined();
+  });
+});
