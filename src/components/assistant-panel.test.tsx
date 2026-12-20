@@ -64,6 +64,7 @@ const h = vi.hoisted(() => ({
   turnController: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
   turnInit: undefined as RequestInit | undefined,
   turnCount: 0,
+  managementCalls: [] as Array<{ url: string; init?: RequestInit }>,
   // E4a-2: segura o `/auth/me` da checagem pré-envio no meio do voo.
   authGate: undefined as undefined | Promise<void>,
 }));
@@ -106,6 +107,13 @@ vi.stubGlobal(
       });
       return new Response(stream, {
         headers: { "Content-Type": "text/event-stream" },
+        status: 200,
+      });
+    }
+    if (url.includes("/management/v1/pages/")) {
+      h.managementCalls.push({ url, init });
+      return new Response(JSON.stringify({ page_id: "page-1" }), {
+        headers: { "Content-Type": "application/json" },
         status: 200,
       });
     }
@@ -203,6 +211,7 @@ beforeEach(() => {
   h.turnController = undefined;
   h.turnInit = undefined;
   h.turnCount = 0;
+  h.managementCalls = [];
   h.authGate = undefined;
   // Modo de produção: o app já mostra o usuário que o `/auth/me` do mock
   // devolve (a checagem pré-envio compara com `authMe`).
@@ -274,6 +283,77 @@ describe("assistant-panel: streaming da resposta", () => {
     push('event: delta\ndata: {"text":" mundo"}');
     await settle();
     expect(assistantHosts(m.host)[0]?.textContent).toContain("Olá mundo");
+  });
+
+  it("proposal event monta o cartão dentro da mensagem do assistente", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    const payload = {
+      id: "panel-proposal",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: '<img src=x onerror="globalThis.pwned=true">',
+      body: { content: "# Hello", create_only: true },
+    };
+    push(
+      "event: proposal" +
+        String.fromCharCode(10) +
+        `data: ${JSON.stringify(payload)}` +
+        String.fromCharCode(10) +
+        String.fromCharCode(10),
+    );
+    await settle();
+    const card = m.host.querySelector('[data-proposal-id="panel-proposal"]');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain("Create page");
+    expect(card?.textContent).toContain(payload.summary);
+    expect(card?.querySelector("img")).toBeNull();
+  });
+
+  it("confirmação do cartão no painel faz um POST e marca done", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    const payload = {
+      id: "panel-confirm-proposal",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    push(
+      "event: proposal" +
+        String.fromCharCode(10) +
+        `data: ${JSON.stringify(payload)}` +
+        String.fromCharCode(10) +
+        String.fromCharCode(10),
+    );
+    await settle();
+    const card = m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')!;
+    buttonByText(card, "Confirm")!.click();
+    await settle();
+    const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
+    buttonByText(dialogs.at(-1)!, "Confirm")!.click();
+    await settle();
+    expect(h.managementCalls).toHaveLength(1);
+    expect(h.managementCalls[0]?.url).toBe("/management/v1/pages/write");
+    expect(JSON.parse(h.managementCalls[0]?.init?.body as string)).toEqual(payload.body);
+    expect(
+      m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')?.getAttribute("data-status"),
+    ).toBe("done");
   });
 
   it("answer substitui o texto e mostra as citações como links para a página", async () => {

@@ -48,16 +48,29 @@ export interface AssistantStep {
   summary: string;
 }
 
+export type ProposalAction = "write_page" | "patch_page" | "delete_page";
+
+/** A proposta e o corpo JSON exato que a rota de confirmação aceita. */
+export interface AssistantProposal {
+  id: string;
+  action: ProposalAction;
+  workspace: string;
+  project: string;
+  path: string;
+  summary: string;
+  body: Record<string, unknown>;
+}
+
 /**
- * Evento SSE tipado. `proposal` (fatia E4b) e qualquer nome desconhecido
- * passam como `unknown` com o payload cru — um evento novo do engine não pode
- * quebrar o painel.
+ * Evento SSE tipado. Eventos com payload fora do contrato viram `unknown`
+ * com o texto cru — um evento novo ou malformado não quebra o painel.
  */
 export type AssistantEvent =
   | { type: "step"; tool: string; summary: string }
   | { type: "delta"; text: string }
   | { type: "answer"; text: string; citations: AssistantCitation[] }
   | { type: "error"; code: string; message: string }
+  | ({ type: "proposal" } & AssistantProposal)
   | { type: "done" }
   | { type: "unknown"; event: string; data: string | null };
 
@@ -169,6 +182,22 @@ function unknownEvent(type: string, data: string | null): AssistantEvent {
   return { type: "unknown", event: type, data };
 }
 
+function isProposal(value: Record<string, unknown>): value is Record<string, unknown> & AssistantProposal {
+  return (
+    typeof value.id === "string" &&
+    (value.action === "write_page" ||
+      value.action === "patch_page" ||
+      value.action === "delete_page") &&
+    typeof value.workspace === "string" &&
+    typeof value.project === "string" &&
+    typeof value.path === "string" &&
+    typeof value.summary === "string" &&
+    value.body !== null &&
+    typeof value.body === "object" &&
+    !Array.isArray(value.body)
+  );
+}
+
 /** Converte o par `event:`/`data:` do fio em um evento tipado. Payload fora do
  * contrato (JSON malformado, campo faltando, citação inválida) vira
  * `unknown` — o painel ignora em vez de quebrar. */
@@ -204,10 +233,25 @@ function toAssistantEvent(type: string, data: string | null): AssistantEvent {
       }
       return unknownEvent(type, data);
     }
+    case "proposal": {
+      if (payload && isProposal(payload)) {
+        return {
+          type: "proposal",
+          id: payload.id,
+          action: payload.action,
+          workspace: payload.workspace,
+          project: payload.project,
+          path: payload.path,
+          summary: payload.summary,
+          body: payload.body,
+        };
+      }
+      return unknownEvent(type, data);
+    }
     case "done":
       return { type: "done" };
     default:
-      // `proposal` (E4b) e eventos futuros: passam sem interpretar.
+      // Eventos futuros passam sem interpretar.
       return unknownEvent(type, data);
   }
 }

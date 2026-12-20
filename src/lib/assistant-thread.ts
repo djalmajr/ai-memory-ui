@@ -20,6 +20,7 @@ import {
   assistantTurn,
   type AssistantCitation,
   type AssistantEvent,
+  type AssistantProposal,
   type AssistantStep,
   type TurnMessage,
   type TurnScope,
@@ -29,6 +30,21 @@ import {
  * turno volta 400, então o payload nunca passa de 40 mensagens. */
 export const TURN_MAX_MESSAGES = 40;
 
+export type ProposalStatus = "pending" | "running" | "done" | "failed" | "dismissed";
+
+export interface ProposalFailure {
+  /** `0` é falha de rede; os demais valores são os HTTP do engine. */
+  status: number;
+  code?: string;
+  message?: string;
+  routeMissing?: boolean;
+}
+
+export interface ThreadProposal extends AssistantProposal {
+  status: ProposalStatus;
+  error?: ProposalFailure | null;
+}
+
 export interface ThreadMessage {
   role: "user" | "assistant";
   text: string;
@@ -36,6 +52,8 @@ export interface ThreadMessage {
   steps?: AssistantStep[];
   /** Citações do evento `answer` (fonte real da resposta). */
   citations?: AssistantCitation[];
+  /** Cartões de proposta ainda aguardando a pessoa confirmar. */
+  proposals?: ThreadProposal[];
   /** Erro do turno (`error` do engine ou falha de rede), como texto. */
   error?: string | null;
 }
@@ -118,6 +136,40 @@ function errorText(error: unknown): string {
   return String(error);
 }
 
+/** Atualiza um cartão em qualquer mensagem da conversa; ids são únicos por
+ * proposta, inclusive quando já existe um turno mais novo. */
+function updateProposal(
+  id: string,
+  update: (proposal: ThreadProposal) => ThreadProposal,
+): void {
+  const next = latestMessages.map((message) => {
+    if (!message.proposals) return message;
+    return {
+      ...message,
+      proposals: message.proposals.map((proposal) =>
+        proposal.id === id ? update(proposal) : proposal,
+      ),
+    };
+  });
+  writeMessages(next);
+}
+
+function setProposalStatus(
+  id: string,
+  status: ProposalStatus,
+  error: ProposalFailure | null = null,
+): void {
+  updateProposal(id, (proposal) => {
+    if (status === "failed") return { ...proposal, status, error };
+    const { error: _error, ...withoutError } = proposal;
+    return { ...withoutError, status };
+  });
+}
+
+function dismissProposal(id: string): void {
+  setProposalStatus(id, "dismissed");
+}
+
 function applyEvent(event: AssistantEvent): void {
   switch (event.type) {
     case "step":
@@ -138,6 +190,17 @@ function applyEvent(event: AssistantEvent): void {
     case "error":
       replaceLast((message) => ({ ...message, error: event.message }));
       break;
+    case "proposal": {
+      const { type: _type, ...proposal } = event;
+      replaceLast((message) => ({
+        ...message,
+        proposals: [
+          ...(message.proposals ?? []),
+          { ...proposal, status: "pending" as const },
+        ],
+      }));
+      break;
+    }
     case "done":
       // O engine fecha o stream logo depois, mas o turno morre AQUI: aborta o
       // leitor (stream que não fecha não vaza nem contamina o próximo turno)
@@ -146,7 +209,7 @@ function applyEvent(event: AssistantEvent): void {
       setStreaming(false);
       break;
     case "unknown":
-      // `proposal` (E4b) e desconhecidos são ignorados.
+      // Eventos desconhecidos são ignorados.
       break;
   }
 }
@@ -309,6 +372,8 @@ export interface AssistantThread {
   send: (text: string, scope: TurnScope | null) => boolean;
   stop: () => void;
   clear: () => void;
+  setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
+  dismissProposal: (id: string) => void;
 }
 
 /** Acesso aos sinais da conversa (mesmas instâncias do módulo em toda tela). */
@@ -320,5 +385,7 @@ export function useAssistantThread(): AssistantThread {
     send: sendAssistant,
     stop: stopAssistant,
     clear: clearAssistant,
+    setProposalStatus,
+    dismissProposal,
   };
 }

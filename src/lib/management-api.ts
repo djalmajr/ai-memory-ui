@@ -1,4 +1,5 @@
 import { ApiError } from "~/lib/api";
+import type { AssistantProposal } from "~/lib/assistant-api";
 import { csrfHeaders } from "~/lib/auth";
 import { BASE_PATH } from "~/lib/base-path";
 import type { ObservationRecord } from "~/lib/scope-api";
@@ -77,8 +78,9 @@ export interface PurgeMySessionReport {
 
 /**
  * "Recurso desligado" só quando a rota não existe: um 404 com `error` de
- * escopo (`project not found`, `session not found`, `credential not found`)
- * é um erro comum com a mensagem do engine — a rota existe e respondeu.
+ * escopo ou de página é um erro comum com a mensagem do engine — a rota
+ * existe e respondeu. Os códigos `code`/`detail` são anexados pelo cliente
+ * abaixo para não confundir `not_found` com uma rota ausente.
  */
 const SCOPE_NOT_FOUND_MESSAGES = new Set([
   "project not found",
@@ -86,12 +88,23 @@ const SCOPE_NOT_FOUND_MESSAGES = new Set([
   "credential not found",
 ]);
 
+type ManagementError = ApiError & { code?: string; detail?: string };
+
 export function isManagementRouteMissing(error: unknown): boolean {
-  return (
-    error instanceof ApiError &&
-    error.status === 404 &&
-    !SCOPE_NOT_FOUND_MESSAGES.has(error.message)
-  );
+  if (!(error instanceof ApiError) || error.status !== 404) return false;
+  const managementError = error as ManagementError;
+  const text = [error.message, managementError.code, managementError.detail]
+    .filter((value): value is string => typeof value === "string")
+    .join(" ")
+    .toLowerCase();
+  if (SCOPE_NOT_FOUND_MESSAGES.has(error.message)) return false;
+  if (
+    text.includes("not_found") ||
+    /project not found or not readable|page(?:\s+'[^']*'?)?\s+not found|page not found/.test(text)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 async function managementFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -108,28 +121,40 @@ async function managementFetch(path: string, init?: RequestInit): Promise<Respon
   });
 }
 
-async function errorMessage(response: Response): Promise<string> {
+async function managementError(response: Response): Promise<ApiError> {
   const fallback = `${response.status} ${response.statusText}`;
+  let message = fallback;
+  let code: string | undefined;
+  let detail: string | undefined;
   try {
     const text = await response.text();
-    if (!text) return fallback;
-    try {
-      const payload = JSON.parse(text) as { error?: string } | null;
-      return payload?.error ?? text;
-    } catch {
-      // 401 do host e 400 do extractor chegam como texto puro.
-      return text.trim() || fallback;
+    if (text) {
+      try {
+        const payload = JSON.parse(text) as { error?: unknown; message?: unknown } | null;
+        if (typeof payload?.error === "string") {
+          code = payload.error;
+          message = payload.error;
+        } else {
+          message = text;
+        }
+        if (typeof payload?.message === "string") detail = payload.message;
+      } catch {
+        // 401 do host e 400 do extractor chegam como texto puro.
+        message = text.trim() || fallback;
+      }
     }
   } catch {
-    return fallback;
+    // Keep the HTTP status fallback when the body cannot be read.
   }
+  const error = new ApiError(response.status, message) as ManagementError;
+  if (code !== undefined) error.code = code;
+  if (detail !== undefined) error.detail = detail;
+  return error;
 }
 
 async function managementRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await managementFetch(path, init);
-  if (!response.ok) {
-    throw new ApiError(response.status, await errorMessage(response));
-  }
+  if (!response.ok) throw await managementError(response);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -140,6 +165,20 @@ function json(body: unknown): RequestInit {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   };
+}
+
+const PAGE_PROPOSAL_ROUTES = {
+  write_page: "/pages/write",
+  patch_page: "/pages/patch",
+  delete_page: "/pages/delete",
+} as const;
+
+/** Confirma uma proposta pela rota fixa da sua ação. O caminho, o escopo e o
+ * corpo nunca são usados para montar a URL; o `body` vai intacto. */
+export async function confirmPageProposal(proposal: AssistantProposal): Promise<unknown> {
+  const route = PAGE_PROPOSAL_ROUTES[proposal.action];
+  if (!route) throw new Error("invalid page proposal action");
+  return managementRequest<unknown>(route, json(proposal.body));
 }
 
 function query(params: Record<string, string | number | boolean | undefined>): string {

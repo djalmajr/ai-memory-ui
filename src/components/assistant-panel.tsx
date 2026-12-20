@@ -14,6 +14,7 @@ import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "sol
 
 import { Ban, CornerDownLeft, Loader2, Trash2, X } from "~/components/icons";
 import { Button } from "~/components/button";
+import { AssistantProposal } from "~/components/assistant-proposal";
 import { trapTabFocus } from "~/components/confirm-dialog";
 import { Tooltip } from "~/components/tooltip";
 import { ApiError } from "~/lib/api";
@@ -139,6 +140,13 @@ export function AssistantPanel(props: {
   );
   onSettled(() => () => props.returnFocusTo?.focus());
 
+  const askAgain = () => {
+    // A proposta em conflito é pedida pelo painel; o cartão só executa as três
+    // rotas de páginas na confirmação.
+    thread.stop();
+    thread.send(t(() => m.assistant_proposal_ask_again_prompt()), props.scope ?? null);
+  };
+
   const submit = () => {
     const text = draft();
     if (!canSubmit()) return;
@@ -242,6 +250,15 @@ export function AssistantPanel(props: {
                         <For each={message.steps ?? []}>
                           {(step) => (
                             <p class="text-xs text-muted-foreground">{step.summary}</p>
+                          )}
+                        </For>
+                        <For each={message.proposals ?? []}>
+                          {(proposal) => (
+                            <AssistantProposal
+                              proposal={proposal}
+                              scope={props.scope ?? null}
+                              onAskAgain={askAgain}
+                            />
                           )}
                         </For>
                         <Show when={message.text !== ""}>

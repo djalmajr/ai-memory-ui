@@ -111,6 +111,56 @@ describe("parser SSE (fio do turno)", () => {
     ]);
   });
 
+  it("proposal válida é tipada com o body intacto", () => {
+    const body = {
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      content: "# X\n",
+      create_only: true,
+    };
+    const payload = {
+      id: "p1",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar nota",
+      body,
+    };
+    expect(parse([`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`])).toEqual([
+      { type: "proposal", ...payload },
+    ]);
+  });
+
+  it("proposal com action inválida vira unknown", () => {
+    const payload = {
+      id: "p1",
+      action: "admin_delete",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "apagar",
+      body: {},
+    };
+    expect(parse([`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+    ]);
+  });
+
+  it("proposal sem campos obrigatórios vira unknown", () => {
+    const payload = {
+      id: "p1",
+      action: "patch_page",
+      workspace: "default",
+      project: "scratch",
+      summary: "sem path nem body",
+    };
+    expect(parse([`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`])).toEqual([
+      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+    ]);
+  });
+
   it("payload fora do contrato vira unknown em vez de quebrar", () => {
     expect(parse(["event: delta\ndata: não-json\n\n"])).toEqual([
       { type: "unknown", event: "delta", data: "não-json" },

@@ -257,6 +257,48 @@ describe("assistant-thread: estado da conversa", () => {
     expect(thread.streaming()).toBe(true); // o stream segue vivo
   });
 
+  it("proposal válida entra na mensagem do assistente como pending", async () => {
+    thread.send("oi", SCOPE);
+    await settle();
+    const payload = {
+      id: "proposal-1",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar a nota",
+      body: { content: "# X", create_only: true },
+    };
+    push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+    await settle();
+    expect(thread.messages()[1]?.proposals).toEqual([
+      { ...payload, status: "pending" },
+    ]);
+    thread.clear();
+    await settle();
+    expect(thread.messages()).toEqual([]);
+  });
+
+  it("proposal de geração velha não entra na conversa", async () => {
+    h.abortKillsStream = false;
+    thread.send("velho", SCOPE);
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+    const payload = {
+      id: "proposal-old",
+      action: "delete_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/old.md",
+      summary: "apagar",
+      body: { expected_page_id: "old" },
+    };
+    pushAt(0, `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+    await settle();
+    expect(thread.messages().at(-1)?.proposals ?? []).toEqual([]);
+  });
+
   it("falha de rede marca a mensagem e libera o composer", async () => {
     h.mode = "network";
     thread.send("oi", SCOPE);
