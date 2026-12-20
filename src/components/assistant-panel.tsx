@@ -98,35 +98,34 @@ export function AssistantPanel(props: {
   const canSubmit = () => canType() && draft().trim() !== "";
 
   // UI lifecycle: abrir foca o composer; fechar (Esc/backdrop/botão) devolve o
-  // foco ao botão do cabeçalho — mesmo padrão do `AboutDialog`. O foco inicial
-  // espera o composer existir E ficar utilizável: um textarea `disabled`
-  // (status pendente ou assistente indisponível) ignora `focus()`, e o
-  // compute abaixo reage às duas condições na ordem em que acontecerem.
+  // foco ao botão do cabeçalho — mesmo padrão do `AboutDialog`.
+  // F2/F4: com o status pendente ou o assistente indisponível, o composer
+  // fica `disabled` (textarea desabilitado ignora `focus()`), então o foco
+  // primeiro vai para o próprio `aside` — sempre dentro do modal. O efeito é
+  // adiado um microtask e reconfere no disparo: cobre também o botão externo
+  // focado logo após a abertura (o clique no gatilho).
+  let asideFocused = false;
+  createEffect(
+    () => asideEl() !== undefined,
+    () => {
+      queueMicrotask(() => {
+        const el = asideEl();
+        if (!el || asideFocused || el.contains(document.activeElement)) return;
+        asideFocused = true;
+        el.focus();
+      });
+    },
+  );
+  // Quando o status chega `available`, o foco passa ao composer SÓ se ainda
+  // estiver no `aside` (não rouba se o usuário levou o foco para outro lado).
   let composerFocused = false;
   createEffect(
     () => canType() && composer() !== undefined,
     (ready) => {
-      if (ready && !composerFocused) {
-        composerFocused = true;
-        composer()?.focus();
-      }
-    },
-  );
-  // F4: com o composer desabilitado (indisponível ou status já resolvido sem
-  // ele), o foco fica DENTRO do modal — no próprio `aside` (tabindex -1) —,
-  // em vez de ficar no botão externo do cabeçalho.
-  let fallbackFocused = false;
-  createEffect(
-    () =>
-      !canType() &&
-      (status.data !== undefined || (status.error !== undefined && status.error !== null)) &&
-      asideEl() !== undefined &&
-      !composerFocused,
-    (needsFallback) => {
-      if (needsFallback && !fallbackFocused) {
-        fallbackFocused = true;
-        asideEl()?.focus();
-      }
+      if (!ready || composerFocused) return;
+      if (document.activeElement !== asideEl()) return;
+      composerFocused = true;
+      composer()?.focus();
     },
   );
   onSettled(() => () => props.returnFocusTo?.focus());
@@ -205,6 +204,15 @@ export function AssistantPanel(props: {
           <Show when={status.error !== undefined && status.error !== null}>
             <p class="text-sm text-destructive" role="alert">
               {t(() => m.assistant_status_error())}
+            </p>
+          </Show>
+          {/* Correção 2, F1: aviso i18n quando o envio detectou troca de
+              identidade (ou falhou na checagem) — a conversa foi limpa. */}
+          <Show when={thread.notice() !== null}>
+            <p class="text-sm text-destructive" role="alert">
+              {thread.notice() === "check_failed"
+                ? t(() => m.assistant_session_check_failed())
+                : t(() => m.assistant_session_changed())}
             </p>
           </Show>
 

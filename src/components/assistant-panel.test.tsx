@@ -50,6 +50,16 @@ const SCOPE = { workspace: "default", project: "scratch" };
 const h = vi.hoisted(() => ({
   statusBody: JSON.stringify({ available: true, reason: "ok" }),
   statusStatus: 200,
+  statusPending: false,
+  resolveStatus: undefined as undefined | ((response: Response) => void),
+  authMe: {
+    username: "ana",
+    name: "Ana",
+    role: "user",
+    must_change_password: false,
+    via: "session",
+    capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
+  } as unknown,
   turnController: undefined as ReadableStreamDefaultController<Uint8Array> | undefined,
   turnInit: undefined as RequestInit | undefined,
   turnCount: 0,
@@ -60,9 +70,23 @@ vi.stubGlobal(
   vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith("/assistant/status")) {
+      if (h.statusPending) {
+        // Pendente de verdade: a promise só responde quando o teste resolve.
+        return new Promise<Response>((resolve) => {
+          h.resolveStatus = resolve;
+        });
+      }
       return new Response(h.statusBody, {
         headers: { "Content-Type": "application/json" },
         status: h.statusStatus,
+      });
+    }
+    if (url.endsWith("/auth/me")) {
+      // A checagem de identidade pré-envio (correção 2, F1) corre no caminho
+      // de produção: fetchAuthMe → GET /auth/me.
+      return new Response(JSON.stringify(h.authMe), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
       });
     }
     if (url.endsWith("/assistant/turn")) {
@@ -162,6 +186,16 @@ beforeEach(() => {
   flush();
   h.statusBody = JSON.stringify({ available: true, reason: "ok" });
   h.statusStatus = 200;
+  h.statusPending = false;
+  h.resolveStatus = undefined;
+  h.authMe = {
+    username: "ana",
+    name: "Ana",
+    role: "user",
+    must_change_password: false,
+    via: "session",
+    capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
+  };
   h.turnController = undefined;
   h.turnInit = undefined;
   h.turnCount = 0;
@@ -555,5 +589,94 @@ describe("correção 1: foco, IME, turnos sobrepostos e contexto", () => {
       project: "new",
     });
     dispose();
+  });
+});
+
+// Probes da revisão 2 (assistant-ui-rev2-20261220T025506.probe.panel.test.tsx)
+// convertidos: foco no pending (F2), keyCode 229 permanente (F3) e aviso de
+// identidade trocada no painel (F1).
+describe("correção 2: foco pendente, keyCode 229 e aviso de identidade", () => {
+  it("F2: com status pendente o foco fica dentro do modal e vai ao composer quando available chega", async () => {
+    h.statusPending = true;
+    const m = mountPanel();
+    m.trigger.focus();
+    await settle();
+    expect(m.host.contains(document.activeElement), "pending: foco dentro do aside").toBe(true);
+    expect(document.activeElement).toBe(m.host.querySelector("aside"));
+
+    h.resolveStatus?.(
+      new Response(JSON.stringify({ available: true, reason: "ok" }), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    h.resolveStatus = undefined;
+    await settle();
+    expect(document.activeElement, "available: foco no composer (ainda estava no aside)").toBe(
+      m.host.querySelector("textarea"),
+    );
+  });
+
+  it("F2: composer só rouba o foco se ele ainda estiver no aside", async () => {
+    h.statusPending = true;
+    const m = mountPanel();
+    await settle();
+    // O usuário leva o foco para fora antes do status resolver.
+    m.trigger.focus();
+    h.resolveStatus?.(
+      new Response(JSON.stringify({ available: true, reason: "ok" }), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    h.resolveStatus = undefined;
+    await settle();
+    expect(document.activeElement, "foco externo não é roubado").toBe(m.trigger);
+  });
+
+  it("F3: Enter legado com keyCode 229 não envia (mutante da guarda morre aqui)", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "legacy ime");
+    flush();
+    const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    Object.defineProperty(event, "keyCode", { value: 229 });
+    const notPrevented = textarea.dispatchEvent(event);
+    await settle();
+    expect(notPrevented, "keyCode 229 não é preventDefault").toBe(true);
+    expect(h.turnInit, "keyCode 229 não dispara o turno").toBeUndefined();
+    expect(textarea.value).toBe("legacy ime");
+  });
+
+  it("F1: identidade trocada no envio limpa a conversa e mostra o aviso i18n", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "segredo");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    expect(h.turnCount).toBe(1);
+    push("event: done");
+    await settle();
+
+    h.authMe = {
+      username: "bob",
+      name: "Bob",
+      role: "user",
+      must_change_password: false,
+      via: "session",
+      capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
+    };
+    typeInto(textarea, "outra pessoa");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+
+    expect(h.turnCount, "envio bloqueado: nenhum POST novo").toBe(1);
+    expect(m.host.querySelector('[role="alert"]')?.textContent).toContain("session changed");
+    expect(m.host.querySelectorAll("[data-role]"), "conversa limpa").toHaveLength(0);
+    expect(m.host.querySelector("textarea")!.disabled, "composer livre após o aviso").toBe(false);
   });
 });

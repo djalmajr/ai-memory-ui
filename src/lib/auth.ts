@@ -107,12 +107,13 @@ const [tierResolved, setTierResolved] = createSignal(false);
  * `authMe` passa por `setAuthMe` (login, `/auth/me` de outro usuário, troca
  * de sessão, `signOut`). Quando a chave de identidade muda, avisa os
  * inscritos — é ali que o thread do assistente morre (F1: conversa não pode
- * vazar entre usuários). `changePassword` reescreve o mesmo usuário e não
- * dispara.
+ * vazar entre usuários). `changePassword` com o MESMO usuário e sem
+ * `must_change_password` não dispara; `must_change_password` ligado conta
+ * como mudança de identidade (correção 2, F1).
  */
-function identityKey(me: AuthMe | null): string {
+export function identityKey(me: AuthMe | null): string {
   if (!me) return "anonymous";
-  return `${me.username ?? ""}\u0000${me.role ?? ""}\u0000${me.via ?? ""}`;
+  return `${me.username ?? ""}\u0000${me.role ?? ""}\u0000${me.via ?? ""}\u0000${me.must_change_password ? "1" : "0"}`;
 }
 
 type IdentityChangeListener = () => void;

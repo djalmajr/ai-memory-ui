@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { refreshTier, signOut } from "~/lib/auth";
+import { authMe, refreshTier, setAuthMe, signOut } from "~/lib/auth";
 import {
   TURN_MAX_MESSAGES,
   buildTurnMessages,
@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   signals: [] as AbortSignal[],
   turnCount: 0,
   authMe: null as FakeAuthMe | null,
+  abortKillsStream: true,
   mode: "stream" as "stream" | "network" | "http",
   httpStatus: 503,
   httpMessage: "assistant unavailable",
@@ -60,9 +61,13 @@ vi.stubGlobal(
         h.controllers.push(controller);
         h.controller = controller;
         if (init?.signal) h.signals.push(init.signal);
-        init?.signal?.addEventListener("abort", () =>
-          controller.error(init.signal?.reason ?? new DOMException("aborted", "AbortError")),
-        );
+        // `abortKillsStream: false` mantém o stream VIVO após o abort — os
+        // testes do `turnSeq` precisam de eventos atrasados reais (F4).
+        if (init?.signal && h.abortKillsStream) {
+          init.signal.addEventListener("abort", () =>
+            controller.error(init.signal?.reason ?? new DOMException("aborted", "AbortError")),
+          );
+        }
       },
     });
     return new Response(stream, { status: 200 });
@@ -71,6 +76,16 @@ vi.stubGlobal(
 
 const thread = useAssistantThread();
 const SCOPE = { workspace: "default", project: "scratch" };
+
+// Identidade padrão da sessão (a checagem pré-envio de F1 exige `/auth/me`).
+const USER_A: FakeAuthMe = {
+  username: "ana",
+  name: "Ana",
+  role: "user",
+  must_change_password: false,
+  via: "session",
+  capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
+};
 
 function sse(line: string): string {
   return `${line}\n\n`;
@@ -99,7 +114,8 @@ beforeEach(() => {
   h.lastInit = undefined;
   h.signals = [];
   h.turnCount = 0;
-  h.authMe = null;
+  h.authMe = USER_A;
+  h.abortKillsStream = true;
   h.mode = "stream";
   h.httpStatus = 503;
   h.httpMessage = "assistant unavailable";
@@ -282,15 +298,6 @@ describe("assistant-thread: estado da conversa", () => {
   });
 });
 describe("assistente: identidade e turnos sobrepostos (F1/F6)", () => {
-  const USER_A = {
-    username: "ana",
-    name: "Ana",
-    role: "user",
-    must_change_password: false,
-    via: "session",
-    capabilities: { normal_read: true, normal_write: false, admin: false, user_management: false },
-  };
-
   it("F1: logout → login de outro usuário: o próximo POST não contém o texto anterior", async () => {
     h.authMe = USER_A;
     await refreshTier(); // caminho real: GET /auth/me → setAuthMe
@@ -348,5 +355,145 @@ describe("assistente: identidade e turnos sobrepostos (F1/F6)", () => {
     }
     await settle();
     expect(thread.messages().at(-1)?.text).toBe("second");
+  });
+});
+
+// Probes da revisão 2 (assistant-ui-rev2-20261220T025506.probe.thread.test.ts)
+// convertidos em testes permanentes: identidade conferida no servidor a cada
+// envio (F1), limpeza síncrona (F5) e `turnSeq` independente do abort (F4).
+describe("assistente: identidade conferida a cada envio (correção 2)", () => {
+  const BOB = { ...USER_A, username: "bob", name: "Bob" };
+
+  it("login em outra aba: /auth/me de outro usuário — o POST não sai nem leva o texto anterior", async () => {
+    thread.send("private conversation", null);
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+    expect(h.turnCount).toBe(1);
+
+    // O cookie do servidor agora é do outro usuário; esta aba não recebe
+    // nenhuma notificação (sem storage listener / BroadcastChannel).
+    h.authMe = BOB;
+    window.dispatchEvent(new Event("focus"));
+    thread.send("next user question", null);
+    await settle();
+
+    expect(h.turnCount, "envio bloqueado: nenhum POST novo").toBe(1);
+    expect(thread.messages()).toEqual([]);
+    expect(thread.streaming()).toBe(false);
+    expect(thread.notice()).toBe("session_changed");
+  });
+
+  it("identidade difere sem gancho (dona != /auth/me): limpa, avisa e não envia", async () => {
+    await refreshTier();
+    flush();
+    thread.send("private conversation", null);
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+    h.authMe = BOB; // sem refreshTier: o gancho local não dispara
+    thread.send("outro", null);
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(thread.messages()).toEqual([]);
+    expect(thread.notice()).toBe("session_changed");
+  });
+
+  it("401 no turno: limpa a conversa e atualiza a autenticação; o envio seguinte do outro usuário sai limpo", async () => {
+    h.mode = "http";
+    h.httpStatus = 401;
+    h.httpMessage = "auth required";
+    thread.send("private conversation", null);
+    await settle();
+
+    expect(thread.messages(), "401 limpa a conversa").toEqual([]);
+    flush();
+    expect(authMe(), "401 atualiza auth pelo caminho do app (setAuthMe(null))").toBeNull();
+
+    h.authMe = BOB;
+    thread.send("next user question", null);
+    await settle();
+    expect(h.turnCount).toBe(2);
+    expect(String(h.lastInit?.body)).not.toContain("private conversation");
+    expect(JSON.parse(h.lastInit?.body as string).messages).toEqual([
+      { role: "user", text: "next user question" },
+    ]);
+  });
+
+  it("must_change_password: o gancho limpa e o envio não sai (com aviso)", async () => {
+    thread.send("private conversation", null);
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+
+    h.authMe = { ...USER_A, must_change_password: true };
+    await refreshTier(); // caminho real: /auth/me → setAuthMe → gancho
+    flush();
+    expect(thread.messages(), "gancho: must_change_password é troca de identidade").toEqual([]);
+
+    thread.send("next user question", null);
+    await settle();
+    expect(h.turnCount, "envio bloqueado com troca de senha obrigatória").toBe(1);
+    expect(thread.notice()).toBe("session_changed");
+  });
+
+  it("sem sessão (/auth/me null): limpa e o envio não sai", async () => {
+    thread.send("private conversation", null);
+    await settle();
+    h.authMe = null;
+    await refreshTier();
+    flush();
+    thread.send("next user question", null);
+    await settle();
+    expect(h.turnCount, "sem sessão não sai POST").toBe(1);
+    expect(thread.messages()).toEqual([]);
+  });
+
+  it("F5: setAuthMe(null) e envio no MESMO tick não levam o histórico (espelho plano)", async () => {
+    await refreshTier(); // identidade real no sinal (o gancho compara chaves)
+    flush();
+    thread.send("private conversation", null);
+    await settle();
+
+    setAuthMe(null); // gancho limpa; setMessages é staged no Solid 2
+    thread.send("next user question", null); // mesmo tick, sem flush
+    await settle();
+
+    expect(h.turnCount).toBe(2);
+    expect(String(h.lastInit?.body)).not.toContain("private conversation");
+    expect(JSON.parse(h.lastInit?.body as string).messages).toEqual([
+      { role: "user", text: "next user question" },
+    ]);
+  });
+
+  it("F5: signOut e envio no MESMO tick (sem flush entre) não levam o histórico", async () => {
+    await refreshTier(); // identidade real no sinal (o gancho compara chaves)
+    flush();
+    thread.send("private conversation", null);
+    await settle();
+
+    await signOut();
+    thread.send("next user question", null); // sem flush intermediário
+    await settle();
+
+    expect(h.turnCount).toBe(2);
+    expect(String(h.lastInit?.body)).not.toContain("private conversation");
+  });
+
+  it("F4: evento atrasado de turno velho é descartado pelo id, mesmo com o abort inerte no mock", async () => {
+    h.abortKillsStream = false; // o stream do turno velho continua VIVO
+    thread.send("first", null);
+    await settle();
+    pushAt(0, 'event: delta\ndata: {"text":"first-"}');
+    await settle();
+    pushAt(0, "event: done");
+    await settle();
+    expect(thread.streaming()).toBe(false);
+
+    // Sem abort no mock, o stream velho ainda entrega eventos: o `turnSeq`
+    // sozinho precisa descartá-los (mutante sem a guarda contamina aqui).
+    pushAt(0, 'event: delta\ndata: {"text":"STALE"}');
+    await settle();
+    expect(thread.messages().at(-1)?.text).toBe("first-");
   });
 });

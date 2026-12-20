@@ -927,5 +927,7 @@
   "assistant_stop": "Detener",
   "assistant_clear": "Borrar conversación",
   "assistant_unavailable": "El asistente no está configurado en este servidor.",
-  "assistant_status_error": "No fue posible verificar el asistente en este servidor."
+  "assistant_status_error": "No fue posible verificar el asistente en este servidor.",
+  "assistant_session_changed": "La sesión cambió; la conversación se borró.",
+  "assistant_session_check_failed": "No fue posible confirmar la sesión; no se envió nada."
 }

@@ -379,6 +379,19 @@ describe("gancho de troca de identidade (F1)", () => {
     expect(authMe()).toBeNull();
   });
 
+  it("must_change_password ligado conta como troca de identidade", () => {
+    setAuthMe(null);
+    let changes = 0;
+    const off = onIdentityChange(() => {
+      changes += 1;
+    });
+    setAuthMe({ ...userA, must_change_password: false }); // null → ana
+    setAuthMe({ ...userA, must_change_password: false }); // mesma identidade
+    setAuthMe({ ...userA, must_change_password: true }); // troca (correção 2, F1)
+    off();
+    expect(changes).toBe(2);
+  });
+
   it("changePassword do mesmo usuário não troca a identidade", async () => {
     setAuthMe(userA);
     fetchMock.mockResolvedValue(

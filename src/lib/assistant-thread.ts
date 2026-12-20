@@ -9,7 +9,7 @@
 import { createSignal } from "solid-js";
 
 import { ApiError } from "~/lib/api";
-import { onIdentityChange } from "~/lib/auth";
+import { fetchAuthMe, identityKey, onIdentityChange, setAuthMe } from "~/lib/auth";
 import {
   assistantTurn,
   type AssistantCitation,
@@ -35,7 +35,20 @@ export interface ThreadMessage {
 }
 
 const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
+/** Espelho PLANO das mensagens (correção 2, F5): `setMessages` é staged no
+ * Solid 2 — um `send` no mesmo tick de `setAuthMe(null)` leria o histórico
+ * velho pelo sinal. O espelho é atualizado síncrono em toda escrita e é dele
+ * que o payload do turno sai. */
+let latestMessages: ThreadMessage[] = [];
 const [streaming, setStreaming] = createSignal(false);
+/** Aviso i18n do painel quando o envio detecta troca de identidade ou falha
+ * na checagem (`null` = sem aviso). */
+const [identityNotice, setIdentityNotice] = createSignal<"session_changed" | "check_failed" | null>(
+  null,
+);
+/** Chave da identidade DONA da conversa (estabelecida no primeiro envio
+ * válido; morre com a conversa). */
+let ownerKey: string | null = null;
 let controller: AbortController | undefined;
 /**
  * Trava SÍNCRONA do turno (F6): lida e escrita no mesmo tick, sem depender do
@@ -55,6 +68,21 @@ function endTurn(turn: AbortController | undefined): void {
   current?.abort();
 }
 
+/** Única escrita das mensagens: sinal (UI) + espelho plano (payload/F5). */
+function writeMessages(next: ThreadMessage[]): void {
+  latestMessages = next;
+  setMessages(next);
+}
+
+/** Apaga a conversa de forma SÍNCRONA: aborta o turno, zera espelho+sinal,
+ * libera o composer e devolve a propriedade da conversa. */
+function resetConversation(): void {
+  endTurn(controller);
+  writeMessages([]);
+  setStreaming(false);
+  ownerKey = null;
+}
+
 /**
  * Monta as mensagens do turno: as últimas 40 de TEXTO da conversa (o teto do
  * engine — mais que isso volta 400), desconsiderando passos/citações/erro:
@@ -65,12 +93,10 @@ export function buildTurnMessages(history: readonly ThreadMessage[]): TurnMessag
 }
 
 function replaceLast(update: (message: ThreadMessage) => ThreadMessage): void {
-  setMessages((current) => {
-    if (current.length === 0) return current;
-    const next = current.slice();
-    next[next.length - 1] = update(next[next.length - 1]);
-    return next;
-  });
+  if (latestMessages.length === 0) return;
+  const next = latestMessages.slice();
+  next[next.length - 1] = update(next[next.length - 1]);
+  writeMessages(next);
 }
 
 function errorText(error: unknown): string {
@@ -124,18 +150,29 @@ async function runTurn(
       {
         signal: turn.signal,
         onEvent: (event) => {
-          // Turno velho (novo começou ou `done` já veio) e abortado: ignora.
-          if (turnId !== turnSeq || turn.signal.aborted) return;
+          // Descarte por ID de turno: todo caminho que invalida um turno
+          // (`endTurn`) incrementa `turnSeq`, então este único guarda cobre
+          // abort (`done`/Parar/Limpar/identidade) e eventos atrasados de um
+          // stream que continua vivo no mock — sem checagem redundante de
+          // `aborted` (o mutante sem a guarda morre no teste do stream vivo).
+          if (turnId !== turnSeq) return;
           applyEvent(event);
         },
       },
     );
   } catch (error) {
-    if (!turn.signal.aborted) {
-      // Recusa do engine (ApiError) ou falha de rede: a mensagem mostra o erro
-      // e o composer volta a ficar livre (o `finally` abaixo).
-      replaceLast((message) => ({ ...message, error: errorText(error) }));
+    if (turn.signal.aborted) return;
+    if (error instanceof ApiError && error.status === 401) {
+      // Sessão recusada/expirada: a conversa morre e a autenticação é
+      // atualizada pelo caminho existente do app (`setAuthMe(null)` — o gancho
+      // de identidade dispara e limpa de novo, idempotente).
+      setAuthMe(null);
+      resetConversation();
+      return;
     }
+    // Recusa do engine (ApiError) ou falha de rede: a mensagem mostra o erro
+    // e o composer volta a ficar livre (o `finally` abaixo).
+    replaceLast((message) => ({ ...message, error: errorText(error) }));
   } finally {
     if (controller === turn) {
       controller = undefined;
@@ -147,21 +184,57 @@ async function runTurn(
 
 /** Envia a mensagem do usuário e abre o turno em streaming. A trava síncrona
  * `turnActive` descarta um segundo envio no mesmo tick (Enter duplo,
- * Enter+clique) sem depender do flush do Solid. */
+ * Enter+clique, ou um envio enquanto a checagem de identidade voa) sem
+ * depender do flush do Solid. Antes de qualquer POST, a identidade é
+ * conferida no servidor (`fetchAuthMe`, sem cache) — correção 2, F1. */
 export function sendAssistant(text: string, scope: TurnScope | null): void {
   if (turnActive) return;
   ensureIdentityHook();
+  turnActive = true;
+  void checkIdentityAndSend(text, scope);
+}
+
+async function checkIdentityAndSend(text: string, scope: TurnScope | null): Promise<void> {
+  // Defesa contra "login em outra aba": esta aba não recebe notificação
+  // alguma; descobre a troca no `/auth/me` do envio seguinte.
+  let me: Awaited<ReturnType<typeof fetchAuthMe>>;
+  try {
+    me = await fetchAuthMe();
+  } catch {
+    // Sem confirmar a sessão, não sai nada (fail-closed); o painel avisa.
+    turnActive = false;
+    setIdentityNotice("check_failed");
+    return;
+  }
+  if (me === null) {
+    // Sem sessão: limpa a conversa e o envio não sai (o brief não pede aviso
+    // neste caso — só nos dois seguintes).
+    resetConversation();
+    turnActive = false;
+    return;
+  }
+  if (me.must_change_password) {
+    resetConversation();
+    setIdentityNotice("session_changed");
+    turnActive = false;
+    return;
+  }
+  const key = identityKey(me);
+  if (ownerKey !== null && key !== ownerKey) {
+    // A conversa pertence a outra pessoa: morre, com aviso.
+    resetConversation();
+    setIdentityNotice("session_changed");
+    turnActive = false;
+    return;
+  }
+  ownerKey = key;
+  setIdentityNotice(null);
   // Turno anterior rezagado (sem `done`): aborta antes de abrir o novo.
   if (controller) endTurn(controller);
-  turnActive = true;
   const turnId = ++turnSeq;
-  const history = [...messages(), { role: "user" as const, text }];
+  const history = [...latestMessages, { role: "user" as const, text }];
   const payload = buildTurnMessages(history);
-  setMessages((current) => [
-    ...current,
-    { role: "user", text },
-    { role: "assistant", text: "", steps: [] },
-  ]);
+  writeMessages([...history, { role: "assistant", text: "", steps: [] }]);
   setStreaming(true);
   const turn = new AbortController();
   controller = turn;
@@ -176,9 +249,8 @@ export function stopAssistant(): void {
 
 /** "Limpar conversa": aborta o turno em curso e zera tudo. */
 export function clearAssistant(): void {
-  endTurn(controller);
-  setMessages([]);
-  setStreaming(false);
+  resetConversation();
+  setIdentityNotice(null);
 }
 
 // F1: a conversa morre na troca de identidade (signOut, login de outra
@@ -191,15 +263,15 @@ function ensureIdentityHook(): void {
   if (identityHookRegistered) return;
   identityHookRegistered = true;
   onIdentityChange(() => {
-    endTurn(controller);
-    setMessages([]);
-    setStreaming(false);
+    resetConversation();
   });
 }
 
 export interface AssistantThread {
   messages: () => ThreadMessage[];
   streaming: () => boolean;
+  /** Aviso do painel após envio bloqueado por identidade/checagem. */
+  notice: () => "session_changed" | "check_failed" | null;
   send: (text: string, scope: TurnScope | null) => void;
   stop: () => void;
   clear: () => void;
@@ -207,5 +279,12 @@ export interface AssistantThread {
 
 /** Acesso aos sinais da conversa (mesmas instâncias do módulo em toda tela). */
 export function useAssistantThread(): AssistantThread {
-  return { messages, streaming, send: sendAssistant, stop: stopAssistant, clear: clearAssistant };
+  return {
+    messages,
+    streaming,
+    notice: identityNotice,
+    send: sendAssistant,
+    stop: stopAssistant,
+    clear: clearAssistant,
+  };
 }

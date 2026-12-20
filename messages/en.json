@@ -927,5 +927,7 @@
   "assistant_stop": "Stop",
   "assistant_clear": "Clear conversation",
   "assistant_unavailable": "The assistant is not configured on this server.",
-  "assistant_status_error": "Could not check the assistant on this server."
+  "assistant_status_error": "Could not check the assistant on this server.",
+  "assistant_session_changed": "The session changed; the conversation was cleared.",
+  "assistant_session_check_failed": "Could not confirm the session; nothing was sent."
 }
