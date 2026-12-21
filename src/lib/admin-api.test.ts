@@ -14,6 +14,7 @@ import {
   adminCreateApiCredential,
   adminCreateUser,
   adminDeletePage,
+  adminDeleteUser,
   adminDisableUser,
   adminEnableUser,
   adminExpireHandoffs,
@@ -208,6 +209,29 @@ describe("operações de usuários humanos", () => {
     await adminDisableUser("alice");
     expect(lastUrl()).toBe("/admin/users/alice/disable");
     expect(lastInit().method).toBe("POST");
+  });
+
+  it("adminDeleteUser envia DELETE sem corpo e devolve as contagens", async () => {
+    document.cookie = "ai_memory_csrf=delete_csrf_token; path=/";
+    const payload = {
+      deleted: true,
+      credentials_removed: 2,
+      sessions_removed: 3,
+      grants_removed: 4,
+      profile_project: "default/private",
+    };
+    fetchMock.mockResolvedValueOnce(response(payload));
+
+    const result = await adminDeleteUser("alice /?");
+
+    expect(result).toEqual(payload);
+    expect(lastUrl()).toBe("/admin/users/alice%20%2F%3F");
+    expect(lastInit().method).toBe("DELETE");
+    expect(lastInit().body).toBeUndefined();
+    expect(lastInit().credentials).toBe("include");
+    expect((lastInit().headers as Record<string, string>)["X-CSRF-Token"]).toBe(
+      "delete_csrf_token",
+    );
   });
 
   it("adminUpdateUser envia PATCH com campos editados", async () => {

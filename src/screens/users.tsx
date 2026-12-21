@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { exclusive, exclusiveBy } from "~/lib/exclusive";
-import { Show, Switch, Match, createMemo, createSignal, onSettled } from "solid-js";
+import { Show, Switch, Match, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/badge";
@@ -8,7 +8,7 @@ import { Button } from "~/components/button";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
-import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw } from "~/components/icons";
+import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/input";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { DataGrid } from "~/components/data-grid";
@@ -18,6 +18,7 @@ import { Skeleton } from "~/components/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import {
   adminCreateUser,
+  adminDeleteUser,
   adminDisableUser,
   adminEnableUser,
   adminExpireUser,
@@ -26,7 +27,7 @@ import {
   adminUpdateUser,
   adminUsers,
 } from "~/lib/admin-api";
-import type { AdminUser, UserWithPassword } from "~/lib/admin-types";
+import type { AdminDeleteUserResult, AdminUser, UserWithPassword } from "~/lib/admin-types";
 import { ApiError } from "~/lib/api";
 import { canManageUsers, tier } from "~/lib/auth";
 import { formatDateTime, formatRelative, fromMicros } from "~/lib/datetime";
@@ -40,6 +41,7 @@ type Dialog =
   | { kind: "edit"; user: AdminUser }
   | { kind: "reset-password"; user: AdminUser }
   | { kind: "disable"; user: AdminUser }
+  | { kind: "delete"; user: AdminUser }
   | { kind: "expire"; user: AdminUser }
   | { kind: "secret"; username: string; password: string };
 
@@ -82,11 +84,22 @@ function isLastActiveRoot(user: AdminUser, users: AdminUser[]): boolean {
   return activeRoots.length <= 1;
 }
 
+/** 404 de usuário inexistente é um erro normal; 404/405 de rota é engine antigo. */
+function isMissingDeleteRoute(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 405) return true;
+  if (error.status !== 404) return false;
+  const message = error.message.trim();
+  if (/user.*(?:not found|does not exist)|no such user/i.test(message)) return false;
+  return message.length === 0 || /not found|no route|route.*missing/i.test(message);
+}
+
 function UserRowActions(props: {
   busy: boolean;
   disabled: boolean;
   lastRoot: boolean;
   onDisable: () => void;
+  onDelete: (trigger: HTMLButtonElement) => void;
   onEdit: () => void;
   onEnable: () => void;
   onExpire: () => void;
@@ -94,6 +107,7 @@ function UserRowActions(props: {
   onRevive: () => void;
 }) {
   const [open, setOpen] = createSignal(false);
+  let menuTrigger: HTMLButtonElement | undefined;
   const close = (action: () => void) => {
     setOpen(false);
     action();
@@ -121,6 +135,9 @@ function UserRowActions(props: {
             aria-label={t(() => m.users_actions())}
             class="inline-flex size-7 items-center justify-center rounded-lg outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4"
             disabled={props.busy}
+            onClick={(event) => {
+              menuTrigger = event.currentTarget;
+            }}
           >
             <Ellipsis />
           </PopoverTrigger>
@@ -160,6 +177,16 @@ function UserRowActions(props: {
               </button>
               </Tooltip>
             </Show>
+            <Show when={props.disabled && canManageUsers(tier())}>
+              <button
+                class={cn(itemClass, "text-destructive hover:bg-destructive/10")}
+                type="button"
+                onClick={() => close(() => props.onDelete(menuTrigger!))}
+              >
+                <Trash2 />
+                {t(() => m.users_delete_action())}
+              </button>
+            </Show>
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
@@ -190,6 +217,18 @@ export function UsersBody(props: {
       return next;
     });
   const [rowError, setRowError] = createSignal<string | null>(null);
+  const [deleteNotice, setDeleteNotice] = createSignal<
+    (AdminDeleteUserResult & { username: string }) | null
+  >(null);
+  let deleteTrigger: HTMLButtonElement | null = null;
+  let deleteNoticeRef: HTMLDivElement | undefined;
+
+  createEffect(
+    () => deleteNotice(),
+    (notice) => {
+      if (notice) queueMicrotask(() => deleteNoticeRef?.focus());
+    },
+  );
 
   const rows = () => q.data ?? [];
 
@@ -273,6 +312,27 @@ export function UsersBody(props: {
     }
   });
 
+  const runDeleteUser = exclusive(async (username: string) => {
+    markBusy(username);
+    setDeleteNotice(null);
+    try {
+      let result: AdminDeleteUserResult;
+      try {
+        result = await adminDeleteUser(username);
+      } catch (error) {
+        if (isMissingDeleteRoute(error)) {
+          throw new Error(t(() => m.users_delete_unsupported()));
+        }
+        throw error;
+      }
+      await q.refetch();
+      close();
+      setDeleteNotice({ username, ...result });
+    } finally {
+      clearBusy(username);
+    }
+  });
+
   return (
     <div class="flex flex-col gap-4">
       <Show when={rowError()}>
@@ -280,6 +340,33 @@ export function UsersBody(props: {
           <p class="text-xs text-destructive" role="alert">
             {message()}
           </p>
+        )}
+      </Show>
+
+      <Show when={deleteNotice()}>
+        {(notice) => (
+          <div
+            ref={deleteNoticeRef}
+            class="flex flex-col gap-1 text-xs text-muted-foreground"
+            role="status"
+            tabindex="-1"
+          >
+            <p>
+              {t(() =>
+                m.users_delete_success({
+                  name: notice().username,
+                  credentials: notice().credentials_removed,
+                  sessions: notice().sessions_removed,
+                  grants: notice().grants_removed,
+                }),
+              )}
+            </p>
+            <Show when={notice().profile_project}>
+              {(project) => (
+                <p>{t(() => m.users_delete_profile({ project: project() }))}</p>
+              )}
+            </Show>
+          </div>
         )}
       </Show>
 
@@ -401,6 +488,11 @@ export function UsersBody(props: {
                   disabled={user.disabled_at !== null}
                   lastRoot={isLastActiveRoot(user, rows())}
                   onDisable={() => setDialog({ kind: "disable", user })}
+                  onDelete={(trigger) => {
+                    deleteTrigger = trigger;
+                    setDeleteNotice(null);
+                    setDialog({ kind: "delete", user });
+                  }}
                   onEdit={() => setDialog({ kind: "edit", user })}
                   onEnable={() => void enable(user)}
                   onExpire={() => setDialog({ kind: "expire", user })}
@@ -510,6 +602,25 @@ export function UsersBody(props: {
         }}
       </Show>
 
+      <Show when={dialog()?.kind === "delete" ? dialog() : null}>
+        {(current) => {
+          const d = current() as Extract<Dialog, { kind: "delete" }>;
+          return (
+            <DeleteUserDialog
+              user={d.user}
+              trigger={deleteTrigger}
+              pending={isBusy(d.user.username)}
+              onClose={() => {
+                if (!isBusy(d.user.username)) close();
+              }}
+              onConfirm={async () => {
+                await runDeleteUser(d.user.username);
+              }}
+            />
+          );
+        }}
+      </Show>
+
       <Show when={dialog()?.kind === "secret" ? dialog() : null}>
         {(current) => {
           const d = current() as Extract<Dialog, { kind: "secret" }>;
@@ -523,6 +634,34 @@ export function UsersBody(props: {
         }}
       </Show>
     </div>
+  );
+}
+
+function DeleteUserDialog(props: {
+  user: AdminUser;
+  trigger: HTMLButtonElement | null;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const trigger = props.trigger;
+  onSettled(() => {
+    return () => {
+      if (trigger?.isConnected) trigger.focus();
+    };
+  });
+
+  return (
+    <ConfirmNameDialog
+      title={t(() => m.users_delete_action())}
+      body={t(() => m.users_delete_confirm_body({ name: props.user.username }))}
+      target={props.user.username}
+      confirmLabel={t(() => m.users_delete_action())}
+      destructive
+      pending={props.pending}
+      onClose={props.onClose}
+      onConfirm={props.onConfirm}
+    />
   );
 }
 
