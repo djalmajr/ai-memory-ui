@@ -8,6 +8,22 @@ import { applyServerIdentity, refreshTier, signOut, type AuthMe } from "~/lib/au
 import { queryClient } from "~/lib/query-client";
 import { createAppRouter } from "~/router";
 
+const providerIdentity = vi.hoisted(() => ({
+  active: false,
+  router: undefined as unknown,
+}));
+
+vi.mock("@tanstack/solid-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/solid-router")>();
+  return {
+    ...actual,
+    RouterProvider: (props: Parameters<typeof actual.RouterProvider>[0]) => {
+      if (providerIdentity.active) providerIdentity.router = props.router;
+      return actual.RouterProvider(props);
+    },
+  };
+});
+
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -395,9 +411,14 @@ describe("identity redirect integration", () => {
     applyServerIdentity(alice);
     queryClient.mount();
     let indexRouter: ReturnType<typeof createAppRouter> | undefined;
+    let renderedRouter: ReturnType<typeof createAppRouter> | undefined;
+    providerIdentity.router = undefined;
+    providerIdentity.active = true;
     try {
       const indexModule = await import("~/index");
       indexRouter = indexModule.router;
+      renderedRouter = providerIdentity.router as ReturnType<typeof createAppRouter> | undefined;
+      expect(renderedRouter).toBe(indexRouter);
       await vi.waitFor(() =>
         expect(document.getElementById("root")?.textContent).toContain("alice-data"),
       );
@@ -408,7 +429,9 @@ describe("identity redirect integration", () => {
       expect(queryClient.getQueryData(["api", "workspaces"])).toBeUndefined();
       expect(document.getElementById("root")?.textContent).not.toContain("alice-data");
     } finally {
-      indexRouter?.dispose();
+      providerIdentity.active = false;
+      renderedRouter?.dispose();
+      if (indexRouter && indexRouter !== renderedRouter) indexRouter.dispose();
       queryClient.unmount();
       applyServerIdentity(null);
       await settle(2);
