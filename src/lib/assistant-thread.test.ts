@@ -588,6 +588,20 @@ describe("assistente: identidade conferida a cada envio (correção 2)", () => {
     expect(String(h.lastInit?.body)).not.toContain("private conversation");
   });
 
+  it("F5: clear and send in the same tick does not reuse staged history", async () => {
+    thread.send("private conversation", null);
+    await settle();
+
+    thread.clear();
+    thread.send("next user question", null);
+    await settle();
+
+    expect(h.turnCount).toBe(2);
+    expect(JSON.parse(h.lastInit?.body as string).messages).toEqual([
+      { role: "user", text: "next user question" },
+    ]);
+  });
+
   it("F4: evento atrasado de turno velho é descartado pelo id, mesmo com o abort inerte no mock", async () => {
     h.abortKillsStream = false; // o stream do turno velho continua VIVO
     thread.send("first", null);

@@ -493,6 +493,7 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeUndefined();
+    expect(buttonByText(card, "Execute")).toBeUndefined();
   });
 
   it("stale Execute event cannot reopen the dialog after completion", async () => {
@@ -528,6 +529,10 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["pages", "default", "scratch"],
     });
+    expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(1);
+    expect(card.querySelector("[data-operation-result]")?.getAttribute("data-operation-result")).toBe(
+      "forget_sweep",
+    );
   });
 
   it("invalidates checkpoints after a commit", async () => {
@@ -582,6 +587,33 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(h.adminCalls).toHaveLength(4);
     expect(JSON.parse(String(h.adminCalls[3]!.init?.body))).toEqual({ ...scope, dry_run: false });
   });
+
+  it.each([502, 503, 504, 400])(
+    "restores sweep Execute after a new preview following a %i failure",
+    async (status) => {
+      const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
+      h.adminReply = { body: item.response, status: 200 };
+      const card = await mountProposal(item.payload);
+      buttonByText(card, "Preview")!.click();
+      await settle();
+      h.adminReply = { body: { error: "boom" }, status };
+      buttonByText(card, "Execute")!.click();
+      await settle();
+      buttonByText(dialog(), "Execute")!.click();
+      await settle();
+      expect(card.getAttribute("data-status")).toBe("failed");
+      expect(buttonByText(card, "Try again")).toBeUndefined();
+      expect(buttonByText(card, "Execute")!.disabled).toBe(true);
+      expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(0);
+
+      h.adminReply = { body: item.response, status: 200 };
+      buttonByText(card, "Preview")!.click();
+      await settle();
+      expect(buttonByText(card, "Try again")).toBeUndefined();
+      expect(buttonByText(card, "Execute")).toBeDefined();
+      expect(buttonByText(card, "Execute")!.disabled).toBe(false);
+    },
+  );
 
   it("does not execute from a stale dialog after a failed second preview", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
