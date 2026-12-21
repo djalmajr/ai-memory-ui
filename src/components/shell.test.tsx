@@ -89,7 +89,10 @@ describe("production shell UserMenu", () => {
       }
     };
     try {
-      await vi.waitFor(() => expect(host.textContent).toContain("alice-data"));
+      // Prazos folgados: sob carga (suíte inteira em paralelo) o primeiro
+      // carregamento passou de 1 s, o padrão do vi.waitFor.
+      const slow = { timeout: 5000 };
+      await vi.waitFor(() => expect(host.textContent).toContain("alice-data"), slow);
       const avatar = Array.from(host.querySelectorAll("button")).find(
         (button) =>
           button.getAttribute("aria-label") === "Alice" &&
@@ -97,14 +100,15 @@ describe("production shell UserMenu", () => {
       );
       expect(avatar).toBeDefined();
       avatar!.click();
-      await tick();
-      await tick();
-      const signOutButton = Array.from(host.querySelectorAll("button")).find(
-        (button) => button.textContent?.trim() === "Sign out",
-      );
-      expect(signOutButton).toBeDefined();
-      signOutButton!.click();
-      await vi.waitFor(() => expect(router.latestLocation.pathname).toBe("/login"));
+      const signOutButton = await vi.waitFor(() => {
+        const button = Array.from(host.querySelectorAll("button")).find(
+          (candidate) => candidate.textContent?.trim() === "Sign out",
+        );
+        expect(button).toBeDefined();
+        return button!;
+      }, slow);
+      signOutButton.click();
+      await vi.waitFor(() => expect(router.latestLocation.pathname).toBe("/login"), slow);
       await settle();
       expect(host.textContent).not.toContain("alice-data");
       expect(queryClient.getQueryData(["api", "workspaces"])).toBeUndefined();
