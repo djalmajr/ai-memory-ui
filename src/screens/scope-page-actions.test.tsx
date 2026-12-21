@@ -274,11 +274,39 @@ describe("Scope page actions", () => {
     await flush();
     expect(dialog.textContent).toContain("delete failed");
 
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    dialog.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    await flush();
+    expect(dialogs()).toHaveLength(0);
+  });
+
+  it("Escape in the same tick as the delete click keeps the dialog open", async () => {
+    let resolveRemove!: () => void;
+    h.remove.mockImplementationOnce(
+      () => new Promise<undefined>((resolve) => { resolveRemove = () => resolve(undefined); }),
+    );
+    await renderPage();
+    await openMenu();
+    menuItem("Delete page")!.click();
+    await flush();
+    const dialog = dialogs().at(-1)!;
+    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    input.value = PATH;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await flush();
+
+    // Sem `flush` entre os dois: o sinal de pendente ainda não chegou ao diálogo.
+    buttonByText("Delete", dialog)!.click();
     dialog.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
     );
     await flush();
-    expect(dialogs()).toHaveLength(0);
+
+    expect(h.remove).toHaveBeenCalledTimes(1);
+    expect(dialogs()).toContain(dialog);
+    resolveRemove();
+    await flush();
   });
 
   it("edit: Cancel is before Save and the read menu is absent", async () => {

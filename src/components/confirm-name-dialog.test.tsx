@@ -160,6 +160,30 @@ describe("ConfirmNameDialog: digitação exige o nome exato", () => {
     expect(onClose, "Esc fecha").toHaveBeenCalledTimes(1);
   });
 
+  // Quem ouve o Esc no documento (o popover do grafo) só o ignora quando o
+  // diálogo já o marcou como tratado, inclusive com a ação pendente.
+  it.each([
+    { pending: false, closes: 1 },
+    { pending: true, closes: 0 },
+  ])("Esc chega ao documento como já tratado (pending: $pending)", async ({ pending, closes }) => {
+    const onClose = vi.fn();
+    const d = openDialog({ onClose, pending });
+    await tick();
+    const seen: boolean[] = [];
+    const listener = (event: Event) => seen.push(event.defaultPrevented);
+    document.addEventListener("keydown", listener);
+    try {
+      d.input()!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    } finally {
+      document.removeEventListener("keydown", listener);
+    }
+    await tick();
+    expect(seen).toEqual([true]);
+    expect(onClose).toHaveBeenCalledTimes(closes);
+  });
+
   it("pending desabilita o confirmar mesmo com o nome batendo", async () => {
     const d = openDialog({ pending: true });
     await tick();
