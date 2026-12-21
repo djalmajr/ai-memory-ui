@@ -64,7 +64,8 @@ export function createAppRouter(options: {
       void router.navigate({ to: "/login", replace: true });
     }
   });
-  import.meta.hot?.dispose(unregisterIdentityHook);
+  const dispose = () => unregisterIdentityHook();
+  import.meta.hot?.dispose(dispose);
 
-  return router;
+  return Object.assign(router, { dispose });
 }

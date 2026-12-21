@@ -420,6 +420,8 @@ export async function signOut(): Promise<void> {
       // ignore
     }
   }
+  // Production callers navigate after this update; no other production
+  // identity write can interleave before that navigate.
   setAuthMe(null, IdentityChangeReason.Logout);
   setTier("unauthenticated");
   setTierResolved(true);
