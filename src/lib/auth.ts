@@ -116,7 +116,7 @@ export function identityKey(me: AuthMe | null): string {
   return `${me.username ?? ""}\u0000${me.role ?? ""}\u0000${me.via ?? ""}\u0000${me.must_change_password ? "1" : "0"}`;
 }
 
-type IdentityChangeListener = () => void;
+type IdentityChangeListener = (next: AuthMe | null) => void;
 const identityListeners = new Set<IdentityChangeListener>();
 // Chave da identidade POR ÚLTIMO SETADA, fora do sinal: a leitura do sinal
 // imediatamente após um `set` devolve o valor antigo até o flush (Solid 2), e
@@ -136,7 +136,7 @@ export function setAuthMe(next: AuthMe | null): void {
   const key = identityKey(next);
   if (key === lastIdentityKey) return;
   lastIdentityKey = key;
-  for (const listener of [...identityListeners]) listener();
+  for (const listener of [...identityListeners]) listener(next);
 }
 
 export { authMe, tier, tierResolved };

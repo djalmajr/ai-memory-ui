@@ -1,8 +1,34 @@
-import { QueryClient } from "@tanstack/solid-query";
+import {
+  QueryClient,
+  QueryCache,
+  type QueryCacheNotifyEvent,
+} from "@tanstack/solid-query";
 
 import { onIdentityChange } from "~/lib/auth";
 
+class IdentityQueryCache extends QueryCache {
+  private silent = false;
+
+  override notify(event: QueryCacheNotifyEvent): void {
+    if (!this.silent) super.notify(event);
+  }
+
+  // Solid's useQuery rebuilds a removed query and can refetch before the
+  // logout navigation. Suppress only this transition's removal events.
+  clearSilently(): void {
+    this.silent = true;
+    try {
+      super.clear();
+    } finally {
+      this.silent = false;
+    }
+  }
+}
+
+const queryCache = new IdentityQueryCache();
+
 export const queryClient = new QueryClient({
+  queryCache,
   defaultOptions: {
     queries: {
       gcTime: 5 * 60 * 1000,
@@ -12,8 +38,13 @@ export const queryClient = new QueryClient({
   },
 });
 
-const unregisterIdentityHook = onIdentityChange(() => {
-  queryClient.clear();
+const unregisterIdentityHook = onIdentityChange((next) => {
+  if (next === null) {
+    queryCache.clearSilently();
+  } else {
+    void queryClient.resetQueries();
+  }
+  queryClient.getMutationCache().clear();
 });
 
 // A HMR reload evaluates this module again. Dispose the old listener so the
