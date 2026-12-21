@@ -48,7 +48,7 @@ if (basepath === undefined) {
 // busca sem aspas, parse próprio da busca, scroll restoration) — vive em
 // `src/router.ts`, testada por `src/router.test.tsx` com histórico de
 // memória. O basepath continua vindo do `<base href>` injetado pelo engine.
-const router = createAppRouter({ basepath })
+export const router = createAppRouter({ basepath })
 
 declare module '@tanstack/solid-router' {
   interface Register {

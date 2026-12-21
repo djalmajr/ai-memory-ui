@@ -8,6 +8,22 @@ import { applyServerIdentity, refreshTier, signOut, type AuthMe } from "~/lib/au
 import { queryClient } from "~/lib/query-client";
 import { createAppRouter } from "~/router";
 
+const providerIdentity = vi.hoisted(() => ({
+  active: false,
+  router: undefined as unknown,
+}));
+
+vi.mock("@tanstack/solid-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/solid-router")>();
+  return {
+    ...actual,
+    RouterProvider: (props: Parameters<typeof actual.RouterProvider>[0]) => {
+      if (providerIdentity.active) providerIdentity.router = props.router;
+      return actual.RouterProvider(props);
+    },
+  };
+});
+
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -76,9 +92,8 @@ describe("identity redirect integration", () => {
 
     applyServerIdentity(alice);
     queryClient.mount();
-    const router = createAppRouter({
-      history: createMemoryHistory({ initialEntries: ["/workspaces"] }),
-    });
+    const history = createMemoryHistory({ initialEntries: ["/workspaces"] });
+    const router = createAppRouter({ history });
     await router.load();
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -126,6 +141,7 @@ describe("identity redirect integration", () => {
       applyServerIdentity(null);
       await settle();
       expect(router.latestLocation.pathname).toBe("/login");
+      expect(history.canGoBack()).toBe(false);
       expect(host.textContent).not.toContain("alice-data");
       expect(workspaceCalls).toBe(callsBeforeNull);
 
@@ -179,6 +195,7 @@ describe("identity redirect integration", () => {
       }
     } finally {
       dispose();
+      router.dispose();
       queryClient.unmount();
       applyServerIdentity(null);
       await settle(2);
@@ -221,6 +238,7 @@ describe("identity redirect integration", () => {
       expect(invalidate).toHaveBeenCalledTimes(1);
     } finally {
       invalidate.mockRestore();
+      router.dispose();
       applyServerIdentity(null);
       await settle(2);
     }
@@ -252,9 +270,8 @@ describe("identity redirect integration", () => {
 
     applyServerIdentity(alice);
     queryClient.mount();
-    const router = createAppRouter({
-      history: createMemoryHistory({ initialEntries: ["/workspaces"] }),
-    });
+    const history = createMemoryHistory({ initialEntries: ["/workspaces"] });
+    const router = createAppRouter({ history });
     await router.load();
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -274,6 +291,7 @@ describe("identity redirect integration", () => {
       await refreshTier();
       await settle();
       expect(router.latestLocation.pathname).toBe("/login");
+      expect(history.canGoBack()).toBe(false);
       expect(host.textContent).not.toContain("alice-data");
       expect(workspaceCalls).toBe(callsBeforeRefresh);
 
@@ -285,9 +303,139 @@ describe("identity redirect integration", () => {
       expect(host.textContent).not.toContain("alice-data");
     } finally {
       dispose();
+      router.dispose();
       queryClient.unmount();
       applyServerIdentity(null);
       await settle(2);
+    }
+  });
+
+  it("uses replace history for the synchronous fallback", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/workspaces"] });
+    applyServerIdentity(alice);
+    const router = createAppRouter({ history });
+    await router.load();
+    try {
+      applyServerIdentity(null);
+      applyServerIdentity(bob);
+      await settle();
+      expect(router.latestLocation.pathname).toBe("/login");
+      expect(history.canGoBack()).toBe(false);
+    } finally {
+      router.dispose();
+      applyServerIdentity(null);
+      await settle(2);
+    }
+  });
+
+  it("keeps the newest pending invalidation when an older one settles", async () => {
+    const history = createMemoryHistory({ initialEntries: ["/workspaces"] });
+    applyServerIdentity(alice);
+    const router = createAppRouter({ history });
+    const resolvers: Array<() => void> = [];
+    const invalidate = vi.spyOn(router, "invalidate").mockImplementation(() => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      resolvers.push(resolve);
+      return promise;
+    });
+    const navigate = vi.spyOn(router, "navigate").mockImplementation(async () => {});
+    try {
+      applyServerIdentity(null);
+      applyServerIdentity(bob);
+      applyServerIdentity(null);
+      expect(resolvers).toHaveLength(2);
+      expect(navigate).toHaveBeenCalledTimes(1);
+
+      resolvers[0]!();
+      await settle(2);
+      applyServerIdentity({ ...alice, username: "carol", name: "Carol" });
+      expect(navigate).toHaveBeenCalledTimes(2);
+    } finally {
+      for (const resolve of resolvers) resolve();
+      invalidate.mockRestore();
+      navigate.mockRestore();
+      router.dispose();
+      applyServerIdentity(null);
+      await settle(2);
+    }
+  });
+
+  it("disposes the identity listener with the router", async () => {
+    applyServerIdentity(alice);
+    const first = createAppRouter({
+      history: createMemoryHistory({ initialEntries: ["/workspaces"] }),
+    });
+    const firstInvalidate = vi.spyOn(first, "invalidate");
+    first.dispose();
+    const second = createAppRouter({
+      history: createMemoryHistory({ initialEntries: ["/workspaces"] }),
+    });
+    const secondInvalidate = vi.spyOn(second, "invalidate");
+    try {
+      applyServerIdentity(null);
+      await settle();
+      expect(firstInvalidate).not.toHaveBeenCalled();
+      expect(secondInvalidate).toHaveBeenCalledTimes(1);
+    } finally {
+      firstInvalidate.mockRestore();
+      secondInvalidate.mockRestore();
+      first.dispose();
+      second.dispose();
+      applyServerIdentity(null);
+      await settle(2);
+    }
+  });
+
+  it("index uses the exported identity-aware queryClient", async () => {
+    const workspace = {
+      workspace_name: "alice-data",
+      project_count: 1,
+      page_count: 1,
+      last_updated: null,
+    };
+    const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    document.body.innerHTML = '<div id="root"></div>';
+    window.history.replaceState({}, "", "/workspaces");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/v1/workspaces")) return json([workspace]);
+        if (url.includes("/assistant/status")) return json({ error: "not found" }, 404);
+        return json([]);
+      }),
+    );
+    applyServerIdentity(alice);
+    queryClient.mount();
+    let indexRouter: ReturnType<typeof createAppRouter> | undefined;
+    let renderedRouter: ReturnType<typeof createAppRouter> | undefined;
+    providerIdentity.router = undefined;
+    providerIdentity.active = true;
+    try {
+      const indexModule = await import("~/index");
+      indexRouter = indexModule.router;
+      renderedRouter = providerIdentity.router as ReturnType<typeof createAppRouter> | undefined;
+      expect(renderedRouter).toBe(indexRouter);
+      await vi.waitFor(() =>
+        expect(document.getElementById("root")?.textContent).toContain("alice-data"),
+      );
+      expect(queryClient.getQueryData(["api", "workspaces"])).toEqual([workspace]);
+
+      applyServerIdentity(null);
+      await settle();
+      expect(queryClient.getQueryData(["api", "workspaces"])).toBeUndefined();
+      expect(document.getElementById("root")?.textContent).not.toContain("alice-data");
+    } finally {
+      providerIdentity.active = false;
+      renderedRouter?.dispose();
+      if (indexRouter && indexRouter !== renderedRouter) indexRouter.dispose();
+      queryClient.unmount();
+      applyServerIdentity(null);
+      await settle(2);
+      window.history.replaceState({}, "", previousUrl);
     }
   });
 });

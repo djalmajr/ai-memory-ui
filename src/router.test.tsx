@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/solid-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createAppRouter } from "~/router";
 
@@ -13,11 +13,19 @@ import { createAppRouter } from "~/router";
 // A volta (`latestLocation.search`) passa pelo `parseSearch` próprio +
 // `validateSearch` da rota — o mesmo caminho da URL digitada/colada.
 
+const routers: Array<ReturnType<typeof createAppRouter>> = [];
+
 function makeRouter() {
-  return createAppRouter({
+  const router = createAppRouter({
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
+  routers.push(router);
+  return router;
 }
+
+afterEach(() => {
+  for (const router of routers.splice(0)) router.dispose();
+});
 
 describe("F3 (rodada 2): a URL escrita pelo roteador real (createMemoryHistory)", () => {
   it("/sessions: ?period=30&q=2.0 sem aspas (%22) e a volta é a identidade", async () => {
