@@ -257,6 +257,30 @@ describe("Scope page actions", () => {
     expect(dialogs()).toHaveLength(0);
   });
 
+  it("a failed delete can still be closed with Escape", async () => {
+    h.remove.mockImplementationOnce(async () => {
+      throw new Error("delete failed");
+    });
+    await renderPage();
+    await openMenu();
+    menuItem("Delete page")!.click();
+    await flush();
+    const dialog = dialogs().at(-1)!;
+    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    input.value = PATH;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await flush();
+    buttonByText("Delete", dialog)!.click();
+    await flush();
+    expect(dialog.textContent).toContain("delete failed");
+
+    dialog.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await flush();
+    expect(dialogs()).toHaveLength(0);
+  });
+
   it("edit: Cancel is before Save and the read menu is absent", async () => {
     await renderPage(true);
     expect(actionButtons().map((button) => button.getAttribute("aria-label"))).toEqual([

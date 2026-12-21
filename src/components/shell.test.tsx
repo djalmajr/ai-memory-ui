@@ -1,13 +1,12 @@
 import { render } from "@solidjs/web";
 import { QueryClientProvider } from "@tanstack/solid-query";
-import { RouterContextProvider, RouterProvider, createMemoryHistory } from "@tanstack/solid-router";
+import { RouterProvider, createMemoryHistory } from "@tanstack/solid-router";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 import { queryClient } from "~/lib/query-client";
 import { createAppRouter } from "~/router";
-import { UserMenu } from "~/components/shell";
 
 // jsdom não tem ResizeObserver, que o popover pode usar.
 globalThis.ResizeObserver ??= class {
@@ -69,15 +68,7 @@ describe("production shell UserMenu", () => {
     const dispose = render(
       () => (
         <QueryClientProvider client={queryClient}>
-          <RouterContextProvider
-            router={router}
-            children={() => (
-              <>
-                <UserMenu />
-                <RouterProvider router={router} />
-              </>
-            )}
-          />
+          <RouterProvider router={router} />
         </QueryClientProvider>
       ),
       host,
@@ -93,17 +84,15 @@ describe("production shell UserMenu", () => {
       // carregamento passou de 1 s, o padrão do vi.waitFor.
       const slow = { timeout: 5000 };
       await vi.waitFor(() => expect(host.textContent).toContain("alice-data"), slow);
-      const avatar = Array.from(host.querySelectorAll("button")).find(
-        (button) =>
-          button.getAttribute("aria-label") === "Alice" &&
-          button.getAttribute("aria-haspopup") === "true",
-      );
+      const avatar = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="true"]'),
+      ).find((candidate) => candidate.getAttribute("aria-label") === "Alice");
       expect(avatar).toBeDefined();
       avatar!.click();
       const signOutButton = await vi.waitFor(() => {
-        const button = Array.from(host.querySelectorAll("button")).find(
-          (candidate) => candidate.textContent?.trim() === "Sign out",
-        );
+        const button = Array.from(
+          host.querySelectorAll<HTMLButtonElement>("[data-menu-item]"),
+        ).find((candidate) => candidate.textContent?.trim() === "Sign out");
         expect(button).toBeDefined();
         return button!;
       }, slow);
