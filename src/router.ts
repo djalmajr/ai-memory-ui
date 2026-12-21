@@ -1,6 +1,7 @@
 import { createRouter } from "@tanstack/solid-router";
 import type { RouterHistory } from "@tanstack/solid-router";
 
+import { IdentityChangeReason, onIdentityChange } from "~/lib/auth";
 import { parseSearch, searchSerializer } from "~/lib/search-params";
 import { routeTree } from "./routeTree.gen";
 
@@ -26,7 +27,7 @@ export function createAppRouter(options: {
   /** Histórico injetável (teste com `createMemoryHistory`); default: browser. */
   history?: RouterHistory;
 }) {
-  return createRouter({
+  const router = createRouter({
     basepath: options.basepath,
     defaultPreload: "intent",
     getScrollRestorationKey: (location) => location.pathname,
@@ -36,4 +37,34 @@ export function createAppRouter(options: {
     scrollRestoration: true,
     stringifySearch: searchSerializer,
   });
+
+  // A session can disappear without a navigation (for example, a 401 in the
+  // assistant). Re-run the root guard so the protected match is disposed
+  // instead of leaving its query observer attached to a cleared cache.
+  let pendingInvalidation: Promise<void> | undefined;
+  const unregisterIdentityHook = onIdentityChange((next, reason) => {
+    // The menu and login signOut paths already navigate; do not race them.
+    if (next === null && reason === IdentityChangeReason.Logout) return;
+    if (next === null && reason === IdentityChangeReason.RefreshError) {
+      // The unreachable tier intentionally preserves a screen for network
+      // errors, but an orphaned observer is not safe across a later login.
+      void router.navigate({ to: "/login", replace: true });
+      return;
+    }
+    if (next === null) {
+      const invalidation = router.invalidate();
+      pendingInvalidation = invalidation;
+      const settled = () => {
+        if (pendingInvalidation === invalidation) pendingInvalidation = undefined;
+      };
+      void invalidation.then(settled, settled);
+    } else if (pendingInvalidation) {
+      // If another identity arrives before the guard commits, force the
+      // protected match out synchronously instead of leaving its observer.
+      void router.navigate({ to: "/login", replace: true });
+    }
+  });
+  import.meta.hot?.dispose(unregisterIdentityHook);
+
+  return router;
 }

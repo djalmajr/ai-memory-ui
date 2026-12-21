@@ -1,8 +1,9 @@
 /* @refresh reload */
-import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
+import { QueryClientProvider } from '@tanstack/solid-query'
 import { RouterProvider } from '@tanstack/solid-router'
 import './index.css'
 import { clearLegacyCredential } from './lib/auth'
+import { queryClient } from './lib/query-client'
 import { stripLegacyWebPrefix } from './lib/web-prefix'
 import { createAppRouter } from './router'
 import { Errored, Loading } from 'solid-js'
@@ -11,15 +12,6 @@ import { render } from '@solidjs/web'
 clearLegacyCredential()
 
 const root = document.getElementById('root')
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      gcTime: 5 * 60 * 1000,
-      retry: 1,
-      staleTime: 15 * 1000,
-    },
-  },
-})
 // Derive the router basepath from the server-injected `<base href>` (the
 // engine's `/web` handler injects it dynamically per AI_MEMORY_BASE_PATH /
 // web slug). E.g. `/wiki/web/` -> `/wiki/web`, `/web/` -> `/web`, `/` ->

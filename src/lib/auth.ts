@@ -116,7 +116,17 @@ export function identityKey(me: AuthMe | null): string {
   return `${me.username ?? ""}\u0000${me.role ?? ""}\u0000${me.via ?? ""}\u0000${me.must_change_password ? "1" : "0"}`;
 }
 
-type IdentityChangeListener = () => void;
+export const IdentityChangeReason = {
+  Server: 0,
+  Logout: 1,
+  RefreshError: 2,
+} as const;
+export type IdentityChangeReason =
+  (typeof IdentityChangeReason)[keyof typeof IdentityChangeReason];
+type IdentityChangeListener = (
+  next: AuthMe | null,
+  reason: IdentityChangeReason,
+) => void;
 const identityListeners = new Set<IdentityChangeListener>();
 // Chave da identidade POR ÚLTIMO SETADA, fora do sinal: a leitura do sinal
 // imediatamente após um `set` devolve o valor antigo até o flush (Solid 2), e
@@ -131,12 +141,15 @@ export function onIdentityChange(listener: IdentityChangeListener): () => void {
   };
 }
 
-export function setAuthMe(next: AuthMe | null): void {
+export function setAuthMe(
+  next: AuthMe | null,
+  reason: IdentityChangeReason = IdentityChangeReason.Server,
+): void {
   setAuthMeSignal(next);
   const key = identityKey(next);
   if (key === lastIdentityKey) return;
   lastIdentityKey = key;
-  for (const listener of [...identityListeners]) listener();
+  for (const listener of [...identityListeners]) listener(next, reason);
 }
 
 export { authMe, tier, tierResolved };
@@ -234,7 +247,7 @@ export async function refreshTier(): Promise<Tier> {
   try {
     return applyServerIdentity(await fetchAuthMe());
   } catch {
-    setAuthMe(null);
+    setAuthMe(null, IdentityChangeReason.RefreshError);
     setTier("unreachable");
     setTierResolved(true);
     return "unreachable";
@@ -407,7 +420,7 @@ export async function signOut(): Promise<void> {
       // ignore
     }
   }
-  setAuthMe(null);
+  setAuthMe(null, IdentityChangeReason.Logout);
   setTier("unauthenticated");
   setTierResolved(true);
 }
