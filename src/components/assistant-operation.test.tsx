@@ -95,6 +95,12 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
     (element) => element.textContent?.trim() === label,
   );
 }
+
+function buttonsByText(root: ParentNode, label: string): HTMLButtonElement[] {
+  return Array.from(root.querySelectorAll("button")).filter(
+    (element) => element.textContent?.trim() === label,
+  );
+}
 function dialog(): HTMLElement {
   const element = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1);
   if (!element) throw new Error("dialog not found");
@@ -493,6 +499,7 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeUndefined();
+    expect(buttonByText(card, "Execute")).toBeUndefined();
   });
 
   it("stale Execute event cannot reopen the dialog after completion", async () => {
@@ -528,6 +535,10 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["pages", "default", "scratch"],
     });
+    expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(1);
+    expect(card.querySelector("[data-operation-result]")?.getAttribute("data-operation-result")).toBe(
+      "forget_sweep",
+    );
   });
 
   it("invalidates checkpoints after a commit", async () => {
@@ -575,6 +586,7 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     expect(h.adminCalls).toHaveLength(3);
     expect(JSON.parse(String(h.adminCalls[2]!.init?.body))).toEqual({ ...scope, dry_run: true });
+    expect(buttonsByText(card, "Execute").filter((button) => !button.disabled)).toHaveLength(0);
     buttonByText(card, "Try again")!.click();
     await settle();
     buttonByText(dialog(), "Execute")!.click();
@@ -582,6 +594,45 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(h.adminCalls).toHaveLength(4);
     expect(JSON.parse(String(h.adminCalls[3]!.init?.body))).toEqual({ ...scope, dry_run: false });
   });
+
+  it.each([502, 503, 504, 400])(
+    "restores sweep Execute after a new preview following a %i failure",
+    async (status) => {
+      const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
+      h.adminReply = { body: item.response, status: 200 };
+      const card = await mountProposal(item.payload);
+      buttonByText(card, "Preview")!.click();
+      await settle();
+      h.adminReply = { body: { error: "boom" }, status };
+      buttonByText(card, "Execute")!.click();
+      await settle();
+      buttonByText(dialog(), "Execute")!.click();
+      await settle();
+      expect(card.getAttribute("data-status")).toBe("failed");
+      expect(buttonByText(card, "Try again")).toBeUndefined();
+      expect(buttonsByText(card, "Execute")).toHaveLength(1);
+      expect(buttonByText(card, "Execute")!.disabled).toBe(true);
+      expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(0);
+
+      h.adminReply = { body: item.response, status: 200 };
+      buttonByText(card, "Preview")!.click();
+      await settle();
+      expect(buttonByText(card, "Try again")).toBeUndefined();
+      expect(buttonsByText(card, "Execute")).toHaveLength(1);
+      const restored = buttonByText(card, "Execute")!;
+      expect(restored.disabled).toBe(false);
+
+      const before = h.adminCalls.length;
+      restored.click();
+      restored.click();
+      await settle();
+      buttonByText(dialog(), "Execute")!.click();
+      await settle();
+      expect(h.adminCalls.length - before).toBe(1);
+      expect(JSON.parse(String(h.adminCalls.at(-1)!.init?.body))).toEqual({ ...scope, dry_run: false });
+      expect(card.getAttribute("data-status")).toBe("done");
+    },
+  );
 
   it("does not execute from a stale dialog after a failed second preview", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;

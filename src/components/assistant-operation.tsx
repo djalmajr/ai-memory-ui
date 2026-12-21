@@ -494,6 +494,19 @@ export function AssistantOperation(props: AssistantOperationProps) {
                 {t(() => m.assistant_operation_execute())}
               </Button>
             </Show>
+            <Show
+              when={props.proposal.operation === "forget_sweep" && previewReady() && !canRetry()}
+            >
+              <Button
+                disabled={executeDisabled()}
+                onClick={openDialog}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {t(() => m.assistant_operation_execute())}
+              </Button>
+            </Show>
             <Button onClick={dismiss} size="sm" type="button" variant="ghost">
               {t(() => m.assistant_operation_discard())}
             </Button>
