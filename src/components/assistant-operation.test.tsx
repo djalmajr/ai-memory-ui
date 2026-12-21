@@ -95,6 +95,12 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
     (element) => element.textContent?.trim() === label,
   );
 }
+
+function buttonsByText(root: ParentNode, label: string): HTMLButtonElement[] {
+  return Array.from(root.querySelectorAll("button")).filter(
+    (element) => element.textContent?.trim() === label,
+  );
+}
 function dialog(): HTMLElement {
   const element = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1);
   if (!element) throw new Error("dialog not found");
@@ -580,6 +586,7 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     expect(h.adminCalls).toHaveLength(3);
     expect(JSON.parse(String(h.adminCalls[2]!.init?.body))).toEqual({ ...scope, dry_run: true });
+    expect(buttonsByText(card, "Execute").filter((button) => !button.disabled)).toHaveLength(0);
     buttonByText(card, "Try again")!.click();
     await settle();
     buttonByText(dialog(), "Execute")!.click();
@@ -603,6 +610,7 @@ describe("assistant operation cards in the mounted panel", () => {
       await settle();
       expect(card.getAttribute("data-status")).toBe("failed");
       expect(buttonByText(card, "Try again")).toBeUndefined();
+      expect(buttonsByText(card, "Execute")).toHaveLength(1);
       expect(buttonByText(card, "Execute")!.disabled).toBe(true);
       expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(0);
 
@@ -610,8 +618,19 @@ describe("assistant operation cards in the mounted panel", () => {
       buttonByText(card, "Preview")!.click();
       await settle();
       expect(buttonByText(card, "Try again")).toBeUndefined();
-      expect(buttonByText(card, "Execute")).toBeDefined();
-      expect(buttonByText(card, "Execute")!.disabled).toBe(false);
+      expect(buttonsByText(card, "Execute")).toHaveLength(1);
+      const restored = buttonByText(card, "Execute")!;
+      expect(restored.disabled).toBe(false);
+
+      const before = h.adminCalls.length;
+      restored.click();
+      restored.click();
+      await settle();
+      buttonByText(dialog(), "Execute")!.click();
+      await settle();
+      expect(h.adminCalls.length - before).toBe(1);
+      expect(JSON.parse(String(h.adminCalls.at(-1)!.init?.body))).toEqual({ ...scope, dry_run: false });
+      expect(card.getAttribute("data-status")).toBe("done");
     },
   );
 
