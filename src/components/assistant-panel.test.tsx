@@ -42,6 +42,7 @@ import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-pa
 import { Shell } from "~/components/shell";
 import { clearAssistant, sendAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
+import { switchLocale } from "~/lib/i18n";
 
 const encoder = new TextEncoder();
 const SCOPE = { workspace: "default", project: "scratch" };
@@ -252,6 +253,7 @@ beforeEach(() => {
 afterEach(() => {
   clearAssistant();
   flush();
+  switchLocale("en");
   document.body.innerHTML = "";
 });
 
@@ -305,10 +307,13 @@ describe("assistant-panel: streaming da resposta", () => {
     press(textarea, { key: "Enter" });
     await settle();
 
+    expect(m.host.textContent).toContain("Thinking");
+    expect(m.host.querySelector(".shimmer")?.textContent).toContain("Thinking");
+
     push('event: delta\ndata: {"text":"Olá"}');
     await settle();
     expect(assistantHosts(m.host)[0]?.textContent).toContain("Olá");
-    expect(m.host.textContent).toContain("Thinking");
+    expect(m.host.textContent).not.toContain("Thinking");
 
     push('event: delta\ndata: {"text":" mundo"}');
     await settle();
@@ -616,6 +621,13 @@ describe("assistant-panel: streaming da resposta", () => {
     const assistant = assistantHosts(m.host)[0]!;
     expect(assistant.textContent).toContain("Resposta final");
     expect(assistant.textContent).toContain("Sources");
+    const sourcesTrigger = Array.from(assistant.querySelectorAll("button")).find((element) =>
+      element.textContent?.includes("Sources"),
+    )!;
+    expect(sourcesTrigger.getAttribute("aria-label")).toBe("Sources 1 source");
+    expect(assistant.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
+    sourcesTrigger.click();
+    await settle();
     const link = assistant.querySelector('a[data-to="/s/$workspace/$project/pages/$"]');
     expect(link, "citação é <Link> para a rota de página").not.toBeNull();
     expect(JSON.parse(link!.getAttribute("data-params")!)).toEqual({
@@ -1196,5 +1208,165 @@ describe("E4a-2 correção 1: app sem identidade e servidor devolvendo alguém",
     await settle();
     expect(h.turnCount).toBe(1);
     expect(m.host.querySelectorAll('[role="alert"]').length, "aviso some no envio aceito").toBe(0);
+  });
+});
+
+describe("AI Elements: conversa, consultas e perguntas prontas", () => {
+  it("usa MessageScroller, Message e Bubble com os variantes pedidos", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push('event: answer\ndata: {"text":"Resposta","citations":[]}');
+    push("event: done");
+    await settle();
+
+    const user = m.host.querySelector('[data-role="user"]')!;
+    expect(user.getAttribute("data-align")).toBe("end");
+    expect(user.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe("muted");
+    const assistant = assistantHosts(m.host)[0]!;
+    expect(assistant.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe(
+      "ghost",
+    );
+    expect(assistant.querySelector('[data-slot="bubble"]')?.className).toContain("w-full");
+    const log = m.host.querySelector('[role="log"]')!;
+    expect(log.getAttribute("aria-label")).toBe("Conversation");
+    expect(log.getAttribute("aria-live")).toBe("polite");
+    expect(log.getAttribute("aria-relevant")).toBe("additions");
+    expect(m.host.querySelector('[data-slot="scroll-area-scroll-to-end"]')?.getAttribute("aria-label")).toBe(
+      "Scroll to end",
+    );
+  });
+
+  it("cada step vira um Trace recolhido e o resumo aparece ao abrir", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    const tools = [
+      "search",
+      "read_page",
+      "briefing",
+      "sessions",
+      "propose_write_page",
+      "propose_patch_page",
+      "propose_delete_page",
+      "propose_operation",
+      "unknown_tool",
+    ];
+    for (const tool of tools) {
+      push(`event: step\ndata: ${JSON.stringify({ tool, summary: `summary-${tool}` })}`);
+    }
+    await settle();
+
+    const triggers = Array.from(
+      m.host.querySelectorAll<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]'),
+    );
+    expect(triggers).toHaveLength(tools.length);
+    const labels = [
+      "Memory search",
+      "Page read",
+      "Project summary",
+      "Sessions",
+      "Page proposal",
+      "Page proposal",
+      "Page proposal",
+      "Operation proposal",
+      "Query",
+    ];
+    labels.forEach((label, index) => expect(triggers[index]?.textContent).toContain(label));
+    expect(m.host.textContent).not.toContain("summary-search");
+    triggers[0]!.click();
+    await settle();
+    expect(m.host.textContent).toContain("summary-search");
+  });
+
+  it("mostra a contagem plural de fontes e abre os links", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push(
+      'event: answer\ndata: {"text":"Resposta","citations":[' +
+        '{"workspace":"default","project":"scratch","path":"a.md","title":"A"},' +
+        '{"workspace":"default","project":"scratch","path":"b.md","title":"B"},' +
+        '{"workspace":"default","project":"scratch","path":"c.md","title":"C"}]}',
+    );
+    push("event: done");
+    await settle();
+    const assistant = assistantHosts(m.host)[0]!;
+    const trigger = Array.from(assistant.querySelectorAll("button")).find((element) =>
+      element.textContent?.includes("Sources"),
+    )!;
+    expect(trigger.textContent).toContain("3 sources");
+    trigger.click();
+    await settle();
+    expect(assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')).toHaveLength(3);
+  });
+
+  it("pergunta pronta envia na hora, remove o botão e devolve o foco", async () => {
+    const m = mountPanel();
+    await settle();
+    const question = buttonByText(m.host, "What has changed recently?")!;
+    expect(question).toBeDefined();
+    question.click();
+    await settle();
+    expect(JSON.parse(h.turnInit?.body as string).messages.at(-1).text).toBe(
+      "What has changed recently?",
+    );
+    expect(buttonByText(m.host, "What has changed recently?")).toBeUndefined();
+    expect(document.activeElement).toBe(m.host.querySelector("aside"));
+    push("event: done");
+    await settle();
+    expect(document.activeElement).toBe(m.host.querySelector("textarea"));
+  });
+
+  it("fora de projeto mostra só as duas perguntas globais", async () => {
+    const m = mountPanel(null);
+    await settle();
+    expect(buttonByText(m.host, "What does this project have in memory?")).toBeUndefined();
+    expect(buttonByText(m.host, "What has changed recently?")).toBeDefined();
+    expect(buttonByText(m.host, "What decisions have already been made?")).toBeDefined();
+    expect(buttonByText(m.host, "Where did we stop in the last session?")).toBeUndefined();
+  });
+
+  it("perguntas prontas ficam desabilitadas sem assistente", async () => {
+    h.statusBody = JSON.stringify({ available: false, reason: "not_configured" });
+    const m = mountPanel();
+    await settle();
+    const question = buttonByText(m.host, "What has changed recently?")!;
+    expect(question.disabled).toBe(true);
+    question.click();
+    await settle();
+    expect(h.turnInit).toBeUndefined();
+  });
+
+  it("traduz perguntas e nomes de consultas para pt-BR e español", async () => {
+    switchLocale("pt-BR");
+    const m = mountPanel();
+    await settle();
+    expect(buttonByText(m.host, "O que mudou recentemente?")).toBeDefined();
+
+    switchLocale("es");
+    await settle();
+    expect(buttonByText(m.host, "¿Qué ha cambiado recientemente?")).toBeDefined();
+    buttonByText(m.host, "¿Qué ha cambiado recientemente?")!.click();
+    await settle();
+    push('event: step\ndata: {"tool":"search","summary":"resumo"}');
+    await settle();
+    expect(m.host.textContent).toContain("Búsqueda en la memoria");
+
+    switchLocale("pt-BR");
+    await settle();
+    expect(m.host.textContent).toContain("Busca na memória");
   });
 });

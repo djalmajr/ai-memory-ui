@@ -12,6 +12,13 @@ vi.mock("@tanstack/solid-router", async (importOriginal) => {
   };
 });
 
+// jsdom não faz layout; o ScrollArea do painel precisa do observer para medir.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
 import { AssistantPanel } from "~/components/assistant-panel";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 import { clearAssistant } from "~/lib/assistant-thread";

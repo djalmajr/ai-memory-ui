@@ -992,5 +992,20 @@
   "assistant_operation_result_conflict": "Conflito",
   "assistant_operation_network_error": "Erro de rede",
   "assistant_operation_server_error": "Erro do servidor",
-  "assistant_operation_dim": "dim"
+  "assistant_operation_dim": "dim",
+  "assistant_conversation": "Conversa",
+  "assistant_scroll_to_end": "Ir para o fim",
+  "assistant_step_search": "Busca na memória",
+  "assistant_step_read_page": "Leitura de página",
+  "assistant_step_briefing": "Resumo do projeto",
+  "assistant_step_sessions": "Sessões",
+  "assistant_step_propose_page": "Proposta de página",
+  "assistant_step_propose_operation": "Proposta de operação",
+  "assistant_step_unknown": "Consulta",
+  "assistant_sources_one": "{count} fonte",
+  "assistant_sources_n": "{count} fontes",
+  "assistant_question_project": "O que este projeto tem na memória?",
+  "assistant_question_recent": "O que mudou recentemente?",
+  "assistant_question_decisions": "Que decisões já foram tomadas?",
+  "assistant_question_resume": "Onde paramos na última sessão?"
 }

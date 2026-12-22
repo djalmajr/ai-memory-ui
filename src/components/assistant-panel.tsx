@@ -1,28 +1,41 @@
 // Painel do assistente (E4a): overlay lateral direito presente em todas as
-// telas, montado pelo `Shell`. Moldura do painel de observações de
-// `scope-sessions.tsx` (backdrop + `<aside>` fixo, Esc dono do evento,
-// `trapTabFocus`, foco ao abrir) — mesmo padrão, um só mecanismo.
-//
-// A conversa vive em sinais de módulo (`assistant-thread.ts`): o painel pode
-// desmontar (navegação) sem perder nada, e o stream continua no estado do
-// módulo. A resposta é renderizada pelo `<Markdown>` existente — importado
-// dinamicamente para não entrar no chunk inicial (markdown-it + highlight.js
-// pesam ~180 KB e só o leitor de página os precisa no carregamento).
+// telas, montado pelo `Shell`. A conversa vive em sinais de módulo
+// (`assistant-thread.ts`), para sobreviver a desmontagens e navegações.
+// O Markdown continua em import dinâmico: markdown-it + highlight.js não
+// precisam entrar no chunk inicial.
 
 import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 
-import { Ban, CornerDownLeft, Loader2, Trash2, X } from "~/components/icons";
-import { Button } from "~/components/ui/button";
+import { Ban, CornerDownLeft, Trash2, X } from "~/components/icons";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { trapTabFocus } from "~/components/confirm-dialog";
-import { Tooltip } from "~/components/tooltip";
+import { Bubble, BubbleContent } from "~/components/ui/bubble";
+import { Button } from "~/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";
+import { InputGroup, InputGroupButton, InputGroupTextarea } from "~/components/ui/input-group";
+import { Message, MessageContent } from "~/components/ui/message";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerViewport,
+} from "~/components/ui/message-scroller";
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceLine,
+  TraceTitle,
+} from "~/components/ui/trace";
+import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { ApiError } from "~/lib/api";
 import { assistantStatus } from "~/lib/assistant-api";
+import type { AssistantStep } from "~/lib/assistant-api";
 import { t } from "~/lib/i18n";
 import { useQuery } from "~/lib/query";
 import { useAssistantThread } from "~/lib/assistant-thread";
-import { cn } from "~/lib/utils";
 import type { ScopeRef } from "~/components/shell";
 import type { Markdown } from "~/components/markdown";
 import * as m from "~/paraglide/messages";
@@ -37,13 +50,71 @@ export function assistantRouteMissing(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
+function stepLabel(tool: string): string {
+  return t(() => {
+    switch (tool) {
+      case "search":
+        return m.assistant_step_search();
+      case "read_page":
+        return m.assistant_step_read_page();
+      case "briefing":
+        return m.assistant_step_briefing();
+      case "sessions":
+        return m.assistant_step_sessions();
+      case "propose_write_page":
+      case "propose_patch_page":
+      case "propose_delete_page":
+        return m.assistant_step_propose_page();
+      case "propose_operation":
+        return m.assistant_step_propose_operation();
+      default:
+        return m.assistant_step_unknown();
+    }
+  });
+}
+
+function sourcesLabel(count: number): string {
+  return t(() =>
+    count === 1 ? m.assistant_sources_one({ count }) : m.assistant_sources_n({ count }),
+  );
+}
+
+function StepTrace(props: { step: AssistantStep }) {
+  return (
+    <Trace>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>
+          <TraceLine>
+            <TraceTitle>{stepLabel(props.step.tool)}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>{props.step.summary}</TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
+function ReadyQuestion(props: {
+  text: string;
+  disabled: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <Button
+      disabled={props.disabled}
+      onClick={props.onSelect}
+      size="sm"
+      type="button"
+      variant="outline"
+    >
+      {props.text}
+    </Button>
+  );
+}
+
 /**
  * Resposta do turno pelo `<Markdown>` existente, carregado por import
- * dinâmico (Solid 2 não tem `createResource`; o padrão do repo para assíncrono
- * é sinal + promise). O componente vai num OBJETO dentro do sinal: um valor
- * função entregue ao `<Show>` é tratado como lazy e chamado sem props — o
- * wrapper evita isso. Enquanto o chunk não chega, o texto vai em `pre-wrap`
- * simples — os deltas continuam visíveis, só sem formatação.
+ * dinâmico. O wrapper em objeto evita que `<Show>` trate uma função como lazy.
  */
 function AssistantMarkdown(props: { source: string; scope: ScopeRef | null }) {
   const [loaded, setLoaded] = createSignal<{ Component: MarkdownComponent } | undefined>(
@@ -89,33 +160,46 @@ export function AssistantPanel(props: {
   }));
   const [draft, setDraft] = createSignal("");
   let aside: HTMLElement | undefined;
-  // Sinal (não `let`): o foco inicial precisa reagir à ordem ref/available —
-  // se o status resolver antes do ref do textarea, o `let` ficaria sem evento.
+  // Sinal (não `let`): o foco inicial precisa reagir à ordem ref/available.
   const [composer, setComposer] = createSignal<HTMLTextAreaElement | undefined>(undefined);
+  const [composerActions, setComposerActions] = createSignal<HTMLDivElement | undefined>(undefined);
   const [asideEl, setAsideEl] = createSignal<HTMLElement | undefined>(undefined);
 
   const available = () => status.data?.available === true;
   const canType = () => available() && !thread.streaming();
   const canSubmit = () => canType() && draft().trim() !== "";
+  const scopeDescription = () => {
+    const scope = props.scope;
+    return scope
+      ? t(() =>
+          m.assistant_scope_project({ project: scope.project, workspace: scope.workspace }),
+        )
+      : t(() => m.assistant_scope_global());
+  };
+  const latestMessage = () => thread.messages().at(-1);
+  const thinking = () =>
+    thread.streaming() &&
+    (latestMessage() === undefined ||
+      latestMessage()?.role !== "assistant" ||
+      latestMessage()?.text === "");
 
-  // UI lifecycle — UM efeito decide o foco enquanto o painel está aberto
-  // (E4a-2, F4). Abrir tira o foco do gatilho externo: composer se habilitado,
-  // senão o próprio `aside` (textarea desabilitado ignora `focus()`; o efeito
-  // é adiado um microtask e reconfere no disparo, o que cobre o botão externo
-  // focado logo após a abertura). Depois disso, só nas TRANSIÇÕES de
-  // `canType`: habilitado→desabilitado com o foco no composer (ou perdido no
-  // `BODY`) leva ao `aside`; desabilitado→habilitado com o foco no `aside`
-  // ou perdido no `BODY` leva ao composer. Foco em qualquer outro lugar (outro overlay) nunca é
-  // roubado. Fechar devolve o foco ao botão do cabeçalho (`AboutDialog`).
+  // UI lifecycle — UM efeito decide o foco enquanto o painel está aberto.
+  // Abrir tira o foco do gatilho externo: composer se habilitado, senão o
+  // próprio `aside`. As transições de `canType` preservam overlays externos.
   let focusSettled = false;
   let focusScheduled = false;
   let previousCanType: boolean | undefined;
-  let latest: { root: HTMLElement; field: HTMLTextAreaElement; can: boolean } | undefined;
+  let latest: {
+    root: HTMLElement;
+    field: HTMLTextAreaElement;
+    actions: HTMLDivElement | undefined;
+    can: boolean;
+  } | undefined;
   createEffect(
-    () => ({ root: asideEl(), field: composer(), can: canType() }),
-    ({ root, field, can }) => {
+    () => ({ root: asideEl(), field: composer(), actions: composerActions(), can: canType() }),
+    ({ root, field, actions, can }) => {
       if (!root || !field) return;
-      latest = { root, field, can };
+      latest = { root, field, actions, can };
       const wasCan = previousCanType;
       previousCanType = can;
       if (!focusSettled) {
@@ -131,9 +215,15 @@ export function AssistantPanel(props: {
       if (wasCan === can) return;
       const active = document.activeElement;
       if (!can) {
-        if (active === field || active === document.body || active === null) root.focus();
-      } else if (active === root || active === document.body || active === null) {
-        // Também o foco perdido no `BODY` (ex.: Parar, cujo botão some).
+        if (active === field || active === document.body || active === null || actions?.contains(active)) {
+          root.focus();
+        }
+      } else if (
+        active === root ||
+        active === document.body ||
+        active === null ||
+        actions?.contains(active)
+      ) {
         field.focus();
       }
     },
@@ -150,10 +240,17 @@ export function AssistantPanel(props: {
   const submit = () => {
     const text = draft();
     if (!canSubmit()) return;
-    // Recusado (trava ocupada, ex.: segundo Enter no mesmo tick): o rascunho
-    // fica no composer; só um envio aceito o limpa.
+    // Recusado (trava ocupada): o rascunho fica no composer.
     if (!thread.send(text, props.scope ?? null)) return;
     setDraft("");
+  };
+
+  const askQuestion = (text: string) => {
+    if (!canType()) return;
+    if (thread.send(text, props.scope ?? null)) {
+      // O botão some com o estado vazio; o foco vai para o aside.
+      aside?.focus();
+    }
   };
 
   return (
@@ -165,8 +262,7 @@ export function AssistantPanel(props: {
           aria-modal="true"
           class="fixed inset-y-0 right-0 z-50 flex min-h-0 w-[480px] max-w-full flex-col gap-3 border-l border-hairline bg-content-bg p-4 shadow-card"
           onKeyDown={(event) => {
-            // O painel é dono do Esc (mesmo padrão de `scope-sessions`):
-            // `preventDefault` marca isso para quem ouve o Esc no documento.
+            // O painel é dono do Esc; Tab continua preso, inclusive nos novos controles.
             if (event.key === "Escape") {
               event.preventDefault();
               props.onClose();
@@ -186,33 +282,47 @@ export function AssistantPanel(props: {
               <h2 class="text-sm font-medium" id="assistant-panel-title">
                 {t(() => m.assistant_title())}
               </h2>
-              <p class="truncate text-xs text-muted-foreground">
-                <Show
-                  fallback={t(() => m.assistant_scope_global())}
-                  when={props.scope}
-                >
-                  {(scope) =>
-                    t(() =>
-                      m.assistant_scope_project({
-                        project: scope().project,
-                        workspace: scope().workspace,
-                      }),
-                    )
-                  }
-                </Show>
-              </p>
+              <p class="truncate text-xs text-muted-foreground">{scopeDescription()}</p>
             </div>
-            <Tooltip content={t(() => m.assistant_close())} side="left">
-              <Button
-                aria-label={t(() => m.assistant_close())}
-                onClick={props.onClose}
-                size="icon-sm"
-                type="button"
-                variant="ghost"
-              >
-                <X size={14} />
-              </Button>
-            </Tooltip>
+            <div class="flex shrink-0 items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger
+                  render={(part) => (
+                    <Button
+                      {...part}
+                      aria-label={t(() => m.assistant_clear())}
+                      disabled={thread.messages().length === 0 && !thread.streaming()}
+                      focusableWhenDisabled
+                      onClick={thread.clear}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <Trash2 size={14} />
+                      <span class="sr-only">{t(() => m.assistant_clear())}</span>
+                    </Button>
+                  )}
+                />
+                <TooltipContent side="left">{t(() => m.assistant_clear())}</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={(part) => (
+                    <Button
+                      {...part}
+                      aria-label={t(() => m.assistant_close())}
+                      onClick={props.onClose}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <X size={14} />
+                    </Button>
+                  )}
+                />
+                <TooltipContent side="left">{t(() => m.assistant_close())}</TooltipContent>
+              </Tooltip>
+            </div>
           </div>
 
           <Show when={status.data !== undefined && !status.data.available}>
@@ -225,8 +335,6 @@ export function AssistantPanel(props: {
               {t(() => m.assistant_status_error())}
             </p>
           </Show>
-          {/* Correção 2, F1: aviso i18n quando o envio detectou troca de
-              identidade (ou falhou na checagem) — a conversa foi limpa. */}
           <Show when={thread.notice() !== null}>
             <p class="text-sm text-destructive" role="alert">
               {thread.notice() === "check_failed"
@@ -235,100 +343,152 @@ export function AssistantPanel(props: {
             </p>
           </Show>
 
-          <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-1">
-            <Show
-              fallback={
-                <For each={thread.messages()} keyed={(message) => message.id}>
-                  {(message) => (
-                    <div class="flex flex-col gap-1.5" data-role={message().role}>
-                      <Show when={message().role === "user"}>
-                        <div class="self-end rounded-lg bg-muted px-3 py-2 text-sm whitespace-pre-wrap">
-                          {message().text}
-                        </div>
+          <MessageScroller class="min-h-0 flex-1">
+            <MessageScrollerViewport
+              aria-label={t(() => m.assistant_conversation())}
+              aria-live="polite"
+              aria-relevant="additions"
+              aria-atomic="false"
+              role="log"
+            >
+              <MessageScrollerContent class="gap-3 py-1">
+                <Show when={thread.messages().length === 0}>
+                  <div class="flex flex-col gap-3 py-2">
+                    <p class="text-sm text-muted-foreground">{t(() => m.assistant_empty())}</p>
+                    <div class="flex flex-wrap gap-2">
+                      <Show when={props.scope}>
+                        <ReadyQuestion
+                          disabled={!canType()}
+                          onSelect={() => askQuestion(t(() => m.assistant_question_project()))}
+                          text={t(() => m.assistant_question_project())}
+                        />
                       </Show>
-                      <Show when={message().role === "assistant"}>
-                        <For each={message().steps ?? []}>
-                          {(step) => (
-                            <p class="text-xs text-muted-foreground">{step.summary}</p>
-                          )}
-                        </For>
-                        <For each={message().proposals ?? []} keyed={(proposal) => proposal.id}>
-                          {(proposal) => (
-                            <AssistantProposal
-                              proposal={proposal()}
-                              scope={props.scope ?? null}
-                              onAskAgain={askAgain}
-                            />
-                          )}
-                        </For>
-                        <Show when={message().text !== ""}>
-                          <AssistantMarkdown scope={props.scope ?? null} source={message().text} />
-                        </Show>
-                        <Show when={(message().citations?.length ?? 0) > 0}>
-                          <div class="flex flex-col gap-0.5">
-                            <span class="text-xs font-medium text-muted-foreground">
-                              {t(() => m.assistant_citations())}
-                            </span>
-                            <For each={message().citations ?? []}>
-                              {(citation) => (
-                                <Link
-                                  class="truncate text-xs text-primary hover:underline"
-                                  params={{
-                                    _splat: citation.path,
-                                    project: citation.project,
-                                    workspace: citation.workspace,
-                                  }}
-                                  to="/s/$workspace/$project/pages/$"
-                                >
-                                  {citation.title || citation.path}
-                                </Link>
-                              )}
-                            </For>
-                          </div>
-                        </Show>
-                        <Show when={message().error}>
-                          {(text) => (
-                            <p class="text-sm text-destructive" role="alert">
-                              {text()}
-                            </p>
-                          )}
-                        </Show>
+                      <ReadyQuestion
+                        disabled={!canType()}
+                        onSelect={() => askQuestion(t(() => m.assistant_question_recent()))}
+                        text={t(() => m.assistant_question_recent())}
+                      />
+                      <ReadyQuestion
+                        disabled={!canType()}
+                        onSelect={() => askQuestion(t(() => m.assistant_question_decisions()))}
+                        text={t(() => m.assistant_question_decisions())}
+                      />
+                      <Show when={props.scope}>
+                        <ReadyQuestion
+                          disabled={!canType()}
+                          onSelect={() => askQuestion(t(() => m.assistant_question_resume()))}
+                          text={t(() => m.assistant_question_resume())}
+                        />
                       </Show>
                     </div>
-                  )}
-                </For>
-              }
-              when={thread.messages().length === 0}
-            >
-              <p class="text-sm text-muted-foreground">{t(() => m.assistant_empty())}</p>
-            </Show>
-            <Show when={thread.streaming()}>
-              <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Loader2 class="animate-spin" size={12} />
-                {t(() => m.assistant_thinking())}
-              </p>
-            </Show>
-          </div>
+                  </div>
+                </Show>
 
-          <div class="flex flex-col gap-2">
-            <textarea
+                <For each={thread.messages()} keyed={(message) => message.id}>
+                  {(message) => {
+                    const citations = () => message().citations ?? [];
+                    const citationCount = () => citations().length;
+                    return (
+                      <Message
+                        align={message().role === "user" ? "end" : "start"}
+                        data-role={message().role}
+                      >
+                        <MessageContent>
+                          <Show when={message().role === "user"}>
+                            <Bubble align="end" variant="muted">
+                              <BubbleContent class="whitespace-pre-wrap">
+                                {message().text}
+                              </BubbleContent>
+                            </Bubble>
+                          </Show>
+                          <Show when={message().role === "assistant"}>
+                            <Bubble class="w-full" variant="ghost">
+                              <BubbleContent class="w-full">
+                                <For each={message().steps ?? []}>
+                                  {(step) => <StepTrace step={step} />}
+                                </For>
+                                <For each={message().proposals ?? []} keyed={(proposal) => proposal.id}>
+                                  {(proposal) => (
+                                    <AssistantProposal
+                                      proposal={proposal()}
+                                      scope={props.scope ?? null}
+                                      onAskAgain={askAgain}
+                                    />
+                                  )}
+                                </For>
+                                <Show when={message().text !== ""}>
+                                  <AssistantMarkdown scope={props.scope ?? null} source={message().text} />
+                                </Show>
+                                <Show when={citationCount() > 0}>
+                                  <Collapsible>
+                                    <CollapsibleTrigger
+                                      aria-label={`${t(() => m.assistant_citations())} ${sourcesLabel(citationCount())}`}
+                                      class="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:text-foreground"
+                                    >
+                                      <span>{t(() => m.assistant_citations())}</span>
+                                      <span>{sourcesLabel(citationCount())}</span>
+                                    </CollapsibleTrigger>
+                                    <CollapsibleContent>
+                                      <div class="flex flex-col gap-0.5 px-2 py-1">
+                                        <For each={citations()}>
+                                          {(citation) => (
+                                            <Link
+                                              class="truncate text-xs text-primary hover:underline"
+                                              params={{
+                                                _splat: citation.path,
+                                                project: citation.project,
+                                                workspace: citation.workspace,
+                                              }}
+                                              to="/s/$workspace/$project/pages/$"
+                                            >
+                                              {citation.title || citation.path}
+                                            </Link>
+                                          )}
+                                        </For>
+                                      </div>
+                                    </CollapsibleContent>
+                                  </Collapsible>
+                                </Show>
+                                <Show when={message().error}>
+                                  {(text) => (
+                                    <p class="text-sm text-destructive" role="alert">
+                                      {text()}
+                                    </p>
+                                  )}
+                                </Show>
+                              </BubbleContent>
+                            </Bubble>
+                          </Show>
+                        </MessageContent>
+                      </Message>
+                    );
+                  }}
+                </For>
+
+                <Show when={thinking()}>
+                  <p class="shimmer text-sm text-muted-foreground">
+                    {t(() => m.assistant_thinking())}
+                  </p>
+                </Show>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton aria-label={t(() => m.assistant_scroll_to_end())} />
+          </MessageScroller>
+
+          <InputGroup class="h-auto flex-col items-stretch gap-2 p-2">
+            <InputGroupTextarea
               aria-label={t(() => m.assistant_placeholder())}
-              class={cn(
-                "min-h-24 rounded-lg border border-input bg-transparent p-3 text-sm outline-none",
-                "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50",
-                "disabled:cursor-not-allowed disabled:opacity-50",
-              )}
+              class="max-h-40 min-h-24 overflow-y-auto"
               disabled={!canType()}
               placeholder={t(() => m.assistant_placeholder())}
               ref={(element) => {
                 setComposer(element);
               }}
+              tabindex="0"
               value={draft()}
               onInput={(event) => setDraft(event.currentTarget.value)}
               onKeyDown={(event) => {
-                // Enter envia; Shift+Enter quebra a linha (default do textarea).
-                // Enter de composição IME (`isComposing`, ou o `keyCode 229`
-                // legado) confirma o texto em vez de enviar (F5).
+                // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
                 if (
                   event.key === "Enter" &&
                   !event.shiftKey &&
@@ -340,29 +500,37 @@ export function AssistantPanel(props: {
                 }
               }}
             />
-            <div class="flex items-center gap-2">
-              <Button disabled={!canSubmit()} onClick={submit} size="sm" type="button">
-                <CornerDownLeft size={13} />
-                {t(() => m.assistant_send())}
-              </Button>
-              <Show when={thread.streaming()}>
-                <Button onClick={thread.stop} size="sm" type="button" variant="outline">
-                  <Ban size={13} />
-                  {t(() => m.assistant_stop())}
-                </Button>
-              </Show>
-              <Button
-                disabled={thread.messages().length === 0 && !thread.streaming()}
-                onClick={thread.clear}
+            <div
+              class="flex items-center gap-2"
+              ref={(element) => {
+                setComposerActions(element);
+              }}
+            >
+              <InputGroupButton
+                disabled={!thread.streaming() && !canSubmit()}
+                onClick={() => {
+                  if (thread.streaming()) thread.stop();
+                  else submit();
+                }}
                 size="sm"
                 type="button"
-                variant="ghost"
+                variant={thread.streaming() ? "outline" : "default"}
               >
-                <Trash2 size={13} />
-                {t(() => m.assistant_clear())}
-              </Button>
+                <Show
+                  fallback={
+                    <>
+                      <CornerDownLeft size={13} />
+                      {t(() => m.assistant_send())}
+                    </>
+                  }
+                  when={thread.streaming()}
+                >
+                  <Ban size={13} />
+                  {t(() => m.assistant_stop())}
+                </Show>
+              </InputGroupButton>
             </div>
-          </div>
+          </InputGroup>
         </aside>
       </>
     </Show>

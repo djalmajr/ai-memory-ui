@@ -992,5 +992,20 @@
   "assistant_operation_result_conflict": "Conflict",
   "assistant_operation_network_error": "Network error",
   "assistant_operation_server_error": "Server error",
-  "assistant_operation_dim": "dim"
+  "assistant_operation_dim": "dim",
+  "assistant_conversation": "Conversation",
+  "assistant_scroll_to_end": "Scroll to end",
+  "assistant_step_search": "Memory search",
+  "assistant_step_read_page": "Page read",
+  "assistant_step_briefing": "Project summary",
+  "assistant_step_sessions": "Sessions",
+  "assistant_step_propose_page": "Page proposal",
+  "assistant_step_propose_operation": "Operation proposal",
+  "assistant_step_unknown": "Query",
+  "assistant_sources_one": "{count} source",
+  "assistant_sources_n": "{count} sources",
+  "assistant_question_project": "What does this project have in memory?",
+  "assistant_question_recent": "What has changed recently?",
+  "assistant_question_decisions": "What decisions have already been made?",
+  "assistant_question_resume": "Where did we stop in the last session?"
 }
