@@ -418,10 +418,14 @@ export function AssistantPanel(props: {
                           </Show>
                           <Show when={message().role === "assistant"}>
                             <Bubble class="w-full" variant="ghost">
-                              <BubbleContent class="w-full">
-                                <For each={message().steps ?? []}>
-                                  {(step) => <StepTrace step={step} />}
-                                </For>
+                              <BubbleContent class="flex w-full flex-col gap-2.5">
+                                <Show when={(message().steps ?? []).length > 0}>
+                                  <div class="flex flex-col gap-0.5">
+                                    <For each={message().steps ?? []}>
+                                      {(step) => <StepTrace step={step} />}
+                                    </For>
+                                  </div>
+                                </Show>
                                 <For each={message().proposals ?? []} keyed={(proposal) => proposal.id}>
                                   {(proposal) => (
                                     <AssistantProposal
