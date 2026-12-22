@@ -194,6 +194,33 @@ describe("Select: listbox operável por teclado (F12)", () => {
     dispose();
   });
 
+  it.each([
+    ["na opção", '[role="option"]', false, true],
+    ["na busca", 'input[role="combobox"]', false, true],
+    ["na busca, compondo texto (IME)", 'input[role="combobox"]', true, false],
+  ])("Esc %s não chega ao diálogo", async (_name, selector, isComposing, closes) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const onEscape = vi.fn();
+    const dispose = render(
+      () => (
+        <div role="dialog" onKeyDown={(event) => event.key === "Escape" && onEscape()}>
+          <Select options={OPTIONS} searchable value="asc" onChange={vi.fn()} />
+        </div>
+      ),
+      host,
+    );
+    await settle();
+    await openSelect();
+    document.querySelector(selector)!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing }),
+    );
+    await settle();
+    expect(isClosed()).toBe(closes);
+    expect(onEscape).not.toHaveBeenCalled();
+    dispose();
+  });
+
   it("valor fora das opções mostra o placeholder; quando a opção chega, mostra o rótulo", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);

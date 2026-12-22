@@ -18,7 +18,8 @@ const PopoverTrigger = (props: PopoverTriggerProps) => (
 );
 type PopoverContentProps = Omit<
   ComponentProps<typeof PopoverPrimitive.PopoverContent>,
-  "class"
+  // `onKeyDown` é nosso (ver abaixo): fora do tipo, ninguém o perde em silêncio.
+  "class" | "onKeyDown"
 > & {
   class?: string;
 };

@@ -204,6 +204,32 @@ describe("tooltip content contract", () => {
     dispose();
   });
 
+  it.each([
+    ["bottom-start", "bottom", "start"],
+    ["top-end", "top", "end"],
+    ["right", "right", "center"],
+  ] as const)("side %s opens at %s, aligned to %s", async (placement, side, align) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <Tooltip content="Help" side={placement}>
+          <button type="button">Action</button>
+        </Tooltip>
+      ),
+      host,
+    );
+    await settle();
+    host
+      .querySelector("button")!
+      .dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const tip = document.querySelector('[role="tooltip"]:not([hidden])')!;
+    expect(tip.getAttribute("data-side")).toBe(side);
+    expect(tip.getAttribute("data-align")).toBe(align);
+    dispose();
+  });
+
   it("opens with content after the delay", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
