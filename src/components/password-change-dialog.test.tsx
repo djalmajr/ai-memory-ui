@@ -11,6 +11,19 @@ import { switchLocale } from "~/lib/i18n";
 import { PasswordChangeDialog } from "./password-change-dialog";
 import { passwordChangeErrorMessage } from "~/components/password-change-form";
 
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 // O jsdom não tem layout: offsetParent é sempre null, e o trap filtra por

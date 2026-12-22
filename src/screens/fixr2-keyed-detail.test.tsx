@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -334,7 +347,7 @@ describe("Regression e2e-cli (rodada 3): o painel de my-sessions remonta por ses
     expect(viewButtons().length, "botões de ver observações").toBe(2);
     viewButtons()[0]!.click();
     await flush();
-    const drawer = () => document.querySelector('aside[role="dialog"]');
+    const drawer = () => document.querySelector('[role="dialog"]');
     expect(drawer(), "painel de observações").not.toBeNull();
     expect(drawer()!.textContent).toContain("Page 1");
     const nextA = drawer()!.querySelector<HTMLButtonElement>('button[aria-label="next"]');

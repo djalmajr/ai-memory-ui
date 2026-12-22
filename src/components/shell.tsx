@@ -27,8 +27,8 @@ import {
   Waypoints,
   X,
 } from "~/components/icons";
-import { For, Show, createMemo, createSignal, onCleanup, onSettled } from "solid-js";
-import { Portal, type JSX } from "@solidjs/web";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
@@ -38,6 +38,7 @@ import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
 import { useCopyFeedback } from "~/components/copy-button";
 import { PasswordChangeDialog } from "~/components/password-change-dialog";
+import { Modal } from "~/components/modal";
 import { ScrollArea } from "~/components/scroll-area";
 import { useShellSearch } from "~/components/shell-search";
 import { LanguageSwitcher, ThemeToggle, userInitials } from "~/components/user-menu";
@@ -576,39 +577,14 @@ function AboutButton() {
 }
 
 function AboutDialog(props: { version?: string; onClose: () => void }) {
-  let dialog!: HTMLDivElement;
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog.focus();
-    return () => previousFocus?.focus();
-  });
-
   return (
-    <Portal>
-      <div
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-        role="presentation"
-        onClick={props.onClose}
-      >
-        <div
-          ref={dialog}
-          class="relative flex w-full max-w-sm flex-col items-center gap-3 rounded-lg border border-hairline bg-content-bg p-6 text-center shadow-card outline-none"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="about-dialog-title"
-          tabindex="-1"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-              // ouve o Esc no documento (o popover do nó no /graph), que pode
-              // receber o evento só depois de o diálogo se desmontar aqui.
-              event.preventDefault();
-              props.onClose();
-            }
-          }}
-        >
+    <Modal
+      title={t(() => m.brand_name())}
+      titleId="about-dialog-title"
+      titleClass="order-2 text-sm font-semibold"
+      class="w-full max-w-[calc(100%-2rem)] items-center gap-3 p-6 text-center sm:max-w-sm"
+      onClose={props.onClose}
+    >
           <Button
             aria-label={t(() => m.about_close())}
             class="absolute top-2 right-2"
@@ -619,14 +595,12 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
           >
             <X />
           </Button>
-          <Brain class="text-foreground" size={32} />
-          <div class="flex flex-col gap-1">
-            <h2 id="about-dialog-title" class="text-sm font-semibold">
-              {t(() => m.brand_name())}
-            </h2>
-            <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
-          </div>
-          <Show when={props.version}>
+      <Brain class="order-1 text-foreground" size={32} />
+      <div class="order-3 flex flex-col gap-1">
+        <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
+      </div>
+      <div class="order-4">
+        <Show when={props.version}>
             {(version) => (
               <Tooltip content={t(() => m.overview_engine_status_hint())}>
                 <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
@@ -634,11 +608,10 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
                 </span>
               </Tooltip>
             )}
-          </Show>
-          <p class="text-sm text-muted-foreground">{t(() => m.about_description())}</p>
-        </div>
+        </Show>
       </div>
-    </Portal>
+      <p class="order-5 text-sm text-muted-foreground">{t(() => m.about_description())}</p>
+    </Modal>
   );
 }
 

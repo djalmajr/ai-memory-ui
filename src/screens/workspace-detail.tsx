@@ -1,13 +1,13 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
-import { Portal } from "@solidjs/web";
+import { Show, createEffect, createSignal, untrack } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/ui/button";
 import { ArrowRightLeft, Pencil, Trash2 } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Modal } from "~/components/modal";
 import { DataGrid } from "~/components/data-grid";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
@@ -128,71 +128,46 @@ export function PurgeProjectDialog(props: {
   onConfirm: () => void;
   onForceChange: (value: boolean) => void;
 }) {
-  let dialog: HTMLDivElement | undefined;
-  onSettled(() => {
-    dialog?.focus();
-  });
   const title = () => `${t(() => m.workspaces_project_purge())} ${props.project}`;
   return (
-    <Portal>
-      <div
-        class="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-        role="presentation"
-        onClick={() => {
-          if (!props.pending) props.onClose();
-        }}
-      >
-        <div
-          ref={dialog}
-          aria-label={title()}
-          aria-modal="true"
-          class="flex w-[420px] max-w-full flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          role="dialog"
-          tabindex="-1"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !props.pending) {
-              // O diálogo é dono do Esc: `preventDefault` marca isso para
-              // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-              event.preventDefault();
-              props.onClose();
-            }
+    <Modal
+      title={title()}
+      description={t(() => m.confirm_irreversible())}
+      pending={props.pending}
+      overlayClass="z-[90]"
+      stopEscapePropagation
+      onClose={props.onClose}
+    >
+      <ForceCheck checked={props.force} disabled={props.pending} onChange={props.onForceChange} />
+      <Show when={props.error}>
+        {(message) => (
+          <p class="text-sm text-destructive" role="alert">
+            {message()}
+          </p>
+        )}
+      </Show>
+      <div class="flex justify-end gap-2">
+        <Button
+          class="font-normal"
+          disabled={props.pending}
+          type="button"
+          variant="outline"
+          onClick={props.onClose}
+        >
+          {t(() => m.confirm_cancel())}
+        </Button>
+        <Button
+          disabled={props.pending}
+          type="button"
+          variant="destructive"
+          onClick={() => {
+            if (!props.pending) props.onConfirm();
           }}
         >
-          <h2 class="text-sm font-medium">{title()}</h2>
-          <p class="text-sm text-muted-foreground">{t(() => m.confirm_irreversible())}</p>
-          <ForceCheck checked={props.force} disabled={props.pending} onChange={props.onForceChange} />
-          <Show when={props.error}>
-            {(message) => (
-              <p class="text-sm text-destructive" role="alert">
-                {message()}
-              </p>
-            )}
-          </Show>
-          <div class="flex justify-end gap-2">
-            <Button
-              class="font-normal"
-              disabled={props.pending}
-              type="button"
-              variant="outline"
-              onClick={props.onClose}
-            >
-              {t(() => m.confirm_cancel())}
-            </Button>
-            <Button
-              disabled={props.pending}
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                if (!props.pending) props.onConfirm();
-              }}
-            >
-              {props.pending ? t(() => m.state_loading()) : t(() => m.workspaces_confirm())}
-            </Button>
-          </div>
-        </div>
+          {props.pending ? t(() => m.state_loading()) : t(() => m.workspaces_confirm())}
+        </Button>
       </div>
-    </Portal>
+    </Modal>
   );
 }
 

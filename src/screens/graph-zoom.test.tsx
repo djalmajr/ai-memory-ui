@@ -1,11 +1,12 @@
 import { render } from "@solidjs/web";
-import { createSignal } from "solid-js";
+import { Show, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { switchLocale } from "~/lib/i18n";
 import { setTheme } from "~/lib/theme";
 import type { CrossProjectEdge } from "~/lib/types";
 
+import { Modal } from "~/components/modal";
 import {
   GraphMapView,
   MINIMAP_HEIGHT,
@@ -16,6 +17,19 @@ import {
   minimapToModel,
   minimapTransform,
 } from "./graph";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 
 // jsdom não tem ResizeObserver, que a ScrollArea do Table usa.
 globalThis.ResizeObserver ??= class {
@@ -652,31 +666,27 @@ describe("GraphMapView with mocked cytoscape", () => {
       target: { id: () => "ws/alpha", position: () => ({ x: 0, y: 0 }), renderedPosition: () => ({ x: 10, y: 10 }) },
     });
     await ticks();
-    // Um diálogo real (Sobre em shell.tsx) trata o Esc no próprio `onKeyDown`
-    // e se desmonta síncronamente antes o evento chegar ao documento: uma
-    // guarda por `querySelector` no listener de bolha já não vê o modal. O
-    // diálogo dono chama `preventDefault` e o listener do popover decide por
-    // `event.defaultPrevented` — este espelha o handler de shell.tsx.
-    const modal = document.createElement("div");
-    modal.setAttribute("role", "dialog");
-    modal.setAttribute("aria-modal", "true");
-    const onModalKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      modal.remove();
-    };
-    modal.addEventListener("keydown", onModalKeyDown);
-    document.body.appendChild(modal);
-    try {
-      modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      await ticks();
-      // O modal se removeu no próprio handler; o popover atrás continua aberto.
-      expect(modal.isConnected).toBe(false);
-      expect(document.querySelector('[role="dialog"]:not([aria-modal])')).not.toBeNull();
-    } finally {
-      modal.removeEventListener("keydown", onModalKeyDown);
-      modal.remove();
-    }
+    const [open, setOpen] = createSignal(true);
+    const modalHost = document.createElement("div");
+    document.body.appendChild(modalHost);
+    const disposeModal = render(
+      () => (
+        <Show when={open()}>
+          <Modal title="Graph test modal" onClose={() => setOpen(false)}>
+            <p>Modal content</p>
+          </Modal>
+        </Show>
+      ),
+      modalHost,
+    );
+    await ticks();
+    const modal = document.querySelector<HTMLElement>('[aria-modal="true"]')!;
+    expect(modal).not.toBeNull();
+    modal.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await ticks();
+    expect(modal.isConnected).toBe(false);
+    expect(document.querySelector('[role="dialog"]:not([aria-modal])')).not.toBeNull();
+    disposeModal();
     // Sem o modal, o mesmo Esc fecha o popover.
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await ticks();

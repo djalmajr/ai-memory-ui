@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -157,7 +170,7 @@ describe("A-F3: o Esc do ConfirmDialog dentro do painel não fecha o painel", ()
     const row = host.querySelector<HTMLElement>("tbody tr")!;
     keydown(row, "Enter");
     await flush();
-    const drawer = document.querySelector<HTMLElement>("aside[role='dialog']");
+    const drawer = document.querySelector<HTMLElement>("[role='dialog']");
     expect(drawer, "painel aberto").toBeTruthy();
 
     // Abre o diálogo de Purgar a partir do painel (SessionOps dentro do aside).
@@ -170,8 +183,10 @@ describe("A-F3: o Esc do ConfirmDialog dentro do painel não fecha o painel", ()
 
     const dialogs = Array.from(document.querySelectorAll<HTMLElement>("[role='dialog']"));
     expect(dialogs.length, "painel + diálogo de confirmação abertos").toBe(2);
-    const confirmDialog = dialogs.find(
-      (dialog) => !drawer!.contains(dialog) && dialog.getAttribute("aria-modal") === "true",
+    const confirmDialog = dialogs.find((dialog) =>
+      /Purge session|Purgar sessão/.test(
+        dialog.querySelector('[data-slot="dialog-title"]')?.textContent ?? "",
+      ),
     );
     expect(confirmDialog, "o diálogo de confirmação é o portal (fora do DOM do painel)").toBeTruthy();
 
@@ -184,14 +199,14 @@ describe("A-F3: o Esc do ConfirmDialog dentro do painel não fecha o painel", ()
     ).toBe(1);
     // …e o painel CONTINUA aberto (a sonda da revisão afirmava o contrário).
     expect(
-      document.querySelector<HTMLElement>("aside[role='dialog']"),
+      document.querySelector<HTMLElement>("[role='dialog']"),
       "o painel não fecha com o Esc do diálogo",
     ).not.toBeNull();
 
     // Controle: Esc direto no painel ainda fecha o painel.
-    keydown(document.querySelector<HTMLElement>("aside[role='dialog']")!, "Escape");
+    keydown(document.querySelector<HTMLElement>("[role='dialog']")!, "Escape");
     await flush();
-    expect(document.querySelector("aside"), "Esc no painel fecha o painel").toBeNull();
+    expect(document.querySelector("[role='dialog']"), "Esc no painel fecha o painel").toBeNull();
     dispose();
   });
 });

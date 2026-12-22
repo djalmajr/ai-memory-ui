@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -111,7 +124,7 @@ async function openDrawer() {
   row!.click();
   await tick();
   await tick();
-  const drawer = document.querySelector<HTMLElement>("aside");
+  const drawer = document.querySelector<HTMLElement>('[role="dialog"]');
   expect(drawer, "painel de observações não abriu").toBeTruthy();
   return drawer!;
 }
@@ -149,7 +162,7 @@ describe("Scope sessions: a lista recarrega após purgar/mover (defeito 1)", () 
     await tick();
 
     expect(h.purge).toHaveBeenCalled();
-    expect(document.querySelector("aside"), "painel deveria fechar após purgar").toBeNull();
+    expect(document.querySelector("[role='dialog']"), "painel deveria fechar após purgar").toBeNull();
     const refetch = sessionsRefetches();
     expect(refetch, "refetch da lista de sessões não encontrado").toBeTruthy();
     expect(refetch!).toHaveBeenCalled();

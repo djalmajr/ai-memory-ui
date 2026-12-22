@@ -1,11 +1,11 @@
 import { useQuery } from "~/lib/query";
 import { exclusive, exclusiveBy } from "~/lib/exclusive";
 import { Show, Switch, Match, createEffect, createMemo, createSignal, onSettled } from "solid-js";
-import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
+import { Modal } from "~/components/modal";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw, Trash2 } from "~/components/icons";
@@ -742,67 +742,6 @@ function UsersHelp() {
   );
 }
 
-function Modal(props: { title: string; onClose: () => void; children: JSX.Element }) {
-  let dialog!: HTMLDivElement;
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog.focus();
-    return () => previousFocus?.focus();
-  });
-
-  return (
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      role="presentation"
-      onClick={props.onClose}
-    >
-      <div
-        ref={dialog}
-        class="flex w-[420px] max-w-full flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="users-dialog-title"
-        tabindex="-1"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-            event.preventDefault();
-            props.onClose();
-            return;
-          }
-          if (event.key !== "Tab") return;
-          const focusable = Array.from(
-            dialog.querySelectorAll<HTMLElement>(
-              'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-            ),
-          );
-          if (focusable.length === 0) {
-            event.preventDefault();
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
-        }}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 id="users-dialog-title" class="text-sm font-semibold">
-          {props.title}
-        </h2>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-
 function CreateUserDialog(props: {
   onClose: () => void;
   onCreated: (result: UserWithPassword) => void;
@@ -849,7 +788,7 @@ function CreateUserDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.users_create_title())} onClose={props.onClose}>
+    <Modal titleId="users-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.users_create_title())} onClose={props.onClose}>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
@@ -958,7 +897,7 @@ function EditUserDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>
+    <Modal titleId="users-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
@@ -1028,6 +967,8 @@ function SecretDialog(props: {
 
   return (
     <Modal
+      titleId="users-dialog-title"
+      titleClass="text-sm font-semibold"
       title={t(() => m.users_secret_title({ name: props.username }))}
       onClose={props.onClose}
     >

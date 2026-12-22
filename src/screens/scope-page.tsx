@@ -6,6 +6,7 @@ import { Show, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Modal } from "~/components/modal";
 import { exclusive } from "~/lib/exclusive";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
@@ -520,17 +521,6 @@ function RestoreDialog(props: {
   project: string;
   workspace: string;
 }) {
-  let dialog: HTMLDivElement | undefined;
-  // J3-F9: o diálogo recebe o foco ao abrir (para o Esc chegar ao próprio
-  // `onKeyDown`) e devolve o foco ao gatilho — o botão "Restaurar" do leitor
-  // — ao fechar; sem isto o foco caía no `body` (mesmo padrão do
-  // RestoreHelpDialog do /backups).
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog?.focus();
-    return () => previousFocus?.focus();
-  });
   const checkpoints$ = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
@@ -565,47 +555,23 @@ function RestoreDialog(props: {
   });
 
   return (
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      role="presentation"
-      onClick={props.onClose}
+    <Modal
+      title={t(() => m.page_restore_title())}
+      titleId="page-restore-title"
+      titleClass="pr-8"
+      class="max-h-[85vh] w-full max-w-[calc(100%-2rem)] overflow-hidden sm:max-w-5xl"
+      onClose={props.onClose}
     >
-      <div
-        ref={dialog}
-        aria-labelledby="page-restore-title"
-        aria-modal="true"
-        class="flex max-h-[85vh] w-full max-w-5xl flex-col gap-4 overflow-hidden rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="dialog"
-        tabindex="-1"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          // F8 (rodada 2): a mesma checagem de alvo do painel de sessões —
-          // o diálogo só age em eventos cujo alvo está dentro dele (o
-          // ConfirmDialog de restaurar é portado para fora e dono do seu Esc;
-          // nada sobe por engano para cá).
-          if (dialog !== undefined && !dialog.contains(event.target as Node)) return;
-          if (event.key === "Escape") {
-            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-            event.preventDefault();
-            props.onClose();
-          }
-        }}
+      <Button
+        aria-label={t(() => m.page_restore_close())}
+        class="absolute top-2 right-2"
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+        onClick={props.onClose}
       >
-        <div class="flex items-center justify-between gap-3">
-          <h2 class="text-sm font-medium" id="page-restore-title">
-            {t(() => m.page_restore_title())}
-          </h2>
-          <Button
-            aria-label={t(() => m.page_restore_close())}
-            size="icon-sm"
-            type="button"
-            variant="ghost"
-            onClick={props.onClose}
-          >
-            <X />
-          </Button>
-        </div>
+        <X />
+      </Button>
         <p class="text-xs text-muted-foreground">{t(() => m.page_restore_hint())}</p>
         <Show when={checkpoints$.isPending}>
           <Skeleton class="h-16 w-full rounded-md" />
@@ -692,7 +658,6 @@ function RestoreDialog(props: {
         <Show when={restoredOid()}>
           {(oid) => <p class="text-sm text-muted-foreground">{t(() => m.page_restore_ok({ oid: oid() }))}</p>}
         </Show>
-      </div>
       <Show when={confirmRestore()}>
         {(checkpoint) => (
           <ConfirmDialog
@@ -715,6 +680,6 @@ function RestoreDialog(props: {
           />
         )}
       </Show>
-    </div>
+    </Modal>
   );
 }

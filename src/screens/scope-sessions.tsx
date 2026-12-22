@@ -1,12 +1,12 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
+import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { OffsetPager } from "~/components/table-pager";
 import { Checkbox } from "~/components/ui/checkbox";
-import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
-import { Tooltip } from "~/components/tooltip";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Modal } from "~/components/modal";
 import { DataGrid } from "~/components/data-grid";
 import { X } from "~/components/icons";
 import { Input } from "~/components/ui/input";
@@ -448,14 +448,6 @@ function ObservationsDrawer(props: {
   const [q, setQ] = createSignal("");
   const [offset, setOffset] = createSignal(0);
   const limit = 50;
-  let drawer: HTMLElement | undefined;
-
-  // O painel é modal (role="dialog", aria-modal), como o de /my-sessions:
-  // ao abrir, o foco vai para dentro (o botão de fechar — primeiro controle
-  // do painel); Esc fecha e devolve o foco à linha que o abriu (r6b-F8).
-  onSettled(() => {
-    drawer?.querySelector<HTMLElement>("button")?.focus();
-  });
 
   createEffect(
     () => [order(), kind(), q(), props.session.session_id],
@@ -488,46 +480,24 @@ function ObservationsDrawer(props: {
   }));
 
   return (
-    <>
-      <div class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={props.onClose} />
-      <aside
-        aria-labelledby="scope-sessions-observations-title"
-        aria-modal="true"
-        class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card"
-        onKeyDown={(event) => {
-          // A-F3: o evento que vem de fora do painel (o Esc do ConfirmDialog,
-          // renderizado em Portal dentro de `SessionOps`) não fecha o painel —
-          // cada dono do Esc cuida do seu; o diálogo também para a propagação.
-          if (drawer !== undefined && !drawer.contains(event.target as Node)) return;
-          if (event.key === "Escape") {
-            // O painel é dono do Esc (mesmo padrão do ConfirmDialog):
-            // `preventDefault` marca isso para quem ouve o Esc no documento.
-            event.preventDefault();
-            props.onClose();
-            return;
-          }
-          // O trap é o mesmo do ConfirmDialog (um só mecanismo); o listener
-          // vive no próprio painel e sai do DOM junto com ele.
-          trapTabFocus(event, drawer);
-        }}
-        ref={drawer}
-        role="dialog"
+    <Modal
+      side="right"
+      title={t(() => m.sessions_drawer_title())}
+      titleId="scope-sessions-observations-title"
+      description={props.session.session_id}
+      descriptionClass="truncate text-xs text-muted-foreground"
+      onClose={props.onClose}
+    >
+      <Button
+        aria-label={t(() => m.sessions_close())}
+        class="absolute top-2 right-2"
+        size="icon"
+        type="button"
+        variant="ghost"
+        onClick={props.onClose}
       >
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-sm font-medium" id="scope-sessions-observations-title">
-              {t(() => m.sessions_drawer_title())}
-            </h2>
-            <Tooltip class="block min-w-0" content={props.session.session_id}>
-            <p class="truncate text-xs text-muted-foreground">
-              {props.session.session_id}
-            </p>
-            </Tooltip>
-          </div>
-          <Button aria-label={t(() => m.sessions_close())} size="icon" type="button" variant="ghost" onClick={props.onClose}>
-            <X size={16} />
-          </Button>
-        </div>
+        <X size={16} />
+      </Button>
 
         <Show when={isAdminTier(tier())}>
           <SessionOps
@@ -630,8 +600,7 @@ function ObservationsDrawer(props: {
             </>
           )}
         </Show>
-      </aside>
-    </>
+    </Modal>
   );
 }
 

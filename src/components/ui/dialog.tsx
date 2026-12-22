@@ -46,12 +46,13 @@ type DialogContentProps = (Omit<
   class?: string
 }) & {
   showCloseButton?: boolean
+  overlayClass?: string
 }
 const DialogContent = (props: DialogContentProps) => {
-  const others = omit(props, "children", "showCloseButton")
+  const others = omit(props, "children", "showCloseButton", "overlayClass")
   return (
     <>
-      <DialogOverlay />
+      <DialogOverlay class={props.overlayClass} />
       <DialogPrimitive.DialogContent
         {...others}
         class={cn(

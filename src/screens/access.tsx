@@ -1,13 +1,13 @@
 import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
-import { Show, createSignal, onSettled } from "solid-js";
-import type { JSX } from "@solidjs/web";
+import { Show, createSignal } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
+import { Modal } from "~/components/modal";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp, Pencil, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/ui/input";
@@ -355,7 +355,7 @@ export function RenameCredentialDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.access_rename_title())} onClose={close} focusInput>
+    <Modal titleId="access-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.access_rename_title())} onClose={close} focusInput>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
@@ -436,7 +436,7 @@ export function CreateMyCredentialDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.access_self_create_title())} onClose={props.onClose}>
+    <Modal titleId="access-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.access_self_create_title())} onClose={props.onClose}>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">{t(() => m.access_field_label())}</span>
@@ -490,7 +490,7 @@ export function MySecretDialog(props: { label: string; token: string; onClose: (
 
 
   return (
-    <Modal title={t(() => m.access_secret_title({ name: props.label }))} onClose={props.onClose}>
+    <Modal titleId="access-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.access_secret_title({ name: props.label }))} onClose={props.onClose}>
       <p class="text-xs text-muted-foreground">{t(() => m.access_secret_warning())}</p>
       <code class="break-all rounded-md border border-hairline bg-active-item p-2 font-mono text-xs select-all">
         {props.token}
@@ -819,73 +819,6 @@ export function AccessBody() {
   );
 }
 
-function Modal(props: {
-  title: string;
-  onClose: () => void;
-  children: JSX.Element;
-  focusInput?: boolean;
-}) {
-  let dialog!: HTMLDivElement;
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    const target = props.focusInput ? dialog.querySelector<HTMLInputElement>("input") : dialog;
-    target?.focus();
-    return () => previousFocus?.focus();
-  });
-
-  return (
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      role="presentation"
-      onClick={props.onClose}
-    >
-      <div
-        ref={dialog}
-        class="flex w-[420px] max-w-full flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="access-dialog-title"
-        tabindex="-1"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-            event.preventDefault();
-            props.onClose();
-            return;
-          }
-          if (event.key !== "Tab") return;
-          const focusable = Array.from(
-            dialog.querySelectorAll<HTMLElement>(
-              'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-            ),
-          );
-          if (focusable.length === 0) {
-            event.preventDefault();
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
-        }}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 id="access-dialog-title" class="text-sm font-semibold">
-          {props.title}
-        </h2>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-
 export function CreateApiCredentialDialog(props: {
   credentials: readonly ApiCredential[];
   initialUsername?: string;
@@ -935,7 +868,7 @@ export function CreateApiCredentialDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.access_create_title())} onClose={props.onClose}>
+    <Modal titleId="access-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.access_create_title())} onClose={props.onClose}>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
@@ -1005,6 +938,8 @@ export function SecretDialog(props: {
 
   return (
     <Modal
+      titleId="access-dialog-title"
+      titleClass="text-sm font-semibold"
       title={
         props.source === "create"
           ? t(() => m.access_secret_title({ name: props.label }))

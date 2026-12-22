@@ -5,7 +5,8 @@ import { For, Show, createEffect, createMemo, createSignal, onSettled } from "so
 import { Button, buttonVariants } from "~/components/ui/button";
 import { OffsetPager } from "~/components/table-pager";
 import { Tooltip } from "~/components/tooltip";
-import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
+import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Modal } from "~/components/modal";
 import { DataGrid } from "~/components/data-grid";
 import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
@@ -726,14 +727,6 @@ function ObservationsDrawer(props: {
   onClose: () => void;
 }) {
   const [offset, setOffset] = createSignal(0);
-  let drawer: HTMLElement | undefined;
-
-  // O painel é modal (role="dialog", aria-modal): ao abrir, o foco vai para
-  // dentro (o botão de fechar — primeiro controle do painel), não para a
-  // linha atrás dele.
-  onSettled(() => {
-    drawer?.querySelector<HTMLElement>("button")?.focus();
-  });
 
   const obsQ = useQuery(() => ({
     queryFn: () =>
@@ -754,45 +747,24 @@ function ObservationsDrawer(props: {
   }));
 
   return (
-    <>
-      <div class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm" onClick={props.onClose} />
-      <aside
-        aria-labelledby="my-sessions-observations-title"
-        aria-modal="true"
-        class="fixed inset-y-0 right-0 z-50 flex w-[480px] max-w-full min-h-0 flex-col gap-4 border-l border-hairline bg-content-bg p-4 shadow-card"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // O painel é dono do Esc (mesmo padrão do ConfirmDialog):
-            // `preventDefault` marca isso para quem ouve o Esc no documento.
-            event.preventDefault();
-            props.onClose();
-            return;
-          }
-          // O trap é o mesmo do ConfirmDialog (um só mecanismo); o listener
-          // vive no próprio painel e sai do DOM junto com ele — nada de
-          // trap solto depois que o painel fecha.
-          trapTabFocus(event, drawer);
-        }}
-        ref={drawer}
-        role="dialog"
+    <Modal
+      side="right"
+      title={t(() => m.my_sessions_obs_title())}
+      titleId="my-sessions-observations-title"
+      description={props.session.session_id}
+      descriptionClass="truncate text-xs text-muted-foreground"
+      onClose={props.onClose}
+    >
+      <Button
+        aria-label={t(() => m.sessions_close())}
+        class="absolute top-2 right-2"
+        size="icon"
+        type="button"
+        variant="ghost"
+        onClick={props.onClose}
       >
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <h2 class="text-sm font-medium" id="my-sessions-observations-title">
-              {t(() => m.my_sessions_obs_title())}
-            </h2>
-            <p class="truncate text-xs text-muted-foreground">{props.session.session_id}</p>
-          </div>
-          <Button
-            aria-label={t(() => m.sessions_close())}
-            size="icon"
-            type="button"
-            variant="ghost"
-            onClick={props.onClose}
-          >
-            <X size={16} />
-          </Button>
-        </div>
+        <X size={16} />
+      </Button>
 
         <Show when={obsQ.isPending}>
           <Skeleton class="h-24 w-full rounded-md" />
@@ -853,7 +825,6 @@ function ObservationsDrawer(props: {
             </>
           )}
         </Show>
-      </aside>
-    </>
+    </Modal>
   );
 }

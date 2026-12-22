@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("~/lib/management-api", () => ({
@@ -55,18 +68,18 @@ describe("Nova chave: rótulo duplicado de chave ativa é recusado no cliente", 
   }
 
   it("rótulo igual ao de chave ativa mostra aviso no campo e desabilita o envio", async () => {
-    const { dispose, host } = mount(["explore-notebook", "outra-chave"]);
+    const { dispose } = mount(["explore-notebook", "outra-chave"]);
     await tick();
-    const input = host.querySelector<HTMLInputElement>("input")!;
+    const input = document.querySelector<HTMLInputElement>("input")!;
     type(input, "explore-notebook");
     await tick();
 
-    expect(host.textContent).toContain("already uses this label");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("already uses this label");
-    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(document.body.textContent).toContain("already uses this label");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("already uses this label");
+    const submit = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(true);
 
-    const form = host.querySelector("form")!;
+    const form = document.querySelector("form")!;
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await tick();
     expect(createMyCredential).not.toHaveBeenCalled();
@@ -74,13 +87,13 @@ describe("Nova chave: rótulo duplicado de chave ativa é recusado no cliente", 
   });
 
   it("rótulo novo (aparado) não é duplicado e libera o envio", async () => {
-    const { dispose, host } = mount(["explore-notebook"]);
+    const { dispose } = mount(["explore-notebook"]);
     await tick();
-    const input = host.querySelector<HTMLInputElement>("input")!;
+    const input = document.querySelector<HTMLInputElement>("input")!;
     type(input, "  explore-restore  ");
     await tick();
-    expect(host.textContent).not.toContain("already uses this label");
-    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(document.body.textContent).not.toContain("already uses this label");
+    const submit = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(false);
     submit.click();
     await tick();
@@ -120,16 +133,16 @@ describe("Nova chave do admin: duplicado só compara com o usuário selecionado"
   }
 
   it("rótulo ativo da usuária padrão bloqueia, mostra o aviso e não chama a API", async () => {
-    const { dispose, host } = mountAdmin();
+    const { dispose } = mountAdmin();
     await tick();
-    type(host.querySelector<HTMLInputElement>("input")!, "other");
+    type(document.querySelector<HTMLInputElement>("input")!, "other");
     await tick();
 
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("already uses this label");
-    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("already uses this label");
+    const submit = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(true);
 
-    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await tick();
     expect(adminCreateApiCredential).not.toHaveBeenCalled();
     dispose();
@@ -152,18 +165,18 @@ describe("Nova chave do admin: duplicado só compara com o usuário selecionado"
     );
     await tick();
     // O Select de dono mostra ana (logada), não bia (primeira da lista).
-    expect(host.textContent).toContain("ana (Ana)");
+    expect(document.body.textContent).toContain("ana (Ana)");
     dispose();
   });
 
   it("rótulo que é só de outro usuário não bloqueia a usuária padrão", async () => {
-    const { dispose, host } = mountAdmin();
+    const { dispose } = mountAdmin();
     await tick();
-    type(host.querySelector<HTMLInputElement>("input")!, "shared");
+    type(document.querySelector<HTMLInputElement>("input")!, "shared");
     await tick();
 
-    expect(host.textContent).not.toContain("already uses this label");
-    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(document.body.textContent).not.toContain("already uses this label");
+    const submit = document.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(false);
     dispose();
   });
@@ -190,7 +203,7 @@ describe("Diálogo do segredo: Copiar dá retorno", () => {
     await tick();
     await tick();
     expect(writeText).toHaveBeenCalledWith("aim_secret");
-    expect(host.textContent).toContain("Copied");
+    expect(document.body.textContent).toContain("Copied");
     dispose();
   });
 });
