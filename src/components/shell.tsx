@@ -38,6 +38,12 @@ import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
 import { useCopyFeedback } from "~/components/copy-button";
 import { PasswordChangeDialog } from "~/components/password-change-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { ScrollArea } from "~/components/scroll-area";
 import { useShellSearch } from "~/components/shell-search";
 import { LanguageSwitcher, ThemeToggle, userInitials } from "~/components/user-menu";
@@ -315,123 +321,57 @@ export function UserMenu() {
     navigate({ to: "/login" });
   };
 
-  let menuEl: HTMLDivElement | undefined;
-  const menuItems = () =>
-    Array.from(menuEl?.querySelectorAll<HTMLButtonElement>("[data-menu-item]") ?? []);
-  const closeMenu = (returnFocus: boolean) => {
-    setOpen(false);
-    if (returnFocus) avatarButton?.focus();
-  };
-  // Popover do avatar, sem `role="menu"`: os itens são botões-comando
-  // nativos (um abre diálogo, outro sai) — `menuitem` prometeria a semântica
-  // de menu com roving tabindex, que não implementamos. O teclado segue o
-  // padrão: Esc fecha e devolve o foco ao gatilho; Tab fecha sem interceptar
-  // (o foco segue para o próximo elemento da página); ↑/↓ (e Home/End)
-  // andam entre os itens com foco visível.
-  const onMenuKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Tab") {
-      closeMenu(false);
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeMenu(true);
-      return;
-    }
-    const items = menuItems();
-    if (items.length === 0) return;
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      items[(index + 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      items[(index - 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]?.focus();
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items[items.length - 1]?.focus();
-    }
-  };
-  const openAndFocus = (last: boolean) => {
-    setOpen(true);
-    setTimeout(() => {
-      const items = menuItems();
-      (last ? items[items.length - 1] : items[0])?.focus();
-    }, 0);
-  };
   return (
     <div class="relative">
-      <Tooltip content={label() === "—" ? undefined : label()}>
-      <button
-        ref={avatarButton}
-        class="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-        type="button"
-        aria-label={label()}
-        aria-expanded={open() ? "true" : "false"}
-        aria-haspopup="true"
-        onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === "Tab" && open()) {
-            closeMenu(false);
-          } else if (event.key === "Escape" && open()) {
-            event.preventDefault();
-            closeMenu(true);
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            openAndFocus(false);
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            openAndFocus(true);
-          }
-        }}
-      >
-        <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
-          {initials()}
-        </span>
-      </button>
-      </Tooltip>
-      <Show when={open()}>
-        <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-        <div
-          ref={menuEl}
-          class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
-          onKeyDown={onMenuKeyDown}
+      <DropdownMenu
+          open={open()}
+          onOpenChange={setOpen}
+          onAction={(value) => {
+            if (value === "password") setPasswordDialogOpen(true);
+            if (value === "signout") void doSignOut();
+          }}
         >
-          <div class="flex items-center gap-3 px-2 py-1.5">
-            <span class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
-              {initials()}
-            </span>
-            <span class="flex min-w-0 flex-col leading-tight">
-              <span class="truncate text-sm font-medium">{label()}</span>
-              <span class="truncate text-xs text-muted-foreground">{t(() => roleLabel(tier()))}</span>
-            </span>
-          </div>
-          <button
-            class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
-            data-menu-item
+          <Tooltip content={label() === "—" ? undefined : label()}>
+          <DropdownMenuTrigger
+            ref={avatarButton}
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             type="button"
-            onClick={() => {
-              setOpen(false);
-              setPasswordDialogOpen(true);
+            aria-label={label()}
+            onKeyDown={(event) => {
+              if (event.key === "Tab" && open()) setOpen(false);
             }}
           >
-            <KeyRound class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.nav_change_password())}</span>
-          </button>
-          <button
-            class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
-            data-menu-item
-            type="button"
-            onClick={() => void doSignOut()}
+            <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
+              {initials()}
+            </span>
+          </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent
+            side="bottom"
+            align="end"
+            sideOffset={4}
+            finalFocus={passwordDialogOpen() ? "none" : avatarButton}
+            class="w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
           >
-            <LogOut class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.user_menu_signout())}</span>
-          </button>
-        </div>
-      </Show>
+            <div class="flex items-center gap-3 px-2 py-1.5">
+              <span class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
+                {initials()}
+              </span>
+              <span class="flex min-w-0 flex-col leading-tight">
+                <span class="truncate text-sm font-medium">{label()}</span>
+                <span class="truncate text-xs text-muted-foreground">{t(() => roleLabel(tier()))}</span>
+              </span>
+            </div>
+            <DropdownMenuItem value="password">
+              <KeyRound class="shrink-0 text-muted-foreground" size={15} />
+              <span class="truncate">{t(() => m.nav_change_password())}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem value="signout">
+              <LogOut class="shrink-0 text-muted-foreground" size={15} />
+              <span class="truncate">{t(() => m.user_menu_signout())}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       <Show when={passwordDialogOpen()}>
         <PasswordChangeDialog
           returnFocusTo={avatarButton ?? null}

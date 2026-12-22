@@ -36,40 +36,55 @@ const CommandInput = (
   > & {
     class?: string
     children?: JSX.Element
+    bare?: boolean
   }
-) => (
-  <div data-ui="command-input-wrapper" class="p-1 pb-0">
-    <InputGroup class="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
+) => {
+  const others = omit(props, "class", "children", "bare")
+  if (props.bare) {
+    return (
       <CommandPrimitive.CommandInput
-        aria-label="Search commands"
-        data-ui="input-group-control"
-        {...props}
+        {...others}
         class={cn(
           "w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
           props.class
         )}
       />
-      <InputGroupAddon>
-        <svg
-          width="24"
-          height="24"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          data-ui="command-input-icon"
-          class="size-4 shrink-0 opacity-50"
-        >
-          <path d="m21 21-4.34-4.34" />
-          <circle cx="11" cy="11" r="8" />
-        </svg>
-      </InputGroupAddon>
-    </InputGroup>
-  </div>
-)
+    )
+  }
+  return (
+    <div data-ui="command-input-wrapper" class="p-1 pb-0">
+      <InputGroup class="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2!">
+        <CommandPrimitive.CommandInput
+          aria-label="Search commands"
+          data-ui="input-group-control"
+          {...others}
+          class={cn(
+            "w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
+            props.class
+          )}
+        />
+        <InputGroupAddon>
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+            data-ui="command-input-icon"
+            class="size-4 shrink-0 opacity-50"
+          >
+            <path d="m21 21-4.34-4.34" />
+            <circle cx="11" cy="11" r="8" />
+          </svg>
+        </InputGroupAddon>
+      </InputGroup>
+    </div>
+  )
+}
 const CommandList = (
   props: Omit<
     ComponentProps<typeof CommandPrimitive.CommandList>,

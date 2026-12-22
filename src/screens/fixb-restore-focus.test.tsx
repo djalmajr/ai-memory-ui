@@ -92,6 +92,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -118,7 +126,7 @@ async function openRestore(): Promise<HTMLButtonElement> {
   trigger!.click();
   await tick();
   await tick();
-  const restore = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find(
+  const restore = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
     (button) => (button.textContent ?? "").trim() === "Restore…",
   );
   expect(restore, "item Restore… do menu").toBeDefined();

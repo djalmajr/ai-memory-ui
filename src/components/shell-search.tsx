@@ -4,6 +4,7 @@ import { createMemo, createSignal, onCleanup } from "solid-js";
 
 import { CommandPalette, type SearchTarget } from "~/components/command-palette";
 import { listProjects, listWorkspaces, searchPages } from "~/lib/api";
+import { engineErrorText } from "~/lib/engine-errors";
 import type { SearchHit, WorkspaceWithProjects } from "~/lib/types";
 
 // Busca do shell (⌘K). Vive fora do `Shell` para que o gatilho da sidebar e o
@@ -93,6 +94,7 @@ export function useShellSearch(): ShellSearch {
     palette: () => (
       <CommandPalette
         loading={searchQuery.isFetching}
+        error={searchQuery.error ? engineErrorText(searchQuery.error) : undefined}
         open={open()}
         query={draft()}
         results={searchQuery.data ?? []}

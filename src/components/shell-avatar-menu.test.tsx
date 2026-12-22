@@ -26,6 +26,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -36,7 +44,7 @@ function mount() {
   const trigger = () =>
     document.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
   const items = () =>
-    Array.from(document.querySelectorAll<HTMLButtonElement>("[data-menu-item]"));
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
   return { dispose, items, trigger };
 }
 
@@ -158,6 +166,22 @@ describe("menu do avatar: Esc e setas", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(items().length).toBe(2);
     expect(document.activeElement).toBe(items()[0]);
+    dispose();
+  });
+
+  it("Change password moves focus into the dialog and back to the avatar", async () => {
+    const { dispose, items, trigger } = mount();
+    await tick();
+    trigger().click();
+    await tick();
+    items()[0]!.click();
+    await tick();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    keydown(dialog, "Escape");
+    await tick();
+    expect(document.activeElement).toBe(trigger());
     dispose();
   });
 });

@@ -1,4 +1,18 @@
-import * as PopoverPrimitive from "~/components/popover";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogTitle,
+} from "~/components/ui/dialog";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "~/components/ui/command";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import {
   Box,
   Boxes,
@@ -26,6 +40,8 @@ export type SearchTarget =
   | { kind: "workspace"; workspace: string }
   | { kind: "project"; workspace: string; project: string };
 
+type PaletteItem = { hit: SearchHit; value: string };
+
 export function CommandPalette(props: {
   loading: boolean;
   target: SearchTarget;
@@ -38,10 +54,21 @@ export function CommandPalette(props: {
   query: string;
   results: SearchHit[];
   submitted: string;
+  error?: string;
 }) {
   let inputRef: HTMLInputElement | undefined;
-  let resultsRef: HTMLDivElement | undefined;
-  const [active, setActive] = createSignal(0);
+  const [scopeOpen, setScopeOpen] = createSignal(false);
+  const [activeValue, setActiveValue] = createSignal<string | null>(null);
+
+  const resultItems = createMemo<PaletteItem[]>(() => {
+    const occurrences = new Map<string, number>();
+    return props.results.map((hit) => {
+      const base = JSON.stringify([hit.workspace, hit.project, hit.path, hit.title, hit.snippet]);
+      const occurrence = occurrences.get(base) ?? 0;
+      occurrences.set(base, occurrence + 1);
+      return { hit, value: `${base}:${occurrence}` };
+    });
+  });
 
   createEffect(
     () => props.open,
@@ -49,73 +76,65 @@ export function CommandPalette(props: {
       if (open) queueMicrotask(() => inputRef?.focus());
     },
   );
-  // Resultados mudaram → reseta o cursor para o topo.
+
   createEffect(
-    () => props.results,
-    () => {
-      setActive(0);
+    () => resultItems(),
+    (items) => {
+      setActiveValue(items[0]?.value ?? null);
     },
   );
-  // Cursor ativo mudou (teclado ↓/↑ ou hover) → garante que o item visado
-  // fique visível. Sem isso, a navegação por teclado podia "selecionar" itens
-  // fora do viewport e o usuário não via o highlight se mover.
-  createEffect(active, (idx) => {
-    const container = resultsRef;
-    if (!container || idx < 0) return;
-    const item = container.children[idx] as HTMLElement | undefined;
-    item?.scrollIntoView({ block: "nearest" });
-  });
 
-  function onKeyDown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      props.onClose();
-      return;
-    }
-    const items = props.results;
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActive((index) => Math.min(index + 1, Math.max(items.length - 1, 0)));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActive((index) => Math.max(index - 1, 0));
-    } else if (event.key === "Enter") {
-      const hit = items[active()];
-      if (hit) {
-        event.preventDefault();
-        props.onSelect(hit);
-      }
-    }
-  }
+  const onPaletteKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || document.querySelector('[data-testid="search-scope-cascader-content"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    props.onClose();
+  };
 
   return (
-    <Show when={props.open}>
-      <div
-        class="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-[14vh] backdrop-blur-sm"
+    <Dialog
+      open={props.open}
+      onOpenChange={(open) => {
+        if (!open) props.onClose();
+      }}
+    >
+      <DialogOverlay class="bg-black/40 backdrop-blur-sm" />
+      <DialogContent
+        showCloseButton={false}
         data-testid="command-palette"
-        onClick={props.onClose}
+        class="top-[14vh] flex max-h-[70vh] min-h-0 w-full max-w-2xl translate-y-0 flex-col overflow-hidden rounded-xl border bg-popover p-0 text-popover-foreground shadow-2xl"
       >
-        <div
-          class="flex max-h-[70vh] min-h-0 w-full max-w-2xl flex-col overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={onKeyDown}
+        <DialogTitle class="sr-only">{t(() => m.palette_ready_title())}</DialogTitle>
+        <DialogDescription class="sr-only">{t(() => m.palette_ready_body())}</DialogDescription>
+        <Command
+          filter={false}
+          value={activeValue()}
+          onValueChange={setActiveValue}
+          query={props.query}
+          onQueryChange={props.onInput}
+          onAction={(value) => {
+            const item = resultItems().find((entry) => entry.value === value);
+            if (item) props.onSelect(item.hit);
+          }}
+          class="p-0"
         >
           <div class="flex items-center gap-2 border-b px-3 py-2.5">
             <SearchScopeCascader
+              open={scopeOpen()}
+              onOpenChange={setScopeOpen}
               target={props.target}
               workspaces={props.workspaces}
               onTargetChange={props.onTargetChange}
             />
             <Search class="shrink-0 text-muted-foreground" size={18} />
-            <input
+            <CommandInput
+              bare
               ref={inputRef}
               aria-label={t(() => m.search_input_aria())}
               class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               data-testid="palette-input"
+              onKeyDown={onPaletteKeyDown}
               placeholder={t(() => m.search_placeholder())}
-              value={props.query}
-              onInput={(event) => props.onInput(event.currentTarget.value)}
             />
             <Show when={props.query.length > 0}>
               <button
@@ -131,58 +150,53 @@ export function CommandPalette(props: {
               esc
             </kbd>
           </div>
-          {/* In-flow, not `fill`. The dialog is only `max-h`, so an absolute
-              viewport collapses to 0 and the footer still counts the hits. */}
-          <ScrollArea class="max-h-[min(32rem,calc(70vh-7rem))]">
-          <div class="p-2">
-            <Switch>
-              <Match when={props.submitted.length === 0}>
-                <PaletteHint body={t(() => m.palette_ready_body())} title={t(() => m.palette_ready_title())} />
-              </Match>
-              <Match when={props.loading && props.results.length === 0}>
-                <div class="flex items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
-                  <Loader2 class="animate-spin" size={16} />
-                  {t(() => m.palette_searching())}
-                </div>
-              </Match>
-              <Match when={props.results.length === 0}>
+          <Switch>
+            <Match when={props.submitted.length === 0}>
+              <PaletteHint body={t(() => m.palette_ready_body())} title={t(() => m.palette_ready_title())} />
+            </Match>
+            <Match when={props.loading && props.results.length === 0}>
+              <div class="flex items-center justify-center gap-2 p-6 text-sm text-muted-foreground">
+                <Loader2 class="animate-spin" size={16} />
+                {t(() => m.palette_searching())}
+              </div>
+            </Match>
+            <Match when={props.error !== undefined && props.results.length === 0}>
+              <PaletteHint body={props.error ?? ""} title={t(() => m.state_error_title())} />
+            </Match>
+            <Match when={props.results.length === 0}>
+              <CommandEmpty class="p-0">
                 <PaletteHint
                   body={t(() => m.palette_no_results_body())}
                   title={t(() => m.palette_no_results_title())}
                 />
-              </Match>
-              <Match when={props.results.length > 0}>
-                <div ref={resultsRef} class="flex flex-col gap-1" data-testid="palette-results">
-                  <For each={props.results}>
-                    {(hit, index) => (
-                      <button
-                        class={cn(
-                          "flex w-full min-w-0 flex-col gap-1 rounded-lg p-3 text-left outline-none transition",
-                          index() === active() ? "bg-selected" : "hover:bg-hover",
-                        )}
-                        type="button"
-                        onClick={() => props.onSelect(hit)}
-                        onMouseEnter={() => setActive(index())}
-                      >
-                        <span class="flex min-w-0 items-center gap-2">
-                          <KindBadge kind={hit.kind} />
-                          <strong class="min-w-0 flex-1 truncate text-sm leading-tight">{hit.title}</strong>
-                        </span>
-                        <small class="truncate text-xs text-muted-foreground">
-                          {hit.workspace}/{hit.project} ·{" "}
-                          <HighlightMatch query={props.submitted} text={hit.path} />
-                        </small>
-                        <p class="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                          {renderSnippet(hit.snippet)}
-                        </p>
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </Match>
-            </Switch>
-          </div>
-          </ScrollArea>
+              </CommandEmpty>
+            </Match>
+            <Match when={props.results.length > 0}>
+              <CommandList class="max-h-[min(32rem,calc(70vh-7rem))] p-2">
+                <For each={resultItems()}>
+                  {(item) => (
+                    <CommandItem
+                      value={item.value}
+                      label={item.hit.title}
+                      class="flex w-full min-w-0 flex-col items-stretch gap-1 rounded-lg p-3 text-left outline-none transition data-highlighted:bg-selected hover:bg-hover"
+                    >
+                      <span class="flex min-w-0 items-center gap-2">
+                        <KindBadge kind={item.hit.kind} />
+                        <strong class="min-w-0 flex-1 truncate text-sm leading-tight">{item.hit.title}</strong>
+                      </span>
+                      <small class="truncate text-xs text-muted-foreground">
+                        {item.hit.workspace}/{item.hit.project} ·{" "}
+                        <HighlightMatch query={props.submitted} text={item.hit.path} />
+                      </small>
+                      <p class="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                        {renderSnippet(item.hit.snippet)}
+                      </p>
+                    </CommandItem>
+                  )}
+                </For>
+              </CommandList>
+            </Match>
+          </Switch>
           <div class="flex items-center gap-3 border-t px-4 py-2 text-[0.7rem] text-muted-foreground">
             <span>↑↓ {t(() => m.palette_nav())}</span>
             <span class="flex items-center gap-1">
@@ -192,9 +206,9 @@ export function CommandPalette(props: {
               {paletteResultsText(props.results.length)}
             </span>
           </div>
-        </div>
-      </div>
-    </Show>
+        </Command>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -221,16 +235,23 @@ export function SearchScopeCascader(props: {
   target: SearchTarget;
   workspaces: WorkspaceWithProjects[];
   onTargetChange: (target: SearchTarget) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = createSignal(false);
+  const [internalOpen, setInternalOpen] = createSignal(false);
   const [hoveredWs, setHoveredWs] = createSignal<string | null>(null);
+  const open = () => props.open ?? internalOpen();
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next);
+    props.onOpenChange?.(next);
+  };
 
   const activeWorkspace = createMemo<string>(() => {
     const hover = hoveredWs();
     if (hover && props.workspaces.some((w) => w.workspace_name === hover)) return hover;
     if (props.target.kind !== "global") {
-      const t = props.target;
-      if (props.workspaces.some((w) => w.workspace_name === t.workspace)) return t.workspace;
+      const target = props.target;
+      if (props.workspaces.some((w) => w.workspace_name === target.workspace)) return target.workspace;
     }
     return props.workspaces[0]?.workspace_name ?? "";
   });
@@ -245,10 +266,11 @@ export function SearchScopeCascader(props: {
   }
 
   return (
-    <PopoverPrimitive.Root open={open()} onOpenChange={setOpen}>
-      <PopoverPrimitive.Trigger
+    <Popover open={open()} onOpenChange={setOpen}>
+      <PopoverTrigger
         aria-label={t(() => m.palette_scope_aria())}
         class="flex h-8 shrink-0 items-center gap-1.5 rounded-md border bg-card px-2.5 text-xs font-medium outline-none transition hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring"
+        data-testid="search-scope-cascader"
         type="button"
       >
         <Show
@@ -259,94 +281,92 @@ export function SearchScopeCascader(props: {
         </Show>
         <span class="max-w-[14rem] truncate">{scopeTriggerLabel(props.target)}</span>
         <ChevronDown class="text-muted-foreground" size={13} />
-      </PopoverPrimitive.Trigger>
-      <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content
-          class="z-[60] mt-1 w-[28rem] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none"
-          data-testid="search-scope-cascader-content"
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="start"
+        sideOffset={4}
+        class="z-[60] mt-1 w-[28rem] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none"
+        data-testid="search-scope-cascader-content"
+      >
+        <button
+          class={cn(
+            "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
+            props.target.kind === "global" && "bg-active-item text-foreground",
+          )}
+          type="button"
+          onClick={() => pick({ kind: "global" })}
         >
-          {/* Global row — always available on top */}
-          <button
-            class={cn(
-              "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
-              props.target.kind === "global" && "bg-active-item text-foreground",
-            )}
-            type="button"
-            onClick={() => pick({ kind: "global" })}
-          >
-            <Globe class="shrink-0 text-primary" size={15} />
-            <span class="flex-1 font-medium">{t(() => m.palette_scope_global())}</span>
-            <small class="text-xs text-muted-foreground">{t(() => m.palette_scope_global_hint())}</small>
-          </button>
-          <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x">
-            {/* Left: workspaces (click = workspace-wide search) */}
-            <ScrollArea class="max-h-72 p-1">
-              <For each={props.workspaces}>
-                {(ws) => (
+          <Globe class="shrink-0 text-primary" size={15} />
+          <span class="flex-1 font-medium">{t(() => m.palette_scope_global())}</span>
+          <small class="text-xs text-muted-foreground">{t(() => m.palette_scope_global_hint())}</small>
+        </button>
+        <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x">
+          <ScrollArea class="max-h-72 p-1">
+            <For each={props.workspaces}>
+              {(ws) => (
+                <button
+                  class={cn(
+                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
+                    props.target.kind === "workspace" && props.target.workspace === ws.workspace_name
+                      ? "bg-selected text-primary"
+                      : activeWorkspace() === ws.workspace_name && "bg-hover",
+                  )}
+                  type="button"
+                  onMouseEnter={() => setHoveredWs(ws.workspace_name)}
+                  onClick={() => pick({ kind: "workspace", workspace: ws.workspace_name })}
+                >
+                  <Boxes class="shrink-0 text-primary" size={15} />
+                  <span class="flex min-w-0 flex-1 flex-col">
+                    <strong class="truncate text-sm font-medium leading-tight">{ws.workspace_name}</strong>
+                    <small class="truncate text-xs text-muted-foreground">
+                      {t(() => m.home_ws_meta({ docs: ws.page_count, projects: ws.project_count }))}
+                    </small>
+                  </span>
+                  <Show when={ws.projects.length > 0}>
+                    <ChevronRight class="shrink-0 text-muted-foreground" size={14} />
+                  </Show>
+                </button>
+              )}
+            </For>
+          </ScrollArea>
+          <ScrollArea class="max-h-72 p-1">
+            <Show
+              fallback={
+                <p class="px-3 py-6 text-center text-xs text-muted-foreground">
+                  {t(() => m.cascader_no_projects())}
+                </p>
+              }
+              when={activeProjects().length > 0}
+            >
+              <For each={activeProjects()}>
+                {(project) => (
                   <button
                     class={cn(
                       "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
-                      props.target.kind === "workspace" && props.target.workspace === ws.workspace_name
-                        ? "bg-selected text-primary"
-                        : activeWorkspace() === ws.workspace_name && "bg-hover",
+                      props.target.kind === "project" &&
+                        props.target.workspace === project.workspace_name &&
+                        props.target.project === project.project_name &&
+                        "bg-selected text-primary",
                     )}
                     type="button"
-                    onMouseEnter={() => setHoveredWs(ws.workspace_name)}
-                    onClick={() => pick({ kind: "workspace", workspace: ws.workspace_name })}
+                    onClick={() => pick({ kind: "project", workspace: project.workspace_name, project: project.project_name })}
                   >
-                    <Boxes class="shrink-0 text-primary" size={15} />
+                    <Box class="shrink-0 text-primary" size={15} />
                     <span class="flex min-w-0 flex-1 flex-col">
-                      <strong class="truncate text-sm font-medium leading-tight">{ws.workspace_name}</strong>
+                      <strong class="truncate text-sm font-medium leading-tight">{project.project_name}</strong>
                       <small class="truncate text-xs text-muted-foreground">
-                        {t(() => m.home_ws_meta({ docs: ws.page_count, projects: ws.project_count }))}
+                        {pagesText(project.page_count)}
                       </small>
                     </span>
-                    <Show when={ws.projects.length > 0}>
-                      <ChevronRight class="shrink-0 text-muted-foreground" size={14} />
-                    </Show>
                   </button>
                 )}
               </For>
-            </ScrollArea>
-            {/* Right: projects of the active workspace */}
-            <ScrollArea class="max-h-72 p-1">
-              <Show
-                fallback={
-                  <p class="px-3 py-6 text-center text-xs text-muted-foreground">
-                    {t(() => m.cascader_no_projects())}
-                  </p>
-                }
-                when={activeProjects().length > 0}
-              >
-                <For each={activeProjects()}>
-                  {(project) => (
-                    <button
-                      class={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
-                        props.target.kind === "project" &&
-                          props.target.workspace === project.workspace_name &&
-                          props.target.project === project.project_name &&
-                          "bg-selected text-primary",
-                      )}
-                      type="button"
-                      onClick={() => pick({ kind: "project", workspace: project.workspace_name, project: project.project_name })}
-                    >
-                      <Box class="shrink-0 text-primary" size={15} />
-                      <span class="flex min-w-0 flex-1 flex-col">
-                        <strong class="truncate text-sm font-medium leading-tight">{project.project_name}</strong>
-                        <small class="truncate text-xs text-muted-foreground">
-                          {pagesText(project.page_count)}
-                        </small>
-                      </span>
-                    </button>
-                  )}
-                </For>
-              </Show>
-            </ScrollArea>
-          </div>
-        </PopoverPrimitive.Content>
-      </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+            </Show>
+          </ScrollArea>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
