@@ -565,7 +565,7 @@ function RestoreDialog(props: {
     >
       <Button
         aria-label={t(() => m.page_restore_close())}
-        class="absolute top-2 right-2"
+        class="absolute top-4 right-4"
         size="icon-sm"
         type="button"
         variant="ghost"

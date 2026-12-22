@@ -25,7 +25,7 @@ export type ModalProps = {
 };
 
 const centerClass =
-  "flex w-[420px] max-w-[calc(100%-2rem)] flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 text-foreground shadow-card outline-none ring-0 focus-visible:ring-2 focus-visible:ring-ring sm:max-w-full";
+  "flex w-[420px] max-w-[calc(100%-2rem)] flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 text-foreground shadow-card outline-none ring-0 sm:max-w-full";
 
 const rightClass =
   "fixed inset-y-0 right-0 bottom-0 left-auto top-0 z-50 flex h-full w-[480px] max-w-full min-h-0 flex-col gap-4 rounded-none border-l border-hairline bg-content-bg p-4 text-foreground shadow-card outline-none ring-0 sm:max-w-full translate-x-0 translate-y-0";

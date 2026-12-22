@@ -201,7 +201,7 @@ export default test<Act, State, { ui: typeof ui }>({
   }),
   choices(w): Choice<Act>[] {
     // `w.snapshots.ui` tipado via cast: o `BrowserHost` não declara
-    // `snapshotType` (ver o comentário no `popover.tear.tsx`).
+    // `snapshotType`.
     const { dialog, grid } = w.snapshots.ui as Snap;
     const {
       confirmSent,

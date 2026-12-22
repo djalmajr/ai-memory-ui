@@ -184,7 +184,7 @@ export default test<Act, State, { ui: typeof ui }>({
   state: () => ({ lastOp: null, lastTerm: null, lastWorkspace: null, searched: false }),
   choices(w): Choice<Act>[] {
     // `w.snapshots.ui` tipado via cast: o `BrowserHost` não declara
-    // `snapshotType` (ver o comentário no `popover.tear.tsx`).
+    // `snapshotType`.
     const { hitsView, inputValue, panel, hitTexts } = w.snapshots.ui as Snap;
     if (!panel) {
       // Só abrir: com o painel fechado não há o que digitar nem selecionar.
