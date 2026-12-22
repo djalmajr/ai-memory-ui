@@ -91,14 +91,14 @@ export function ScopeFilter(props: {
                 {t(() => m.audit_scope_workspace())}
                 <Input
                   value={props.workspace}
-                  onInput={(event) => props.onWorkspace(event.currentTarget.value)}
+                  onValueChange={(value) => props.onWorkspace(value)}
                 />
               </label>
               <label class="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
                 {t(() => m.audit_scope_project())}
                 <Input
                   value={props.project}
-                  onInput={(event) => props.onProject(event.currentTarget.value)}
+                  onValueChange={(value) => props.onProject(value)}
                 />
               </label>
             </div>

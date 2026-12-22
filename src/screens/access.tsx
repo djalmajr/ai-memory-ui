@@ -365,7 +365,7 @@ export function RenameCredentialDialog(props: {
             disabled={pending()}
             placeholder={t(() => m.access_label_placeholder())}
             value={label()}
-            onInput={(event) => setLabel(event.currentTarget.value)}
+            onValueChange={(value) => setLabel(value)}
           />
           <Show
             when={tooLong()}
@@ -445,7 +445,7 @@ export function CreateMyCredentialDialog(props: {
             autocomplete="off"
             placeholder={t(() => m.access_label_placeholder())}
             value={label()}
-            onInput={(event) => setLabel(event.currentTarget.value)}
+            onValueChange={(value) => setLabel(value)}
           />
           <Show
             when={tooLong()}
@@ -946,7 +946,7 @@ export function CreateApiCredentialDialog(props: {
             autocomplete="off"
             placeholder={t(() => m.access_label_placeholder())}
             value={label()}
-            onInput={(event) => setLabel(event.currentTarget.value)}
+            onValueChange={(value) => setLabel(value)}
           />
           <Show when={tooLong()}>
             <span class="text-xs text-destructive" role="alert">

@@ -659,7 +659,7 @@ export function DataGrid<T>(props: {
               class="h-8 w-48 sm:w-56"
               placeholder={props.searchPlaceholder ?? t(() => m.table_search())}
               value={query()}
-              onInput={(event) => changeQuery(event.currentTarget.value)}
+              onValueChange={(value) => changeQuery(value)}
             />
           </Show>
           {props.leading}

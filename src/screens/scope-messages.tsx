@@ -210,17 +210,17 @@ export function ScopeMessagesScreen(props: {
             <Input
               placeholder={t(() => m.messages_to_workspace())}
               value={toWorkspace()}
-              onInput={(event) => setToWorkspace(event.currentTarget.value)}
+              onValueChange={(value) => setToWorkspace(value)}
             />
             <Input
               placeholder={t(() => m.messages_to_project())}
               value={toProject()}
-              onInput={(event) => setToProject(event.currentTarget.value)}
+              onValueChange={(value) => setToProject(value)}
             />
             <Input
               placeholder={t(() => m.messages_subject())}
               value={subject()}
-              onInput={(event) => setSubject(event.currentTarget.value)}
+              onValueChange={(value) => setSubject(value)}
             />
           </div>
           <Textarea

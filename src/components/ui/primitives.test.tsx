@@ -1,7 +1,4 @@
 import { render } from "@solidjs/web";
-import { button as buttonPrimitive } from "@ui-sdk/core/button";
-import { checkbox as checkboxPrimitive } from "@ui-sdk/core/checkbox";
-import { mount as mountPrimitive } from "@ui-sdk/core/testing";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -39,25 +36,6 @@ describe("Solid UI primitives", () => {
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     await tick();
     expect(onClick).not.toHaveBeenCalled();
-  });
-
-  it("blocks Enter and Space on a disabled Button", async () => {
-    let presses = 0;
-    const view = mountPrimitive(
-      buttonPrimitive,
-      {
-        disabled: true,
-        action: () => {
-          presses += 1;
-        },
-      },
-      `<root>Save</root>`,
-    );
-    cleanups.push(view.unmount);
-    view.root.focus();
-    await view.keys("Enter", "Space");
-    expect((view.root as HTMLButtonElement).disabled).toBe(true);
-    expect(presses).toBe(0);
   });
 
   it("submits only the Button explicitly marked as submit", async () => {
@@ -102,21 +80,39 @@ describe("Solid UI primitives", () => {
     expect(checkbox.getAttribute("aria-checked")).toBe("false");
   });
 
-  it("toggles Checkbox with Space", async () => {
-    const view = mountPrimitive(checkboxPrimitive, { defaultChecked: false }, `<root>Accept</root>`);
-    cleanups.push(view.unmount);
-    view.root.focus();
-    await view.keys("Space");
-    expect(view.state.checked).toBe(true);
+  // Space and Enter reach both controls through the browser's own <button>;
+  // jsdom does not turn those keys into clicks, so the element is the contract.
+  it("renders Button and Checkbox as native buttons", async () => {
+    const host = mount(() => (
+      <>
+        <Button>Save</Button>
+        <Checkbox checked={false} />
+      </>
+    ));
+    await tick();
+    const [button, checkbox] = host.querySelectorAll<HTMLButtonElement>("button");
+    expect(button!.type).toBe("button");
+    expect(checkbox!.type).toBe("button");
+    expect(checkbox!.getAttribute("role")).toBe("checkbox");
+    expect(checkbox!.tabIndex).toBe(0);
   });
 
-  it("blocks a disabled Checkbox", async () => {
-    const view = mountPrimitive(checkboxPrimitive, { defaultChecked: false, disabled: true }, `<root>Accept</root>`);
-    cleanups.push(view.unmount);
-    view.root.focus();
-    await view.keys("Space");
-    expect((view.root as HTMLButtonElement).disabled).toBe(true);
-    expect(view.state.checked).toBe(false);
+  it("ignores clicks on a disabled Checkbox and on its label", async () => {
+    const onCheckedChange = vi.fn();
+    const host = mount(() => (
+      <label>
+        <Checkbox checked={false} disabled onCheckedChange={onCheckedChange} />
+        Accept terms
+      </label>
+    ));
+    await tick();
+    const checkbox = host.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+    checkbox.click();
+    host.querySelector("label")!.click();
+    await tick();
+    expect(checkbox.disabled).toBe(true);
+    expect(onCheckedChange).not.toHaveBeenCalled();
+    expect(checkbox.getAttribute("aria-checked")).toBe("false");
   });
 
   it("toggles Checkbox when its label is clicked", async () => {
@@ -149,11 +145,40 @@ describe("Solid UI primitives", () => {
     expect(host.querySelector('[data-slot="skeleton"]')?.getAttribute("aria-busy")).toBe("true");
   });
 
-  it("keeps Input and Textarea native values and input events", async () => {
+  // In a browser onInput on a controlled Input loses the typed text; jsdom only
+  // shows the caret jump below. The type stops new callers from using it.
+  it("refuses onInput on Input at build time", () => {
+    // @ts-expect-error use onValueChange
+    expect(() => <Input value="" onInput={() => undefined} />).toBeTypeOf("function");
+  });
+
+  it("keeps the caret in place when typing in the middle of a controlled field", async () => {
+    const [value, setValue] = createSignal("ab");
+    const host = mount(() => (
+      <>
+        <Input value={value()} onValueChange={(next) => setValue(next)} />
+        <Textarea value={value()} onInput={(event) => setValue(event.currentTarget.value)} />
+      </>
+    ));
+    await tick();
+    for (const [selector, text] of [["input", "aXb"], ["textarea", "aYXb"]] as const) {
+      const field = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      field.focus();
+      field.value = text;
+      field.setSelectionRange(2, 2);
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+      await tick();
+      expect(value()).toBe(text);
+      expect(field.value).toBe(text);
+      expect(field.selectionStart).toBe(2);
+    }
+  });
+
+  it("keeps Input and Textarea values controlled", async () => {
     const [value, setValue] = createSignal("before");
     const host = mount(() => (
       <>
-        <Input value={value()} onInput={(event) => setValue(event.currentTarget.value)} />
+        <Input value={value()} onValueChange={(next) => setValue(next)} />
         <Textarea value={value()} onInput={(event) => setValue(event.currentTarget.value)} />
       </>
     ));

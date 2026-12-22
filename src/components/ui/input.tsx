@@ -3,8 +3,14 @@ import * as InputPrimitive from "@ui-sdk/solid/input"
 
 import { cn } from "~/lib/utils"
 
-type InputProps = Omit<ComponentProps<typeof InputPrimitive.Input>, "class"> & {
+type InputProps = Omit<
+  ComponentProps<typeof InputPrimitive.Input>,
+  "class" | "onInput"
+> & {
   class?: string
+  // In a browser a controlled Input puts the old value back before a delegated
+  // onInput runs, so every keystroke is lost. Use onValueChange.
+  onInput?: never
 }
 
 const Input = (props: InputProps) => (

@@ -311,7 +311,7 @@ export function ServerOpsScreen() {
             disabled={commitPending()}
             placeholder={t(() => m.ops_commit_placeholder())}
             value={commitMessage()}
-            onInput={(event) => setCommitMessage(event.currentTarget.value)}
+            onValueChange={(value) => setCommitMessage(value)}
           />
           <Show when={commitError()}>
             {(message) => (

@@ -438,7 +438,7 @@ function ProposalCard(props: {
             <Input
               value={reason()}
               placeholder={t(() => m.pending_reason_placeholder())}
-              onInput={(event) => setReason(event.currentTarget.value)}
+              onValueChange={(value) => setReason(value)}
             />
           </label>
           <Button

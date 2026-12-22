@@ -483,7 +483,7 @@ export function WorkspaceDetailScreen(props: {
                       {t(() => m.workspaces_rename_to())}
                       <Input
                         disabled={busy()}
-                        onInput={(event) => setProjectTo(event.currentTarget.value)}
+                        onValueChange={(value) => setProjectTo(value)}
                         value={projectTo()}
                       />
                     </label>
@@ -663,7 +663,7 @@ export function WorkspaceDetailScreen(props: {
                   {t(() => m.workspaces_rename_to())}
                   <Input
                     disabled={busy()}
-                    onInput={(event) => setRenameTo(event.currentTarget.value)}
+                    onValueChange={(value) => setRenameTo(value)}
                     value={renameTo()}
                   />
                 </label>

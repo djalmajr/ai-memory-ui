@@ -360,12 +360,12 @@ function SessionOps(props: {
       <Input
         placeholder={t(() => m.sessions_move_dest_workspace())}
         value={destWorkspace()}
-        onInput={(event) => setDestWorkspace(event.currentTarget.value)}
+        onValueChange={(value) => setDestWorkspace(value)}
       />
       <Input
         placeholder={t(() => m.sessions_move_dest_project())}
         value={destProject()}
-        onInput={(event) => setDestProject(event.currentTarget.value)}
+        onValueChange={(value) => setDestProject(value)}
       />
       <div class="flex flex-wrap gap-2">
         <Button disabled={pending() || destProject().trim().length === 0} type="button" variant="outline" onClick={() => void move(false)}>
@@ -567,7 +567,7 @@ function ObservationsDrawer(props: {
           <Input class="max-w-48"
             value={q()}
             placeholder={t(() => m.sessions_search())}
-            onInput={(event) => setQ(event.currentTarget.value)}
+            onValueChange={(value) => setQ(value)}
           />
         </div>
 

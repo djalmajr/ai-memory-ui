@@ -860,8 +860,8 @@ function CreateUserDialog(props: {
             autocomplete="off"
             class={cn(duplicate() && "border-destructive")}
             value={username()}
-            onInput={(event) => {
-              setUsername(event.currentTarget.value);
+            onValueChange={(value) => {
+              setUsername(value);
               setDuplicate(false);
             }}
           />
@@ -878,7 +878,7 @@ function CreateUserDialog(props: {
           <Input
             autocomplete="off"
             value={name()}
-            onInput={(event) => setName(event.currentTarget.value)}
+            onValueChange={(value) => setName(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">
@@ -889,7 +889,7 @@ function CreateUserDialog(props: {
             type="email"
             autocomplete="off"
             value={email()}
-            onInput={(event) => setEmail(event.currentTarget.value)}
+            onValueChange={(value) => setEmail(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">
@@ -967,7 +967,7 @@ function EditUserDialog(props: {
           <Input
             autocomplete="off"
             value={name()}
-            onInput={(event) => setName(event.currentTarget.value)}
+            onValueChange={(value) => setName(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">
@@ -978,7 +978,7 @@ function EditUserDialog(props: {
             type="email"
             autocomplete="off"
             value={email()}
-            onInput={(event) => setEmail(event.currentTarget.value)}
+            onValueChange={(value) => setEmail(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">

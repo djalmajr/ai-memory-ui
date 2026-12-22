@@ -94,7 +94,7 @@ export function ConfirmNameDialog(props: {
                 ref={inputRef}
                 autocomplete="off"
                 value={typed()}
-                onInput={(event) => setTyped(event.currentTarget.value)}
+                onValueChange={(value) => setTyped(value)}
               />
             </label>
             <Show when={error()}>

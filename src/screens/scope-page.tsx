@@ -468,7 +468,7 @@ function PageEditor(props: {
           <Input
             class="font-mono"
             value={path()}
-            onInput={(event) => setPath(event.currentTarget.value)}
+            onValueChange={(value) => setPath(value)}
           />
         </label>
       </Show>
