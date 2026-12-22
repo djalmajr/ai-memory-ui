@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { Accessibility, DragDropManager, Draggable, Feedback, PointerSensor } from "@dnd-kit/dom";
-import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 
 import { Badge } from "~/components/badge";
 import { Button, buttonVariants } from "~/components/button";
@@ -567,7 +567,7 @@ export function DataGrid<T>(props: {
       Feedback.configure({ feedback: "none" }),
     ],
   });
-  onCleanup(() => manager.destroy());
+  onSettled(() => () => manager.destroy());
 
   // Estado do arrasto ao vivo: o sinal reordena conforme o ponteiro move (a
   // lista reordena na hora); o snapshot do dragstart devolve a ordem no
