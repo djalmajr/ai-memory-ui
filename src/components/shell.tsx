@@ -33,7 +33,7 @@ import { Portal, type JSX } from "@solidjs/web";
 import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
 import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
 import { useCopyFeedback } from "~/components/copy-button";

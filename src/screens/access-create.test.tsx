@@ -82,6 +82,10 @@ describe("Nova chave: rótulo duplicado de chave ativa é recusado no cliente", 
     expect(host.textContent).not.toContain("already uses this label");
     const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
     expect(submit.disabled).toBe(false);
+    submit.click();
+    await tick();
+    await tick();
+    expect(createMyCredential).toHaveBeenCalledWith("explore-restore");
     dispose();
   });
 });

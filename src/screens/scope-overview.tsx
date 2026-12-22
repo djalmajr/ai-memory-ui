@@ -3,11 +3,11 @@ import { useQuery } from "~/lib/query";
 import { ShieldCheck } from "~/components/icons";
 import { Show } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { EngineError } from "~/components/engine-error";
 import { HealthRow, ProjectOverviewBody } from "~/components/overview";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { adminPendingWrites } from "~/lib/admin-api";
 import { briefing, projectOverview, recentPages } from "~/lib/api";

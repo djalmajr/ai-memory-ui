@@ -3,15 +3,15 @@ import { exclusive } from "~/lib/exclusive";
 import type { JSX } from "@solidjs/web";
 import { Show, createEffect, createSignal } from "solid-js";
 
-import { Badge } from "~/components/badge";
-import { Button, buttonVariants } from "~/components/button";
+import { Badge } from "~/components/ui/badge";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { Filter } from "~/components/icons";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import {
   adminAuditContamination,

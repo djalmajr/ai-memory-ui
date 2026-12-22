@@ -1,11 +1,11 @@
 import { useQuery } from "~/lib/query";
 import { Show, createEffect, createSignal } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { CircleHelp } from "~/components/icons";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import {
   adminProjects,
   adminSessionsByAgent,

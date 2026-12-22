@@ -2,7 +2,7 @@ import * as PopoverPrimitive from "~/components/popover";
 import { Moon, Sun } from "~/components/icons";
 import { For, Show, createSignal } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { locales, switchLocale, t, useLocale } from "~/lib/i18n";
 import type { Locale } from "~/lib/i18n";
 import { theme, toggleTheme } from "~/lib/theme";

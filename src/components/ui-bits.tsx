@@ -2,8 +2,8 @@ import { AlertTriangle, ChevronRight } from "~/components/icons";
 import type { JSX } from "@solidjs/web";
 import { Match, Show, Switch, createSignal } from "solid-js";
 
-import { Badge } from "~/components/badge";
-import { Skeleton } from "~/components/skeleton";
+import { Badge } from "~/components/ui/badge";
+import { Skeleton } from "~/components/ui/skeleton";
 import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";

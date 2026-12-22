@@ -138,7 +138,7 @@ describe("Scope handoffs: expirar é por dono do chamador (defeito 5)", () => {
     expect(document.body.textContent).not.toContain("own user");
 
     // Liga "todos os donos (Root)": os handoffs de outros donos aparecem.
-    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const checkbox = document.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
     expect(checkbox, "checkbox de todos os donos não encontrado").toBeTruthy();
     checkbox.click();
     await waitFor(() => document.body.textContent?.includes("claude-code"));
@@ -158,7 +158,7 @@ describe("Scope handoffs: expirar é por dono do chamador (defeito 5)", () => {
     const dispose = await renderScreen();
     await waitFor(() => document.body.textContent?.includes("No handoffs in this scope."));
 
-    const checkbox = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const checkbox = document.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
     checkbox.click();
     await waitFor(() => document.body.textContent?.includes("claude-code"));
 

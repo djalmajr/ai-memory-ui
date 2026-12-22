@@ -1,11 +1,11 @@
 import { useQuery } from "~/lib/query";
 import { Show, createEffect, createSignal } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { HelpPopover } from "~/components/help-popover";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { adminActivityByClient } from "~/lib/admin-api";
 import type { ClientActivityCount } from "~/lib/admin-types";
 import { engineErrorText } from "~/lib/engine-errors";

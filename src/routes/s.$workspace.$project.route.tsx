@@ -1,7 +1,7 @@
 import { Outlet, createFileRoute } from "@tanstack/solid-router";
 import { Show } from "solid-js";
 
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { ApiError, recentPages } from "~/lib/api";
 import { useQuery } from "~/lib/query";
 import { NotFoundScreen } from "~/screens/not-found";

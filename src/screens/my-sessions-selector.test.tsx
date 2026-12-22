@@ -2,7 +2,7 @@ import { render } from "@solidjs/web";
 import { Show, createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buttonVariants } from "~/components/button";
+import { buttonVariants } from "~/components/ui/button";
 import type { MyProject } from "~/lib/management-api";
 import { cn } from "~/lib/utils";
 import { ProjectFilter } from "./my-sessions";

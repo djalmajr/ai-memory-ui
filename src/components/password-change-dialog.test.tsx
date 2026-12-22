@@ -5,6 +5,7 @@ vi.mock("~/lib/auth", () => ({
   changePassword: vi.fn(async () => undefined),
 }));
 
+import { changePassword } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
 
 import { PasswordChangeDialog } from "./password-change-dialog";
@@ -232,5 +233,31 @@ describe("PasswordChangeDialog: foco e Esc", () => {
     const reopened = document.querySelector<HTMLInputElement>("input")!;
     expect(reopened.value).toBe("");
     second.dispose();
+  });
+
+  it("botão de submit envia o formulário de troca de senha", async () => {
+    vi.mocked(changePassword).mockClear();
+    const { dispose } = mount();
+    await tick();
+    const inputs = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input');
+    const fill = (element: HTMLInputElement, value: string) => {
+      element.value = value;
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    fill(inputs[0]!, "atual-123456");
+    fill(inputs[1]!, "nova-senha-12345");
+    fill(inputs[2]!, "nova-senha-12345");
+    await tick();
+    const submit = document.querySelector<HTMLButtonElement>('button[type="submit"]');
+    expect(submit).not.toBeNull();
+    submit!.click();
+    await tick();
+    await tick();
+    expect(changePassword).toHaveBeenCalledWith({
+      current_password: "atual-123456",
+      new_password: "nova-senha-12345",
+      new_password_confirmation: "nova-senha-12345",
+    });
+    dispose();
   });
 });

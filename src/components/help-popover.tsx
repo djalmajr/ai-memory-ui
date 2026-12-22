@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { buttonVariants } from "~/components/button";
+import { buttonVariants } from "~/components/ui/button";
 import { CircleHelp } from "~/components/icons";
 import {
   Content as PopoverContent,

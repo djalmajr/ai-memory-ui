@@ -1,7 +1,7 @@
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buttonVariants } from "~/components/button";
+import { buttonVariants } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { TablePager } from "~/components/table-pager";
 import { cn } from "~/lib/utils";

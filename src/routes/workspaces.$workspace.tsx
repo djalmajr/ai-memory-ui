@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/solid-router";
 import { Show } from "solid-js";
 
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { listWorkspaces } from "~/lib/api";
 import { useQuery } from "~/lib/query";
 import { searchText } from "~/lib/search-params";

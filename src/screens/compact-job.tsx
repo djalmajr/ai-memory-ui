@@ -1,6 +1,6 @@
 import { Show, createSignal, onCleanup } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { exclusive } from "~/lib/exclusive";
 import {

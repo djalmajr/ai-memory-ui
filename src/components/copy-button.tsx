@@ -1,8 +1,8 @@
 import { Show, createSignal, onCleanup } from "solid-js";
 import type { Accessor } from "solid-js";
 
-import { Button } from "~/components/button";
-import type { ButtonProps } from "~/components/button";
+import { Button } from "~/components/ui/button";
+import type { ButtonProps } from "~/components/ui/button";
 import { Check, Copy } from "~/components/icons";
 
 export type CopyState = "idle" | "copied" | "failed";

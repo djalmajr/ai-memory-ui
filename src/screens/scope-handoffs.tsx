@@ -2,15 +2,15 @@ import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
 import { Show, createEffect, createSignal } from "solid-js";
 
-import { Badge } from "~/components/badge";
+import { Badge } from "~/components/ui/badge";
 import { Tooltip } from "~/components/tooltip";
-import { Button } from "~/components/button";
-import { Checkbox } from "~/components/checkbox";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { StatCell, StatStrip } from "~/components/stat-strip";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { adminPendingWrites, adminExpireHandoffs } from "~/lib/admin-api";
 import { engineErrorText } from "~/lib/engine-errors";
 import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
@@ -235,7 +235,7 @@ export function ScopeHandoffsScreen(props: {
             // Sem offset neste endpoint.
             isAdminTier(tier()) ? (
               <label class="flex h-8 items-center gap-2 text-sm">
-                <Checkbox checked={allOwners()} onChange={setAllOwners} />
+                <Checkbox checked={allOwners()} onCheckedChange={(checked) => setAllOwners(checked === true)} />
                 {t(() => m.handoffs_all_owners())}
               </label>
             ) : undefined

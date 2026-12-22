@@ -1,13 +1,13 @@
 import { useQuery } from "~/lib/query";
 import { Show } from "solid-js";
 
-import { Badge } from "~/components/badge";
+import { Badge } from "~/components/ui/badge";
 import { Tooltip } from "~/components/tooltip";
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { HelpPopover } from "~/components/help-popover";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { adminStatus } from "~/lib/admin-api";

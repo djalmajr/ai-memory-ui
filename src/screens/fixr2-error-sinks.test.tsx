@@ -849,7 +849,7 @@ describe("F2 (rodada 3): os 11 sítios da revisão voltam ao catálogo quando mu
     const section = sectionByTitle("Varredura de esquecimento");
     // Dry-run desligado: o Executar abre o diálogo de confirmação — o sítio
     // do review é o `error=` do ConfirmDialog.
-    const checkbox = section.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const checkbox = section.querySelector<HTMLButtonElement>('[role="checkbox"]');
     expect(checkbox, "checkbox de dry-run").toBeTruthy();
     checkbox!.click();
     await flush();

@@ -171,11 +171,11 @@ describe("workspace-detail-projects: apagar workspace exige digitar o nome", () 
 
   it("Forçar marcado segue como force=true", async () => {
     const card = await openDangerZone();
-    const force = card.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const force = card.querySelector<HTMLButtonElement>('[role="checkbox"]');
     if (!force) throw new Error("checkbox 'Forçar' não encontrado");
     force.click();
     await tick();
-    expect(force.checked).toBe(true);
+    expect(force.getAttribute("aria-checked")).toBe("true");
 
     const openButton = Array.from(card.querySelectorAll("button")).find(
       (button) => (button.textContent ?? "").trim() === "Confirm",

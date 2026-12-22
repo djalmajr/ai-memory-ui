@@ -2,18 +2,18 @@ import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { OffsetPager } from "~/components/table-pager";
-import { Checkbox } from "~/components/checkbox";
+import { Checkbox } from "~/components/ui/checkbox";
 import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
 import { Tooltip } from "~/components/tooltip";
 import { DataGrid } from "~/components/data-grid";
 import { X } from "~/components/icons";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { Select } from "~/components/select";
 import { ScrollArea } from "~/components/scroll-area";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { adminMoveSession, adminPendingWrites, adminPurgeSession } from "~/lib/admin-api";
 import { isAdminTier, tier } from "~/lib/auth";
@@ -149,8 +149,8 @@ export function ScopeSessionsScreen(props: {
               <label class="flex h-8 items-center gap-2 text-sm">
                 <Checkbox
                   checked={includeOpen()}
-                  onChange={(checked) => {
-                    setIncludeOpen(checked);
+                  onCheckedChange={(checked) => {
+                    setIncludeOpen(checked === true);
                     setOffset(0);
                   }}
                 />

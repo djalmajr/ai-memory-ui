@@ -3,10 +3,10 @@ import { Link } from "@tanstack/solid-router";
 import { For, Match, Show, Switch } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { Tooltip } from "~/components/tooltip";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { EmptyState } from "~/components/ui-bits";
 import {

@@ -2,12 +2,12 @@ import { useInvalidate, useQuery } from "~/lib/query";
 import type { JSX } from "@solidjs/web";
 import { For, Show, createSignal } from "solid-js";
 
-import { Button } from "~/components/button";
-import { Checkbox } from "~/components/checkbox";
+import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Select } from "~/components/select";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { EmptyState } from "~/components/ui-bits";
 import { EngineError } from "~/components/engine-error";
@@ -352,7 +352,7 @@ function OpCard(props: {
 function Flag(props: { checked: boolean; onChange: (value: boolean) => void; label: string }) {
   return (
     <label class="flex items-center gap-2 text-sm">
-      <Checkbox checked={props.checked} onChange={props.onChange} />
+      <Checkbox checked={props.checked} onCheckedChange={(checked) => props.onChange(checked === true)} />
       <span>{props.label}</span>
     </label>
   );
