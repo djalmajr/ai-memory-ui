@@ -252,7 +252,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
       ref={(element) => {
         card = element;
       }}
-      class="flex flex-col gap-2 rounded-lg border-hairline bg-card p-3"
+      class="rounded-lg border-hairline bg-card p-3"
       data-proposal-id={props.proposal.id}
       data-status={status()}
       size="sm"
@@ -298,7 +298,9 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
             </Link>
           </Show>
         </div>
-        <ItemDescription>{props.proposal.summary}</ItemDescription>
+        <ItemDescription class="line-clamp-none whitespace-pre-wrap">
+          {props.proposal.summary}
+        </ItemDescription>
         <Collapsible class="rounded-md border border-hairline p-2">
           <CollapsibleTrigger class="cursor-pointer text-xs text-muted-foreground">
             {t(() => m.assistant_proposal_preview())}

@@ -12,9 +12,10 @@ vi.mock("@tanstack/solid-router", async (importOriginal) => {
   };
 });
 
+import { AssistantOperation } from "~/components/assistant-operation";
 import { AssistantPanel } from "~/components/assistant-panel";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
-import { clearAssistant } from "~/lib/assistant-thread";
+import { clearAssistant, type OperationThreadProposal } from "~/lib/assistant-thread";
 
 const encoder = new TextEncoder();
 const ROOT: AuthMe = {
@@ -341,6 +342,43 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(JSON.parse(String(h.adminCalls[1]!.init?.body))).toEqual({ ...scope, dry_run: false });
     expect(document.querySelector('div[role="dialog"]')).toBeNull();
     expect(card.querySelector("[data-operation-result]")).not.toBeNull();
+  });
+
+  // Mudar o papel limpa a conversa, então a guarda do estado de falha é a
+  // segunda proteção: o cartão é montado direto nesse estado.
+  it.each([
+    ["commit", ROOT, ["Try again"]],
+    ["commit", USER, []],
+    ["forget_sweep", ROOT, ["Preview", "Execute"]],
+    ["forget_sweep", USER, []],
+  ] as const)("%s: a failed card offers its actions only to the admin tier", async (name, me, expected) => {
+    h.authMe = me;
+    applyServerIdentity(me);
+    const item = operationCases.find((candidate) => candidate.name === name)!;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const proposal = {
+      ...item.payload,
+      error: { status: 500, code: "boom", message: "boom", retryable: true },
+      result: null,
+      status: "failed",
+    } as unknown as OperationThreadProposal;
+    const client = new QueryClient();
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <AssistantOperation proposal={proposal} />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    const shown = ["Preview", "Execute", "Try again"].filter(
+      (label) => buttonByText(host, label) !== undefined,
+    );
+    expect(shown).toEqual(expected);
+    expect(buttonByText(host, "Discard")).toBeDefined();
+    dispose();
   });
 
   it("hides both actions and sends nothing without the admin tier", async () => {

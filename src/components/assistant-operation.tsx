@@ -443,7 +443,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       ref={(element) => {
         card = element;
       }}
-      class="flex flex-col gap-2 rounded-lg border-hairline bg-card p-3"
+      class="rounded-lg border-hairline bg-card p-3"
       data-proposal-id={props.proposal.id}
       data-status={status()}
       data-operation={props.proposal.operation}
@@ -472,7 +472,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
           </Show>
         </ItemHeader>
         <div class="text-xs text-muted-foreground">{targetLabel()}</div>
-        <ItemDescription>{props.proposal.summary}</ItemDescription>
+        <ItemDescription class="line-clamp-none whitespace-pre-wrap">
+          {props.proposal.summary}
+        </ItemDescription>
         <Collapsible class="rounded-md border border-hairline p-2">
           <CollapsibleTrigger class="cursor-pointer text-xs text-muted-foreground">
             {t(() => m.assistant_operation_details())}
@@ -498,12 +500,12 @@ export function AssistantOperation(props: AssistantOperationProps) {
             {failure() ? failureText(failure()!) : ""}
           </p>
           <div class="flex flex-wrap gap-2">
-            <Show when={canRetry() && previewReady()}>
+            <Show when={canAdmin() && canRetry() && previewReady()}>
               <Button onClick={retry} size="sm" type="button" variant={executeVariant()}>
                 {t(() => m.assistant_operation_retry())}
               </Button>
             </Show>
-            <Show when={!previewReady()}>
+            <Show when={canAdmin() && !previewReady()}>
               <Button
                 disabled={previewing() || status() === "running"}
                 onClick={() => void run("preview")}
@@ -524,7 +526,12 @@ export function AssistantOperation(props: AssistantOperationProps) {
               </Button>
             </Show>
             <Show
-              when={props.proposal.operation === "forget_sweep" && previewReady() && !canRetry()}
+              when={
+                canAdmin() &&
+                props.proposal.operation === "forget_sweep" &&
+                previewReady() &&
+                !canRetry()
+              }
             >
               <Button
                 disabled={executeDisabled()}

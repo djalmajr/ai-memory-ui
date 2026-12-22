@@ -434,6 +434,17 @@ describe("assistant proposal cards", () => {
     expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("failed");
   });
 
+  it("shows the whole summary before confirming", async () => {
+    const value = proposal("write_page");
+    value.summary = "line 1\nline 2\nline 3";
+    const mounted = mount(value);
+    await settle();
+    const summary = mounted.host.querySelector<HTMLElement>('[data-slot="item-description"]')!;
+    expect(summary.textContent).toBe(value.summary);
+    expect(summary.className).not.toContain("line-clamp-2");
+    expect(summary.className).toContain("whitespace-pre-wrap");
+  });
+
   it("summary and path are text, never HTML", async () => {
     const value = proposal("write_page");
     value.summary = '<img src=summary onerror="globalThis.summaryPwned=true">';
