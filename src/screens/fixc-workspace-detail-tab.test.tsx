@@ -208,18 +208,20 @@ describe("workspace-detail-projects: a coluna Ações tem nome acessível e a ab
       <WorkspaceDetailScreen onTabChange={(tab) => tabs.push(tab)} tab="overview" workspace="e2e-ws" />
     ));
 
-    const metrics = host.querySelector<HTMLButtonElement>('button[data-value="overview"]');
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`)!;
+    const metrics = tabByValue("overview");
     expect(metrics, "aba Métricas presente").toBeTruthy();
     expect(
-      metrics!.getAttribute("aria-selected"),
+      metrics.getAttribute("aria-selected"),
       "a aba da URL abre selecionada (padrão de /config)",
     ).toBe("true");
 
-    host.querySelector<HTMLButtonElement>('button[data-value="danger"]')!.click();
+    tabByValue("danger").click();
     await flush();
     expect(tabs, "clicar na aba espelha na URL").toContain("danger");
 
-    host.querySelector<HTMLButtonElement>('button[data-value="projects"]')!.click();
+    tabByValue("projects").click();
     await flush();
     expect(tabs, "voltar para Projects também espelha").toContain("projects");
     dispose();
@@ -231,13 +233,15 @@ describe("workspace-detail-projects: a coluna Ações tem nome acessível e a ab
       <WorkspaceDetailScreen tab="danger" workspace="e2e-ws" />
     ));
 
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`);
     expect(
-      host.querySelector('button[data-value="danger"]'),
+      tabByValue("danger"),
       "o user nem vê a aba de risco",
     ).toBeNull();
-    const projects = host.querySelector<HTMLButtonElement>('button[data-value="projects"]');
+    const projects = tabByValue("projects")!;
     expect(
-      projects?.getAttribute("aria-selected"),
+      projects.getAttribute("aria-selected"),
       "a tela cai em Projects em vez de renderizar painel vazio",
     ).toBe("true");
     dispose();
@@ -260,8 +264,10 @@ describe("workspace-detail-projects: a coluna Ações tem nome acessível e a ab
     const { dispose, host } = await mount(() => (
       <WorkspaceDetailScreen tab={tab()} workspace="e2e-ws" />
     ));
-    const overview = host.querySelector<HTMLButtonElement>('button[data-value="overview"]');
-    expect(overview?.getAttribute("aria-selected")).toBe("true");
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`)!;
+    const overview = tabByValue("overview");
+    expect(overview.getAttribute("aria-selected")).toBe("true");
 
     // Navegação para a tela sem `?tab=` (paleta de comandos, link): a prop
     // vira `undefined` e a tela volta para a aba padrão — o mesmo tratamento
@@ -270,9 +276,9 @@ describe("workspace-detail-projects: a coluna Ações tem nome acessível e a ab
     setTab(undefined);
     await flush();
 
-    const projects = host.querySelector<HTMLButtonElement>('button[data-value="projects"]');
+    const projects = tabByValue("projects");
     expect(
-      projects?.getAttribute("aria-selected"),
+      projects.getAttribute("aria-selected"),
       "a tela cai em Projects quando ?tab= some",
     ).toBe("true");
     dispose();

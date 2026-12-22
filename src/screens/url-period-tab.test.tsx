@@ -1,6 +1,7 @@
 import { render } from "@solidjs/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import type { StatusReport } from "~/lib/admin-types";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Regressões do grupo 2 do brief A2 — período e aba na URL:
@@ -216,22 +217,44 @@ describe("admin/config-general-derived-tabs: a aba da URL abre o painel e o cliq
     ));
     await flush();
 
-    const derived = host.querySelector<HTMLButtonElement>('button[data-value="derived"]');
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`)!;
+    const derived = tabByValue("derived");
     expect(derived, "aba derivada presente").toBeTruthy();
     expect(
-      derived!.getAttribute("aria-selected"),
+      derived.getAttribute("aria-selected"),
       "a aba da URL abre selecionada (J4-F6)",
     ).toBe("true");
 
-    const panels = host.querySelectorAll('[role="tabpanel"]');
-    const generalPanel = Array.from(panels).find((p) => p.id.endsWith("-panel-general"));
-    const derivedPanel = Array.from(panels).find((p) => p.id.endsWith("-panel-derived"));
+    const general = tabByValue("general");
+    const generalPanel = document.getElementById(general.getAttribute("aria-controls")!);
+    const derivedPanel = document.getElementById(derived.getAttribute("aria-controls")!);
     expect(generalPanel?.hasAttribute("hidden"), "aba Geral oculta").toBe(true);
     expect(derivedPanel?.hasAttribute("hidden"), "aba derivada visível").toBe(false);
 
-    host.querySelector<HTMLButtonElement>('button[data-value="general"]')!.click();
+    general.click();
     await flush();
     expect(tabs, "clicar na aba espelha na URL").toContain("general");
+    dispose();
+  });
+
+  it("voltar para Geral tira o ?tab= da URL e a aba Geral volta a abrir", async () => {
+    // Como a rota faz: `general` vira ausência de `?tab=`.
+    const [tab, setTab] = createSignal<"derived" | undefined>("derived");
+    const { dispose, host } = mount(() => (
+      <ConfigScreen
+        onTabChange={(next) => setTab(next === "derived" ? "derived" : undefined)}
+        tab={tab()}
+      />
+    ));
+    await flush();
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`)!;
+    for (const value of ["general", "derived", "general"]) {
+      tabByValue(value).click();
+      await flush();
+      expect(tabByValue(value).getAttribute("aria-selected"), value).toBe("true");
+    }
     dispose();
   });
 });
@@ -251,18 +274,18 @@ describe("scope/scope-messages-inbox-outbox: a aba vai para a URL (?tab=) e a UR
     ));
     await flush();
 
-    const outbox = host.querySelector<HTMLButtonElement>('button[data-value="outbox"]');
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`)!;
+    const outbox = tabByValue("outbox");
     expect(outbox, "aba Enviadas presente").toBeTruthy();
     expect(
-      outbox!.getAttribute("aria-selected"),
+      outbox.getAttribute("aria-selected"),
       "a aba da URL abre selecionada (r2-F5)",
     ).toBe("true");
-    const outboxPanel = Array.from(host.querySelectorAll('[role="tabpanel"]')).find((p) =>
-      p.id.endsWith("-panel-outbox"),
-    );
+    const outboxPanel = document.getElementById(outbox.getAttribute("aria-controls")!);
     expect(outboxPanel?.hasAttribute("hidden"), "painel de envio visível").toBe(false);
 
-    host.querySelector<HTMLButtonElement>('button[data-value="inbox"]')!.click();
+    tabByValue("inbox").click();
     await flush();
     expect(tabs, "clicar na aba espelha na URL").toContain("inbox");
     dispose();

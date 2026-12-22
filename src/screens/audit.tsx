@@ -8,11 +8,11 @@ import { Button, buttonVariants } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { Filter } from "~/components/icons";
 import { Input } from "~/components/ui/input";
-import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   adminAuditContamination,
   adminAuditLog,
@@ -67,7 +67,7 @@ export function ScopeFilter(props: {
     setOpen(false);
   };
   return (
-    <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
+    <Popover open={open()} onOpenChange={setOpen}>
       <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
         <Filter class="text-muted-foreground" size={16} />
         {t(() => m.audit_scope_filter())}
@@ -79,8 +79,7 @@ export function ScopeFilter(props: {
           )}
         </Show>
       </PopoverTrigger>
-      <PopoverPortal>
-        <PopoverContent class="w-96">
+      <PopoverContent side="bottom" align="end" sideOffset={4} class="w-96">
           <form class="flex flex-col gap-3" onSubmit={submit}>
             <div class="flex flex-col gap-1">
               <p class="text-sm font-medium">{t(() => m.audit_scope_filter())}</p>
@@ -113,8 +112,7 @@ export function ScopeFilter(props: {
             </div>
           </form>
         </PopoverContent>
-      </PopoverPortal>
-    </PopoverRoot>
+    </Popover>
   );
 }
 
@@ -132,13 +130,13 @@ export function AuditScreen() {
           <TabsTrigger value="reports">{t(() => m.audit_reports_title())}</TabsTrigger>
           <TabsTrigger value="log">{t(() => m.audit_log_title())}</TabsTrigger>
         </TabsList>
-        <TabsContent value="contamination">
+        <TabsContent keepMounted value="contamination">
           <ContaminationBlock />
         </TabsContent>
-        <TabsContent value="reports">
+        <TabsContent keepMounted value="reports">
           <ReportsBlock />
         </TabsContent>
-        <TabsContent value="log">
+        <TabsContent keepMounted value="log">
           <AuditLogBlock />
         </TabsContent>
       </Tabs>
@@ -426,12 +424,11 @@ export function ReportRun(props: {
     if (projects.length > 0 && !projects.includes(props.project)) props.onProject(projects[0]);
   };
   return (
-    <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
+    <Popover open={open()} onOpenChange={setOpen}>
       <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
         {t(() => m.audit_reports_action())}
       </PopoverTrigger>
-      <PopoverPortal>
-        <PopoverContent class="w-80">
+      <PopoverContent side="bottom" align="end" sideOffset={4} class="w-80">
           <div class="flex flex-col gap-3">
             <p class="text-sm font-medium">{t(() => m.audit_reports_action())}</p>
             <ScopeSelect
@@ -473,8 +470,7 @@ export function ReportRun(props: {
             </div>
           </div>
         </PopoverContent>
-      </PopoverPortal>
-    </PopoverRoot>
+    </Popover>
   );
 }
 

@@ -8,7 +8,7 @@ import { Button, buttonVariants } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
 import { graph } from "~/lib/api";
@@ -1367,7 +1367,7 @@ export function GraphScreen() {
                   </TabsTrigger>
                 </TabsList>
               </div>
-              <TabsContent value="map" class="flex min-h-0 flex-1 flex-col gap-1.5">
+              <TabsContent keepMounted value="map" class="flex min-h-0 flex-1 flex-col gap-1.5">
               <div class="flex min-h-0 flex-1 flex-col rounded-lg border border-hairline p-4">
                 <GraphMapView model={model()} onSelect={goToProject} />
               </div>
@@ -1376,7 +1376,7 @@ export function GraphScreen() {
               </p>
               </TabsContent>
 
-              <TabsContent value="links" class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
+              <TabsContent keepMounted value="links" class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
                 <DataGrid
                   empty={t(() => m.graph_filter_no_match())}
                   persistKey="graph-links"

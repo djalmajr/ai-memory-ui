@@ -10,7 +10,7 @@ import { Input } from "~/components/ui/input";
 import { Textarea } from "~/components/ui/textarea";
 import { ScrollArea } from "~/components/scroll-area";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Tooltip } from "~/components/tooltip";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
@@ -197,13 +197,13 @@ export function ScopeMessagesScreen(props: {
       pendingCount={pending$.data?.length}
       scope={scope()}
     >
-      <Tabs defaultValue="inbox" value={box()} onChange={(value) => changeBox(value === "outbox" ? "outbox" : "inbox")}>
+      <Tabs value={box()} onValueChange={(value) => value && changeBox(value === "outbox" ? "outbox" : "inbox")}>
         <TabsList>
           <TabsTrigger value="inbox">{t(() => m.messages_inbox())}</TabsTrigger>
           <TabsTrigger value="outbox">{t(() => m.messages_outbox())}</TabsTrigger>
         </TabsList>
-        <TabsContent value="inbox" />
-        <TabsContent value="outbox">
+        <TabsContent keepMounted value="inbox" />
+        <TabsContent keepMounted value="outbox">
       <Show when={canAdminWrite(tier())}>
         <section class="flex flex-col gap-2 rounded-lg border border-hairline p-4">
           <div class="flex flex-wrap gap-2">

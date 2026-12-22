@@ -1,4 +1,4 @@
-import * as PopoverPrimitive from "~/components/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { createVirtualizer } from "~/lib/virtualizer";
 import { Box, Boxes, ChevronDown, ChevronRight, Search } from "~/components/icons";
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
@@ -142,8 +142,8 @@ export function WorkspaceProjectCascader(props: {
   });
 
   return (
-    <PopoverPrimitive.Root open={open()} onOpenChange={setOpen}>
-      <PopoverPrimitive.Trigger
+    <Popover open={open()} onOpenChange={setOpen}>
+      <PopoverTrigger
         class="flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1.5 text-sm outline-none transition hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="workspace-switcher"
         type="button"
@@ -159,9 +159,11 @@ export function WorkspaceProjectCascader(props: {
           )}
         </Show>
         <ChevronDown class="text-muted-foreground" size={14} />
-      </PopoverPrimitive.Trigger>
-      <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content
+      </PopoverTrigger>
+      <PopoverContent
+          side="bottom"
+          align="start"
+          sideOffset={0}
           class="z-50 mt-1 w-[28rem] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none"
           data-testid="workspace-cascader-content"
         >
@@ -316,9 +318,8 @@ export function WorkspaceProjectCascader(props: {
               </ScrollArea>
             </div>
           </Show>
-        </PopoverPrimitive.Content>
-      </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+        </PopoverContent>
+    </Popover>
   );
 }
 

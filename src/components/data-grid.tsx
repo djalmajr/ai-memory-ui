@@ -9,7 +9,7 @@ import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
 import { Tooltip } from "~/components/tooltip";
-import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
 import { TablePager } from "~/components/table-pager";
 import { t } from "~/lib/i18n";
@@ -150,7 +150,7 @@ function FacetFilter(props: {
     props.onChange(next);
   };
   return (
-    <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
+    <Popover open={open()} onOpenChange={setOpen}>
       <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal")}>
         <PlusCircle class="text-muted-foreground" size={16} />
         {props.label}
@@ -165,8 +165,7 @@ function FacetFilter(props: {
           </For>
         </Show>
       </PopoverTrigger>
-      <PopoverPortal>
-        <PopoverContent class="w-52 gap-0 p-0">
+      <PopoverContent side="bottom" align="start" sideOffset={4} class="w-52 gap-0 p-0">
           <Show
             when={props.options.length > 0}
             fallback={
@@ -203,8 +202,7 @@ function FacetFilter(props: {
           </ScrollArea>
           </Show>
         </PopoverContent>
-      </PopoverPortal>
-    </PopoverRoot>
+    </Popover>
   );
 }
 
@@ -212,7 +210,7 @@ function ChoiceFilter(props: GridFilter) {
   const [open, setOpen] = createSignal(false);
   const current = () => props.options.find((option) => option.value === props.value);
   return (
-    <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
+    <Popover open={open()} onOpenChange={setOpen}>
       <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "border-dashed font-normal")}>
         <PlusCircle class="text-muted-foreground" size={16} />
         {props.label}
@@ -227,8 +225,7 @@ function ChoiceFilter(props: GridFilter) {
           )}
         </Show>
       </PopoverTrigger>
-      <PopoverPortal>
-        <PopoverContent class="w-44 gap-0 p-0">
+      <PopoverContent side="bottom" align="start" sideOffset={4} class="w-44 gap-0 p-0">
           <ScrollArea class="max-h-72 p-1">
           <For each={props.options}>
             {(option) => (
@@ -256,8 +253,7 @@ function ChoiceFilter(props: GridFilter) {
           </For>
           </ScrollArea>
         </PopoverContent>
-      </PopoverPortal>
-    </PopoverRoot>
+    </Popover>
   );
 }
 
@@ -698,7 +694,7 @@ export function DataGrid<T>(props: {
           </Show>
           {props.trailing}
           {props.beforeSort}
-          <PopoverRoot gutter={4} open={sortOpen()} placement="bottom-end" onOpenChange={setSortOpen}>
+          <Popover open={sortOpen()} onOpenChange={setSortOpen}>
             <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
               <ArrowDownUp class="text-muted-foreground" size={16} />
               {t(() => m.table_sort())}
@@ -708,8 +704,7 @@ export function DataGrid<T>(props: {
                 </Badge>
               </Show>
             </PopoverTrigger>
-            <PopoverPortal>
-              <PopoverContent class="w-auto min-w-[380px] max-w-[calc(100vw-2rem)] gap-3.5 p-4">
+              <PopoverContent side="bottom" align="end" sideOffset={4} class="w-auto min-w-[380px] max-w-[calc(100vw-2rem)] gap-3.5 p-4">
                 <div class="flex flex-col gap-1">
                   <h4 class="leading-none font-medium">
                     {sort().length > 0 ? t(() => m.table_sort_by()) : t(() => m.table_sort_none())}
@@ -821,15 +816,13 @@ export function DataGrid<T>(props: {
                 </div>
                 <div aria-live="polite" class="sr-only">{sortAnnouncement()}</div>
               </PopoverContent>
-            </PopoverPortal>
-          </PopoverRoot>
-          <PopoverRoot gutter={4} open={columnsOpen()} placement="bottom-end" onOpenChange={setColumnsOpen}>
+          </Popover>
+          <Popover open={columnsOpen()} onOpenChange={setColumnsOpen}>
             <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
               <Settings2 class="text-muted-foreground" size={16} />
               {t(() => m.table_columns())}
             </PopoverTrigger>
-            <PopoverPortal>
-              <PopoverContent class="w-44 gap-0 p-1">
+              <PopoverContent side="bottom" align="end" sideOffset={4} class="w-44 gap-0 p-1">
                 <For each={hideable()}>
                   {(column) => {
                     const visible = () => !hidden()[column.id];
@@ -851,8 +844,7 @@ export function DataGrid<T>(props: {
                   }}
                 </For>
               </PopoverContent>
-            </PopoverPortal>
-          </PopoverRoot>
+          </Popover>
           {props.action}
         </div>
       </div>

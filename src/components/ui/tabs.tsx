@@ -81,7 +81,7 @@ type TabsContentProps = Omit<
 const TabsContent = (props: TabsContentProps) => (
   <TabsPrimitive.TabsPanel
     {...props}
-    class={cn("text-sm flex-1 outline-none", props.class)}
+    class={cn("text-sm flex-1 outline-none focus-visible:ring-2 focus-visible:ring-ring", props.class)}
   />
 )
 export { Tabs, TabsContent, TabsList, tabsListVariants, TabsTrigger }
