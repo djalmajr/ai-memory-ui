@@ -39,6 +39,8 @@
     "@tiptap/markdown": "^3.31.3",
     "@tiptap/pm": "^3.31.3",
     "@tiptap/starter-kit": "^3.31.3",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/solid": "0.1.0-beta.25",
     "cytoscape": "3.35.1",
     "cytoscape-fcose": "2.2.0",
     "highlight.js": "^11.11.1",
