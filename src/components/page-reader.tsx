@@ -426,7 +426,7 @@ export function Frontmatter(props: { frontmatter: Record<string, unknown> }) {
             {([key, value]) => {
               const Icon = frontmatterIcon(key);
               return (
-                <div class="flex items-start gap-4 px-4 py-1.5 transition hover:bg-muted dark:hover:bg-muted/30">
+                <div class="flex items-start gap-4 px-4 py-1.5 transition hover:bg-muted/30">
                   <dt class="flex w-32 shrink-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground">
                     <Icon class="shrink-0" size={14} />
                     <span class="truncate">{key}</span>

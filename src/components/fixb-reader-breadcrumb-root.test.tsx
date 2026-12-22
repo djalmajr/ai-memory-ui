@@ -12,8 +12,8 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/solid-router", () => ({
-  Link: (props: { children?: JSX.Element; params?: Record<string, string>; to?: string }) => (
-    <a data-params={JSON.stringify(props.params ?? null)} data-to={props.to ?? ""}>
+  Link: (props: { children?: JSX.Element; params?: Record<string, string>; search?: Record<string, string>; to?: string }) => (
+    <a data-params={JSON.stringify(props.params ?? null)} data-search={JSON.stringify(props.search ?? null)} data-to={props.to ?? ""}>
       {props.children}
     </a>
   ),
@@ -65,6 +65,18 @@ describe("scope-page-reader: o breadcrumb tem a raiz certa para cada perfil", ()
     expect(ws).toBeDefined();
     const project = anchors().find((anchor) => (anchor.textContent ?? "").trim() === "e2e-proj");
     expect(project?.dataset.to).toBe("/s/$workspace/$project");
+  });
+
+  it("a pasta filtra a lista pelo caminho, e o leitor de tela pula os separadores", () => {
+    mountBreadcrumb();
+
+    const folder = anchors().find((anchor) => (anchor.textContent ?? "").trim() === "notes");
+    expect(folder?.dataset.search).toBe(JSON.stringify({ q: "notes/" }));
+    const current = document.querySelector('[aria-current="page"]');
+    expect(current?.textContent).toBe("a.md");
+    const separators = Array.from(document.querySelectorAll('[data-slot="breadcrumb-separator"]'));
+    expect(separators).toHaveLength(4);
+    expect(separators.every((separator) => separator.getAttribute("aria-hidden") === "true")).toBe(true);
   });
 
   it("não-admin: o trilho começa pelo workspace, sem link para /workspaces", () => {
