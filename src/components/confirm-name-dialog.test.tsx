@@ -9,6 +9,20 @@ import { ConfirmNameDialog } from "./confirm-name-dialog";
 // rótulo acessível, Enter confirma só quando bate, Esc fecha, pending
 // desabilita, erro de onConfirm aparece sem fechar.
 
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
+
+const disposers: Array<() => void> = [];
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function openDialog(
@@ -25,7 +39,7 @@ function openDialog(
   const onConfirm = overrides.onConfirm ?? (async () => undefined);
   const host = document.createElement("div");
   document.body.appendChild(host);
-  render(() => (
+  const dispose = render(() => (
     <ConfirmNameDialog
       title="Desabilitar"
       body="Esse usuário não poderá mais fazer login. Digite alice para confirmar."
@@ -37,6 +51,7 @@ function openDialog(
       {...overrides}
     />
   ), host);
+  disposers.push(dispose);
   return {
     onClose,
     onConfirm,
@@ -62,10 +77,11 @@ function type(value: string): void {
 function press(key: string): void {
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
   if (!input) throw new Error("campo do diálogo não encontrado");
-  input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
 
 afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose();
   document.body.innerHTML = "";
 });
 

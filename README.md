@@ -140,7 +140,6 @@ build de fixtures deixa o auth síncrono, sem fetch de boot cruzando a
 observação do settle):
 
 ```bash
-NODE_ENV=development VITE_FIXTURES=1 npx tear test src/components/popover.tear.tsx --runs 20
 NODE_ENV=development VITE_FIXTURES=1 npx tear test src/components/workspace-cascader.tear.tsx --runs 20
 NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/compact-job.tear.tsx --runs 20
 NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/access.tear.tsx --runs 20

@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   users: [] as Array<Record<string, unknown>>,
+  canManage: true,
   // Deferrals das escritas em voo, por username: o teste resolve quando
   // quiser para abrir (ou não) a janela POST+refetch.
   reviveGate: new Map<string, { promise: Promise<unknown>; resolve: (v: unknown) => void }>(),
@@ -42,7 +43,7 @@ function gateFor(
 }
 
 vi.mock("~/lib/auth", () => ({
-  canManageUsers: () => true,
+  canManageUsers: () => state.canManage,
   tier: () => "admin",
 }));
 
@@ -87,6 +88,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -97,6 +106,7 @@ async function flush(times = 8): Promise<void> {
 afterEach(() => {
   document.body.innerHTML = "";
   state.users = [];
+  state.canManage = true;
   state.reviveGate.clear();
   state.enableGate.clear();
 });
@@ -152,7 +162,7 @@ async function clickRowAction(username: string, action: RegExp): Promise<void> {
   if (!trigger) throw new Error(`botão Ações da linha ${username} não encontrado`);
   trigger.click();
   await flush();
-  const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find((b) =>
+  const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) =>
     action.test((b.textContent ?? "").trim()),
   );
   if (!item) throw new Error(`item de menu ${action} não encontrado (linha ${username})`);
@@ -204,7 +214,7 @@ describe("users: ações de linha travadas por usuário (revisão F1)", () => {
     )!;
     trigger.click();
     await flush();
-    const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find((b) =>
+    const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) =>
       /^Revive token$/.test((b.textContent ?? "").trim()),
     )!;
     // Dois cliques no MESMO tick no mesmo item: o primeiro liga a trava da
@@ -253,7 +263,7 @@ describe("users: ações de linha travadas por usuário (revisão F1)", () => {
     )!;
     trigger.click();
     await flush();
-    const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find((b) =>
+    const item = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find((b) =>
       /^Enable$/.test((b.textContent ?? "").trim()),
     )!;
     item.click();
@@ -296,6 +306,23 @@ describe("users: ações de linha travadas por usuário (revisão F1)", () => {
     await flush();
     await flush();
     expect(actionsOf("bob").disabled, "bob liberado").toBe(false);
+    dispose();
+  });
+
+  it("keeps Enable available but hides Delete without user-management permission", async () => {
+    state.canManage = false;
+    state.users = [seededUser("bob", { disabled_at: 1797522071293840 })];
+    const dispose = await renderUsers();
+    const trigger = Array.from(userRow("bob").querySelectorAll("button")).find((button) =>
+      /Ações|Actions|Acciones/i.test(button.getAttribute("aria-label") ?? ""),
+    )!;
+    trigger.click();
+    await flush();
+    const labels = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).map((item) =>
+      item.textContent?.trim(),
+    );
+    expect(labels).toContain("Enable");
+    expect(labels).not.toContain("Delete");
     dispose();
   });
 });

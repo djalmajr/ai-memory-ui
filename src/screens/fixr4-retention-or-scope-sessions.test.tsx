@@ -1,5 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // or35 (F6 rodada 4): a ordem do OR de retenção em `scope-sessions.tsx`.
@@ -208,7 +221,7 @@ describe("or35: o painel de observações monta depois da troca de chave com a r
     // A chave nova chegou e a linha continua na grade.
     rowById("sess-aaaaaaa1", host);
 
-    const drawer = document.querySelector("aside[role='dialog']");
+    const drawer = document.querySelector("[role='dialog']");
     expect(drawer, "painel de observações (o filho keyed)").not.toBeNull();
     expect(drawer!.textContent).toContain("sess-aaaaaaa1");
     dispose();

@@ -3,6 +3,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConfirmDialog } from "./confirm-dialog";
 
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function mount(over: Partial<Parameters<typeof ConfirmDialog>[0]> = {}) {
@@ -55,31 +68,22 @@ describe("ConfirmDialog: o Esc é do diálogo (preventDefault) e fecha", () => {
     dispose();
   });
 
-  it("F8 (rodada 2): o Esc pendente também é do diálogo — não sobe para quem contém", async () => {
-    // O ConfirmDialog de restaurar fica dentro do RestoreDialog (portado
-    // para fora do DOM do diálogo, mas com ouvintes no caminho do evento).
-    // Um Esc durante a restauração em voo não pode subir: `stopPropagation`
-    // roda também quando `pending` (antes só quando `!pending`), e o
-    // fechamento continua só quando não há operação em voo.
-    //
-    // A sonda fica no `document`: o Solid 2 delega os eventos do portal até
-    // o ponto de montagem (body) — um ouvinte no body rodaria na mesma fase
-    // do ouvinte delegado do Solid (stopPropagation não bloqueia ouvintes do
-    // mesmo nó); no document, o evento só chega se o stopPropagation não
-    // rodou.
+  it("F8 (rodada 2): o Esc pendente também é do diálogo — chega ao document já tratado", async () => {
+    // Quem ouve o Esc no document (o mapa, por exemplo) o ignora quando ele
+    // já foi tratado; os diálogos de baixo ficam a cargo da pilha da
+    // biblioteca (ver fixr1-esc-confirm.test.tsx).
     const { props, dispose } = mount({ pending: true });
-    const above = vi.fn();
-    document.addEventListener("keydown", above);
+    const seen: boolean[] = [];
+    const listener = (event: Event) => seen.push(event.defaultPrevented);
+    document.addEventListener("keydown", listener);
     await tick();
     await tick();
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    dialog!.dispatchEvent(event);
-    expect(event.defaultPrevented, "preventDefault marca o dono do Esc").toBe(true);
-    expect(above, "o evento não sobe até o document").not.toHaveBeenCalled();
+    document
+      .querySelector<HTMLElement>('[role="dialog"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    document.removeEventListener("keydown", listener);
+    expect(seen).toEqual([true]);
     expect(props.onClose, "pendente: não fecha").not.toHaveBeenCalled();
-    document.removeEventListener("keydown", above);
     dispose();
   });
 });

@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -80,6 +93,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -108,7 +129,7 @@ describe("Scope page: o Esc do RestoreDialog fecha com preventDefault", () => {
     menuTrigger!.click();
     await tick();
     await tick();
-    const restore = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find(
+    const restore = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
       (button) => (button.textContent ?? "").trim() === "Restore…",
     );
     expect(restore, "item Restore… do menu").toBeDefined();

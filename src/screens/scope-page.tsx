@@ -6,6 +6,7 @@ import { Show, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
+import { Modal } from "~/components/modal";
 import { exclusive } from "~/lib/exclusive";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
@@ -13,7 +14,12 @@ import { Input } from "~/components/ui/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
 import { stripFrontmatter } from "~/components/markdown";
 import { PagePathBreadcrumb, PageReader, type RelatedTarget } from "~/components/page-reader";
-import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tooltip } from "~/components/tooltip";
@@ -186,46 +192,42 @@ export function ScopePageScreen(props: {
                     <Pencil class="size-3.5" size={14} />
                   </Button>
                 </Tooltip>
-                <PopoverRoot gutter={4} open={menuOpen()} placement="bottom-end" onOpenChange={setMenuOpen}>
-                  <PopoverTrigger
+                <DropdownMenu
+                  open={menuOpen()}
+                  onOpenChange={setMenuOpen}
+                  onAction={(value) => {
+                    setMenuOpen(false);
+                    menuTrigger?.focus();
+                    if (value === "restore") openRestore();
+                    if (value === "delete") openDelete();
+                  }}
+                >
+                  <DropdownMenuTrigger
+                    ref={(element) => {
+                      menuTrigger = element;
+                    }}
                     aria-label={t(() => m.users_actions())}
                     class="inline-flex size-8 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                    onClick={(event) => {
-                      menuTrigger = event.currentTarget;
-                    }}
                   >
                     <Ellipsis class="size-3.5" size={14} />
-                  </PopoverTrigger>
-                  <PopoverPortal>
-                    <PopoverContent class="w-44 gap-0.5 p-1" role="menu">
-                      <button
-                        class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-muted"
-                        type="button"
-                        onClick={() => {
-                          // Keep the trigger as the dialog's return-focus target
-                          // after the menu item unmounts.
-                          menuTrigger?.focus();
-                          setMenuOpen(false);
-                          openRestore();
-                        }}
-                      >
-                        <History size={16} />
-                        {t(() => m.page_restore_menu())}
-                      </button>
-                      <button
-                        class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-destructive outline-none hover:bg-destructive/10 [&_svg]:size-4"
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          openDelete();
-                        }}
-                      >
-                        <Trash2 size={16} />
-                        {t(() => m.page_delete())}
-                      </button>
-                    </PopoverContent>
-                  </PopoverPortal>
-                </PopoverRoot>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="bottom"
+                    align="end"
+                    sideOffset={4}
+                    finalFocus={restoreOpen() || deleteOpen() ? "none" : menuTrigger}
+                    class="flex w-44 flex-col gap-0.5 p-1"
+                  >
+                    <DropdownMenuItem class="px-2 py-1.5" value="restore">
+                      <History size={16} />
+                      {t(() => m.page_restore_menu())}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem class="px-2 py-1.5" value="delete" destructive variant="destructive">
+                      <Trash2 size={16} />
+                      {t(() => m.page_delete())}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </Show>
             </div>
           </div>
@@ -520,17 +522,6 @@ function RestoreDialog(props: {
   project: string;
   workspace: string;
 }) {
-  let dialog: HTMLDivElement | undefined;
-  // J3-F9: o diálogo recebe o foco ao abrir (para o Esc chegar ao próprio
-  // `onKeyDown`) e devolve o foco ao gatilho — o botão "Restaurar" do leitor
-  // — ao fechar; sem isto o foco caía no `body` (mesmo padrão do
-  // RestoreHelpDialog do /backups).
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog?.focus();
-    return () => previousFocus?.focus();
-  });
   const checkpoints$ = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
@@ -565,47 +556,23 @@ function RestoreDialog(props: {
   });
 
   return (
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      role="presentation"
-      onClick={props.onClose}
+    <Modal
+      title={t(() => m.page_restore_title())}
+      titleId="page-restore-title"
+      titleClass="pr-8 leading-7"
+      class="max-h-[85vh] w-full max-w-[calc(100%-2rem)] overflow-hidden sm:max-w-5xl"
+      onClose={props.onClose}
     >
-      <div
-        ref={dialog}
-        aria-labelledby="page-restore-title"
-        aria-modal="true"
-        class="flex max-h-[85vh] w-full max-w-5xl flex-col gap-4 overflow-hidden rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="dialog"
-        tabindex="-1"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          // F8 (rodada 2): a mesma checagem de alvo do painel de sessões —
-          // o diálogo só age em eventos cujo alvo está dentro dele (o
-          // ConfirmDialog de restaurar é portado para fora e dono do seu Esc;
-          // nada sobe por engano para cá).
-          if (dialog !== undefined && !dialog.contains(event.target as Node)) return;
-          if (event.key === "Escape") {
-            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-            event.preventDefault();
-            props.onClose();
-          }
-        }}
+      <Button
+        aria-label={t(() => m.page_restore_close())}
+        class="absolute top-4 right-4"
+        size="icon-sm"
+        type="button"
+        variant="ghost"
+        onClick={props.onClose}
       >
-        <div class="flex items-center justify-between gap-3">
-          <h2 class="text-sm font-medium" id="page-restore-title">
-            {t(() => m.page_restore_title())}
-          </h2>
-          <Button
-            aria-label={t(() => m.page_restore_close())}
-            size="icon-sm"
-            type="button"
-            variant="ghost"
-            onClick={props.onClose}
-          >
-            <X />
-          </Button>
-        </div>
+        <X />
+      </Button>
         <p class="text-xs text-muted-foreground">{t(() => m.page_restore_hint())}</p>
         <Show when={checkpoints$.isPending}>
           <Skeleton class="h-16 w-full rounded-md" />
@@ -692,7 +659,6 @@ function RestoreDialog(props: {
         <Show when={restoredOid()}>
           {(oid) => <p class="text-sm text-muted-foreground">{t(() => m.page_restore_ok({ oid: oid() }))}</p>}
         </Show>
-      </div>
       <Show when={confirmRestore()}>
         {(checkpoint) => (
           <ConfirmDialog
@@ -715,6 +681,6 @@ function RestoreDialog(props: {
           />
         )}
       </Show>
-    </div>
+    </Modal>
   );
 }

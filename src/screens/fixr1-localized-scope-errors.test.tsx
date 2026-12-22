@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -149,7 +162,7 @@ describe("B-F6: as recusas nomeadas saem localizadas", () => {
     const row = host.querySelector<HTMLElement>("tbody tr")!;
     row.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }));
     await flush();
-    const drawer = document.querySelector<HTMLElement>("aside[role='dialog']")!;
+    const drawer = document.querySelector<HTMLElement>("[role='dialog']")!;
     expect(drawer, "painel aberto").toBeTruthy();
     const purgeButton = Array.from(drawer.querySelectorAll("button")).find((button) =>
       button.textContent?.includes("Purgar sessão"),
@@ -160,7 +173,9 @@ describe("B-F6: as recusas nomeadas saem localizadas", () => {
 
     // Confirma no diálogo: a ação falha com a recusa root-only.
     const confirmDialog = Array.from(document.querySelectorAll<HTMLElement>("[role='dialog']")).find(
-      (dialog) => !drawer.contains(dialog),
+      (dialog) => /Purge session|Purgar sessão/.test(
+        dialog.querySelector('[data-slot="dialog-title"]')?.textContent ?? "",
+      ),
     )!;
     expect(confirmDialog, "diálogo de confirmação aberto").toBeTruthy();
     const confirmButton = Array.from(confirmDialog.querySelectorAll("button")).find((button) =>

@@ -1,9 +1,10 @@
 import { useQuery } from "~/lib/query";
-import { Show, createSignal, onSettled } from "solid-js";
+import { Show, createSignal } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { HelpPopover } from "~/components/help-popover";
+import { Modal } from "~/components/modal";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -163,49 +164,21 @@ export function BackupsScreen(props: {
 }
 
 function RestoreHelpDialog(props: { onClose: () => void }) {
-  let dialog!: HTMLDivElement;
-  // O diálogo recebe o foco ao abrir, para que o Esc chegue ao próprio
-  // `onKeyDown`, e devolve o foco ao gatilho ao fechar (como o Modal do /users).
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog.focus();
-    return () => previousFocus?.focus();
-  });
-
   return (
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      role="presentation"
-      onClick={props.onClose}
+    <Modal
+      title={t(() => m.backups_restore_title())}
+      class="w-full max-w-[calc(100%-2rem)] sm:max-w-md"
+      onClose={props.onClose}
     >
-      <div
-        ref={dialog}
-        aria-modal="true"
-        class="flex w-full max-w-md flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="dialog"
-        tabindex="-1"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // O diálogo é dono do Esc: `preventDefault` marca isso para
-            // quem ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-            event.preventDefault();
-            props.onClose();
-          }
-        }}
-      >
-        <h2 class="text-sm font-medium">{t(() => m.backups_restore_title())}</h2>
-        <p class="text-sm text-muted-foreground">{t(() => m.backups_restore_body())}</p>
-        <ScrollArea class="rounded-md border border-hairline bg-sidebar-bg">
-          <pre class="p-4 font-mono text-xs">ai-memory restore</pre>
-        </ScrollArea>
-        <div class="flex justify-end">
-          <Button type="button" variant="outline" onClick={props.onClose}>
-            {t(() => m.backups_restore_close())}
-          </Button>
-        </div>
+      <p class="text-sm text-muted-foreground">{t(() => m.backups_restore_body())}</p>
+      <ScrollArea class="rounded-md border border-hairline bg-sidebar-bg">
+        <pre class="p-4 font-mono text-xs">ai-memory restore</pre>
+      </ScrollArea>
+      <div class="flex justify-end">
+        <Button type="button" variant="outline" onClick={props.onClose}>
+          {t(() => m.backups_restore_close())}
+        </Button>
       </div>
-    </div>
+    </Modal>
   );
 }

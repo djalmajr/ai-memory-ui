@@ -1,16 +1,21 @@
 import { useQuery } from "~/lib/query";
 import { exclusive, exclusiveBy } from "~/lib/exclusive";
 import { Show, Switch, Match, createEffect, createMemo, createSignal, onSettled } from "solid-js";
-import type { JSX } from "@solidjs/web";
 
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
+import { Modal } from "~/components/modal";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw, Trash2 } from "~/components/icons";
 import { Input } from "~/components/ui/input";
-import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { DataGrid } from "~/components/data-grid";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
@@ -108,12 +113,28 @@ function UserRowActions(props: {
 }) {
   const [open, setOpen] = createSignal(false);
   let menuTrigger: HTMLButtonElement | undefined;
-  const close = (action: () => void) => {
-    setOpen(false);
-    action();
+  const run = (value: string) => {
+    switch (value) {
+      case "reset":
+        props.onReset();
+        break;
+      case "expire":
+        props.onExpire();
+        break;
+      case "revive":
+        props.onRevive();
+        break;
+      case "enable":
+        props.onEnable();
+        break;
+      case "disable":
+        props.onDisable();
+        break;
+      case "delete":
+        props.onDelete(menuTrigger!);
+        break;
+    }
   };
-  const itemClass =
-    "flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4";
 
   return (
     <div class="flex justify-end gap-1">
@@ -129,67 +150,60 @@ function UserRowActions(props: {
           <Pencil />
         </Button>
       </Tooltip>
-      <PopoverRoot gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
+      <DropdownMenu open={open()} onOpenChange={setOpen} onAction={run}>
         <Tooltip content={t(() => m.users_actions())}>
-          <PopoverTrigger
+          <DropdownMenuTrigger
+            ref={(element) => {
+              menuTrigger = element;
+            }}
             aria-label={t(() => m.users_actions())}
             class="inline-flex size-7 items-center justify-center rounded-lg outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4"
             disabled={props.busy}
-            onClick={(event) => {
-              menuTrigger = event.currentTarget;
-            }}
           >
             <Ellipsis />
-          </PopoverTrigger>
+          </DropdownMenuTrigger>
         </Tooltip>
-        <PopoverPortal>
-          <PopoverContent class="w-48 gap-0.5 p-1" role="menu">
-            <button class={itemClass} type="button" onClick={() => close(props.onReset)}>
-              <KeyRound />
-              {t(() => m.users_action_reset_password())}
-            </button>
-            <button class={itemClass} type="button" onClick={() => close(props.onExpire)}>
-              <Clock />
-              {t(() => m.users_action_expire())}
-            </button>
-            <button class={itemClass} type="button" onClick={() => close(props.onRevive)}>
-              <RefreshCw />
-              {t(() => m.users_action_revive())}
-            </button>
-            <Show
-              when={!props.disabled}
-              fallback={
-                <button class={itemClass} type="button" onClick={() => close(props.onEnable)}>
-                  <Check />
-                  {t(() => m.users_action_enable())}
-                </button>
-              }
-            >
-              <Tooltip class="flex w-full" content={props.lastRoot ? t(() => m.users_last_root_protected()) : undefined}>
-              <button
-                class={cn(itemClass, "text-destructive hover:bg-destructive/10")}
+        <DropdownMenuContent side="bottom" align="end" sideOffset={4} class="flex w-48 flex-col gap-0.5 p-1">
+          <DropdownMenuItem value="reset">
+            <KeyRound />
+            {t(() => m.users_action_reset_password())}
+          </DropdownMenuItem>
+          <DropdownMenuItem value="expire">
+            <Clock />
+            {t(() => m.users_action_expire())}
+          </DropdownMenuItem>
+          <DropdownMenuItem value="revive">
+            <RefreshCw />
+            {t(() => m.users_action_revive())}
+          </DropdownMenuItem>
+          <Show when={!props.disabled}>
+            <Tooltip class="flex w-full" content={props.lastRoot ? t(() => m.users_last_root_protected()) : undefined}>
+              <DropdownMenuItem
+                class="w-full"
+                value="disable"
+                destructive
+                variant="destructive"
                 disabled={props.lastRoot}
-                type="button"
-                onClick={() => close(props.onDisable)}
               >
                 <Ban />
                 {t(() => m.users_action_disable())}
-              </button>
-              </Tooltip>
-            </Show>
-            <Show when={props.disabled && canManageUsers(tier())}>
-              <button
-                class={cn(itemClass, "text-destructive hover:bg-destructive/10")}
-                type="button"
-                onClick={() => close(() => props.onDelete(menuTrigger!))}
-              >
+              </DropdownMenuItem>
+            </Tooltip>
+          </Show>
+          <Show when={props.disabled}>
+            <DropdownMenuItem value="enable">
+              <Check />
+              {t(() => m.users_action_enable())}
+            </DropdownMenuItem>
+            <Show when={canManageUsers(tier())}>
+              <DropdownMenuItem value="delete" destructive variant="destructive">
                 <Trash2 />
                 {t(() => m.users_delete_action())}
-              </button>
+              </DropdownMenuItem>
             </Show>
-          </PopoverContent>
-        </PopoverPortal>
-      </PopoverRoot>
+          </Show>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
@@ -742,67 +756,6 @@ function UsersHelp() {
   );
 }
 
-function Modal(props: { title: string; onClose: () => void; children: JSX.Element }) {
-  let dialog!: HTMLDivElement;
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog.focus();
-    return () => previousFocus?.focus();
-  });
-
-  return (
-    <div
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      role="presentation"
-      onClick={props.onClose}
-    >
-      <div
-        ref={dialog}
-        class="flex w-[420px] max-w-full flex-col gap-4 rounded-lg border border-hairline bg-content-bg p-4 shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="users-dialog-title"
-        tabindex="-1"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-            // ouve o Esc no documento (ver `AboutDialog` em shell.tsx).
-            event.preventDefault();
-            props.onClose();
-            return;
-          }
-          if (event.key !== "Tab") return;
-          const focusable = Array.from(
-            dialog.querySelectorAll<HTMLElement>(
-              'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-            ),
-          );
-          if (focusable.length === 0) {
-            event.preventDefault();
-            return;
-          }
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-            event.preventDefault();
-            last.focus();
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault();
-            first.focus();
-          }
-        }}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <h2 id="users-dialog-title" class="text-sm font-semibold">
-          {props.title}
-        </h2>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-
 function CreateUserDialog(props: {
   onClose: () => void;
   onCreated: (result: UserWithPassword) => void;
@@ -849,7 +802,7 @@ function CreateUserDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.users_create_title())} onClose={props.onClose}>
+    <Modal titleId="users-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.users_create_title())} onClose={props.onClose}>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
@@ -958,7 +911,7 @@ function EditUserDialog(props: {
   });
 
   return (
-    <Modal title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>
+    <Modal titleId="users-dialog-title" titleClass="text-sm font-semibold" title={t(() => m.users_edit_title({ name: props.user.username }))} onClose={props.onClose}>
       <form class="flex flex-col gap-3.5" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
         <label class="flex flex-col gap-1.5">
           <span class="text-sm font-medium">
@@ -1028,6 +981,8 @@ function SecretDialog(props: {
 
   return (
     <Modal
+      titleId="users-dialog-title"
+      titleClass="text-sm font-semibold"
       title={t(() => m.users_secret_title({ name: props.username }))}
       onClose={props.onClose}
     >

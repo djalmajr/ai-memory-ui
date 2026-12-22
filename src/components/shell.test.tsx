@@ -14,6 +14,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -84,14 +92,12 @@ describe("production shell UserMenu", () => {
       // carregamento passou de 1 s, o padrão do vi.waitFor.
       const slow = { timeout: 5000 };
       await vi.waitFor(() => expect(host.textContent).toContain("alice-data"), slow);
-      const avatar = Array.from(
-        host.querySelectorAll<HTMLButtonElement>('button[aria-haspopup="true"]'),
-      ).find((candidate) => candidate.getAttribute("aria-label") === "Alice");
+      const avatar = host.querySelector<HTMLButtonElement>('button[aria-label="Alice"][data-slot="menu-trigger"]');
       expect(avatar).toBeDefined();
       avatar!.click();
       const signOutButton = await vi.waitFor(() => {
         const button = Array.from(
-          host.querySelectorAll<HTMLButtonElement>("[data-menu-item]"),
+          host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
         ).find((candidate) => candidate.textContent?.trim() === "Sign out");
         expect(button).toBeDefined();
         return button!;

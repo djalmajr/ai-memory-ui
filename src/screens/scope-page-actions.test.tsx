@@ -87,6 +87,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const disposers: Array<() => void> = [];
@@ -124,9 +132,15 @@ async function openMenu(): Promise<HTMLButtonElement> {
 }
 
 function menuItem(text: string): HTMLButtonElement | undefined {
-  return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).find(
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
     (button) => (button.textContent ?? "").trim() === text,
   );
+}
+
+function key(target: Element, key: string): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
 }
 
 function dialogs(): HTMLElement[] {
@@ -166,7 +180,7 @@ describe("Scope page actions", () => {
 
     await openMenu();
     expect(
-      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')).map((button) =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).map((button) =>
         (button.textContent ?? "").trim(),
       ),
     ).toEqual(["Restore…", "Delete page"]);
@@ -392,5 +406,26 @@ describe("Scope page actions", () => {
     expect(actionButtons()).toHaveLength(0);
     expect(menuTrigger()).toBeNull();
     expect(document.querySelector('button[aria-label="Edit"]')).toBeNull();
+  });
+
+  it("menu supports arrows, Home, End and Space activation", async () => {
+    await renderPage();
+    await openMenu();
+    const restore = menuItem("Restore…")!;
+    const remove = menuItem("Delete page")!;
+    restore.focus();
+    key(restore, "ArrowDown");
+    await flush();
+    expect(document.activeElement).toBe(remove);
+    key(remove, "Home");
+    await flush();
+    expect(document.activeElement).toBe(restore);
+    key(restore, "End");
+    await flush();
+    expect(document.activeElement).toBe(remove);
+    key(remove, " ");
+    await flush();
+    expect(dialogs()).toHaveLength(1);
+    expect(dialogs()[0].querySelector("input")).not.toBeNull();
   });
 });

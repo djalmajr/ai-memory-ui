@@ -27,8 +27,8 @@ import {
   Waypoints,
   X,
 } from "~/components/icons";
-import { For, Show, createMemo, createSignal, onCleanup, onSettled } from "solid-js";
-import { Portal, type JSX } from "@solidjs/web";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
@@ -38,6 +38,13 @@ import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
 import { useCopyFeedback } from "~/components/copy-button";
 import { PasswordChangeDialog } from "~/components/password-change-dialog";
+import { Modal } from "~/components/modal";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { ScrollArea } from "~/components/scroll-area";
 import { useShellSearch } from "~/components/shell-search";
 import { LanguageSwitcher, ThemeToggle, userInitials } from "~/components/user-menu";
@@ -315,123 +322,57 @@ export function UserMenu() {
     navigate({ to: "/login" });
   };
 
-  let menuEl: HTMLDivElement | undefined;
-  const menuItems = () =>
-    Array.from(menuEl?.querySelectorAll<HTMLButtonElement>("[data-menu-item]") ?? []);
-  const closeMenu = (returnFocus: boolean) => {
-    setOpen(false);
-    if (returnFocus) avatarButton?.focus();
-  };
-  // Popover do avatar, sem `role="menu"`: os itens são botões-comando
-  // nativos (um abre diálogo, outro sai) — `menuitem` prometeria a semântica
-  // de menu com roving tabindex, que não implementamos. O teclado segue o
-  // padrão: Esc fecha e devolve o foco ao gatilho; Tab fecha sem interceptar
-  // (o foco segue para o próximo elemento da página); ↑/↓ (e Home/End)
-  // andam entre os itens com foco visível.
-  const onMenuKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Tab") {
-      closeMenu(false);
-      return;
-    }
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeMenu(true);
-      return;
-    }
-    const items = menuItems();
-    if (items.length === 0) return;
-    const index = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      items[(index + 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      items[(index - 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]?.focus();
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items[items.length - 1]?.focus();
-    }
-  };
-  const openAndFocus = (last: boolean) => {
-    setOpen(true);
-    setTimeout(() => {
-      const items = menuItems();
-      (last ? items[items.length - 1] : items[0])?.focus();
-    }, 0);
-  };
   return (
     <div class="relative">
-      <Tooltip content={label() === "—" ? undefined : label()}>
-      <button
-        ref={avatarButton}
-        class="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-        type="button"
-        aria-label={label()}
-        aria-expanded={open() ? "true" : "false"}
-        aria-haspopup="true"
-        onClick={() => setOpen((value) => !value)}
-        onKeyDown={(event) => {
-          if (event.key === "Tab" && open()) {
-            closeMenu(false);
-          } else if (event.key === "Escape" && open()) {
-            event.preventDefault();
-            closeMenu(true);
-          } else if (event.key === "ArrowDown") {
-            event.preventDefault();
-            openAndFocus(false);
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault();
-            openAndFocus(true);
-          }
-        }}
-      >
-        <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
-          {initials()}
-        </span>
-      </button>
-      </Tooltip>
-      <Show when={open()}>
-        <div class="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-        <div
-          ref={menuEl}
-          class="absolute top-full right-0 z-50 mt-1 w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
-          onKeyDown={onMenuKeyDown}
+      <DropdownMenu
+          open={open()}
+          onOpenChange={setOpen}
+          onAction={(value) => {
+            if (value === "password") setPasswordDialogOpen(true);
+            if (value === "signout") void doSignOut();
+          }}
         >
-          <div class="flex items-center gap-3 px-2 py-1.5">
-            <span class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
-              {initials()}
-            </span>
-            <span class="flex min-w-0 flex-col leading-tight">
-              <span class="truncate text-sm font-medium">{label()}</span>
-              <span class="truncate text-xs text-muted-foreground">{t(() => roleLabel(tier()))}</span>
-            </span>
-          </div>
-          <button
-            class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
-            data-menu-item
+          <Tooltip content={label() === "—" ? undefined : label()}>
+          <DropdownMenuTrigger
+            ref={avatarButton}
+            class="inline-flex size-8 shrink-0 items-center justify-center rounded-full outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             type="button"
-            onClick={() => {
-              setOpen(false);
-              setPasswordDialogOpen(true);
+            aria-label={label()}
+            onKeyDown={(event) => {
+              if (event.key === "Tab" && open()) setOpen(false);
             }}
           >
-            <KeyRound class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.nav_change_password())}</span>
-          </button>
-          <button
-            class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover"
-            data-menu-item
-            type="button"
-            onClick={() => void doSignOut()}
+            <span class="grid size-8 place-items-center rounded-full bg-accent text-[11px] font-semibold text-accent-foreground">
+              {initials()}
+            </span>
+          </DropdownMenuTrigger>
+          </Tooltip>
+          <DropdownMenuContent
+            side="bottom"
+            align="end"
+            sideOffset={4}
+            finalFocus={passwordDialogOpen() ? "none" : avatarButton}
+            class="w-56 overflow-hidden rounded-lg border border-hairline bg-popover p-1 text-popover-foreground shadow-xl"
           >
-            <LogOut class="shrink-0 text-muted-foreground" size={15} />
-            <span class="truncate">{t(() => m.user_menu_signout())}</span>
-          </button>
-        </div>
-      </Show>
+            <div class="flex items-center gap-3 px-2 py-1.5">
+              <span class="grid size-9 shrink-0 place-items-center rounded-full bg-accent text-xs font-semibold text-accent-foreground">
+                {initials()}
+              </span>
+              <span class="flex min-w-0 flex-col leading-tight">
+                <span class="truncate text-sm font-medium">{label()}</span>
+                <span class="truncate text-xs text-muted-foreground">{t(() => roleLabel(tier()))}</span>
+              </span>
+            </div>
+            <DropdownMenuItem class="gap-2 px-2 py-1.5" value="password">
+              <KeyRound class="shrink-0 text-muted-foreground" size={15} />
+              <span class="truncate">{t(() => m.nav_change_password())}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem class="gap-2 px-2 py-1.5" value="signout">
+              <LogOut class="shrink-0 text-muted-foreground" size={15} />
+              <span class="truncate">{t(() => m.user_menu_signout())}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       <Show when={passwordDialogOpen()}>
         <PasswordChangeDialog
           returnFocusTo={avatarButton ?? null}
@@ -576,39 +517,14 @@ function AboutButton() {
 }
 
 function AboutDialog(props: { version?: string; onClose: () => void }) {
-  let dialog!: HTMLDivElement;
-  const previousFocus =
-    typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  onSettled(() => {
-    dialog.focus();
-    return () => previousFocus?.focus();
-  });
-
   return (
-    <Portal>
-      <div
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-        role="presentation"
-        onClick={props.onClose}
-      >
-        <div
-          ref={dialog}
-          class="relative flex w-full max-w-sm flex-col items-center gap-3 rounded-lg border border-hairline bg-content-bg p-6 text-center shadow-card outline-none"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="about-dialog-title"
-          tabindex="-1"
-          onClick={(event) => event.stopPropagation()}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              // O diálogo é dono do Esc: `preventDefault` marca isso para quem
-              // ouve o Esc no documento (o popover do nó no /graph), que pode
-              // receber o evento só depois de o diálogo se desmontar aqui.
-              event.preventDefault();
-              props.onClose();
-            }
-          }}
-        >
+    <Modal
+      title={t(() => m.brand_name())}
+      titleId="about-dialog-title"
+      titleClass="order-2 text-sm font-semibold"
+      class="w-full max-w-[calc(100%-2rem)] items-center gap-3 p-6 text-center sm:max-w-sm"
+      onClose={props.onClose}
+    >
           <Button
             aria-label={t(() => m.about_close())}
             class="absolute top-2 right-2"
@@ -619,14 +535,12 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
           >
             <X />
           </Button>
-          <Brain class="text-foreground" size={32} />
-          <div class="flex flex-col gap-1">
-            <h2 id="about-dialog-title" class="text-sm font-semibold">
-              {t(() => m.brand_name())}
-            </h2>
-            <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
-          </div>
-          <Show when={props.version}>
+      <Brain class="order-1 text-foreground" size={32} />
+      <div class="order-3 -mt-2 flex flex-col gap-1">
+        <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
+      </div>
+      <div class="order-4">
+        <Show when={props.version}>
             {(version) => (
               <Tooltip content={t(() => m.overview_engine_status_hint())}>
                 <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
@@ -634,11 +548,10 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
                 </span>
               </Tooltip>
             )}
-          </Show>
-          <p class="text-sm text-muted-foreground">{t(() => m.about_description())}</p>
-        </div>
+        </Show>
       </div>
-    </Portal>
+      <p class="order-5 text-sm text-muted-foreground">{t(() => m.about_description())}</p>
+    </Modal>
   );
 }
 
@@ -705,7 +618,8 @@ export function Shell(props: ShellProps) {
   // Registered in the component body, not in `onSettled`: that hook waits for
   // the shell's queries to settle, and a keypress before then was lost.
   const closeMobileNav = (event: KeyboardEvent) => {
-    if (event.key === "Escape") setMobileNavOpen(false);
+    // Um Esc já tratado é da camada de cima (diálogo, menu): o menu fica.
+    if (event.key === "Escape" && !event.defaultPrevented) setMobileNavOpen(false);
   };
   window.addEventListener("keydown", closeMobileNav);
   onCleanup(() => window.removeEventListener("keydown", closeMobileNav));
@@ -739,9 +653,6 @@ export function Shell(props: ShellProps) {
           mobileNavOpen() ? "visible translate-x-0" : "invisible -translate-x-full",
         )}
         aria-label={t(() => m.nav_primary_aria())}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setMobileNavOpen(false);
-        }}
       >
         <SidebarContent
           groups={groups()}

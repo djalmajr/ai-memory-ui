@@ -62,6 +62,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -77,7 +85,7 @@ function userRow(username: string): HTMLElement {
 }
 
 async function clickByText(matcher: (el: HTMLElement) => boolean, scope: ParentNode = document): Promise<HTMLElement> {
-  const candidates = Array.from(scope.querySelectorAll("button"));
+  const candidates = Array.from(scope.querySelectorAll<HTMLElement>("button, [role=\"menuitem\"]"));
   const hit = candidates.find(matcher);
   if (!hit) throw new Error(`botão não encontrado: ${matcher.toString()}`);
   hit.click();

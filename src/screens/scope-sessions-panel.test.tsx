@@ -1,4 +1,17 @@
 import { render } from "@solidjs/web";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Object.defineProperty(HTMLElement.prototype, "checkVisibility", {
+  configurable: true,
+  value: () => true,
+});
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -170,7 +183,7 @@ describe("scope-sessions-include-open: linhas focáveis, Enter/Espaço abrem e E
     row.focus();
     keydown(row, "Enter");
     await flush();
-    let drawer = document.querySelector<HTMLElement>("aside[role='dialog']");
+    let drawer = document.querySelector<HTMLElement>("[role='dialog']");
     expect(drawer, "Enter abre o painel de observações").toBeTruthy();
     expect(drawer!.getAttribute("aria-modal"), "painel modal").toBe("true");
     // O foco entra no painel (padrão do drawer de /my-sessions).
@@ -179,13 +192,13 @@ describe("scope-sessions-include-open: linhas focáveis, Enter/Espaço abrem e E
     // Esc fecha e devolve o foco à linha que abriu (r6b-F8, decisão 6).
     keydown(drawer!, "Escape");
     await flush();
-    expect(document.querySelector("aside"), "Esc fecha o painel").toBeNull();
+    expect(document.querySelector("[role='dialog']"), "Esc fecha o painel").toBeNull();
     expect(document.activeElement, "foco volta à linha que abriu o painel").toBe(row);
 
     // Espaço também abre (decisão 6).
     keydown(row, " ");
     await flush();
-    drawer = document.querySelector<HTMLElement>("aside[role='dialog']");
+    drawer = document.querySelector<HTMLElement>("[role='dialog']");
     expect(drawer, "Espaço abre o painel").toBeTruthy();
     dispose();
   });
@@ -203,7 +216,7 @@ describe("scope-sessions-purge-move: a prévia do Mover é um resumo legível, n
     const row = host.querySelector<HTMLElement>("tbody tr")!;
     keydown(row, "Enter");
     await flush();
-    const drawer = document.querySelector<HTMLElement>("aside")!;
+    const drawer = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(drawer, "painel aberto").toBeTruthy();
 
     // Digita o projeto destino (Setter nativo + evento: caminho do jsdom).
