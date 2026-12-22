@@ -501,7 +501,7 @@ function SidebarItems(props: {
               <SidebarGroup class="gap-0.5 p-0">
                 <Show when={group.title && !collapsed()}>
                   {(_) => (
-                    <SidebarGroupLabel class="h-auto px-2 pb-1 text-[11px] font-normal uppercase tracking-wide">
+                    <SidebarGroupLabel class="h-auto px-2 pb-1 text-[11px] font-normal uppercase tracking-wide text-muted-foreground/60">
                       {t(group.title!)}
                     </SidebarGroupLabel>
                   )}
@@ -716,7 +716,7 @@ export function Shell(props: ShellProps) {
             </Button>
             <Tooltip class="hidden lg:inline-flex" content={t(() => m.shell_toggle_sidebar())} side="bottom">
               <Button
-                class="-ml-1 hidden text-muted-foreground lg:inline-flex"
+                class="-ml-1 hidden text-muted-foreground lg:inline-flex aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-muted-foreground"
                 type="button"
                 variant="ghost"
                 size="icon-sm"
