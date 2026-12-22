@@ -8,7 +8,7 @@ import { DataGrid } from "~/components/data-grid";
 import { HelpPopover } from "~/components/help-popover";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { adminStatus } from "~/lib/admin-api";
 import type {
@@ -144,12 +144,12 @@ export function ConfigBody(props: {
   return (
     // A aba vive na URL (`?tab=`, J4-F6): com `tab` da rota o conjunto é
     // controlado; sem a prop (uso direto) segue não controlado como antes.
-    <Tabs defaultValue="general" onChange={props.onTabChange} value={props.tab}>
+    <Tabs defaultValue={props.tab === undefined ? "general" : undefined} onValueChange={(value) => value && props.onTabChange?.(value)} value={props.tab}>
       <TabsList>
         <TabsTrigger value="general">{t(() => m.config_tab_general())}</TabsTrigger>
         <TabsTrigger value="derived">{t(() => m.config_derived())}</TabsTrigger>
       </TabsList>
-      <TabsContent value="general" class="flex flex-col gap-4">
+      <TabsContent keepMounted value="general" class="flex flex-col gap-4">
       <section class="flex flex-col gap-2 rounded-lg border border-hairline p-4">
         <h2 class="text-sm font-medium">{t(() => m.config_identity())}</h2>
         <IdentityRow label={t(() => m.config_version())} value={props.status.version} />
@@ -236,7 +236,7 @@ export function ConfigBody(props: {
       </section>
 
       </TabsContent>
-      <TabsContent value="derived" class="flex flex-col gap-4">
+      <TabsContent keepMounted value="derived" class="flex flex-col gap-4">
         <StatStrip>
           <StatCell label={t(() => m.config_derived_pages_fts())} value={derived().pagesFts} />
           <StatCell label={t(() => m.config_derived_obs_fts())} value={derived().observationsFts} />

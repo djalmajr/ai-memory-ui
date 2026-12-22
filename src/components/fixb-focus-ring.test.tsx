@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { Frontmatter } from "~/components/page-reader";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
 // Fatia B2, grupo foco (r4-F4, r2-F1): o `<summary>` do Frontmatter e o
 // painel de abas ganham anel `focus-visible` (tokens do DESIGN.md — `ring`).
@@ -43,15 +43,15 @@ describe("scope-page-reader: o anel de foco aparece pelo focus-visible no summar
           <TabsTrigger value="empty">Empty</TabsTrigger>
           <TabsTrigger value="full">Full</TabsTrigger>
         </TabsList>
-        <TabsContent value="empty">Só texto estático.</TabsContent>
-        <TabsContent value="full">
+        <TabsContent keepMounted value="empty">Só texto estático.</TabsContent>
+        <TabsContent keepMounted value="full">
           <button type="button">Controle focável</button>
         </TabsContent>
       </Tabs>
     ));
 
-    const emptyPanel = document.querySelector('[role="tabpanel"][aria-labelledby$="-tab-empty"]');
-    const fullPanel = document.querySelector('[role="tabpanel"][aria-labelledby$="-tab-full"]');
+    const emptyPanel = document.querySelector('[role="tabpanel"][id$="-panel-empty"]');
+    const fullPanel = document.querySelector('[role="tabpanel"][id$="-panel-full"]');
     expect(emptyPanel).not.toBeNull();
     expect(fullPanel).not.toBeNull();
 
@@ -72,10 +72,10 @@ describe("scope-page-reader: o anel de foco aparece pelo focus-visible no summar
         <TabsList>
           <TabsTrigger value="dyn">Dyn</TabsTrigger>
         </TabsList>
-        <TabsContent value="dyn">Só texto estático.</TabsContent>
+        <TabsContent keepMounted value="dyn">Só texto estático.</TabsContent>
       </Tabs>
     ));
-    const panel = document.querySelector('[role="tabpanel"][aria-labelledby$="-tab-dyn"]');
+    const panel = document.querySelector('[role="tabpanel"][id$="-panel-dyn"]');
     expect(panel?.getAttribute("tabindex")).toBe("0");
 
     // Insere um controle focável direto no painel: o observer remove o

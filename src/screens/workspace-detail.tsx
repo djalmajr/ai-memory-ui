@@ -1,6 +1,6 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { Show, createEffect, createSignal, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { Portal } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
@@ -14,7 +14,7 @@ import { Input } from "~/components/ui/input";
 import { Select } from "~/components/select";
 import { HandoffCard } from "~/components/overview";
 import { Shell } from "~/components/shell";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Skeleton } from "~/components/ui/skeleton";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import {
@@ -269,7 +269,7 @@ export function WorkspaceDetailScreen(props: {
   // Aba ativa: a URL é a fonte quando chega de fora (`?tab=`, padrão de
   // /config — A2); o clique na aba espelha para ela. O subtítulo do cabeçalho
   // acompanha a aba (J8-F4/J8-F5).
-  const [tab, setTab] = createSignal<TabValue>(props.tab ?? "projects");
+  const [tab, setTab] = createSignal<TabValue>(untrack(() => props.tab) ?? "projects");
   createEffect(
     () => props.tab,
     (next) => {
@@ -305,7 +305,7 @@ export function WorkspaceDetailScreen(props: {
       heading={<span>{props.workspace}</span>}
       level="server"
     >
-      <Tabs defaultValue="projects" onChange={changeTab} value={effectiveTab()}>
+      <Tabs onValueChange={(value) => value && changeTab(value)} value={effectiveTab()}>
       <TabsList>
         <TabsTrigger value="projects">{t(() => m.home_projects())}</TabsTrigger>
         <TabsTrigger value="overview">{t(() => m.ws_metrics())}</TabsTrigger>
@@ -315,7 +315,7 @@ export function WorkspaceDetailScreen(props: {
           <TabsTrigger value="danger">{t(() => m.workspaces_risk())}</TabsTrigger>
         </Show>
       </TabsList>
-      <TabsContent class="flex flex-col gap-4" value="projects">
+      <TabsContent keepMounted class="flex flex-col gap-4" value="projects">
         <Show
           fallback={
             <div class="flex flex-col gap-3">
@@ -564,7 +564,7 @@ export function WorkspaceDetailScreen(props: {
           </Show>
       </TabsContent>
 
-      <TabsContent class="flex flex-col gap-4" value="overview">
+      <TabsContent keepMounted class="flex flex-col gap-4" value="overview">
         <Show
           fallback={
             <div class="flex flex-col gap-3">
@@ -640,7 +640,7 @@ export function WorkspaceDetailScreen(props: {
           "admin operation is root-only in multi-user mode"). O gate é
           `canAdminWrite` (root e anonymous-admin), não `canMutate`. */}
       <Show when={canAdminWrite(tier())}>
-        <TabsContent class="flex flex-col gap-4" value="danger">
+        <TabsContent keepMounted class="flex flex-col gap-4" value="danger">
           <div class="flex flex-col gap-4">
             <div class="flex flex-col gap-4 rounded-lg border border-hairline p-4">
               <span class="text-sm font-medium">{t(() => m.workspaces_rename())}</span>
