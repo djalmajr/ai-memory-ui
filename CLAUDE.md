@@ -124,8 +124,8 @@ packages so no dependency forks the runtime.
   screen adopts `<Loading>`/`<Errored>` boundaries.
 - No `@kobalte/core` (its 2.0 alpha popover never positioned under Solid 2) and
   no `lucide-solid` / `@tanstack/solid-virtual` (both peer on `solid-js@1`). Their
-  replacements are `src/components/{popover,checkbox,button,skeleton,icons}.tsx`
-  and `src/lib/virtualizer.ts`. Add a Lucide icon by copying its SVG children
+  replacements are the Solid UI
+  components in `src/components/ui/` and `src/components/icons.tsx`. Add a Lucide icon by copying its SVG children
   into `icons.tsx`.
 - `npm run i18n` must run before `tsc -b`: the Paraglide Vite plugin regenerates
   `src/paraglide/` without the `.d.ts` files, and every `~/paraglide/*` import

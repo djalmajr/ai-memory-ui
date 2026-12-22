@@ -34,7 +34,6 @@
     "@solidjs/web": "2.0.6",
     "@tanstack/solid-query": "6.0.0-rc.7",
     "@tanstack/solid-router": "2.0.0-rc.12",
-    "@tanstack/virtual-core": "^3.17.8",
     "@tiptap/core": "^3.31.3",
     "@tiptap/markdown": "^3.31.3",
     "@tiptap/pm": "^3.31.3",

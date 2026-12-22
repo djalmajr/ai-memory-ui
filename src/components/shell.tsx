@@ -280,6 +280,9 @@ function NavRow(props: { collapsed?: boolean; item: NavItem; onNavigate?: () => 
       to={props.item.to}
       params={props.item.params as never}
       isActive={active()}
+      // O roteador marca `aria-current` sozinho, e por prefixo: sem isto a Wiki
+      // sairia como página atual em toda subrota do escopo.
+      activeOptions={{ exact: true, includeSearch: false }}
       class={cn(
         "text-foreground",
         props.collapsed ? "justify-center" : "w-full gap-2 px-2 py-1.5",
@@ -473,6 +476,7 @@ function SidebarItems(props: {
               side="right"
             >
               <Link
+                activeOptions={{ exact: true, includeSearch: false }}
                 to="/s/$workspace/$project"
                 params={{ project: scope().project, workspace: scope().workspace }}
                 class={cn(

@@ -89,7 +89,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
             sem link para `/workspaces` (decisão B1-8). */}
         <Show when={isAdminTier(tier())}>
           <BreadcrumbItem>
-            <BreadcrumbLink as={Link} class={crumb} to="/workspaces">
+            <BreadcrumbLink as={Link} activeOptions={{ exact: true, includeSearch: false }} class={crumb} to="/workspaces">
               {t(() => m.nav_workspaces())}
             </BreadcrumbLink>
             <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
@@ -98,6 +98,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
         <BreadcrumbItem>
           <BreadcrumbLink
             as={Link}
+            activeOptions={{ exact: true, includeSearch: false }}
             class={crumb}
             params={{ workspace: props.workspace } as never}
             to="/workspaces/$workspace"
@@ -109,6 +110,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
         <BreadcrumbItem>
           <BreadcrumbLink
             as={Link}
+            activeOptions={{ exact: true, includeSearch: false }}
             class={crumb}
             params={{ project: props.project, workspace: props.workspace } as never}
             to="/s/$workspace/$project"
@@ -125,6 +127,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
                 fallback={
                   <BreadcrumbLink
                     as={Link}
+                    activeOptions={{ exact: true, includeSearch: false }}
                     class={crumb}
                     params={{ project: props.project, workspace: props.workspace } as never}
                     search={{ q: `${segments().slice(0, index() + 1).join("/")}/` } as never}
