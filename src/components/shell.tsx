@@ -38,6 +38,7 @@ import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
 import { useCopyFeedback } from "~/components/copy-button";
 import { PasswordChangeDialog } from "~/components/password-change-dialog";
+import { ParentLink } from "~/components/parent-link";
 import { Modal } from "~/components/modal";
 import {
   DropdownMenu,
@@ -280,6 +281,9 @@ function NavRow(props: { collapsed?: boolean; item: NavItem; onNavigate?: () => 
       to={props.item.to}
       params={props.item.params as never}
       isActive={active()}
+      // O roteador marca `aria-current` sozinho, e por prefixo: sem isto a Wiki
+      // sairia como página atual em toda subrota do escopo.
+      activeOptions={{ exact: true, includeSearch: false }}
       class={cn(
         "text-foreground",
         props.collapsed ? "justify-center" : "w-full gap-2 px-2 py-1.5",
@@ -472,7 +476,7 @@ function SidebarItems(props: {
               content={collapsed() ? `${scope().workspace}/${scope().project}` : undefined}
               side="right"
             >
-              <Link
+              <ParentLink
                 to="/s/$workspace/$project"
                 params={{ project: scope().project, workspace: scope().workspace }}
                 class={cn(
@@ -487,7 +491,7 @@ function SidebarItems(props: {
                     {scope().workspace}/{scope().project}
                   </span>
                 </Show>
-              </Link>
+              </ParentLink>
             </Tooltip>
           )}
         </Show>
@@ -872,8 +876,7 @@ function CrumbBar(props: {
                   }
                 >
                   <BreadcrumbLink
-                    as={Link}
-                    activeOptions={{ exact: true }}
+                    as={ParentLink}
                     class="truncate rounded-sm hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     params={item.params as never}
                     to={item.to!}

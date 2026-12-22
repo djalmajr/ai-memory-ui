@@ -14,8 +14,9 @@ import {
 } from "~/components/icons";
 import { For, Show, createMemo } from "solid-js";
 
-import { Link, useNavigate } from "@tanstack/solid-router";
+import { useNavigate } from "@tanstack/solid-router";
 
+import { ParentLink } from "~/components/parent-link";
 import { useCopyFeedback } from "~/components/copy-button";
 import { Button } from "~/components/ui/button";
 import {
@@ -89,7 +90,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
             sem link para `/workspaces` (decisão B1-8). */}
         <Show when={isAdminTier(tier())}>
           <BreadcrumbItem>
-            <BreadcrumbLink as={Link} class={crumb} to="/workspaces">
+            <BreadcrumbLink as={ParentLink} class={crumb} to="/workspaces">
               {t(() => m.nav_workspaces())}
             </BreadcrumbLink>
             <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
@@ -97,7 +98,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
         </Show>
         <BreadcrumbItem>
           <BreadcrumbLink
-            as={Link}
+            as={ParentLink}
             class={crumb}
             params={{ workspace: props.workspace } as never}
             to="/workspaces/$workspace"
@@ -108,7 +109,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
         </BreadcrumbItem>
         <BreadcrumbItem>
           <BreadcrumbLink
-            as={Link}
+            as={ParentLink}
             class={crumb}
             params={{ project: props.project, workspace: props.workspace } as never}
             to="/s/$workspace/$project"
@@ -124,7 +125,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
                 when={index() === segments().length - 1}
                 fallback={
                   <BreadcrumbLink
-                    as={Link}
+                    as={ParentLink}
                     class={crumb}
                     params={{ project: props.project, workspace: props.workspace } as never}
                     search={{ q: `${segments().slice(0, index() + 1).join("/")}/` } as never}

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   softNavs: [] as string[],
 }));
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", () => ({
   Link: (props: { children?: unknown }) => <a>{props.children as never}</a>,
   useNavigate: () =>

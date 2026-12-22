@@ -22,7 +22,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 //   modal — Esc fecha e devolve o foco à linha que o abriu.
 // - `scope-sessions-purge-move` (r3-F8): a prévia do Mover é um resumo
 //   legível (de/para e contagens) com os textos traduzidos; o JSON cru só
-//   aparece no <details> "Detalhes técnicos".
+//   aparece no quadro recolhido "Detalhes técnicos".
 //
 // O mutante deste grupo é o handler de Esc (ou o tabindex/keydown das linhas)
 // saírem do DataGrid/da tela: o teste de teclado falha.
@@ -205,7 +205,7 @@ describe("scope-sessions-include-open: linhas focáveis, Enter/Espaço abrem e E
 });
 
 describe("scope-sessions-purge-move: a prévia do Mover é um resumo legível, não JSON cru", () => {
-  it("mostra de/para e contagens traduzidos; o JSON fica no <details> 'Detalhes técnicos'", async () => {
+  it("mostra de/para e contagens traduzidos; o JSON fica no quadro recolhido 'Detalhes técnicos'", async () => {
     state.sessions = [seedRow()];
     const { dispose, host } = mount(() => (
       <ScopeSessionsScreen onQueryChange={() => {}} project="p" workspace="w" />
@@ -245,18 +245,22 @@ describe("scope-sessions-purge-move: a prévia do Mover é um resumo legível, n
     expect(text, "contagem de handoffs").toContain("1 handoffs");
     expect(text, "contagem de versões de página").toContain("1 page versions");
 
-    // O JSON só dentro do <details> "Detalhes técnicos".
-    const details = drawer.querySelector("details");
-    expect(details, "<details> de detalhes técnicos").toBeTruthy();
-    expect(details?.querySelector("summary")?.textContent).toContain("Technical details");
+    // O JSON só dentro do collapsible "Technical details".
+    const trigger = Array.from(drawer.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes("Technical details"),
+    );
+    const details = trigger?.closest('[data-slot="collapsible"]');
+    expect(trigger, "gatilho de detalhes técnicos").toBeTruthy();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(details, "collapsible de detalhes técnicos").toBeTruthy();
     const pre = details?.querySelector("pre");
-    expect(pre, "JSON dentro do <details>").toBeTruthy();
+    expect(pre, "JSON dentro do collapsible").toBeTruthy();
     expect(pre?.textContent).toContain("dry_run");
-    // Fora do <details> não há JSON cru: nenhum outro <pre> na tela.
+    // Fora do collapsible não há JSON cru: nenhum outro <pre> na tela.
     const presOutside = Array.from(host.querySelectorAll("pre")).filter(
       (element) => !details?.contains(element),
     );
-    expect(presOutside.length, "nenhum JSON cru fora do <details>").toBe(0);
+    expect(presOutside.length, "nenhum JSON cru fora do collapsible").toBe(0);
     dispose();
   });
 });

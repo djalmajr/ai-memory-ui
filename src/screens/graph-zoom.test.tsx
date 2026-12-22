@@ -240,6 +240,7 @@ vi.mock("cytoscape-fcose", () => ({ default: vi.fn() }));
 // popover leva no href (o mesmo que o Link geraria).
 const routerMock = vi.hoisted(() => ({ basepath: "/" }));
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", () => ({
   Link: (props: {
     children?: unknown;

@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
   links: [] as Array<{ params?: Record<string, string> | null; to?: string }>,
 }));
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", () => ({
   // O mock registra `to`/`params` de cada Link e renderiza âncora; a asserção
   // lê os atributos dados (o href resolvido exige o RouterProvider).

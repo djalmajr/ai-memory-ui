@@ -1,8 +1,13 @@
-import { AlertTriangle, ChevronRight } from "~/components/icons";
+import { AlertTriangle } from "~/components/icons";
 import type { JSX } from "@solidjs/web";
-import { Match, Show, Switch, createSignal } from "solid-js";
+import { Match, Switch } from "solid-js";
 
 import { Badge } from "~/components/ui/badge";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyTitle,
+} from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
 import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
@@ -15,36 +20,6 @@ export interface QueryState<T> {
   isError: boolean;
   isFetching: boolean;
   isPending: boolean;
-}
-
-export function CollapsibleSection(props: {
-  children: JSX.Element;
-  defaultOpen?: boolean;
-  icon: JSX.Element;
-  title: string;
-}) {
-  const [open, setOpen] = createSignal(props.defaultOpen ?? true);
-  return (
-    <div class="flex flex-col">
-      <button
-        class="flex items-center justify-between gap-2 px-4 py-3 text-left text-sm font-semibold outline-none transition hover:bg-hover focus-visible:bg-hover"
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span class="flex min-w-0 items-center gap-2">
-          {props.icon}
-          <span class="truncate">{props.title}</span>
-        </span>
-        <ChevronRight
-          class={cn("shrink-0 text-muted-foreground transition-transform", open() && "rotate-90")}
-          size={14}
-        />
-      </button>
-      <Show when={open()}>
-        <div class="px-4 pb-4">{props.children}</div>
-      </Show>
-    </div>
-  );
 }
 
 export function QueryBoundary<T>(props: { children: JSX.Element; query: QueryState<T> }) {
@@ -82,10 +57,12 @@ export function QueryBoundary<T>(props: { children: JSX.Element; query: QuerySta
 
 export function EmptyState(props: { body: string; title: string }) {
   return (
-    <div class="flex min-h-32 flex-col items-center justify-center gap-1 text-center">
-      <strong class="text-sm">{props.title}</strong>
-      <span class="max-w-64 text-sm text-muted-foreground">{props.body}</span>
-    </div>
+    <Empty class="min-h-32 gap-1 rounded-none border-0 p-0 flex-none text-wrap">
+      <EmptyTitle class="text-sm font-bold tracking-normal">{props.title}</EmptyTitle>
+      <EmptyDescription class="max-w-64 text-sm leading-5">
+        {props.body}
+      </EmptyDescription>
+    </Empty>
   );
 }
 

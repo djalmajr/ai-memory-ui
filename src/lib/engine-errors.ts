@@ -6,7 +6,7 @@ import * as m from "~/paraglide/messages";
 // "admin operation is root-only in multi-user mode", …) e vazavam para telas
 // em pt-BR/es (r4-F7, r6b-F5, r8-F7, r9-F5, r10-F5, r12-F10, r12-F13). Este
 // módulo classifica o erro e o resolve para a chave i18n correspondente; a
-// renderização com o texto original em `<details>` (mensagem desconhecida)
+// renderização com o texto original em quadro recolhido (mensagem desconhecida)
 // vive em `~/components/engine-error`.
 
 /** Chave de catálogo (sem o prefixo do Paraglide) para cada recusa conhecida. */
@@ -45,7 +45,7 @@ export function errorOriginalText(error: unknown): string {
  * Classifica um erro pelo texto: padrão conhecido → chave i18n; qualquer
  * outro texto → `engine_error_unknown` com o original preservado. A
  * classificação não olha o tipo: `signIn`/`recovery` lançam `Error` puro com
- * a mensagem do engine. O rótulo "servidor recusou" (e o `<details>` do
+ * a mensagem do engine. O rótulo "servidor recusou" (e o quadro recolhido do
  * `EngineError`) só vale para `ApiError`; o chamador decide o que fazer com
  * os demais (`engineErrorText` mantém o texto original).
  */
@@ -81,7 +81,7 @@ export function localizeEngineErrorKey(key: EngineErrorKey): string {
  * num 4xx fora do mapa (F5 da rodada 2), o texto original anexado ao rótulo
  * (`O servidor recusou a operação. (<original>)`): um 400/403 de validação
  * costuma dizer o que corrigir, e os slots de string (diálogos, alertas) não
- * têm o `<details>` do `EngineError` para mostrar o detalhe. 5xx mantêm só o
+ * têm o quadro recolhido do `EngineError` para mostrar o detalhe. 5xx mantêm só o
  * rótulo genérico (causa de infraestrutura, não acionável pelo usuário). Outros
  * erros sem padrão conhecido (rede, TypeError…) mantêm o texto original — não
  * são recusa do servidor. A classificação é pelo texto:
@@ -95,7 +95,7 @@ export function engineErrorText(error: unknown): string {
     const generic = t(() => m.engine_error_unknown());
     // F5 (rodada 2): 4xx fora do mapa anexa o original ao rótulo genérico —
     // a causa da recusa (validação, permissão) não se perde nos slots de
-    // string. O `EngineError` (JSX) continua com o original no `<details>`.
+    // string. O `EngineError` (JSX) continua com o original no quadro recolhido.
     if (error.status >= 400 && error.status < 500) {
       return `${generic} (${mapped.original})`;
     }

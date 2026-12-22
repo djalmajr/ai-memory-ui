@@ -1,6 +1,13 @@
 import { Show, createSignal } from "solid-js";
 
-import { Eye, EyeOff, Loader2 } from "~/components/icons";
+import { Loader2 } from "~/components/icons";
+import { PasswordInput } from "~/components/password-input";
+import { Button } from "~/components/ui/button";
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+} from "~/components/ui/field";
 import { changePassword } from "~/lib/auth";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -46,16 +53,15 @@ export function PasswordChangeForm(props: {
 }) {
   const prefix = () => props.idPrefix ?? "password-change";
   const [currentPassword, setCurrentPassword] = createSignal("");
-  const [showCurrentPassword, setShowCurrentPassword] = createSignal(false);
   const [newPassword, setNewPassword] = createSignal("");
-  const [showNewPassword, setShowNewPassword] = createSignal(false);
   const [confirmPassword, setConfirmPassword] = createSignal("");
-  const [showConfirmPassword, setShowConfirmPassword] = createSignal(false);
   const [changeError, setChangeError] = createSignal<string | null>(null);
   const [changing, setChanging] = createSignal(false);
+  let submitInFlight = false;
 
   const handleSubmit = async (event: SubmitEvent) => {
     event.preventDefault();
+    if (submitInFlight) return;
     const np = newPassword();
     const cp = confirmPassword();
     const curr = currentPassword();
@@ -71,6 +77,7 @@ export function PasswordChangeForm(props: {
     }
 
     setChangeError(null);
+    submitInFlight = true;
     setChanging(true);
     try {
       await changePassword({
@@ -85,81 +92,42 @@ export function PasswordChangeForm(props: {
     } catch (err: unknown) {
       setChangeError(passwordChangeErrorMessage(err));
     } finally {
+      submitInFlight = false;
       setChanging(false);
     }
   };
 
-  const toggle = (
-    show: () => boolean,
-    setShow: (fn: (v: boolean) => boolean) => void,
-    label: () => string,
-  ) => (
-    <button
-      type="button"
-      aria-label={label()}
-      class="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onClick={() => setShow((v) => !v)}
-    >
-      <Show when={show()} fallback={<Eye size={16} />}>
-        <EyeOff size={16} />
-      </Show>
-    </button>
-  );
-
-  const inputClass =
-    "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
-
   return (
     <form class="flex flex-col gap-3.5" onSubmit={(e) => void handleSubmit(e)}>
-      <label class="flex flex-col gap-1.5" for={`${prefix()}-current`}>
-        <span class="text-sm font-medium">{t(() => m.login_field_current_password())}</span>
-        <div class="relative flex items-center">
-          <input
-            id={`${prefix()}-current`}
-            autocomplete="current-password"
-            class={inputClass}
-            type={showCurrentPassword() ? "text" : "password"}
-            value={currentPassword()}
-            onInput={(e) => {
-              setCurrentPassword(e.currentTarget.value);
-              setChangeError(null);
-            }}
-          />
-          {toggle(
-            showCurrentPassword,
-            setShowCurrentPassword,
-            () =>
-              showCurrentPassword()
-                ? t(() => m.login_toggle_password_hide())
-                : t(() => m.login_toggle_password_show()),
-          )}
-        </div>
-      </label>
+      <Field class="gap-1.5">
+        <FieldLabel for={`${prefix()}-current`} class="text-sm font-medium">
+          {t(() => m.login_field_current_password())}
+        </FieldLabel>
+        <PasswordInput
+          id={`${prefix()}-current`}
+          autocomplete="current-password"
+          value={currentPassword()}
+          onValueChange={(value) => {
+            setCurrentPassword(value);
+            setChangeError(null);
+          }}
+        />
+      </Field>
 
-      <label class="flex flex-col gap-1.5" for={`${prefix()}-new`}>
-        <span class="text-sm font-medium">{t(() => m.login_field_new_password())}</span>
-        <div class="relative flex items-center">
-          <input
-            id={`${prefix()}-new`}
-            autocomplete="new-password"
-            class={inputClass}
-            type={showNewPassword() ? "text" : "password"}
-            value={newPassword()}
-            onInput={(e) => {
-              setNewPassword(e.currentTarget.value);
-              setChangeError(null);
-            }}
-          />
-          {toggle(
-            showNewPassword,
-            setShowNewPassword,
-            () =>
-              showNewPassword()
-                ? t(() => m.login_toggle_password_hide())
-                : t(() => m.login_toggle_password_show()),
-          )}
-        </div>
-        <p
+      <Field class="gap-1.5">
+        <FieldLabel for={`${prefix()}-new`} class="text-sm font-medium">
+          {t(() => m.login_field_new_password())}
+        </FieldLabel>
+        <PasswordInput
+          id={`${prefix()}-new`}
+          autocomplete="new-password"
+          value={newPassword()}
+          onValueChange={(value) => {
+            setNewPassword(value);
+            setChangeError(null);
+          }}
+        />
+        <FieldDescription
           class={cn(
             "text-xs",
             newPassword().length > 0 && newPassword().length < 12
@@ -168,38 +136,28 @@ export function PasswordChangeForm(props: {
           )}
         >
           {t(() => m.login_password_hint())}
-        </p>
-      </label>
+        </FieldDescription>
+      </Field>
 
-      <label class="flex flex-col gap-1.5" for={`${prefix()}-confirm`}>
-        <span class="text-sm font-medium">{t(() => m.login_field_confirm_password())}</span>
-        <div class="relative flex items-center">
-          <input
-            id={`${prefix()}-confirm`}
-            autocomplete="new-password"
-            class={inputClass}
-            type={showConfirmPassword() ? "text" : "password"}
-            value={confirmPassword()}
-            onInput={(e) => {
-              setConfirmPassword(e.currentTarget.value);
-              setChangeError(null);
-            }}
-          />
-          {toggle(
-            showConfirmPassword,
-            setShowConfirmPassword,
-            () =>
-              showConfirmPassword()
-                ? t(() => m.login_toggle_password_hide())
-                : t(() => m.login_toggle_password_show()),
-          )}
-        </div>
+      <Field class="gap-1.5">
+        <FieldLabel for={`${prefix()}-confirm`} class="text-sm font-medium">
+          {t(() => m.login_field_confirm_password())}
+        </FieldLabel>
+        <PasswordInput
+          id={`${prefix()}-confirm`}
+          autocomplete="new-password"
+          value={confirmPassword()}
+          onValueChange={(value) => {
+            setConfirmPassword(value);
+            setChangeError(null);
+          }}
+        />
         <Show when={confirmPassword().length > 0 && confirmPassword() !== newPassword()}>
           <p class="text-xs text-destructive" role="alert">
             {t(() => m.login_password_mismatch())}
           </p>
         </Show>
-      </label>
+      </Field>
 
       <Show when={changeError()}>
         {(err) => (
@@ -209,8 +167,8 @@ export function PasswordChangeForm(props: {
         )}
       </Show>
 
-      <button
-        class="mt-2 flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+      <Button
+        class="mt-2 h-auto rounded-md border-0 px-3 py-2"
         disabled={
           changing() ||
           currentPassword().length === 0 ||
@@ -227,7 +185,7 @@ export function PasswordChangeForm(props: {
             ? (props.submittingLabel?.() ?? t(() => m.login_must_change_submitting()))
             : (props.submitLabel?.() ?? t(() => m.login_must_change_submit()))}
         </span>
-      </button>
+      </Button>
     </form>
   );
 }
