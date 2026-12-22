@@ -69,6 +69,7 @@ const h = vi.hoisted(() => ({
   managementStatus: 200,
   // E4a-2: segura o `/auth/me` da checagem pré-envio no meio do voo.
   authGate: undefined as undefined | Promise<void>,
+  managementGate: undefined as undefined | Promise<void>,
 }));
 
 vi.stubGlobal(
@@ -114,6 +115,7 @@ vi.stubGlobal(
       });
     }
     if (url.includes("/management/v1/pages/")) {
+      if (h.managementGate) await h.managementGate;
       h.managementCalls.push({ url, init });
       return new Response(
         JSON.stringify(
@@ -243,6 +245,7 @@ beforeEach(() => {
   h.managementCalls = [];
   h.managementStatus = 200;
   h.authGate = undefined;
+  h.managementGate = undefined;
   // Modo de produção: o app já mostra o usuário que o `/auth/me` do mock
   // devolve (a checagem pré-envio compara com `authMe`).
   applyServerIdentity(h.authMe as AuthMe);
@@ -375,9 +378,6 @@ describe("assistant-panel: streaming da resposta", () => {
     const card = m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')!;
     buttonByText(card, "Confirm")!.click();
     await settle();
-    const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
-    buttonByText(dialogs.at(-1)!, "Confirm")!.click();
-    await settle();
     expect(h.managementCalls).toHaveLength(1);
     expect(h.managementCalls[0]?.url).toBe("/management/v1/pages/write");
     expect(JSON.parse(h.managementCalls[0]?.init?.body as string)).toEqual(payload.body);
@@ -386,7 +386,7 @@ describe("assistant-panel: streaming da resposta", () => {
     ).toBe("done");
   });
 
-  it("E1/E2: retry mantém o cartão, abre o diálogo e devolve o foco", async () => {
+  it("E1/E2: retry mantém o cartão, executa direto e devolve o foco", async () => {
     const m = mountPanel();
     await settle();
     const payload = {
@@ -402,9 +402,6 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 500;
     buttonByText(card0, "Confirm")!.click();
     await settle();
-    const firstDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(firstDialog, "Confirm")!.click();
-    await settle();
     const card = () => m.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`)!;
     expect(card()).toBe(card0);
     expect(card().getAttribute("data-status")).toBe("failed");
@@ -414,11 +411,7 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 200;
     buttonByText(card(), "Try again")!.click();
     await settle();
-    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
     expect(card()).toBe(card0);
-    const retryDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(retryDialog, "Confirm")!.click();
-    await settle();
     expect(h.managementCalls).toHaveLength(2);
     expect(card().getAttribute("data-status")).toBe("done");
     expect(card().contains(document.activeElement)).toBe(true);
@@ -440,9 +433,6 @@ describe("assistant-panel: streaming da resposta", () => {
     const card = await mountProposal(m, payload);
     h.managementStatus = 409;
     buttonByText(card, "Confirm")!.click();
-    await settle();
-    const firstDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(firstDialog, "Confirm")!.click();
     await settle();
     buttonByText(card, "Ask the assistant again")!.click();
     await settle();
@@ -469,10 +459,7 @@ describe("assistant-panel: streaming da resposta", () => {
       body: { expected_page_id: "version-1" },
     };
     const card0 = await mountProposal(m, payload);
-    buttonByText(card0, "Confirm")!.click();
-    await settle();
-    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    const input = card0.querySelector<HTMLInputElement>("input")!;
     input.value = payload.path;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
@@ -480,17 +467,13 @@ describe("assistant-panel: streaming da resposta", () => {
     thread.setProposalStatus(payload.id, "running");
     await settle();
     expect(m.host.querySelector(`[data-proposal-id="${payload.id}"]`)).toBe(card0);
-    expect(
-      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector("input")?.value,
-    ).toBe(payload.path);
+    expect(input.value).toBe(payload.path);
     thread.setProposalStatus(payload.id, "failed", { status: 500 });
     await settle();
     thread.setProposalStatus(payload.id, "pending");
     await settle();
     expect(m.host.querySelector(`[data-proposal-id="${payload.id}"]`)).toBe(card0);
-    expect(
-      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector("input")?.value,
-    ).toBe(payload.path);
+    expect(input.value).toBe(payload.path);
   });
 
   it("F7: Descartar em pending e em failed deixa o foco no cartão, dentro do painel", async () => {
@@ -515,9 +498,6 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 500;
     buttonByText(failed, "Confirm")!.click();
     await settle();
-    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(dialog, "Confirm")!.click();
-    await settle();
     expect(failed.getAttribute("data-status")).toBe("failed");
     buttonByText(failed, "Discard")!.focus();
     buttonByText(failed, "Discard")!.click();
@@ -539,14 +519,11 @@ describe("assistant-panel: streaming da resposta", () => {
       body: { expected_page_id: "version-1" },
     };
     const card = await mountProposal(m, payload);
-    buttonByText(card, "Confirm")!.click();
-    await settle();
-    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    const input = card.querySelector<HTMLInputElement>("input")!;
     input.value = payload.path;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
-    buttonByText(dialog, "Confirm")!.click();
+    buttonByText(card, "Delete")!.click();
     await settle();
     expect(card.getAttribute("data-status")).toBe("done");
     expect(card.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
@@ -742,6 +719,41 @@ describe("assistant-panel: ciclo de vida (UI lifecycle)", () => {
     await settle();
     expect(again.host.textContent).toContain("depois do desmontar");
     expect(again.host.querySelector('[data-role="user"]')?.textContent).toContain("oi");
+  });
+
+  it("async: sair com a proposta em curso grava o resultado no thread e o cartão volta done", async () => {
+    const m = mountPanel();
+    await settle();
+    sendAssistant("oi", SCOPE);
+    await settle();
+    const payload = {
+      id: "async-page-result",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+    await settle();
+    const card = m.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`)!;
+    let release!: () => void;
+    h.managementGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    buttonByText(card, "Confirm")!.click();
+    await settle();
+    m.dispose();
+    document.body.innerHTML = "";
+    release();
+    h.managementGate = undefined;
+    await settle();
+
+    const again = mountPanel();
+    await settle();
+    const returned = again.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`);
+    expect(returned?.getAttribute("data-status")).toBe("done");
   });
 });
 

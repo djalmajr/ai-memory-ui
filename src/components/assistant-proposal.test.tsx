@@ -53,9 +53,9 @@ afterEach(() => {
   document.cookie = "ai_memory_csrf=; path=/; max-age=0";
 });
 
-function proposal(action: ProposalAction = "write_page"): ThreadProposal {
+function proposal(action: ProposalAction = "write_page", id = `proposal-${action}`): ThreadProposal {
   const base = {
-    id: `proposal-${action}`,
+    id,
     workspace: "default",
     project: "scratch",
     path: "notes/x.md",
@@ -107,7 +107,7 @@ function mount(value: ThreadProposal, onAskAgain: () => void = () => undefined) 
     host,
   );
   disposers.push(dispose);
-  return { host, client, invalidate };
+  return { host, client, invalidate, dispose };
 }
 
 function buttonByText(root: ParentNode, label: string): HTMLButtonElement | undefined {
@@ -116,41 +116,41 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
   );
 }
 
-function dialog(): HTMLElement {
-  const element = document.querySelector<HTMLElement>('[role="dialog"]');
-  if (!element) throw new Error("dialog not found");
-  return element;
+async function openPreview(host: HTMLElement): Promise<HTMLElement> {
+  buttonByText(host, "Preview")!.click();
+  await settle();
+  const panel = host.querySelector<HTMLElement>('[data-slot="collapsible-panel"]');
+  if (!panel) throw new Error("collapsible panel not found");
+  return panel;
 }
 
-async function openConfirm(host: HTMLElement): Promise<HTMLElement> {
-  buttonByText(host, "Confirm")!.click();
-  await settle();
-  return dialog();
+function typeInto(input: HTMLInputElement, value: string): void {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-async function confirmWrite(host: HTMLElement): Promise<void> {
-  const dlg = await openConfirm(host);
-  buttonByText(dlg, "Confirm")!.click();
-  await settle();
+function press(input: HTMLInputElement, init: KeyboardEventInit = {}): boolean {
+  return input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
 }
 
 describe("assistant proposal cards", () => {
-  it("write preview shows the raw content in the collapsible block", async () => {
+  it("write preview uses Collapsible and shows the raw content", async () => {
     const mounted = mount(proposal("write_page"));
     await settle();
-    const preview = mounted.host.querySelector("details");
-    expect(preview?.textContent).toContain("# Hello");
+    expect(mounted.host.querySelector("details")).toBeNull();
+    const preview = await openPreview(mounted.host);
+    expect(preview.textContent).toContain("# Hello");
     expect(mounted.host.textContent).toContain("Create page");
   });
 
-  it("patch preview shows append and add_section edits", async () => {
+  it("patch preview shows append and add_section edits and the page link", async () => {
     const mounted = mount(proposal("patch_page"));
     await settle();
-    const preview = mounted.host.querySelector("details");
-    expect(preview?.textContent).toContain("append");
-    expect(preview?.textContent).toContain("appended text");
-    expect(preview?.textContent).toContain("add_section");
-    expect(preview?.textContent).toContain("section body");
+    const preview = await openPreview(mounted.host);
+    expect(preview.textContent).toContain("append");
+    expect(preview.textContent).toContain("appended text");
+    expect(preview.textContent).toContain("add_section");
+    expect(preview.textContent).toContain("section body");
     const link = mounted.host.querySelector('a[data-to="/s/$workspace/$project/pages/$"]');
     expect(JSON.parse(link?.getAttribute("data-params") ?? "{}")).toEqual({
       _splat: "notes/x.md",
@@ -159,25 +159,25 @@ describe("assistant proposal cards", () => {
     });
   });
 
-  it("delete preview shows the path", async () => {
+  it("delete preview shows the path and the card has a labelled path field", async () => {
     const mounted = mount(proposal("delete_page"));
     await settle();
-    const preview = mounted.host.querySelector("details");
+    const preview = await openPreview(mounted.host);
     expect(mounted.host.textContent).toContain("Delete page");
-    expect(preview?.textContent).toContain("notes/x.md");
+    expect(preview.textContent).toContain("notes/x.md");
+    expect(mounted.host.querySelector("input")?.getAttribute("aria-label")).not.toBeNull();
+    expect(mounted.host.textContent).toContain("Type notes/x.md to confirm");
   });
 
-  it("confirm opens a dialog, sends the exact body with CSRF once, and invalidates both queries", async () => {
+  it("[M6] confirm executes directly, sends the exact body once with CSRF and invalidates both queries", async () => {
     document.cookie = "ai_memory_csrf=card-csrf; path=/";
     const value = proposal("write_page");
     const mounted = mount(value);
     await settle();
-    const dlg = await openConfirm(mounted.host);
-    const confirm = buttonByText(dlg, "Confirm")!;
-    confirm.click();
-    confirm.click();
+    buttonByText(mounted.host, "Confirm")!.click();
     await settle();
 
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("/management/v1/pages/write");
@@ -185,17 +185,15 @@ describe("assistant proposal cards", () => {
     expect(init?.credentials).toBe("include");
     expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("card-csrf");
     expect(JSON.parse(init?.body as string)).toEqual(value.body);
-    expect(mounted.invalidate).toHaveBeenCalledWith({
-      queryKey: ["pages", "default", "scratch"],
-    });
+    expect(mounted.invalidate).toHaveBeenCalledWith({ queryKey: ["pages", "default", "scratch"] });
     expect(mounted.invalidate).toHaveBeenCalledWith({
       queryKey: ["page", "default", "scratch", "notes/x.md"],
     });
-    expect(mounted.host.textContent).toContain("done");
+    expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("done");
     expect(mounted.host.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).not.toBeNull();
   });
 
-  it("running disables the card and dialog confirmation buttons", async () => {
+  it("running disables the card actions, shows progress and never opens a dialog", async () => {
     let resolveFetch!: (value: Response) => void;
     fetchMock.mockReset();
     fetchMock.mockImplementationOnce(
@@ -205,33 +203,34 @@ describe("assistant proposal cards", () => {
     );
     const mounted = mount(proposal("write_page"));
     await settle();
-    const dlg = await openConfirm(mounted.host);
-    buttonByText(dlg, "Confirm")!.click();
+    buttonByText(mounted.host, "Confirm")!.click();
     await settle();
     expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("running");
     expect(buttonByText(mounted.host, "Confirm")?.disabled).toBe(true);
-    expect(buttonByText(dlg, "Confirm")?.disabled).toBe(true);
+    expect(buttonByText(mounted.host, "Discard")?.disabled).toBe(true);
+    expect(mounted.host.querySelector('[role="status"]')?.textContent).toContain("Running");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     resolveFetch(response({ page_id: "page-1" }));
     await settle();
   });
 
-  it("delete requires the exact page name and sends one POST", async () => {
+  it("[M1] delete disables the destructive action until the path is exact and never trims", async () => {
     const value = proposal("delete_page");
     const mounted = mount(value);
     await settle();
-    const dlg = await openConfirm(mounted.host);
-    const input = dlg.querySelector<HTMLInputElement>("input")!;
-    const confirm = () => buttonByText(dlg, "Confirm")!;
+    const input = mounted.host.querySelector<HTMLInputElement>("input")!;
+    const confirm = () => buttonByText(mounted.host, "Delete")!;
     expect(confirm().disabled).toBe(true);
-    input.value = "notes/wrong.md";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(confirm().getAttribute("data-variant")).toBe("destructive");
+    typeInto(input, "notes/wrong.md");
     await settle();
     expect(confirm().disabled).toBe(true);
-    input.value = "notes/x.md";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    typeInto(input, ` ${value.path} `);
+    await settle();
+    expect(confirm().disabled).toBe(true);
+    typeInto(input, value.path);
     await settle();
     expect(confirm().disabled).toBe(false);
-    confirm().click();
     confirm().click();
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -239,24 +238,119 @@ describe("assistant proposal cards", () => {
     expect(JSON.parse(fetchMock.mock.calls[0]?.[1]?.body as string)).toEqual(value.body);
   });
 
-  it("discard does not POST and cancel returns to pending", async () => {
+  it("[M2] Enter with the wrong path or during IME composition does not confirm", async () => {
+    const value = proposal("delete_page");
+    const mounted = mount(value);
+    await settle();
+    const input = mounted.host.querySelector<HTMLInputElement>("input")!;
+    typeInto(input, "notes/wrong.md");
+    await settle();
+    expect(press(input)).toBe(false);
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    typeInto(input, value.path);
+    await settle();
+    const composing = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: true });
+    expect(input.dispatchEvent(composing)).toBe(true);
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+    const legacy = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    Object.defineProperty(legacy, "keyCode", { value: 229 });
+    expect(input.dispatchEvent(legacy)).toBe(true);
+    await settle();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect(press(input)).toBe(false);
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("delete hides the path field once the page is gone or the proposal is discarded", async () => {
+    const value = proposal("delete_page", "gone");
+    const mounted = mount(value);
+    await settle();
+    typeInto(mounted.host.querySelector<HTMLInputElement>("input")!, value.path);
+    await settle();
+    buttonByText(mounted.host, "Delete")!.click();
+    await settle();
+    expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("done");
+    expect(mounted.host.querySelector("input")).toBeNull();
+
+    const other = mount(proposal("delete_page", "discarded"));
+    await settle();
+    buttonByText(other.host, "Discard")!.click();
+    await settle();
+    expect(other.host.querySelector("input")).toBeNull();
+  });
+
+  it("delete retry keeps the typed path and stays disabled while it does not match", async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError("network down"));
+    const value = proposal("delete_page", "retry-delete");
+    const mounted = mount(value);
+    await settle();
+    const input = () => mounted.host.querySelector<HTMLInputElement>("input")!;
+    typeInto(input(), value.path);
+    await settle();
+    buttonByText(mounted.host, "Delete")!.click();
+    await settle();
+    expect(input().value).toBe(value.path);
+    const retry = () => buttonByText(mounted.host, "Try again")!;
+    expect(retry().disabled).toBe(false);
+    typeInto(input(), "notes/wrong.md");
+    await settle();
+    expect(retry().disabled).toBe(true);
+    typeInto(input(), value.path);
+    await settle();
+    retry().click();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirm moves the focus to the card, and a late result does not take it from elsewhere", async () => {
+    let resolveFetch: (value: Response) => void = () => undefined;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    const mounted = mount(proposal("write_page", "focus"));
+    const elsewhere = document.createElement("textarea");
+    document.body.appendChild(elsewhere);
+    await settle();
+    const confirm = buttonByText(mounted.host, "Confirm")!;
+    confirm.focus();
+    confirm.click();
+    await settle();
+    expect(document.activeElement).toBe(mounted.host.querySelector("[data-proposal-id]"));
+    elsewhere.focus();
+    resolveFetch(response({ page_id: "page-1" }));
+    await settle();
+    expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("done");
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("[M7] discard does not POST and leaves focus on the card", async () => {
     const mounted = mount(proposal("write_page"));
     await settle();
-    buttonByText(mounted.host, "Discard")!.click();
+    const discard = buttonByText(mounted.host, "Discard")!;
+    discard.focus();
+    discard.click();
     await settle();
     expect(fetchMock).not.toHaveBeenCalled();
     expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("dismissed");
+    expect(document.activeElement).toBe(mounted.host.querySelector("[data-proposal-id]"));
+  });
 
-    const other = mount(proposal("write_page"));
+  it("[M3] a same-tick double click sends one page request", async () => {
+    const resolvers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementation(
+      () => new Promise<Response>((resolve) => resolvers.push(resolve)),
+    );
+    const mounted = mount(proposal("write_page", "double-page"));
     await settle();
-    const trigger = buttonByText(other.host, "Confirm")!;
-    trigger.focus();
-    const dlg = await openConfirm(other.host);
-    buttonByText(dlg, "Cancel")!.click();
+    const confirm = buttonByText(mounted.host, "Confirm")!;
+    confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    for (const resolve of resolvers) resolve(response({ page_id: "page-1" }));
     await settle();
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(other.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("pending");
-    expect(document.activeElement).toBe(trigger);
   });
 
   it("shows localized errors and only offers retry where it makes sense", async () => {
@@ -272,29 +366,34 @@ describe("assistant proposal cards", () => {
     for (const item of cases) {
       fetchMock.mockReset();
       fetchMock.mockResolvedValueOnce(response({ error: item.error }, item.status));
-      const mounted = mount(proposal("write_page"));
+      const mounted = mount(proposal("write_page", `error-${item.status}-${item.error}`));
       await settle();
-      await confirmWrite(mounted.host);
+      buttonByText(mounted.host, "Confirm")!.click();
+      await settle();
       expect(mounted.host.querySelector('[role="alert"]')?.textContent).toContain(item.text);
       expect(buttonByText(mounted.host, "Try again") !== undefined).toBe(item.retry);
       if (item.status === 409) expect(buttonByText(mounted.host, "Ask the assistant again")).toBeDefined();
     }
   });
 
-  it("network failure offers retry and route-missing hides confirmation", async () => {
+  it("network failure offers direct retry and route-missing hides confirmation", async () => {
     fetchMock.mockReset();
     fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-    const network = mount(proposal("write_page"));
+    const network = mount(proposal("write_page", "network"));
     await settle();
-    await confirmWrite(network.host);
+    buttonByText(network.host, "Confirm")!.click();
+    await settle();
     expect(network.host.querySelector('[role="alert"]')?.textContent).toContain("generic error");
-    expect(buttonByText(network.host, "Try again")).toBeDefined();
+    buttonByText(network.host, "Try again")!.click();
+    await settle();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     fetchMock.mockReset();
     fetchMock.mockResolvedValueOnce(response({ error: "not found" }, 404));
-    const missing = mount(proposal("write_page"));
+    const missing = mount(proposal("write_page", "missing"));
     await settle();
-    await confirmWrite(missing.host);
+    buttonByText(missing.host, "Confirm")!.click();
+    await settle();
     expect(missing.host.querySelector('[role="alert"]')?.textContent).toContain(
       "The server does not accept page actions.",
     );
@@ -304,14 +403,35 @@ describe("assistant proposal cards", () => {
   it("conflict asks the assistant again instead of retrying the POST", async () => {
     const askAgain = vi.fn();
     fetchMock.mockResolvedValueOnce(response({ error: "conflict" }, 409));
-    const mounted = mount(proposal("write_page"), askAgain);
+    const mounted = mount(proposal("write_page", "conflict"), askAgain);
     await settle();
-    await confirmWrite(mounted.host);
+    buttonByText(mounted.host, "Confirm")!.click();
+    await settle();
     buttonByText(mounted.host, "Ask the assistant again")!.click();
     await settle();
     expect(askAgain).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(buttonByText(mounted.host, "Try again")).toBeUndefined();
+  });
+
+  it("keeps the typed delete path through running and failed states", async () => {
+    let resolveFetch!: (value: Response) => void;
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => { resolveFetch = resolve; }),
+    );
+    const value = proposal("delete_page", "stable-path");
+    const mounted = mount(value);
+    await settle();
+    const input = mounted.host.querySelector<HTMLInputElement>("input")!;
+    typeInto(input, value.path);
+    await settle();
+    buttonByText(mounted.host, "Delete")!.click();
+    await settle();
+    expect(input.value).toBe(value.path);
+    resolveFetch(response({ error: "boom" }, 500));
+    await settle();
+    expect(mounted.host.querySelector("input")?.value).toBe(value.path);
+    expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("failed");
   });
 
   it("summary and path are text, never HTML", async () => {
@@ -323,5 +443,20 @@ describe("assistant proposal cards", () => {
     expect(mounted.host.querySelector("img")).toBeNull();
     expect(mounted.host.textContent).toContain(value.summary);
     expect(mounted.host.textContent).toContain(value.path);
+  });
+
+  it("controlled path input preserves the caret when editing in the middle", async () => {
+    const mounted = mount(proposal("delete_page", "caret"));
+    await settle();
+    const input = mounted.host.querySelector<HTMLInputElement>("input")!;
+    input.focus();
+    typeInto(input, "ab");
+    await settle();
+    input.value = "aXb";
+    input.setSelectionRange(2, 2);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+    await settle();
+    expect(input.value).toBe("aXb");
+    expect(input.selectionStart).toBe(2);
   });
 });
