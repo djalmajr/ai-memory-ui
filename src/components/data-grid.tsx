@@ -882,7 +882,7 @@ export function DataGrid<T>(props: {
                         }
                       >
                         <Button
-                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border-0 px-2 hover:bg-accent dark:hover:bg-accent [&_svg]:size-3.5!"
+                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border-0 px-2 text-[length:inherit] hover:bg-accent dark:hover:bg-accent [&_svg]:size-3.5!"
                           title={column.label}
                           type="button"
                           variant="ghost"

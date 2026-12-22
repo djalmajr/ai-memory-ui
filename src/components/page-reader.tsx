@@ -118,7 +118,7 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
         </BreadcrumbItem>
         <For each={segments()}>
           {(segment, index) => (
-            <BreadcrumbItem class="inline-flex min-w-0 items-center gap-0.5">
+            <BreadcrumbItem class="min-w-0">
               <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
               <Show
                 when={index() === segments().length - 1}
@@ -134,8 +134,10 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
                   </BreadcrumbLink>
                 }
               >
-                <BreadcrumbPage class="truncate font-medium text-foreground">{segment}</BreadcrumbPage>
-                {copyButton()}
+                <span class="inline-flex min-w-0 items-center gap-0.5">
+                  <BreadcrumbPage class="truncate font-medium text-foreground">{segment}</BreadcrumbPage>
+                  {copyButton()}
+                </span>
               </Show>
             </BreadcrumbItem>
           )}
