@@ -84,7 +84,14 @@ const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
  * que o payload do turno sai. */
 let latestMessages: ThreadMessage[] = [];
 let messageSequence = 0;
-const [streaming, setStreaming] = createSignal(false);
+const [streaming, setStreamingSignal] = createSignal(false);
+/** Envio aceito, mas a sessão ainda está sendo conferida: a última mensagem da
+ * conversa é a do turno anterior, não a resposta deste. */
+const [checking, setChecking] = createSignal(false);
+function setStreaming(value: boolean): void {
+  setStreamingSignal(value);
+  setChecking(value);
+}
 /** Aviso i18n do painel quando o envio detecta troca de identidade ou falha
  * na checagem (`null` = sem aviso). */
 const [identityNotice, setIdentityNotice] = createSignal<"session_changed" | "check_failed" | null>(
@@ -399,6 +406,7 @@ async function checkIdentityAndSend(
   const history = [...latestMessages, { role: "user" as const, text }];
   const payload = buildTurnMessages(history);
   writeMessages([...history, { role: "assistant", text: "", steps: [] }]);
+  setChecking(false);
   const turn = new AbortController();
   controller = turn;
   void runTurn(payload, scope, turn, gen);
@@ -433,6 +441,8 @@ function ensureIdentityHook(): void {
 export interface AssistantThread {
   messages: () => ThreadMessage[];
   streaming: () => boolean;
+  /** Conferindo a sessão antes do envio; a resposta nova ainda não existe. */
+  checking: () => boolean;
   /** Aviso do painel após envio bloqueado por identidade/checagem. */
   notice: () => "session_changed" | "check_failed" | null;
   /** `false` quando o envio foi recusado (trava ocupada): o rascunho fica. */
@@ -449,6 +459,7 @@ export function useAssistantThread(): AssistantThread {
   return {
     messages,
     streaming,
+    checking,
     notice: identityNotice,
     send: sendAssistant,
     stop: stopAssistant,

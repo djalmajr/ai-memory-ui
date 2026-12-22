@@ -70,6 +70,7 @@ const h = vi.hoisted(() => ({
   managementStatus: 200,
   // E4a-2: segura o `/auth/me` da checagem pré-envio no meio do voo.
   authGate: undefined as undefined | Promise<void>,
+  authStatus: 200,
   managementGate: undefined as undefined | Promise<void>,
 }));
 
@@ -95,7 +96,7 @@ vi.stubGlobal(
       // de produção: fetchAuthMe → GET /auth/me.
       return new Response(JSON.stringify(h.authMe), {
         headers: { "Content-Type": "application/json" },
-        status: 200,
+        status: h.authStatus,
       });
     }
     if (url.endsWith("/assistant/turn")) {
@@ -246,6 +247,7 @@ beforeEach(() => {
   h.managementCalls = [];
   h.managementStatus = 200;
   h.authGate = undefined;
+  h.authStatus = 200;
   h.managementGate = undefined;
   // Modo de produção: o app já mostra o usuário que o `/auth/me` do mock
   // devolve (a checagem pré-envio compara com `authMe`).
@@ -1344,6 +1346,49 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     await settle();
     observer.disconnect();
     expect(spoken.filter((text) => text !== "")).toEqual(["Título\n\nAlfa beta gama"]);
+  });
+
+  it("na segunda pergunta, avisa que está pensando já durante a conferência da sessão", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    const ask = async (text: string) => {
+      typeInto(textarea, text);
+      flush();
+      press(textarea, { key: "Enter" });
+      await settle();
+    };
+    const region = m.host.querySelector('[data-testid="assistant-announcement"]')!;
+    await ask("primeira");
+    push('event: delta\ndata: {"text":"Resposta um"}');
+    push("event: done");
+    await settle();
+    expect(region.textContent).toBe("Resposta um");
+    expect(m.host.querySelector(".shimmer")).toBeNull();
+
+    let release!: () => void;
+    h.authGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.authStatus = 500;
+    await ask("segunda");
+    expect(h.turnCount).toBe(1);
+    expect(m.host.querySelector(".shimmer")).not.toBeNull();
+    release();
+    await settle();
+    expect(m.host.querySelector(".shimmer")).toBeNull();
+    expect(region.textContent, "conferência que falha não repete a resposta anterior").toBe("");
+
+    h.authGate = undefined;
+    h.authStatus = 200;
+    await ask("terceira");
+    expect(m.host.querySelector(".shimmer")).not.toBeNull();
+    push('event: delta\ndata: {"text":"Resposta dois"}');
+    await settle();
+    expect(m.host.querySelector(".shimmer")).toBeNull();
+    push("event: done");
+    await settle();
+    expect(region.textContent).toBe("Resposta dois");
   });
 
   it("consulta aberta continua aberta enquanto a resposta chega", async () => {

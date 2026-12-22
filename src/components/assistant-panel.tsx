@@ -184,7 +184,8 @@ export function AssistantPanel(props: {
   const latestMessage = () => thread.messages().at(-1);
   const thinking = () =>
     thread.streaming() &&
-    (latestMessage() === undefined ||
+    (thread.checking() ||
+      latestMessage() === undefined ||
       latestMessage()?.role !== "assistant" ||
       latestMessage()?.text === "");
 
@@ -238,12 +239,18 @@ export function AssistantPanel(props: {
   // Leitor de tela: o Markdown é refeito a cada pedaço recebido, então a lista
   // não é região viva. A resposta é anunciada uma vez, quando termina.
   const [announcement, setAnnouncement] = createSignal("");
-  let wasStreaming = false;
+  let replying = false;
   createEffect(
-    () => ({ streaming: thread.streaming(), text: latestMessage()?.text ?? "" }),
-    ({ streaming, text }) => {
-      if (streaming !== wasStreaming) setAnnouncement(streaming ? "" : plainText(text));
-      wasStreaming = streaming;
+    () => ({
+      active: thread.streaming() && !thread.checking(),
+      streaming: thread.streaming(),
+      text: latestMessage()?.text ?? "",
+    }),
+    ({ active, streaming, text }) => {
+      if (streaming) setAnnouncement("");
+      // Conferência de sessão que falha não tem resposta nova a anunciar.
+      else if (replying) setAnnouncement(plainText(text));
+      replying = active;
     },
   );
 
