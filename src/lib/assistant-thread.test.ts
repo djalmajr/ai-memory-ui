@@ -14,7 +14,9 @@ import {
   TURN_MAX_MESSAGES,
   buildTurnMessages,
   clearAssistant,
+  type ProposalStatus,
   stopAssistant,
+  TURN_MAX_TEXT_CHARS,
   useAssistantThread,
 } from "~/lib/assistant-thread";
 
@@ -168,6 +170,91 @@ describe("assistant-thread: estado da conversa", () => {
     for (const message of payload) {
       expect(Object.keys(message).sort()).toEqual(["role", "text"]);
     }
+  });
+
+  it("conta ao modelo, na mensagem seguinte da pessoa, o desfecho de cada proposta", () => {
+    const page = (id: string, status: ProposalStatus) => ({
+      id,
+      action: "write_page" as const,
+      workspace: "default",
+      project: "scratch",
+      path: `notes/${id}.md`,
+      summary: "resumo",
+      body: {},
+      status,
+    });
+    const operation = {
+      id: "op",
+      action: "operation" as const,
+      operation: "lint" as const,
+      target: { workspace: "default", project: "scratch" },
+      body: { workspace: "default", project: "scratch", dry_run: false as const, no_llm: false },
+      preview: true as const,
+      summary: "resumo",
+      status: "done" as const,
+    };
+    const payload = buildTurnMessages([
+      { role: "user", text: "crie" },
+      {
+        role: "assistant",
+        text: "Proposta enviada.",
+        proposals: [
+          page("a", "done"),
+          page("b", "dismissed"),
+          page("c", "failed"),
+          page("d", "pending"),
+          page("e", "running"),
+          operation,
+        ],
+      },
+      { role: "user", text: "e agora?" },
+      { role: "assistant", text: "Certo." },
+      { role: "user", text: "obrigado" },
+    ]);
+    expect(payload.map((message) => message.text)).toEqual([
+      "crie",
+      "Proposta enviada.",
+      [
+        "[State of your earlier proposals in the panel]",
+        '- write_page "default/scratch/notes/a.md": confirmed by the user and applied',
+        '- write_page "default/scratch/notes/b.md": discarded by the user, nothing changed',
+        '- write_page "default/scratch/notes/c.md": confirmed by the user, but it failed',
+        '- write_page "default/scratch/notes/d.md": still waiting for the user\'s confirmation',
+        '- write_page "default/scratch/notes/e.md": confirmed by the user and still running',
+        '- lint "default/scratch": confirmed by the user and applied',
+        "",
+        "e agora?",
+      ].join("\n"),
+      "Certo.",
+      "obrigado",
+    ]);
+  });
+
+  it("nenhuma mensagem passa do teto do engine, e o texto da pessoa nunca é cortado", () => {
+    const proposals = [
+      {
+        id: "a",
+        action: "write_page" as const,
+        workspace: "default",
+        project: "scratch",
+        path: "x".repeat(200),
+        summary: "",
+        body: {},
+        status: "done" as const,
+      },
+    ];
+    const size = (text: string) => Array.from(text).length;
+    const build = (question: string) =>
+      buildTurnMessages([
+        { role: "assistant", text: "😀".repeat(TURN_MAX_TEXT_CHARS + 5), proposals },
+        { role: "user", text: question },
+      ]);
+    const [answer, near] = build("p".repeat(TURN_MAX_TEXT_CHARS - 50));
+    expect(answer!.text).toBe("😀".repeat(TURN_MAX_TEXT_CHARS));
+    expect(size(near!.text)).toBe(TURN_MAX_TEXT_CHARS);
+    expect(near!.text.endsWith("p".repeat(TURN_MAX_TEXT_CHARS - 50))).toBe(true);
+    const full = "p".repeat(TURN_MAX_TEXT_CHARS);
+    expect(build(full)[1]!.text).toBe(full);
   });
 
   it("enviar monta mensagens + escopo da tela e cresce a última mensagem com os deltas", async () => {

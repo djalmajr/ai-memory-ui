@@ -31,6 +31,9 @@ import type { OperationResult } from "~/lib/operation-actions";
 /** Teto do engine (`MAX_TURN_MESSAGES` em `assistant.rs`): mais que isso o
  * turno volta 400, então o payload nunca passa de 40 mensagens. */
 export const TURN_MAX_MESSAGES = 40;
+/** Teto do engine por mensagem (`MAX_TURN_TEXT_CHARS`). Uma resposta maior que
+ * isso faria todo turno seguinte voltar 400 até limpar a conversa. */
+export const TURN_MAX_TEXT_CHARS = 8_000;
 
 export type ProposalStatus = "pending" | "running" | "done" | "failed" | "dismissed";
 
@@ -142,7 +145,42 @@ function resetConversation(): void {
  * vão só `role`/`text`. Puro e exportado para os testes do teto.
  */
 export function buildTurnMessages(history: readonly ThreadMessage[]): TurnMessage[] {
-  return history.slice(-TURN_MAX_MESSAGES).map(({ role, text }) => ({ role, text }));
+  return history
+    .map(({ role, text }, index) => {
+      if (role === "assistant") return { role, text: clip(text, TURN_MAX_TEXT_CHARS) };
+      const note = proposalOutcomes(history[index - 1]?.proposals ?? []);
+      const room = TURN_MAX_TEXT_CHARS - Array.from(text).length - 2;
+      return { role, text: note !== "" && room > 0 ? `${clip(note, room)}\n\n${text}` : text };
+    })
+    .slice(-TURN_MAX_MESSAGES);
+}
+
+const OUTCOMES: Record<ProposalStatus, string> = {
+  dismissed: "discarded by the user, nothing changed",
+  done: "confirmed by the user and applied",
+  failed: "confirmed by the user, but it failed",
+  pending: "still waiting for the user's confirmation",
+  running: "confirmed by the user and still running",
+};
+
+/** O que a pessoa fez com cada cartão. Vai na mensagem dela, não na do
+ * assistente: na dele o modelo passaria a imitar o formato. */
+function proposalOutcomes(proposals: readonly AnyThreadProposal[]): string {
+  if (proposals.length === 0) return "";
+  const lines = proposals.map((proposal) => {
+    const [name, parts] =
+      proposal.action === "operation"
+        ? [proposal.operation, Object.values(proposal.target)]
+        : [proposal.action, [proposal.workspace, proposal.project, proposal.path]];
+    return `- ${name} ${JSON.stringify(parts.join("/"))}: ${OUTCOMES[proposal.status]}`;
+  });
+  return `[State of your earlier proposals in the panel]\n${lines.join("\n")}`;
+}
+
+/** Corta por caractere, como o engine conta, sem partir um par substituto. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return Array.from(text).slice(0, max).join("");
 }
 
 function replaceLast(update: (message: ThreadMessage) => ThreadMessage): void {

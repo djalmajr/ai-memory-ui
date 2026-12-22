@@ -446,8 +446,8 @@ describe("assistant-panel: streaming da resposta", () => {
     expect(h.turnCalls[0]?.init?.signal?.aborted).toBe(true);
     const body = JSON.parse(h.turnCalls[1]?.init?.body as string);
     expect(body.scope).toEqual(SCOPE);
-    expect(body.messages.at(-1).text).toBe(
-      "The previous page proposal conflicted. Please propose an updated version.",
+    expect(body.messages.at(-1).text).toMatch(
+      /: confirmed by the user, but it failed\n\nThe previous page proposal conflicted\. Please propose an updated version\.$/,
     );
   });
 
