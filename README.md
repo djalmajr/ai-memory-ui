@@ -68,7 +68,7 @@ search and without copying pages between workspaces.
 ## Stack
 
 - SolidJS 2 (`solid-js` + `@solidjs/web`, `@solidjs/vite-plugin`) + TanStack Router 2 (file-based) + TanStack Query 6
-- Tailwind CSS v4 (`@tailwindcss/vite`); UI primitives are native elements in `src/components/` (popover on `@floating-ui/dom`, Lucide icons vendored in `icons.tsx`)
+- Tailwind CSS v4 (`@tailwindcss/vite`); UI primitives are Solid UI registry components in `src/components/ui/`, built on `@ui-sdk/solid` (exact version pinned), with our colors and sizes; Lucide icons are vendored in `src/components/icons.tsx`
 - i18n via inlang Paraglide JS (`en` / `pt-BR` / `es`)
 
 ## Develop

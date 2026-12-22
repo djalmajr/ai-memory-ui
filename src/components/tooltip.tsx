@@ -1,4 +1,3 @@
-import type { Placement } from "@floating-ui/dom";
 import type { JSX } from "@solidjs/web";
 import { Show, createSignal } from "solid-js";
 
@@ -16,7 +15,7 @@ export function Tooltip(props: {
   children: JSX.Element;
   class?: string;
   content?: string;
-  side?: Placement;
+  side?: TooltipSide | `${TooltipSide}-${Exclude<TooltipAlign, "center">}`;
 }) {
   const side = () => (props.side?.split("-")[0] ?? "top") as TooltipSide;
   const align = () => (props.side?.split("-")[1] ?? "center") as TooltipAlign;
