@@ -371,7 +371,7 @@ function AuthFrame() {
                       spellcheck={false}
                       data-testid="login-username"
                       class={cn(
-                        "h-8.5 rounded-md bg-background py-1.5 text-sm focus-visible:border-primary focus-visible:ring-0 dark:bg-background",
+                        "h-8.5 rounded-md bg-background focus-visible:border-primary focus-visible:ring-0 dark:bg-background",
                         outcome() === "invalid" ? "border-destructive" : "border-hairline",
                       )}
                       type="text"

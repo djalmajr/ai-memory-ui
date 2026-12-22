@@ -2,6 +2,7 @@ import { render } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", () => ({
   Link: (props: { children?: JSX.Element }) => <a>{props.children}</a>,
   useLocation: () => () => ({ pathname: "/" }),

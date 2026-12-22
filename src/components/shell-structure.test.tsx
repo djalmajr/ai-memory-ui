@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ pathname: "/" }));
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", () => ({
   Link: (props: {
     children?: JSX.Element;

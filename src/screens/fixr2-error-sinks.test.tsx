@@ -48,6 +48,7 @@ const h = vi.hoisted(() => {
   };
 });
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/solid-router")>();
   return {

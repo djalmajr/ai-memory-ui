@@ -6,7 +6,7 @@ import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PagePathBreadcrumb } from "~/components/page-reader";
-import { Shell } from "~/components/shell";
+import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { applyServerIdentity } from "~/lib/auth";
 import { queryClient } from "~/lib/query-client";
 
@@ -85,5 +85,22 @@ describe("only the open page is announced as current", () => {
     const nav = host.querySelector<HTMLElement>('[data-slot="sidebar"]') ?? host;
     expect(Array.from(nav.querySelectorAll("a")).map((link) => link.textContent?.trim())).toContain("Wiki");
     expect(currentTexts(nav)).toEqual(["Sessions by agent"]);
+  });
+
+  it("on the wiki itself, neither the back link nor the breadcrumb project is announced", async () => {
+    const scope = { workspace: "e2e-ws", project: "e2e-proj" };
+    const host = await mountAt("/s/e2e-ws/e2e-proj", () => (
+      <Shell heading={<ScopeBreadcrumb scope={scope} screen="Wiki" />} level="scope" scope={scope} screen="Wiki">
+        <div />
+      </Shell>
+    ));
+    const selfLinks = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href="/s/e2e-ws/e2e-proj"]'));
+    expect(selfLinks.map((link) => link.textContent?.trim())).toEqual(
+      expect.arrayContaining(["e2e-ws/e2e-proj", "Wiki", "e2e-proj"]),
+    );
+    const current = Array.from(host.querySelectorAll("[aria-current]"));
+    const nav = host.querySelector('[data-slot="sidebar"]') ?? host;
+    expect(current.filter((element) => nav.contains(element)).map((element) => element.textContent?.trim())).toEqual(["Wiki"]);
+    expect(currentTexts(host.querySelector<HTMLElement>('[data-slot="breadcrumb"]')!)).toEqual(["Wiki"]);
   });
 });

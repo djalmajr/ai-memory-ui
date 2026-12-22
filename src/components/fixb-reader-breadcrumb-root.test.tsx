@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   admin: true,
 }));
 
+vi.mock("~/components/parent-link", async () => ({ ParentLink: (await import("@tanstack/solid-router")).Link }));
 vi.mock("@tanstack/solid-router", () => ({
   Link: (props: { children?: JSX.Element; params?: Record<string, string>; search?: Record<string, string>; to?: string }) => (
     <a data-params={JSON.stringify(props.params ?? null)} data-search={JSON.stringify(props.search ?? null)} data-to={props.to ?? ""}>
