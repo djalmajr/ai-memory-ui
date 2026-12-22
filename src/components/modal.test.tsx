@@ -220,7 +220,9 @@ describe("Modal", () => {
   it("does not lose focus to body when the return trigger was removed", async () => {
     const trigger = document.createElement("button");
     const alternative = document.createElement("button");
-    document.body.append(trigger, alternative);
+    const app = document.createElement("main");
+    app.append(trigger, alternative);
+    document.body.append(app);
     trigger.focus();
     const { dispose } = mount({ returnFocusTo: trigger });
     await tick();
@@ -232,13 +234,15 @@ describe("Modal", () => {
     await tick();
     expect(document.activeElement).toBe(alternative);
     dispose();
-    alternative.remove();
+    app.remove();
   });
 
   it("uses the fallback when the return trigger becomes disabled", async () => {
     const trigger = document.createElement("button");
     const alternative = document.createElement("button");
-    document.body.append(trigger, alternative);
+    const app = document.createElement("main");
+    app.append(trigger, alternative);
+    document.body.append(app);
     trigger.focus();
     const { dispose } = mount({ returnFocusTo: trigger });
     await tick();
@@ -250,7 +254,7 @@ describe("Modal", () => {
     await tick();
     expect(document.activeElement).toBe(alternative);
     dispose();
-    alternative.remove();
+    app.remove();
   });
 
   it("uses the explicit return target for a button close", async () => {

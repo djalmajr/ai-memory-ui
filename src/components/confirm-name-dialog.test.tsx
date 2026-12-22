@@ -77,7 +77,7 @@ function type(value: string): void {
 function press(key: string): void {
   const input = document.querySelector<HTMLInputElement>('[role="dialog"] input');
   if (!input) throw new Error("campo do diálogo não encontrado");
-  input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 }
 
 afterEach(() => {

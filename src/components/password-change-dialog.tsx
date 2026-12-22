@@ -25,7 +25,8 @@ export function PasswordChangeDialog(props: {
       title={t(() => m.nav_change_password())}
       titleId="password-change-dialog-title"
       description={t(() => m.password_change_desc())}
-      descriptionClass="text-xs text-muted-foreground"
+      titleClass="pr-8"
+      descriptionClass="-mt-3 pr-8 text-xs text-muted-foreground"
       returnFocusTo={props.returnFocusTo}
       onClose={props.onClose}
       contentRef={(element) => {

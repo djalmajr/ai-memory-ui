@@ -135,7 +135,6 @@ export function PurgeProjectDialog(props: {
       description={t(() => m.confirm_irreversible())}
       pending={props.pending}
       overlayClass="z-[90]"
-      stopEscapePropagation
       onClose={props.onClose}
     >
       <ForceCheck checked={props.force} disabled={props.pending} onChange={props.onForceChange} />

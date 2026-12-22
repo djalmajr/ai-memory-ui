@@ -14,7 +14,12 @@ import { Input } from "~/components/ui/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
 import { stripFrontmatter } from "~/components/markdown";
 import { PagePathBreadcrumb, PageReader, type RelatedTarget } from "~/components/page-reader";
-import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tooltip } from "~/components/tooltip";
@@ -187,46 +192,42 @@ export function ScopePageScreen(props: {
                     <Pencil class="size-3.5" size={14} />
                   </Button>
                 </Tooltip>
-                <PopoverRoot gutter={4} open={menuOpen()} placement="bottom-end" onOpenChange={setMenuOpen}>
-                  <PopoverTrigger
+                <DropdownMenu
+                  open={menuOpen()}
+                  onOpenChange={setMenuOpen}
+                  onAction={(value) => {
+                    setMenuOpen(false);
+                    menuTrigger?.focus();
+                    if (value === "restore") openRestore();
+                    if (value === "delete") openDelete();
+                  }}
+                >
+                  <DropdownMenuTrigger
+                    ref={(element) => {
+                      menuTrigger = element;
+                    }}
                     aria-label={t(() => m.users_actions())}
                     class="inline-flex size-8 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                    onClick={(event) => {
-                      menuTrigger = event.currentTarget;
-                    }}
                   >
                     <Ellipsis class="size-3.5" size={14} />
-                  </PopoverTrigger>
-                  <PopoverPortal>
-                    <PopoverContent class="w-44 gap-0.5 p-1" role="menu">
-                      <button
-                        class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm outline-none hover:bg-muted"
-                        type="button"
-                        onClick={() => {
-                          // Keep the trigger as the dialog's return-focus target
-                          // after the menu item unmounts.
-                          menuTrigger?.focus();
-                          setMenuOpen(false);
-                          openRestore();
-                        }}
-                      >
-                        <History size={16} />
-                        {t(() => m.page_restore_menu())}
-                      </button>
-                      <button
-                        class="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm text-destructive outline-none hover:bg-destructive/10 [&_svg]:size-4"
-                        type="button"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          openDelete();
-                        }}
-                      >
-                        <Trash2 size={16} />
-                        {t(() => m.page_delete())}
-                      </button>
-                    </PopoverContent>
-                  </PopoverPortal>
-                </PopoverRoot>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    side="bottom"
+                    align="end"
+                    sideOffset={4}
+                    finalFocus={restoreOpen() || deleteOpen() ? "none" : menuTrigger}
+                    class="flex w-44 flex-col gap-0.5 p-1"
+                  >
+                    <DropdownMenuItem class="px-2 py-1.5" value="restore">
+                      <History size={16} />
+                      {t(() => m.page_restore_menu())}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem class="px-2 py-1.5" value="delete" destructive variant="destructive">
+                      <Trash2 size={16} />
+                      {t(() => m.page_delete())}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </Show>
             </div>
           </div>
@@ -558,7 +559,7 @@ function RestoreDialog(props: {
     <Modal
       title={t(() => m.page_restore_title())}
       titleId="page-restore-title"
-      titleClass="pr-8"
+      titleClass="pr-8 leading-7"
       class="max-h-[85vh] w-full max-w-[calc(100%-2rem)] overflow-hidden sm:max-w-5xl"
       onClose={props.onClose}
     >

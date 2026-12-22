@@ -60,6 +60,14 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -172,7 +180,7 @@ async function openMenu(username: string): Promise<HTMLButtonElement> {
 
 function menuAction(label: string): HTMLButtonElement | undefined {
   return Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[role="menu"] button'),
+    document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
   ).find((button) => (button.textContent ?? "").trim() === label);
 }
 

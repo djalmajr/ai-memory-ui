@@ -9,7 +9,7 @@ import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Modal } from "~/components/modal";
 import { DataGrid } from "~/components/data-grid";
 import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/components/icons";
-import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
+import { Popover as PopoverRoot, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -165,7 +165,7 @@ export function ProjectFilter(props: {
   };
 
   return (
-      <PopoverRoot gutter={4} open={open()} placement="bottom-start" onOpenChange={setOpen}>
+      <PopoverRoot open={open()} onOpenChange={setOpen}>
         <PopoverTrigger
           aria-haspopup="listbox"
           class={cn(buttonVariants({ variant: "outline" }), "font-normal")}
@@ -186,8 +186,8 @@ export function ProjectFilter(props: {
           {selectedLabel()}
           <ChevronDown class="text-muted-foreground" size={16} />
         </PopoverTrigger>
-        <PopoverPortal>
-          <PopoverContent class="z-[70] w-72 max-w-[calc(100vw-2rem)] gap-0 p-0" role="listbox">
+          <PopoverContent side="bottom" align="start" sideOffset={4} class="z-[70] w-72 max-w-[calc(100vw-2rem)] gap-0 p-0">
+            <div role="listbox" class="flex flex-col gap-0 p-0">
             <div class="relative border-b border-input">
               <Search class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground" size={14} />
               <input
@@ -241,8 +241,8 @@ export function ProjectFilter(props: {
                 </For>
               </ScrollArea>
             </Show>
+            </div>
           </PopoverContent>
-        </PopoverPortal>
       </PopoverRoot>
   );
 }
@@ -752,7 +752,8 @@ function ObservationsDrawer(props: {
       title={t(() => m.my_sessions_obs_title())}
       titleId="my-sessions-observations-title"
       description={props.session.session_id}
-      descriptionClass="truncate text-xs text-muted-foreground"
+      titleClass="pr-8"
+      descriptionClass="-mt-4 truncate pr-8 text-xs text-muted-foreground"
       onClose={props.onClose}
     >
       <Button

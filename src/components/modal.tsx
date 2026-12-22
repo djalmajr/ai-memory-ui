@@ -1,13 +1,8 @@
 import type { JSX } from "@solidjs/web";
 import type { DialogInitialFocus } from "@ui-sdk/solid/dialog";
-import { Show, onSettled } from "solid-js";
+import { Show } from "solid-js";
 
-import {
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "~/components/ui/dialog";
-import { Dialog } from "~/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "~/components/ui/dialog";
 import { cn } from "~/lib/utils";
 
 export type ModalProps = {
@@ -27,7 +22,6 @@ export type ModalProps = {
   descriptionClass?: string;
   overlayClass?: string;
   contentRef?: (element: HTMLDivElement) => void;
-  stopEscapePropagation?: boolean;
 };
 
 const centerClass =
@@ -45,30 +39,6 @@ export function Modal(props: ModalProps) {
   const side = () => props.side ?? "center";
   const initialFocus = () =>
     props.initialFocus ?? (side() === "right" || props.focusInput ? "auto" : "content");
-  let closeRequested = false;
-  onSettled(() => {
-    return () => {
-      const target = props.returnFocusTo;
-      if (!target) return;
-      if (target.isConnected && !target.matches(":disabled")) {
-        target.focus();
-        return;
-      }
-      const fallback = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
-        ),
-      ).find((element) => element.isConnected && element.closest("[inert]") === null);
-      fallback?.focus();
-    };
-  });
-
-  const requestClose = () => {
-    if (props.pending || closeRequested) return;
-    closeRequested = true;
-    props.onClose();
-  };
-
   return (
     <Dialog
       open={true}
@@ -77,11 +47,8 @@ export function Modal(props: ModalProps) {
       closeOnOutsidePress={!props.pending}
       onOpenChange={(open, details) => {
         if (open) return;
-        if (props.pending) {
-          details.cancel();
-          return;
-        }
-        requestClose();
+        if (props.pending) details.cancel();
+        else props.onClose();
       }}
     >
       <DialogContent
@@ -89,14 +56,9 @@ export function Modal(props: ModalProps) {
         overlayClass={cn("bg-black/40 backdrop-blur-sm", props.overlayClass)}
         class={cn(side() === "right" ? rightClass : centerClass, props.class)}
         initialFocus={initialFocus()}
-        finalFocus="trigger"
+        // Se o destino sumiu, a biblioteca procura o elemento focável mais perto.
+        finalFocus={props.returnFocusTo ?? "trigger"}
         ref={props.contentRef}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.preventDefault();
-          if (props.stopEscapePropagation) event.stopPropagation();
-          requestClose();
-        }}
       >
         <DialogTitle id={props.titleId} class={cn("text-sm font-medium", props.titleClass)}>
           {props.title}

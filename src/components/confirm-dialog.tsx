@@ -43,7 +43,6 @@ export function ConfirmDialog(props: {
       title={props.title}
       pending={props.pending}
       overlayClass="z-[90]"
-      stopEscapePropagation
       onClose={props.onClose}
     >
       <p class="text-sm text-muted-foreground">{props.body}</p>

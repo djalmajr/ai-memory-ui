@@ -13,6 +13,13 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 // jsdom não tem scrollIntoView; o palette o chama para manter o cursor ativo
 // visível (nada a ver com o alvo do teste).
 Element.prototype.scrollIntoView = function scrollIntoView() {};
+Element.prototype.getAnimations ??= function () { return []; };
+(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementFromPoint?: unknown }).elementFromPoint ??= function () { return null; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 
 // jsdom não tem ResizeObserver, que a ScrollArea usa.
 globalThis.ResizeObserver ??= class {

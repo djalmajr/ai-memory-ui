@@ -485,7 +485,8 @@ function ObservationsDrawer(props: {
       title={t(() => m.sessions_drawer_title())}
       titleId="scope-sessions-observations-title"
       description={props.session.session_id}
-      descriptionClass="truncate text-xs text-muted-foreground"
+      titleClass="pr-8"
+      descriptionClass="-mt-4 truncate pr-8 text-xs text-muted-foreground"
       onClose={props.onClose}
     >
       <Button

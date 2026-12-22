@@ -1,4 +1,4 @@
-import * as PopoverPrimitive from "~/components/popover";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { Moon, Sun } from "~/components/icons";
 import { For, Show, createSignal } from "solid-js";
 
@@ -21,43 +21,43 @@ export const localeCodes: Record<Locale, string> = {
   "pt-BR": "PT",
 };
 
-// Popover de idioma no Kobalte (mesmo padrão do cascader): conteúdo em portal
-// no <body> — nenhum contêiner o corta — e posicionamento com flip/slide, que
-// o mantém sempre visível perto das bordas da janela.
 export function LanguageSwitcher() {
   const [open, setOpen] = createSignal(false);
   return (
-    <PopoverPrimitive.Root gutter={4} open={open()} placement="bottom-end" onOpenChange={setOpen}>
-      <PopoverPrimitive.Trigger
+    <Popover open={open()} onOpenChange={setOpen}>
+      <PopoverTrigger
         aria-label={t(() => m.language_switcher_aria())}
         class="grid size-9 place-items-center rounded-md text-xs font-semibold tracking-wide outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="language-switcher"
         type="button"
       >
         {localeCodes[useLocale()]}
-      </PopoverPrimitive.Trigger>
-      <PopoverPrimitive.Portal>
-        <PopoverPrimitive.Content class="z-50 w-max gap-0.5 overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-xl outline-none">
-          <For each={locales}>
-            {(loc) => (
-              <button
-                class={cn(
-                  "flex items-center whitespace-nowrap rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover",
-                  useLocale() === loc && "bg-active-item font-medium text-foreground",
-                )}
-                type="button"
-                onClick={() => {
-                  switchLocale(loc);
-                  setOpen(false);
-                }}
-              >
-                {localeNames[loc]}
-              </button>
-            )}
-          </For>
-        </PopoverPrimitive.Content>
-      </PopoverPrimitive.Portal>
-    </PopoverPrimitive.Root>
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        align="end"
+        sideOffset={4}
+        class="z-50 w-max gap-0.5 overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-xl outline-none"
+      >
+        <For each={locales}>
+          {(loc) => (
+            <button
+              class={cn(
+                "flex items-center whitespace-nowrap rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover",
+                useLocale() === loc && "bg-active-item font-medium text-foreground",
+              )}
+              type="button"
+              onClick={() => {
+                switchLocale(loc);
+                setOpen(false);
+              }}
+            >
+              {localeNames[loc]}
+            </button>
+          )}
+        </For>
+      </PopoverContent>
+    </Popover>
   );
 }
 

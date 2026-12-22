@@ -1,4 +1,6 @@
 import { render } from "@solidjs/web";
+import { popover } from "@ui-sdk/core/popover";
+import { mount } from "@ui-sdk/core/testing";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -9,6 +11,26 @@ import {
 } from "~/components/ui/popover";
 import { Select } from "./select";
 import { Tooltip } from "./tooltip";
+
+if (!HTMLElement.prototype.showPopover) {
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+  HTMLElement.prototype.hidePopover = function (this: HTMLElement) {
+    this.removeAttribute("popover");
+  };
+}
+Element.prototype.scrollIntoView ??= function () {};
+Element.prototype.getAnimations ??= function () { return []; };
+Element.prototype.checkVisibility ??= function () { return true; };
+Element.prototype.getClientRects = () => [] as unknown as DOMRectList;
+document.elementFromPoint = () => null;
+document.elementsFromPoint = () => [];
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const settle = async () => {
@@ -249,6 +271,56 @@ describe("tooltip content contract", () => {
     expect(
       document.querySelector('[role="tooltip"]:not([hidden])')?.textContent,
     ).toContain("Help");
+    dispose();
+  });
+});
+
+describe("popover focus after an outside press", () => {
+  function mountFocusPopover() {
+    const [open, setOpen] = createSignal(false);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <div>
+          <Popover open={open()} onOpenChange={setOpen}>
+            <PopoverTrigger data-testid="focus-anchor">anchor</PopoverTrigger>
+            <PopoverContent>
+              <button data-testid="focus-inside" type="button">inside</button>
+            </PopoverContent>
+          </Popover>
+          <button data-testid="focus-outside" type="button">outside</button>
+        </div>
+      ),
+      host,
+    );
+    return { dispose, host };
+  }
+
+  it("returns focus to the anchor when the outside target leaves it on the body", async () => {
+    const view = mount(popover, {}, `<root><trigger>Open</trigger><content><button>Inside</button></content></root>`);
+    await view.click(view.part("trigger")!);
+    const inside = view.part("content")!.querySelector("button")!;
+    inside.focus();
+    const outside = document.createElement("div");
+    document.body.appendChild(outside);
+    await view.click(outside);
+    expect(document.activeElement).toBe(view.part("trigger"));
+    view.unmount();
+  });
+
+  it("does not steal focus from an external focusable control", async () => {
+    const { dispose } = mountFocusPopover();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-testid="focus-anchor"]')!.click();
+    await settle();
+    const inside = document.querySelector<HTMLButtonElement>('[data-testid="focus-inside"]')!;
+    const outside = document.querySelector<HTMLButtonElement>('[data-testid="focus-outside"]')!;
+    inside.focus();
+    outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    outside.focus();
+    await settle();
+    expect(document.activeElement).toBe(outside);
     dispose();
   });
 });

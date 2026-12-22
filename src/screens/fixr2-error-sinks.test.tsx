@@ -209,6 +209,11 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= function () {};
+HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
+HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
+Element.prototype.checkVisibility ??= function () { return true; };
+(Document.prototype as unknown as { elementsFromPoint?: unknown }).elementsFromPoint ??= function () { return []; };
 globalThis.IntersectionObserver ??= class {
   observe() {}
   unobserve() {}
@@ -268,7 +273,7 @@ function expectAlertLocalized(): void {
 }
 
 function buttonByExactText(label: string, root: ParentNode = document): HTMLElement {
-  const button = Array.from(root.querySelectorAll("button")).find(
+  const button = Array.from(root.querySelectorAll<HTMLElement>("button, [role=\"menuitem\"]")).find(
     (element) => element.textContent?.trim() === label,
   );
   expect(button, `botão ${label}`).toBeTruthy();
