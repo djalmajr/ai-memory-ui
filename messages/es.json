@@ -725,7 +725,6 @@
   "ws_handoff_title": "Continúa donde lo dejaste",
   "ws_metrics": "Métricas",
   "ws_health_title": "Salud de la memoria",
-  "ws_recent_docs": "Documentos recientes",
   "login_password_hint": "Mínimo de 12 caracteres.",
   "config_storage": "Almacenamiento",
   "config_disk_free": "Libre en disco",

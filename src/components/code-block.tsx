@@ -1,6 +1,7 @@
 import { For, Show, createSignal } from "solid-js";
 
 import { useCopyFeedback } from "~/components/copy-button";
+import { Button } from "~/components/ui/button";
 import { Check, Copy } from "~/components/icons";
 import { cn } from "~/lib/utils";
 
@@ -46,42 +47,44 @@ export function CodeBlock(props: {
           <div class="flex items-center gap-1" role="tablist">
             <For each={props.snippets}>
               {(snippet) => (
-                <button
+                <Button
                   aria-selected={active()?.id === snippet.id ? "true" : "false"}
                   class={cn(
-                    "px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                    "h-auto justify-center rounded-none border-0 px-2 py-1.5 font-normal whitespace-normal text-xs text-muted-foreground outline-none transition-colors hover:bg-transparent dark:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                     active()?.id === snippet.id &&
                       "font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4",
                   )}
+                  variant="ghost"
                   onClick={() => setActiveId(snippet.id)}
                   role="tab"
                   type="button"
                 >
                   {snippet.label}
-                </button>
+                </Button>
               )}
             </For>
           </div>
         </Show>
-        <button
+        <Button
           aria-label={
             feedback.state() === "copied" ? props.copiedLabel : props.copyLabel
           }
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          class="h-auto shrink-0 justify-center rounded-md border-0 px-2 py-1.5 font-normal whitespace-normal text-xs text-muted-foreground outline-none transition-colors hover:bg-transparent dark:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          variant="ghost"
           onClick={() => void copy()}
           type="button"
         >
           <Show
             fallback={
               <>
-                <Copy size={14} /> {props.copyLabel}
+                <Copy class="size-3.5" size={14} /> {props.copyLabel}
               </>
             }
             when={feedback.state() === "copied"}
           >
-            <Check size={14} /> {props.copiedLabel}
+            <Check class="size-3.5" size={14} /> {props.copiedLabel}
           </Show>
-        </button>
+        </Button>
       </div>
       <Show when={feedback.state() === "failed"}>
         <p class="border-t border-hairline px-3 py-1.5 text-xs text-destructive" role="alert">

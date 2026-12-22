@@ -10,7 +10,7 @@ import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
 import { Tooltip } from "~/components/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/table";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "~/components/ui/table";
 import { TablePager } from "~/components/table-pager";
 import { t } from "~/lib/i18n";
 import { DEFAULT_PAGE_SIZE, normalizePageSize, pageSlice, type PageSize } from "~/lib/pagination";
@@ -179,9 +179,10 @@ function FacetFilter(props: {
             {(option) => {
               const on = () => props.selected.includes(option.value);
               return (
-                <button
-                  class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+                <Button
+                  class="flex h-auto w-full items-center justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal whitespace-normal hover:bg-accent dark:hover:bg-accent"
                   type="button"
+                  variant="ghost"
                   onClick={() => toggle(option.value)}
                 >
                   <span
@@ -191,11 +192,11 @@ function FacetFilter(props: {
                     )}
                   >
                     <Show when={on()}>
-                      <Check size={12} />
+                      <Check class="size-3" />
                     </Show>
                   </span>
                   <span class="truncate">{option.label}</span>
-                </button>
+                </Button>
               );
             }}
           </For>
@@ -229,9 +230,10 @@ function ChoiceFilter(props: GridFilter) {
           <ScrollArea class="max-h-72 p-1">
           <For each={props.options}>
             {(option) => (
-              <button
-                class="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
+              <Button
+                class="flex h-auto w-full items-center justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal whitespace-normal hover:bg-accent dark:hover:bg-accent"
                 type="button"
+                variant="ghost"
                 onClick={() => {
                   props.onChange(option.value);
                   setOpen(false);
@@ -244,11 +246,11 @@ function ChoiceFilter(props: GridFilter) {
                   )}
                 >
                   <Show when={option.value === props.value}>
-                    <Check size={12} />
+                    <Check class="size-3" />
                   </Show>
                 </span>
                 {option.label}
-              </button>
+              </Button>
             )}
           </For>
           </ScrollArea>
@@ -731,14 +733,16 @@ export function DataGrid<T>(props: {
                           if (element) dragEntity.element = element;
                         }}
                       >
-                        <button
+                        <Button
                           aria-label={t(() => m.table_sort_drag({ column: columnLabel(criterion.id) }))}
-                          class="flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                          class="flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing dark:hover:bg-accent"
                           data-sort-handle={criterion.id}
                           ref={(element) => {
                             if (element) dragEntity.handle = element;
                           }}
+                          size="icon"
                           type="button"
+                          variant="ghost"
                           onKeyDown={(event) => {
                             if (event.key === "ArrowUp") {
                               event.preventDefault();
@@ -749,8 +753,8 @@ export function DataGrid<T>(props: {
                             }
                           }}
                         >
-                          <GripVertical />
-                        </button>
+                          <GripVertical class="size-6" />
+                        </Button>
                         <Select
                           class="w-40"
                           options={sortable()
@@ -830,16 +834,17 @@ export function DataGrid<T>(props: {
                     // escondida (fica marcada e desabilitada).
                     const locked = () => visible() && visibleHideable().length === 1;
                     return (
-                      <button
-                        class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+                      <Button
+                        class="flex h-auto w-full items-center justify-start gap-2 rounded-sm border-0 px-2 py-1.5 text-left text-sm font-normal whitespace-normal outline-none hover:bg-muted dark:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
                         data-checked={visible() ? "" : undefined}
                         disabled={locked()}
                         type="button"
+                        variant="ghost"
                         onClick={() => setHidden((current) => ({ ...current, [column.id]: visible() }))}
                       >
                         <span class="truncate">{column.label}</span>
                         <Check class={cn("ml-auto", visible() ? "opacity-100" : "opacity-0")} size={16} />
-                      </button>
+                      </Button>
                     );
                   }}
                 </For>
@@ -860,7 +865,10 @@ export function DataGrid<T>(props: {
                     return index === -1 ? undefined : sort()[index];
                   };
                   return (
-                    <TableHead class={cn(column.class, "font-sans")}>
+                    <TableHead
+                      class={cn(column.class, "font-sans")}
+                      aria-sort={!column.sortValue ? undefined : criterion()?.desc ? "descending" : criterion() ? "ascending" : "none"}
+                    >
                       <Show
                         when={column.sortValue}
                         fallback={
@@ -873,10 +881,11 @@ export function DataGrid<T>(props: {
                             )
                         }
                       >
-                        <button
-                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md px-2 hover:bg-accent"
+                        <Button
+                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border-0 px-2 text-[length:inherit] hover:bg-accent dark:hover:bg-accent [&_svg]:size-3.5!"
                           title={column.label}
                           type="button"
+                          variant="ghost"
                           onClick={(event) => {
                             if (event.shiftKey) shiftCycleColumnSort(column.id);
                             else cycleColumnSort(column.id);
@@ -901,7 +910,7 @@ export function DataGrid<T>(props: {
                           >
                             <ChevronDown class="text-muted-foreground" size={14} />
                           </Show>
-                        </button>
+                        </Button>
                       </Show>
                     </TableHead>
                   );

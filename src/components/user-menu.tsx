@@ -27,9 +27,16 @@ export function LanguageSwitcher() {
     <Popover open={open()} onOpenChange={setOpen}>
       <PopoverTrigger
         aria-label={t(() => m.language_switcher_aria())}
-        class="grid size-9 place-items-center rounded-md text-xs font-semibold tracking-wide outline-none transition hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         data-testid="language-switcher"
-        type="button"
+        render={(part) => (
+          <Button
+            {...part}
+            type="button"
+            variant="ghost"
+            size="icon"
+            class="size-9 rounded-md text-xs font-semibold tracking-wide aria-expanded:not-hover:bg-transparent dark:hover:bg-muted"
+          />
+        )}
       >
         {localeCodes[useLocale()]}
       </PopoverTrigger>
@@ -41,19 +48,21 @@ export function LanguageSwitcher() {
       >
         <For each={locales}>
           {(loc) => (
-            <button
+            <Button
               class={cn(
-                "flex items-center whitespace-nowrap rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover",
+                "flex h-auto w-full items-center justify-start whitespace-nowrap rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal hover:bg-hover dark:hover:bg-hover",
                 useLocale() === loc && "bg-active-item font-medium text-foreground",
               )}
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 switchLocale(loc);
                 setOpen(false);
               }}
             >
               {localeNames[loc]}
-            </button>
+            </Button>
           )}
         </For>
       </PopoverContent>

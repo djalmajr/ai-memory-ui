@@ -140,7 +140,6 @@ build de fixtures deixa o auth síncrono, sem fetch de boot cruzando a
 observação do settle):
 
 ```bash
-NODE_ENV=development VITE_FIXTURES=1 npx tear test src/components/workspace-cascader.tear.tsx --runs 20
 NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/compact-job.tear.tsx --runs 20
 NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/access.tear.tsx --runs 20
 NODE_ENV=development VITE_FIXTURES=1 npx tear test src/screens/my-sessions.tear.tsx --runs 20
@@ -155,9 +154,9 @@ Cada corrida confirmada no código tem o token da semente fixado no cabeçalho
 do arquivo de teste (reprodução determinística com
 `npx tear test <arquivo> --test <id> --replay <token>`); os defeitos
 plantados que provam que cada teste morde estão documentados ali também.
-As quatro corridas confirmadas em 17/12 (`popover-outside-pointerdown-focus-lost`,
-`cascader-stale-debounce-after-pick`, `access-double-revoke-same-tick` e
-`my-sessions-double-purge-same-tick`) foram corrigidas em `src/`: os tokens
+Três das corridas confirmadas em 17/12 (`popover-outside-pointerdown-focus-lost`,
+`access-double-revoke-same-tick` e `my-sessions-double-purge-same-tick`) foram
+corrigidas em `src/`; a quarta saiu com o seletor de projeto antigo. Os tokens
 continuam fixados e agora passam no replay (`--masks run`); nenhum teste usa
 mais `knownBug`. Cada correção tem também um teste Vitest ao lado (menos o
 popover, cuja corrida exige o foco real do Chromium — o Tear a cobre).

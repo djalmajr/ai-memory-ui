@@ -118,6 +118,16 @@ describe("command palette with ui-sdk", () => {
     dispose();
   });
 
+  it("marks the submitted snippet in the result path", async () => {
+    const { dispose } = await mountPalette({
+      results: [hit({ path: "notes/needle.md" })],
+      submitted: "needle",
+    });
+    const mark = document.querySelector("mark");
+    expect(mark?.textContent).toBe("needle");
+    dispose();
+  });
+
   it("keeps repeated titles and paths as distinct commands", async () => {
     const first = hit({ title: "Same", path: "same.md", project: "project-a" });
     const second = hit({ title: "Same", path: "same.md", project: "project-b" });
@@ -226,6 +236,45 @@ describe("command palette with ui-sdk", () => {
     await settle();
     expect(onClose).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="command-palette"]')).not.toBeNull();
+    dispose();
+  });
+
+  it("keeps the palette open when Safari reports a composing Escape only by its key code", async () => {
+    const { dispose, onClose } = await mountPalette();
+    input().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, keyCode: 229 }),
+    );
+    await settle();
+    expect(onClose).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("closes only the scope popover when Escape comes from the search field", async () => {
+    const { dispose, onClose } = await mountPalette();
+    document.querySelector<HTMLButtonElement>('[data-testid="search-scope-cascader"]')!.click();
+    await settle();
+    expect(document.querySelector('[data-testid="search-scope-cascader-content"]')).not.toBeNull();
+    key(input(), "Escape");
+    await settle();
+    expect(document.querySelector('[data-testid="search-scope-cascader-content"]')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("stops at the first and at the last result instead of wrapping around", async () => {
+    const onSelect = vi.fn();
+    const first = hit({ path: "first.md", title: "First" });
+    const second = hit({ path: "second.md", title: "Second" });
+    const { dispose } = await mountPalette({ onSelect, results: [first, second] });
+    key(input(), "ArrowUp");
+    await settle();
+    key(input(), "Enter");
+    expect(onSelect).toHaveBeenLastCalledWith(first);
+    key(input(), "ArrowDown");
+    key(input(), "ArrowDown");
+    await settle();
+    key(input(), "Enter");
+    expect(onSelect).toHaveBeenLastCalledWith(second);
     dispose();
   });
 

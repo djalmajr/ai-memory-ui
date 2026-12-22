@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Frontmatter } from "~/components/page-reader";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 
-// Fatia B2, grupo foco (r4-F4, r2-F1): o `<summary>` do Frontmatter e o
+// Fatia B2, grupo foco (r4-F4, r2-F1): o gatilho do Frontmatter e o
 // painel de abas ganham anel `focus-visible` (tokens do DESIGN.md — `ring`).
 // O painel só é parada de foco (tabindex) quando não há nada focável dentro;
 // com controle dentro, o tabindex sai (a parada invisível competia com o Tab
@@ -26,13 +26,14 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("scope-page-reader: o anel de foco aparece pelo focus-visible no summary e no painel de abas", () => {
-  it("o <summary> do Frontmatter tem anel focus-visible (r4-F4)", async () => {
+describe("scope-page-reader: o anel de foco aparece pelo focus-visible no gatilho e no painel de abas", () => {
+  it("o gatilho do Frontmatter tem anel focus-visible (r4-F4)", async () => {
     const dispose = await mount(() => <Frontmatter frontmatter={{ tags: ["alpha"] }} />);
-    const summary = document.querySelector("details[data-testid=frontmatter] > summary");
-    expect(summary).not.toBeNull();
-    expect(summary?.className).toContain("focus-visible:ring-2");
-    expect(summary?.className).toContain("focus-visible:ring-ring");
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="frontmatter"] button');
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger?.className).toContain("focus-visible:ring-2");
+    expect(trigger?.className).toContain("focus-visible:ring-ring");
     dispose();
   });
 

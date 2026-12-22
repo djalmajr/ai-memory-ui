@@ -683,6 +683,23 @@ describe("DataGrid: ordenação por várias colunas", () => {
     dispose();
   });
 
+  it("cabeçalho anuncia aria-sort em todos os estados", async () => {
+    const { dispose, host } = mountSortGrid();
+    await tick();
+    const head = () => host.querySelector("th")!;
+    expect(head().getAttribute("aria-sort")).toBe("none");
+    headerButton(host, "Name").click();
+    await tick();
+    expect(head().getAttribute("aria-sort")).toBe("ascending");
+    headerButton(host, "Name").click();
+    await tick();
+    expect(head().getAttribute("aria-sort")).toBe("descending");
+    headerButton(host, "Name").click();
+    await tick();
+    expect(head().getAttribute("aria-sort")).toBe("none");
+    dispose();
+  });
+
   it("clique simples troca a ordenação para só a coluna (cicla asc → desc → sem)", async () => {
     const { dispose, host } = mountSortGrid();
     await tick();
