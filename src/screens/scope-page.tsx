@@ -215,13 +215,13 @@ export function ScopePageScreen(props: {
                     align="end"
                     sideOffset={4}
                     finalFocus={restoreOpen() || deleteOpen() ? "none" : menuTrigger}
-                    class="w-44 gap-0.5 p-1"
+                    class="flex w-44 flex-col gap-0.5 p-1"
                   >
-                    <DropdownMenuItem value="restore">
+                    <DropdownMenuItem class="px-2 py-1.5" value="restore">
                       <History size={16} />
                       {t(() => m.page_restore_menu())}
                     </DropdownMenuItem>
-                    <DropdownMenuItem value="delete" destructive variant="destructive" class="text-destructive hover:bg-destructive/10">
+                    <DropdownMenuItem class="px-2 py-1.5" value="delete" destructive variant="destructive">
                       <Trash2 size={16} />
                       {t(() => m.page_delete())}
                     </DropdownMenuItem>

@@ -2,7 +2,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogOverlay,
   DialogTitle,
 } from "~/components/ui/dialog";
 import {
@@ -56,7 +55,6 @@ export function CommandPalette(props: {
   submitted: string;
   error?: string;
 }) {
-  let inputRef: HTMLInputElement | undefined;
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [activeValue, setActiveValue] = createSignal<string | null>(null);
 
@@ -71,25 +69,11 @@ export function CommandPalette(props: {
   });
 
   createEffect(
-    () => props.open,
-    (open) => {
-      if (open) queueMicrotask(() => inputRef?.focus());
-    },
-  );
-
-  createEffect(
     () => resultItems(),
     (items) => {
       setActiveValue(items[0]?.value ?? null);
     },
   );
-
-  const onPaletteKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || document.querySelector('[data-testid="search-scope-cascader-content"]')) return;
-    event.preventDefault();
-    event.stopPropagation();
-    props.onClose();
-  };
 
   return (
     <Dialog
@@ -98,11 +82,12 @@ export function CommandPalette(props: {
         if (!open) props.onClose();
       }}
     >
-      <DialogOverlay class="bg-black/40 backdrop-blur-sm" />
       <DialogContent
         showCloseButton={false}
+        overlayClass="bg-black/40 backdrop-blur-sm"
+        initialFocus='[data-testid="palette-input"]'
         data-testid="command-palette"
-        class="top-[14vh] flex max-h-[70vh] min-h-0 w-full max-w-2xl translate-y-0 flex-col overflow-hidden rounded-xl border bg-popover p-0 text-popover-foreground shadow-2xl"
+        class="top-[14vh] flex max-h-[70vh] min-h-0 w-full max-w-2xl translate-y-0 sm:max-w-2xl flex-col overflow-hidden rounded-xl border bg-popover p-0 text-popover-foreground shadow-2xl"
       >
         <DialogTitle class="sr-only">{t(() => m.palette_ready_title())}</DialogTitle>
         <DialogDescription class="sr-only">{t(() => m.palette_ready_body())}</DialogDescription>
@@ -129,12 +114,17 @@ export function CommandPalette(props: {
             <Search class="shrink-0 text-muted-foreground" size={18} />
             <CommandInput
               bare
-              ref={inputRef}
               aria-label={t(() => m.search_input_aria())}
               class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               data-testid="palette-input"
-              onKeyDown={onPaletteKeyDown}
               placeholder={t(() => m.search_placeholder())}
+              onKeyDown={(event) => {
+                // Por padrão, o 1º Esc só limparia o texto; aqui ele fecha.
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                props.onClose();
+              }}
             />
             <Show when={props.query.length > 0}>
               <button

@@ -163,7 +163,7 @@ function UserRowActions(props: {
             <Ellipsis />
           </DropdownMenuTrigger>
         </Tooltip>
-        <DropdownMenuContent side="bottom" align="end" sideOffset={4} class="w-48 gap-0.5 p-1">
+        <DropdownMenuContent side="bottom" align="end" sideOffset={4} class="flex w-48 flex-col gap-0.5 p-1">
           <DropdownMenuItem value="reset">
             <KeyRound />
             {t(() => m.users_action_reset_password())}
@@ -179,11 +179,11 @@ function UserRowActions(props: {
           <Show when={!props.disabled}>
             <Tooltip class="flex w-full" content={props.lastRoot ? t(() => m.users_last_root_protected()) : undefined}>
               <DropdownMenuItem
+                class="w-full"
                 value="disable"
                 destructive
                 variant="destructive"
                 disabled={props.lastRoot}
-                class="text-destructive hover:bg-destructive/10"
               >
                 <Ban />
                 {t(() => m.users_action_disable())}
@@ -196,7 +196,7 @@ function UserRowActions(props: {
               {t(() => m.users_action_enable())}
             </DropdownMenuItem>
             <Show when={canManageUsers(tier())}>
-              <DropdownMenuItem value="delete" destructive variant="destructive" class="text-destructive hover:bg-destructive/10">
+              <DropdownMenuItem value="delete" destructive variant="destructive">
                 <Trash2 />
                 {t(() => m.users_delete_action())}
               </DropdownMenuItem>

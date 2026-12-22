@@ -212,6 +212,12 @@ describe("command palette with ui-sdk", () => {
     failed.dispose();
   });
 
+  it("opens with the focus in the search field, not in the scope button", async () => {
+    const { dispose } = await mountPalette();
+    expect(document.activeElement).toBe(input());
+    dispose();
+  });
+
   it("closes only the scope popover on the first Escape", async () => {
     const { dispose, onClose } = await mountPalette();
     const trigger = document.querySelector<HTMLButtonElement>('[data-testid="search-scope-cascader"]')!;

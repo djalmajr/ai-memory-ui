@@ -362,11 +362,11 @@ export function UserMenu() {
                 <span class="truncate text-xs text-muted-foreground">{t(() => roleLabel(tier()))}</span>
               </span>
             </div>
-            <DropdownMenuItem value="password">
+            <DropdownMenuItem class="gap-2 px-2 py-1.5" value="password">
               <KeyRound class="shrink-0 text-muted-foreground" size={15} />
               <span class="truncate">{t(() => m.nav_change_password())}</span>
             </DropdownMenuItem>
-            <DropdownMenuItem value="signout">
+            <DropdownMenuItem class="gap-2 px-2 py-1.5" value="signout">
               <LogOut class="shrink-0 text-muted-foreground" size={15} />
               <span class="truncate">{t(() => m.user_menu_signout())}</span>
             </DropdownMenuItem>
