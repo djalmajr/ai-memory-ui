@@ -100,10 +100,6 @@
   [data-slot="scroll-area-scrollbar"] {
     transition: opacity 150ms;
   }
-  [data-slot="scroll-area-scrollbar"][data-state="hidden"] {
-    opacity: 0;
-    pointer-events: none;
-  }
 
   /* Code blocks (highlight.js) + inline code — tematizados light/dark.
      O scroll horizontal fica no ScrollArea que envolve `pre`/`table`. */

@@ -1,6 +1,5 @@
 import type { ComponentProps } from "@solidjs/web"
 import * as ScrollAreaPrimitive from "@ui-sdk/solid/scroll-area"
-import { omit } from "solid-js"
 
 import { cn } from "~/lib/utils"
 
@@ -32,25 +31,9 @@ export function ScrollAreaViewport(
     <ScrollAreaPrimitive.ScrollAreaViewport
       {...props}
       class={cn(
-        "size-full rounded-[inherit] outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        "size-full overflow-auto overscroll-contain rounded-[inherit] outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
         props.class
       )}
-    />
-  )
-}
-
-export function ScrollAreaContent(
-  props: Omit<
-    ComponentProps<typeof ScrollAreaPrimitive.ScrollAreaContent>,
-    "class"
-  > & {
-    class?: string
-  }
-) {
-  return (
-    <ScrollAreaPrimitive.ScrollAreaContent
-      {...props}
-      class={cn("min-w-0", props.class)}
     />
   )
 }
@@ -67,7 +50,7 @@ export function ScrollBar(
     <ScrollAreaPrimitive.ScrollAreaScrollbar
       {...props}
       class={cn(
-        "data-[orientation=horizontal]:h-2.5 data-[orientation=horizontal]:flex-col data-[orientation=horizontal]:border-t data-[orientation=horizontal]:border-t-transparent data-[orientation=vertical]:h-full data-[orientation=vertical]:w-2.5 data-[orientation=vertical]:border-l data-[orientation=vertical]:border-l-transparent absolute flex touch-none p-px select-none data-[orientation=horizontal]:inset-x-0 data-[orientation=horizontal]:bottom-0 data-[orientation=horizontal]:h-2.5 data-[orientation=vertical]:inset-y-0 data-[orientation=vertical]:end-0 data-[orientation=vertical]:w-2.5",
+        "absolute z-10 flex touch-none select-none p-0.5 opacity-0 pointer-events-none data-[visible]:opacity-100 data-[visible]:pointer-events-auto data-[orientation=horizontal]:inset-x-0 data-[orientation=horizontal]:bottom-0 data-[orientation=horizontal]:h-2.5 data-[orientation=horizontal]:flex-col data-[orientation=vertical]:inset-y-0 data-[orientation=vertical]:end-0 data-[orientation=vertical]:h-full data-[orientation=vertical]:w-2.5",
         props.class
       )}
     >
@@ -88,22 +71,25 @@ export function ScrollAreaThumb(
     <ScrollAreaPrimitive.ScrollAreaThumb
       {...props}
       class={cn(
-        "rounded-full relative flex-1 rounded-full bg-border",
+        "rounded-full relative flex-1 bg-border",
         props.class
       )}
     />
   )
 }
 
-export function ScrollArea(props: ComponentProps<typeof ScrollAreaRoot>) {
-  const rest = omit(props, "children")
+export function ScrollAreaCorner(
+  props: Omit<
+    ComponentProps<typeof ScrollAreaPrimitive.ScrollAreaCorner>,
+    "class"
+  > & {
+    class?: string
+  }
+) {
   return (
-    <ScrollAreaRoot {...rest}>
-      <ScrollAreaViewport>
-        <ScrollAreaContent>{props.children}</ScrollAreaContent>
-      </ScrollAreaViewport>
-      <ScrollBar />
-      <ScrollAreaPrimitive.ScrollAreaCorner />
-    </ScrollAreaRoot>
+    <ScrollAreaPrimitive.ScrollAreaCorner
+      {...props}
+      class={cn("absolute right-0 bottom-0 z-10 size-2.5", props.class)}
+    />
   )
 }

@@ -87,7 +87,7 @@ const columns = [
   },
 ];
 
-function mountGrid(props: { busy?: boolean; persistKey?: string } = {}) {
+function mountGrid(props: { busy?: boolean; persistKey?: string; scrollClass?: string } = {}) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const dispose = render(
@@ -98,6 +98,7 @@ function mountGrid(props: { busy?: boolean; persistKey?: string } = {}) {
         empty="EMPTY"
         items={items}
         persistKey={props.persistKey}
+        scrollClass={props.scrollClass}
       />
     ),
     host,
@@ -317,6 +318,16 @@ describe("DataGrid: a visão persiste sob persistKey (sessionStorage)", () => {
     await flush();
     expect(firstRowText(host)).toContain("alpha");
 
+    dispose();
+  });
+});
+
+describe("DataGrid: scrollClass alcanza o viewport", () => {
+  it("a classe de altura chega ao elemento que rola", async () => {
+    const { dispose, host } = mountGrid({ scrollClass: "max-h-40" });
+    await flush();
+    const viewport = host.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    expect(viewport.className).toContain("max-h-40");
     dispose();
   });
 });
