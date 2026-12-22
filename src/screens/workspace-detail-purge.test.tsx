@@ -129,11 +129,11 @@ describe("WorkspaceDetailScreen: purga envia o Forçar marcado", () => {
 
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    const force = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const force = dialog.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
     expect(force).not.toBeNull();
     force.click();
     await tick();
-    expect(force.checked).toBe(true);
+    expect(force.getAttribute("aria-checked")).toBe("true");
 
     const confirm = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button")).find((b) =>
       /Confirmar|Confirm/.test(b.textContent ?? ""),

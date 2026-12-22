@@ -165,8 +165,8 @@ function rowById(id: string, host: HTMLElement): HTMLElement {
   return row!;
 }
 
-function includeOpenCheckbox(host: HTMLElement): HTMLInputElement {
-  const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+function includeOpenCheckbox(host: HTMLElement): HTMLButtonElement {
+  const input = host.querySelector<HTMLButtonElement>('[role="checkbox"]');
   expect(input, "checkbox incluir abertas").toBeTruthy();
   return input!;
 }

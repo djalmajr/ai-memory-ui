@@ -400,7 +400,7 @@ describe("scope/scope-sessions-include-open: trocar o controle da barra mantém 
     expect(rowCount(host), "busca filtra").toBe(1);
 
     // O controle da barra que muda a queryKey (r3-F4/r5-F7/F9/F10/r6b-F1/F2).
-    const includeOpen = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    const includeOpen = host.querySelector<HTMLButtonElement>('[role="checkbox"]');
     expect(includeOpen, "caixa incluir abertas").toBeTruthy();
     includeOpen!.click();
     await flush();

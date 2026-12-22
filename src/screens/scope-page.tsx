@@ -4,18 +4,18 @@ import { Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
 import { Show, createSignal, onSettled, untrack } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { exclusive } from "~/lib/exclusive";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
 import { stripFrontmatter } from "~/components/markdown";
 import { PagePathBreadcrumb, PageReader, type RelatedTarget } from "~/components/page-reader";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";
 import { EngineError } from "~/components/engine-error";
@@ -468,7 +468,7 @@ function PageEditor(props: {
           <Input
             class="font-mono"
             value={path()}
-            onInput={(event) => setPath(event.currentTarget.value)}
+            onValueChange={(value) => setPath(value)}
           />
         </label>
       </Show>

@@ -13,7 +13,7 @@ import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 
 import { Ban, CornerDownLeft, Loader2, Trash2, X } from "~/components/icons";
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { trapTabFocus } from "~/components/confirm-dialog";
 import { Tooltip } from "~/components/tooltip";

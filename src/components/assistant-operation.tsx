@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { ApiError } from "~/lib/api";

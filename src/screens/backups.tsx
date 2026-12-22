@@ -1,12 +1,12 @@
 import { useQuery } from "~/lib/query";
 import { Show, createSignal, onSettled } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { HelpPopover } from "~/components/help-popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { adminBackup, adminCheckpoints } from "~/lib/admin-api";
 import { engineErrorText } from "~/lib/engine-errors";
 import { canAdminWrite, tier } from "~/lib/auth";

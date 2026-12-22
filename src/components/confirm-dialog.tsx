@@ -1,7 +1,7 @@
 import { Portal } from "@solidjs/web";
 import { Show, onSettled } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 

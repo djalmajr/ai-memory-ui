@@ -194,7 +194,7 @@ describe("server-ops: duplo clique no mesmo tick (revisão F4)", () => {
 
     // Com o Dry-run ligado (padrão) o Run direto não abre diálogo; desliga
     // para exercitar o fluxo do ConfirmDialog (`Promise.resolve(runReorg())`).
-    const checkbox = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')).find(
+    const checkbox = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="checkbox"]')).find(
       (input) => input.closest("section")?.querySelector("h2")?.textContent?.trim() === "Reorg",
     );
     expect(checkbox, "checkbox de dry-run do reorg").toBeDefined();

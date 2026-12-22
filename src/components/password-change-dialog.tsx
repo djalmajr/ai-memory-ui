@@ -1,7 +1,7 @@
 import { Portal } from "@solidjs/web";
 import { Show, createEffect, createSignal, onSettled } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { CheckCircle2, X } from "~/components/icons";
 import { PasswordChangeForm } from "~/components/password-change-form";
 import { t } from "~/lib/i18n";

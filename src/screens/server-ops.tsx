@@ -3,15 +3,15 @@ import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
-import { Checkbox } from "~/components/checkbox";
+import { Checkbox } from "~/components/ui/checkbox";
 import { DataGrid } from "~/components/data-grid";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { adminBackup, adminCheckpoints, adminCommit, adminExportOkf, adminProjects, adminReorg } from "~/lib/admin-api";
 import type { Checkpoint, CommitResult } from "~/lib/admin-types";
 import { engineErrorText } from "~/lib/engine-errors";
@@ -311,7 +311,7 @@ export function ServerOpsScreen() {
             disabled={commitPending()}
             placeholder={t(() => m.ops_commit_placeholder())}
             value={commitMessage()}
-            onInput={(event) => setCommitMessage(event.currentTarget.value)}
+            onValueChange={(value) => setCommitMessage(value)}
           />
           <Show when={commitError()}>
             {(message) => (
@@ -344,7 +344,7 @@ export function ServerOpsScreen() {
           }}
         >
           <label class="flex items-center gap-2 text-sm">
-            <Checkbox checked={dryRun()} onChange={(checked) => setDryRun(checked)} />
+            <Checkbox checked={dryRun()} onCheckedChange={(checked) => setDryRun(checked === true)} />
             <span>{t(() => m.ops_reorg_dry_run())}</span>
           </label>
           <p class="text-xs text-muted-foreground">{t(() => m.ops_reorg_workspace_note())}</p>

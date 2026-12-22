@@ -2,16 +2,17 @@ import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
 import { Show, createEffect, createSignal } from "solid-js";
 
-import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { DataGrid, type GridOption } from "~/components/data-grid";
 import { Mail, X } from "~/components/icons";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
+import { Textarea } from "~/components/ui/textarea";
 import { ScrollArea } from "~/components/scroll-area";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { Tooltip } from "~/components/tooltip";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import {
   adminCancelMessage,
   adminMessages,
@@ -209,20 +210,20 @@ export function ScopeMessagesScreen(props: {
             <Input
               placeholder={t(() => m.messages_to_workspace())}
               value={toWorkspace()}
-              onInput={(event) => setToWorkspace(event.currentTarget.value)}
+              onValueChange={(value) => setToWorkspace(value)}
             />
             <Input
               placeholder={t(() => m.messages_to_project())}
               value={toProject()}
-              onInput={(event) => setToProject(event.currentTarget.value)}
+              onValueChange={(value) => setToProject(value)}
             />
             <Input
               placeholder={t(() => m.messages_subject())}
               value={subject()}
-              onInput={(event) => setSubject(event.currentTarget.value)}
+              onValueChange={(value) => setSubject(value)}
             />
           </div>
-          <textarea
+          <Textarea
             class="min-h-24 rounded-lg border border-input bg-transparent p-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
             placeholder={t(() => m.messages_body())}
             value={body()}

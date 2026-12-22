@@ -4,10 +4,10 @@ import type { Core, CytoscapeOptions, ElementDefinition, StylesheetJsonBlock } f
 import { CircleHelp, Scan, ZoomIn, ZoomOut } from "~/components/icons";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
-import { Button, buttonVariants } from "~/components/button";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
 import { Tooltip } from "~/components/tooltip";
 import { EmptyState } from "~/components/ui-bits";

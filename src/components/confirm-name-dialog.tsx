@@ -1,9 +1,9 @@
 import { Show, createSignal, onSettled } from "solid-js";
 import { Portal } from "@solidjs/web";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { trapTabFocus } from "~/components/confirm-dialog";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { engineErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
@@ -94,7 +94,7 @@ export function ConfirmNameDialog(props: {
                 ref={inputRef}
                 autocomplete="off"
                 value={typed()}
-                onInput={(event) => setTyped(event.currentTarget.value)}
+                onValueChange={(value) => setTyped(value)}
               />
             </label>
             <Show when={error()}>

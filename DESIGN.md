@@ -252,7 +252,7 @@ Overlay (`ConfirmDialog`, popover, menu) usa a superfície do primitivo. Não se
 
 ## Components
 
-Primitivos em `src/components`. Não recriar Button, checkbox, select, dialog.
+Primitivos em `src/components/ui`, instalados com `npx solidui-cli@1.0.2 add <nome>`. A camada `@ui-sdk` é beta com versão fixa. Não recriar Button, checkbox, select, dialog.
 
 ### Header
 

@@ -10,7 +10,7 @@ import StarterKit from "@tiptap/starter-kit";
 import type { JSX } from "@solidjs/web";
 import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
 import { ScrollArea } from "~/components/scroll-area";
 import { Tooltip } from "~/components/tooltip";

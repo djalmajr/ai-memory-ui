@@ -3,18 +3,18 @@ import { exclusive, exclusiveBy } from "~/lib/exclusive";
 import { Show, Switch, Match, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { Ban, Check, CircleHelp, Clock, Ellipsis, KeyRound, Pencil, RefreshCw, Trash2 } from "~/components/icons";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { DataGrid } from "~/components/data-grid";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import {
   adminCreateUser,
@@ -860,8 +860,8 @@ function CreateUserDialog(props: {
             autocomplete="off"
             class={cn(duplicate() && "border-destructive")}
             value={username()}
-            onInput={(event) => {
-              setUsername(event.currentTarget.value);
+            onValueChange={(value) => {
+              setUsername(value);
               setDuplicate(false);
             }}
           />
@@ -878,7 +878,7 @@ function CreateUserDialog(props: {
           <Input
             autocomplete="off"
             value={name()}
-            onInput={(event) => setName(event.currentTarget.value)}
+            onValueChange={(value) => setName(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">
@@ -889,7 +889,7 @@ function CreateUserDialog(props: {
             type="email"
             autocomplete="off"
             value={email()}
-            onInput={(event) => setEmail(event.currentTarget.value)}
+            onValueChange={(value) => setEmail(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">
@@ -967,7 +967,7 @@ function EditUserDialog(props: {
           <Input
             autocomplete="off"
             value={name()}
-            onInput={(event) => setName(event.currentTarget.value)}
+            onValueChange={(value) => setName(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">
@@ -978,7 +978,7 @@ function EditUserDialog(props: {
             type="email"
             autocomplete="off"
             value={email()}
-            onInput={(event) => setEmail(event.currentTarget.value)}
+            onValueChange={(value) => setEmail(value)}
           />
         </label>
         <label class="flex flex-col gap-1.5">

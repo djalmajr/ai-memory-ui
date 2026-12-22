@@ -2,7 +2,7 @@ import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
-import { Button, buttonVariants } from "~/components/button";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { OffsetPager } from "~/components/table-pager";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
@@ -11,7 +11,7 @@ import { Check, ChevronDown, CircleHelp, Eye, Search, Trash2, X } from "~/compon
 import { Content as PopoverContent, Portal as PopoverPortal, Root as PopoverRoot, Trigger as PopoverTrigger } from "~/components/popover";
 import { ScrollArea } from "~/components/scroll-area";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { engineErrorText } from "~/lib/engine-errors";

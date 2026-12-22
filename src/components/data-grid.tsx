@@ -2,10 +2,10 @@ import type { JSX } from "@solidjs/web";
 import { Accessibility, DragDropManager, Draggable, Feedback, PointerSensor } from "@dnd-kit/dom";
 import { For, Show, createEffect, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 
-import { Badge } from "~/components/badge";
-import { Button, buttonVariants } from "~/components/button";
+import { Badge } from "~/components/ui/badge";
+import { Button, buttonVariants } from "~/components/ui/button";
 import { ArrowDownUp, Check, ChevronDown, ChevronsUpDown, ChevronUp, GripVertical, Loader2, PlusCircle, Settings2, Trash2, X } from "~/components/icons";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { Select } from "~/components/select";
 import { Tooltip } from "~/components/tooltip";
@@ -659,7 +659,7 @@ export function DataGrid<T>(props: {
               class="h-8 w-48 sm:w-56"
               placeholder={props.searchPlaceholder ?? t(() => m.table_search())}
               value={query()}
-              onInput={(event) => changeQuery(event.currentTarget.value)}
+              onValueChange={(value) => changeQuery(value)}
             />
           </Show>
           {props.leading}

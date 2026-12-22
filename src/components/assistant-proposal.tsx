@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { AssistantOperation } from "~/components/assistant-operation";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";

@@ -4,18 +4,18 @@ import { Show, createEffect, createSignal, onSettled } from "solid-js";
 import { Portal } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { ArrowRightLeft, Pencil, Trash2 } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Checkbox } from "~/components/checkbox";
-import { Input } from "~/components/input";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Input } from "~/components/ui/input";
 import { Select } from "~/components/select";
 import { HandoffCard } from "~/components/overview";
 import { Shell } from "~/components/shell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/tabs";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import {
   adminDeleteWorkspace,
@@ -108,7 +108,7 @@ function ConflictSelect(props: { disabled?: boolean; value: ConflictMode; onChan
 function ForceCheck(props: { checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
   return (
     <label class="flex items-center gap-2 text-sm">
-      <Checkbox checked={props.checked} disabled={props.disabled} onChange={props.onChange} />
+      <Checkbox checked={props.checked} disabled={props.disabled} onCheckedChange={(checked) => props.onChange(checked === true)} />
       <span>{t(() => m.workspaces_force())}</span>
     </label>
   );
@@ -483,7 +483,7 @@ export function WorkspaceDetailScreen(props: {
                       {t(() => m.workspaces_rename_to())}
                       <Input
                         disabled={busy()}
-                        onInput={(event) => setProjectTo(event.currentTarget.value)}
+                        onValueChange={(value) => setProjectTo(value)}
                         value={projectTo()}
                       />
                     </label>
@@ -663,7 +663,7 @@ export function WorkspaceDetailScreen(props: {
                   {t(() => m.workspaces_rename_to())}
                   <Input
                     disabled={busy()}
-                    onInput={(event) => setRenameTo(event.currentTarget.value)}
+                    onValueChange={(value) => setRenameTo(value)}
                     value={renameTo()}
                   />
                 </label>

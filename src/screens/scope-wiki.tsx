@@ -2,11 +2,11 @@ import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
 import { Show } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { HelpPopover } from "~/components/help-popover";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { KindBadge } from "~/components/ui-bits";
 import { adminPendingWrites } from "~/lib/admin-api";
 import { listPages } from "~/lib/api";

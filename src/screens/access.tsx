@@ -3,17 +3,17 @@ import { exclusive } from "~/lib/exclusive";
 import { Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { CopyButton } from "~/components/copy-button";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { ConfirmNameDialog } from "~/components/confirm-name-dialog";
 import { DataGrid } from "~/components/data-grid";
 import { CircleHelp, Pencil, RefreshCw, Trash2 } from "~/components/icons";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { Select } from "~/components/select";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import {
   adminApiCredentials,
@@ -365,7 +365,7 @@ export function RenameCredentialDialog(props: {
             disabled={pending()}
             placeholder={t(() => m.access_label_placeholder())}
             value={label()}
-            onInput={(event) => setLabel(event.currentTarget.value)}
+            onValueChange={(value) => setLabel(value)}
           />
           <Show
             when={tooLong()}
@@ -445,7 +445,7 @@ export function CreateMyCredentialDialog(props: {
             autocomplete="off"
             placeholder={t(() => m.access_label_placeholder())}
             value={label()}
-            onInput={(event) => setLabel(event.currentTarget.value)}
+            onValueChange={(value) => setLabel(value)}
           />
           <Show
             when={tooLong()}
@@ -946,7 +946,7 @@ export function CreateApiCredentialDialog(props: {
             autocomplete="off"
             placeholder={t(() => m.access_label_placeholder())}
             value={label()}
-            onInput={(event) => setLabel(event.currentTarget.value)}
+            onValueChange={(value) => setLabel(value)}
           />
           <Show when={tooLong()}>
             <span class="text-xs text-destructive" role="alert">

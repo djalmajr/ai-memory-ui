@@ -1,10 +1,10 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { CircleHelp, Clock, Lock } from "~/components/icons";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { t } from "~/lib/i18n";
 import { engineErrorText } from "~/lib/engine-errors";

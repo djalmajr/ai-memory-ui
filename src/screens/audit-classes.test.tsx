@@ -2,7 +2,7 @@ import { render } from "@solidjs/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { buttonVariants } from "~/components/button";
+import { buttonVariants } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 
 import { FindingsTable, ReportRun, ScopeFilter } from "./audit";

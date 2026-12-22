@@ -2,14 +2,14 @@ import { useQuery } from "~/lib/query";
 import { exclusive } from "~/lib/exclusive";
 import { Show, createEffect, createSignal } from "solid-js";
 
-import { Badge } from "~/components/badge";
-import { Button } from "~/components/button";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { DataGrid } from "~/components/data-grid";
-import { Input } from "~/components/input";
+import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/scroll-area";
 import { ScopeBreadcrumb, Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import {
   adminApprovePendingWrite,
@@ -438,7 +438,7 @@ function ProposalCard(props: {
             <Input
               value={reason()}
               placeholder={t(() => m.pending_reason_placeholder())}
-              onInput={(event) => setReason(event.currentTarget.value)}
+              onValueChange={(value) => setReason(value)}
             />
           </label>
           <Button

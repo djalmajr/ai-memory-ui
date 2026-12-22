@@ -2,10 +2,10 @@ import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
 import { Show } from "solid-js";
 
-import { Button } from "~/components/button";
+import { Button } from "~/components/ui/button";
 import { DataGrid } from "~/components/data-grid";
 import { Shell } from "~/components/shell";
-import { Skeleton } from "~/components/skeleton";
+import { Skeleton } from "~/components/ui/skeleton";
 import { listWorkspaces } from "~/lib/api";
 import { formatDateShort } from "~/lib/datetime";
 import { engineErrorText } from "~/lib/engine-errors";
