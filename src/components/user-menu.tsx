@@ -34,7 +34,7 @@ export function LanguageSwitcher() {
             type="button"
             variant="ghost"
             size="icon"
-            class="grid size-9 rounded-md text-xs font-semibold tracking-wide"
+            class="size-9 rounded-md text-xs font-semibold tracking-wide aria-expanded:not-hover:bg-transparent dark:hover:bg-muted"
           />
         )}
       >
@@ -50,7 +50,7 @@ export function LanguageSwitcher() {
           {(loc) => (
             <Button
               class={cn(
-                "flex w-full items-center justify-start whitespace-nowrap rounded-md px-2 py-1.5 text-left text-sm",
+                "flex h-auto w-full items-center justify-start whitespace-nowrap rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal hover:bg-hover dark:hover:bg-hover",
                 useLocale() === loc && "bg-active-item font-medium text-foreground",
               )}
               type="button"

@@ -503,7 +503,7 @@ export function HelpScreen() {
                     </TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody class="[&_tr]:hover:bg-transparent">
                   <TroubleRow
                     cause={t(() => m.help_trouble1_cause())}
                     fix={t(() => m.help_trouble1_fix())}
@@ -553,7 +553,7 @@ export function HelpScreen() {
                     <Button
                       aria-current={activeId() === id ? "true" : undefined}
                       class={cn(
-                        "-ml-px block h-auto w-full rounded-none border-0 border-l py-1 pr-2 pl-3 text-left text-xs whitespace-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        "-ml-px block h-auto w-full rounded-none border-0 border-l py-1 pr-2 pl-3 text-left text-xs whitespace-normal outline-none transition-colors hover:bg-transparent focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-transparent",
                         activeId() === id
                           ? "border-primary font-medium text-foreground"
                           : "border-hairline font-normal text-muted-foreground hover:text-foreground",

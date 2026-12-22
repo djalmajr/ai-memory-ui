@@ -62,6 +62,7 @@ describe("ScrollArea Solid UI adapter", () => {
     const root = host.querySelector<HTMLElement>('[data-slot="scroll-area"]')!;
     const viewport = host.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
     expect(root.className).toContain("min-h-0");
+    expect(root.classList.contains("h-full")).toBe(true);
     expect(viewport.className).toContain("absolute");
     expect(viewport.className).toContain("inset-0");
     // Filho direto do viewport: `h-full` do conteúdo resolve contra ele, e a
