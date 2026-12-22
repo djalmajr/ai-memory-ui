@@ -353,6 +353,5 @@ export {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
-  useSidebar,
-  type SidebarProps
+  useSidebar
 }

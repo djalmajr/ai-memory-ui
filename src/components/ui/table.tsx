@@ -41,17 +41,6 @@ const TableBody = (props: ComponentProps<"tbody">) => {
   )
 }
 
-const TableFooter = (props: ComponentProps<"tfoot">) => {
-  const others = omit(props, "class")
-  return (
-    <tfoot
-      data-slot="table-footer"
-      {...others}
-      class={cn("border-t bg-muted/50 font-medium [&>tr]:last:border-b-0", props.class)}
-    />
-  )
-}
-
 const TableRow = (props: ComponentProps<"tr">) => {
   const others = omit(props, "class")
   return (
@@ -85,25 +74,11 @@ const TableCell = (props: ComponentProps<"td">) => {
   )
 }
 
-const TableCaption = (props: ComponentProps<"caption">) => {
-  const others = omit(props, "class")
-  return (
-    <caption
-      data-slot="table-caption"
-      {...others}
-      class={cn("mt-4 text-sm text-muted-foreground", props.class)}
-    />
-  )
-}
-
 export {
   Table,
   TableBody,
-  TableCaption,
   TableCell,
-  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
-  type TableProps,
 }

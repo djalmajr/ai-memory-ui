@@ -197,35 +197,35 @@ export function MarkdownEditor(props: {
         <MarkButton
           active={active("bold")}
           disabled={view() === "raw"}
-          icon={<Bold size={16} />}
+          icon={<Bold class="size-4" size={16} />}
           label={t(() => m.page_edit_bold())}
           onClick={() => run((current) => current.chain().focus().toggleBold().run())}
         />
         <MarkButton
           active={active("italic")}
           disabled={view() === "raw"}
-          icon={<Italic size={16} />}
+          icon={<Italic class="size-4" size={16} />}
           label={t(() => m.page_edit_italic())}
           onClick={() => run((current) => current.chain().focus().toggleItalic().run())}
         />
         <MarkButton
           active={active("heading", { level: 2 })}
           disabled={view() === "raw"}
-          icon={<Heading size={16} />}
+          icon={<Heading class="size-4" size={16} />}
           label={t(() => m.page_edit_heading())}
           onClick={() => run((current) => current.chain().focus().toggleHeading({ level: 2 }).run())}
         />
         <MarkButton
           active={active("bulletList")}
           disabled={view() === "raw"}
-          icon={<List size={16} />}
+          icon={<List class="size-4" size={16} />}
           label={t(() => m.page_edit_list())}
           onClick={() => run((current) => current.chain().focus().toggleBulletList().run())}
         />
         <MarkButton
           active={active("codeBlock")}
           disabled={view() === "raw"}
-          icon={<Code size={16} />}
+          icon={<Code class="size-4" size={16} />}
           label={t(() => m.page_edit_code())}
           onClick={() => run((current) => current.chain().focus().toggleCodeBlock().run())}
         />
@@ -263,9 +263,9 @@ export function MarkdownEditor(props: {
 
 function ViewSwitch(props: { onChange: (value: EditorMode) => void; value: EditorMode }) {
   const items: Array<{ icon: JSX.Element; label: () => string; value: EditorMode }> = [
-    { icon: <Eye size={14} />, label: () => m.page_edit_mode_visual(), value: "visual" },
-    { icon: <Columns2 size={14} />, label: () => m.page_edit_mode_split(), value: "split" },
-    { icon: <FileCode size={14} />, label: () => m.page_edit_mode_raw(), value: "raw" },
+    { icon: <Eye class="size-3.5" size={14} />, label: () => m.page_edit_mode_visual(), value: "visual" },
+    { icon: <Columns2 class="size-3.5" size={14} />, label: () => m.page_edit_mode_split(), value: "split" },
+    { icon: <FileCode class="size-3.5" size={14} />, label: () => m.page_edit_mode_raw(), value: "raw" },
   ];
   const onKeyDown = (event: KeyboardEvent) => {
     const order = items.map((item) => item.value);
@@ -291,23 +291,25 @@ function ViewSwitch(props: { onChange: (value: EditorMode) => void; value: Edito
     >
       {items.map((item) => (
         <Tooltip content={t(item.label)}>
-          <button
+          <Button
             aria-label={t(item.label)}
             aria-selected={props.value === item.value ? "true" : "false"}
             class={cn(
-              "inline-flex size-6 items-center justify-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "size-6 items-center justify-center rounded-md border-0 font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring",
               props.value === item.value
-                ? "bg-background text-foreground shadow-sm dark:bg-input/30"
-                : "text-muted-foreground hover:text-foreground",
+                ? "bg-background text-foreground shadow-sm hover:bg-background dark:bg-input/30 dark:hover:bg-input/30"
+                : "text-muted-foreground hover:bg-transparent dark:hover:bg-transparent hover:text-foreground",
             )}
             data-value={item.value}
             role="tab"
             tabindex={props.value === item.value ? 0 : -1}
             type="button"
+            variant="ghost"
+            size="icon-xs"
             onClick={() => props.onChange(item.value)}
           >
             {item.icon}
-          </button>
+          </Button>
         </Tooltip>
       ))}
     </div>

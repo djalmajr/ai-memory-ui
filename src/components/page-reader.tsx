@@ -12,11 +12,25 @@ import {
   Type,
   Users,
 } from "~/components/icons";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 
 import { Link, useNavigate } from "@tanstack/solid-router";
 
 import { useCopyFeedback } from "~/components/copy-button";
+import { Button } from "~/components/ui/button";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "~/components/ui/breadcrumb";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "~/components/ui/collapsible";
 import { pageCopyText } from "~/components/shell";
 import { Tooltip } from "~/components/tooltip";
 import { Markdown, stripFrontmatter, stripLeadingTitle } from "~/components/markdown";
@@ -49,68 +63,88 @@ export function PagePathBreadcrumb(props: { path: string; project: string; works
   // O copiar fica colado ao último segmento: renderizado dentro do mesmo
   // invólucro flex do trecho final, ele não se separa na quebra de linha.
   const copyButton = () => (
-    <Tooltip content={copyLabel()}>
-      <button
+    <Tooltip class="inline-flex" content={copyLabel()}>
+      <Button
         aria-label={copyLabel()}
-        class="inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        class="size-4 shrink-0 rounded-sm border-0 text-muted-foreground hover:bg-transparent dark:hover:bg-transparent"
         type="button"
+        variant="ghost"
+        size="icon-xs"
         onClick={() => copyPath()}
       >
-        <Show when={feedback.state() === "copied"} fallback={<Copy size={12} />}>
-          <Check size={12} />
+        <Show when={feedback.state() === "copied"} fallback={<Copy class="size-3" size={12} />}>
+          <Check class="size-3" size={12} />
         </Show>
-      </button>
+      </Button>
     </Tooltip>
   );
   return (
-    <nav aria-label={t(() => m.nav_breadcrumb_aria())} class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
-      {/* Raiz "Workspaces" para quem enxerga a lista (admin), igual à faixa
-          da lista de escopo; para os demais o trilho começa pelo workspace,
-          sem link para `/workspaces` (decisão B1-8). */}
-      <Show when={isAdminTier(tier())}>
-        <Link class={crumb} to="/workspaces">
-          {t(() => m.nav_workspaces())}
-        </Link>
-        <span class="opacity-40">/</span>
-      </Show>
-      <Link class={crumb} params={{ workspace: props.workspace }} to="/workspaces/$workspace">
-        {props.workspace}
-      </Link>
-      <span class="opacity-40">/</span>
-      <Link
-        class={crumb}
-        params={{ project: props.project, workspace: props.workspace }}
-        to="/s/$workspace/$project"
-      >
-        {props.project}
-      </Link>
-      <For each={segments()}>
-        {(segment, index) => (
-          <>
-            <span class="opacity-40">/</span>
-            <Show
-              when={index() === segments().length - 1}
-              fallback={
-                <Link
-                  class={crumb}
-                  params={{ project: props.project, workspace: props.workspace }}
-                  search={{ q: `${segments().slice(0, index() + 1).join("/")}/` }}
-                  to="/s/$workspace/$project"
-                >
-                  {segment}
-                </Link>
-              }
-            >
-              <span class="inline-flex min-w-0 items-center gap-0.5">
-                <span class="truncate font-medium text-foreground">{segment}</span>
+    <Breadcrumb
+      aria-label={t(() => m.nav_breadcrumb_aria())}
+      class="flex shrink-0 flex-wrap items-center gap-1 text-xs text-muted-foreground"
+    >
+      <BreadcrumbList class="min-w-0 gap-1 text-xs text-muted-foreground">
+        {/* Raiz "Workspaces" para quem enxerga a lista (admin), igual à faixa
+            da lista de escopo; para os demais o trilho começa pelo workspace,
+            sem link para `/workspaces` (decisão B1-8). */}
+        <Show when={isAdminTier(tier())}>
+          <BreadcrumbItem>
+            <BreadcrumbLink as={Link} class={crumb} to="/workspaces">
+              {t(() => m.nav_workspaces())}
+            </BreadcrumbLink>
+            <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
+          </BreadcrumbItem>
+        </Show>
+        <BreadcrumbItem>
+          <BreadcrumbLink
+            as={Link}
+            class={crumb}
+            params={{ workspace: props.workspace } as never}
+            to="/workspaces/$workspace"
+          >
+            {props.workspace}
+          </BreadcrumbLink>
+          <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
+        </BreadcrumbItem>
+        <BreadcrumbItem>
+          <BreadcrumbLink
+            as={Link}
+            class={crumb}
+            params={{ project: props.project, workspace: props.workspace } as never}
+            to="/s/$workspace/$project"
+          >
+            {props.project}
+          </BreadcrumbLink>
+        </BreadcrumbItem>
+        <For each={segments()}>
+          {(segment, index) => (
+            <BreadcrumbItem class="inline-flex min-w-0 items-center gap-0.5">
+              <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
+              <Show
+                when={index() === segments().length - 1}
+                fallback={
+                  <BreadcrumbLink
+                    as={Link}
+                    class={crumb}
+                    params={{ project: props.project, workspace: props.workspace } as never}
+                    search={{ q: `${segments().slice(0, index() + 1).join("/")}/` } as never}
+                    to="/s/$workspace/$project"
+                  >
+                    {segment}
+                  </BreadcrumbLink>
+                }
+              >
+                <BreadcrumbPage class="truncate font-medium text-foreground">{segment}</BreadcrumbPage>
                 {copyButton()}
-              </span>
-            </Show>
-          </>
-        )}
-      </For>
-      <Show when={segments().length === 0}>{copyButton()}</Show>
-    </nav>
+              </Show>
+            </BreadcrumbItem>
+          )}
+        </For>
+        <Show when={segments().length === 0}>
+          <BreadcrumbItem>{copyButton()}</BreadcrumbItem>
+        </Show>
+      </BreadcrumbList>
+    </Breadcrumb>
   );
 }
 
@@ -235,8 +269,9 @@ export function RelatedList(props: {
           <For each={props.items}>
             {(item) => (
               <li>
-                <button
-                  class="flex w-full items-center gap-2 rounded-md p-1.5 text-left outline-none transition hover:bg-hover"
+                <Button
+                  class="h-auto w-full justify-start gap-2 rounded-md border-0 p-1.5 font-normal whitespace-normal text-left outline-none transition hover:bg-hover dark:hover:bg-hover"
+                  variant="ghost"
                   onClick={() =>
                     props.onNavigate(
                       item.path,
@@ -249,7 +284,7 @@ export function RelatedList(props: {
                 >
                   <KindBadge kind={item.kind} />
                   <span class="min-w-0 truncate text-sm">{item.title}</span>
-                </button>
+                </Button>
               </li>
             )}
           </For>
@@ -371,41 +406,38 @@ export function FrontmatterValue(props: { name: string; value: unknown }) {
 }
 
 export function Frontmatter(props: { frontmatter: Record<string, unknown> }) {
-  const [open, setOpen] = createSignal(false);
   const entries = createMemo(() =>
     Object.entries(props.frontmatter ?? {}).filter(([, value]) => value != null && value !== ""),
   );
   return (
-      <details
-        class="group/fm overflow-hidden rounded-lg border bg-card"
-        data-testid="frontmatter"
-        onToggle={(event) => setOpen(event.currentTarget.open)}
+    <Collapsible class="overflow-hidden rounded-lg border bg-card" data-testid="frontmatter">
+      <CollapsibleTrigger
+        class="group/fm flex w-full cursor-pointer items-center gap-2 border-b border-transparent bg-muted/40 px-4 py-2.5 text-left text-xs font-semibold text-foreground outline-none transition hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring aria-expanded:border-border"
       >
-        <summary class="flex cursor-pointer list-none items-center gap-2 border-b border-transparent bg-muted/40 px-4 py-2.5 text-xs font-semibold text-foreground outline-none transition hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring group-open/fm:border-border">
-          <ChevronRight class="text-muted-foreground transition group-open/fm:rotate-90" size={14} />
-          <span>{t(() => m.reader_frontmatter())}</span>
-          <span class="font-normal text-muted-foreground">({entries().length})</span>
-        </summary>
-        <Show when={open()}>
-          <dl class="flex flex-col py-2">
-            <For each={entries()}>
-              {([key, value]) => {
-                const Icon = frontmatterIcon(key);
-                return (
-                  <div class="flex items-start gap-4 px-4 py-1.5 transition hover:bg-muted/30">
-                    <dt class="flex w-32 shrink-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-                      <Icon class="shrink-0" size={14} />
-                      <span class="truncate">{key}</span>
-                    </dt>
-                    <dd class="min-w-0 flex-1">
-                      <FrontmatterValue name={key} value={value} />
-                    </dd>
-                  </div>
-                );
-              }}
-            </For>
-          </dl>
-        </Show>
-      </details>
+        <ChevronRight class="text-muted-foreground transition group-aria-expanded/fm:rotate-90" size={14} />
+        <span>{t(() => m.reader_frontmatter())}</span>
+        <span class="font-normal text-muted-foreground">({entries().length})</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent hiddenUntilFound>
+        <dl class="flex flex-col py-2">
+          <For each={entries()}>
+            {([key, value]) => {
+              const Icon = frontmatterIcon(key);
+              return (
+                <div class="flex items-start gap-4 px-4 py-1.5 transition hover:bg-muted dark:hover:bg-muted/30">
+                  <dt class="flex w-32 shrink-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground">
+                    <Icon class="shrink-0" size={14} />
+                    <span class="truncate">{key}</span>
+                  </dt>
+                  <dd class="min-w-0 flex-1">
+                    <FrontmatterValue name={key} value={value} />
+                  </dd>
+                </div>
+              );
+            }}
+          </For>
+        </dl>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

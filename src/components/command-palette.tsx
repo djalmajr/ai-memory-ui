@@ -27,7 +27,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 
 import { KindBadge } from "~/components/ui-bits";
 import { ScrollArea } from "~/components/scroll-area";
-import { HighlightMatch } from "~/components/workspace-cascader";
+import { HighlightMatch } from "~/components/highlight-match";
 import { paletteResultsText, pagesText, t } from "~/lib/i18n";
 import type { SearchHit, WorkspaceWithProjects } from "~/lib/types";
 import * as m from "~/paraglide/messages";

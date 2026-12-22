@@ -63,6 +63,8 @@ describe("scope-page-reader: o breadcrumb tem a raiz certa para cada perfil", ()
       (anchor) => (anchor.textContent ?? "").trim() === "e2e-ws" && anchor.dataset.to === "/workspaces/$workspace",
     );
     expect(ws).toBeDefined();
+    const project = anchors().find((anchor) => (anchor.textContent ?? "").trim() === "e2e-proj");
+    expect(project?.dataset.to).toBe("/s/$workspace/$project");
   });
 
   it("não-admin: o trilho começa pelo workspace, sem link para /workspaces", () => {

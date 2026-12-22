@@ -317,9 +317,10 @@ function ProposalCard(props: {
 
   return (
     <li class="flex flex-col gap-3 rounded-lg border border-hairline p-4">
-      <button
+      <Button
         type="button"
-        class="flex flex-col gap-1 text-left"
+        class="h-auto w-full flex-col items-stretch justify-start gap-1 rounded-none border-0 p-0 font-normal whitespace-normal text-left hover:bg-transparent dark:hover:bg-transparent"
+        variant="ghost"
         onClick={() => setOpen((value) => !value)}
       >
         <div class="flex flex-wrap items-center gap-2">
@@ -336,7 +337,7 @@ function ProposalCard(props: {
           {" · "}
           {formatDateTime(fromMicros(props.proposal.staged_at))}
         </span>
-      </button>
+      </Button>
 
       <Show when={open()}>
         <Show when={detail$.isPending || diff$.isPending}>
