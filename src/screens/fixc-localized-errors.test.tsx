@@ -254,9 +254,11 @@ describe("scope-ops-actions: as recusas do engine saem localizadas nas telas da 
       alert!.textContent?.includes("The server rejected the operation."),
       "mensagem mapeada do catálogo (erro desconhecido de ApiError)",
     ).toBe(true);
-    const details = alert!.querySelector("details");
-    expect(details, "texto original preservado no <details>").toBeTruthy();
-    expect(details!.querySelector("summary")?.textContent?.trim()).toBe("Original server message");
+    const trigger = buttonsByText(alert!, "Original server message")[0];
+    const details = trigger?.closest('[data-slot="collapsible"]');
+    expect(trigger, "gatilho de detalhes do erro").toBeTruthy();
+    expect(details, "texto original preservado no collapsible").toBeTruthy();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
     expect(
       details!.querySelector("pre")?.textContent,
       "o 503 cru continua acessível ao operador",

@@ -3,6 +3,11 @@ import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "~/components/ui/collapsible";
 import { OffsetPager } from "~/components/table-pager";
 import { Checkbox } from "~/components/ui/checkbox";
 import { ConfirmDialog } from "~/components/confirm-dialog";
@@ -423,12 +428,16 @@ function SessionOps(props: {
                 }),
               )}
             </p>
-            <details class="text-xs text-muted-foreground">
-              <summary class="cursor-pointer">{t(() => m.sessions_move_details())}</summary>
-              <ScrollArea class="mt-1.5 max-h-80">
-                <pre class="whitespace-pre-wrap">{JSON.stringify(report(), null, 2)}</pre>
-              </ScrollArea>
-            </details>
+            <Collapsible class="text-xs text-muted-foreground">
+              <CollapsibleTrigger class="cursor-pointer">
+                {t(() => m.sessions_move_details())}
+              </CollapsibleTrigger>
+              <CollapsibleContent hiddenUntilFound>
+                <ScrollArea class="mt-1.5 max-h-80">
+                  <pre class="whitespace-pre-wrap">{JSON.stringify(report(), null, 2)}</pre>
+                </ScrollArea>
+              </CollapsibleContent>
+            </Collapsible>
           </div>
         )}
       </Show>

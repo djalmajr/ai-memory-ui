@@ -22,6 +22,13 @@ async function mountError(error: unknown): Promise<() => void> {
   return dispose;
 }
 
+function collapsibleByText(text: string) {
+  const trigger = Array.from(document.querySelectorAll("button")).find((button) =>
+    button.textContent?.includes(text),
+  );
+  return { trigger, root: trigger?.closest('[data-slot="collapsible"]') };
+}
+
 afterEach(() => {
   document.body.innerHTML = "";
   switchLocale("en");
@@ -34,7 +41,7 @@ describe("scope-page-reader: o EngineError traduz o conhecido e esconde o origin
     const text = document.body.textContent ?? "";
     expect(text).toContain("Página não encontrada.");
     expect(text).not.toContain("page not found");
-    expect(document.querySelector("details")).toBeNull();
+    expect(document.querySelector('[data-slot="collapsible"]')).toBeNull();
     dispose();
   });
 
@@ -43,11 +50,13 @@ describe("scope-page-reader: o EngineError traduz o conhecido e esconde o origin
     const dispose = await mountError(new ApiError(500, "walrus exceeded capacity"));
     const text = document.body.textContent ?? "";
     expect(text).toContain("O servidor recusou a operação.");
-    const details = document.querySelector("details");
+    const { trigger, root: details } = collapsibleByText("Mensagem original do servidor");
+    expect(trigger).toBeDefined();
     expect(details).not.toBeNull();
     expect(details?.textContent).toContain("walrus exceeded capacity");
-    expect(details?.querySelector("summary")?.textContent).toContain(
-      "Mensagem original do servidor",
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(details?.querySelector("pre")?.textContent).toContain(
+      "walrus exceeded capacity",
     );
     dispose();
   });
@@ -58,7 +67,7 @@ describe("scope-page-reader: o EngineError traduz o conhecido e esconde o origin
     const text = document.body.textContent ?? "";
     expect(text).toContain("Failed to fetch");
     expect(text).not.toContain("O servidor recusou a operação.");
-    expect(document.querySelector("details")).toBeNull();
+    expect(document.querySelector('[data-slot="collapsible"]')).toBeNull();
     dispose();
   });
 
@@ -88,16 +97,22 @@ describe("scope-page-reader: o EngineError traduz o conhecido e esconde o origin
     await tick();
     expect(document.body.textContent).toContain("O servidor recusou a operação.");
     expect(document.body.textContent).toContain("walrus exceeded capacity");
+    const { trigger, root: details } = collapsibleByText("Mensagem original do servidor");
+    expect(trigger).toBeDefined();
     expect(
-      document.querySelector("details")?.textContent,
+      details?.textContent,
       "o original vai para o detalhe",
     ).toContain("walrus exceeded capacity");
+    trigger?.click();
+    await tick();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+    expect(details?.querySelector("pre")?.hasAttribute("hidden")).toBe(false);
 
     // Fora do mapa de ApiError: texto original, sem o rótulo de recusa.
     setError(new TypeError("Failed to fetch"));
     await tick();
     expect(document.body.textContent).toContain("Failed to fetch");
     expect(document.body.textContent).not.toContain("O servidor recusou a operação.");
-    expect(document.querySelector("details")).toBeNull();
+    expect(document.querySelector('[data-slot="collapsible"]')).toBeNull();
   });
 });

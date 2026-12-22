@@ -4,6 +4,11 @@ import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "~/components/ui/collapsible";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DataGrid } from "~/components/data-grid";
@@ -387,16 +392,18 @@ export function ServerOpsScreen() {
                   </Show>
                 </p>
               </Show>
-              <details class="text-xs text-muted-foreground">
-                <summary class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+              <Collapsible class="text-xs text-muted-foreground">
+                <CollapsibleTrigger class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                   {t(() => m.sessions_move_details())}
-                </summary>
-                <ScrollArea class="mt-1.5 max-h-80">
-                  <pre class="whitespace-pre-wrap p-4 font-mono text-xs">
-                    {JSON.stringify(reorgReport(), null, 2)}
-                  </pre>
-                </ScrollArea>
-              </details>
+                </CollapsibleTrigger>
+                <CollapsibleContent hiddenUntilFound>
+                  <ScrollArea class="mt-1.5 max-h-80">
+                    <pre class="whitespace-pre-wrap p-4 font-mono text-xs">
+                      {JSON.stringify(reorgReport(), null, 2)}
+                    </pre>
+                  </ScrollArea>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
           </Show>
         </OpCard>

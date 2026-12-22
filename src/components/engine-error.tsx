@@ -1,6 +1,11 @@
 import type { JSX } from "@solidjs/web";
 import { Show, createMemo } from "solid-js";
 
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "~/components/ui/collapsible";
 import { ApiError } from "~/lib/api";
 import { classifyEngineError, localizeEngineErrorKey } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
@@ -31,14 +36,16 @@ export function EngineError(props: { error: unknown }): JSX.Element {
         >
           <>
             <p class="text-sm text-destructive">{t(() => m.engine_error_unknown())}</p>
-            <details class="max-w-full text-xs text-muted-foreground">
-              <summary class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <Collapsible class="max-w-full text-xs text-muted-foreground">
+              <CollapsibleTrigger class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                 {t(() => m.engine_error_details())}
-              </summary>
-              <pre class="mt-1 max-w-full whitespace-pre-wrap break-all font-mono">
-                {mapped().original}
-              </pre>
-            </details>
+              </CollapsibleTrigger>
+              <CollapsibleContent hiddenUntilFound>
+                <pre class="mt-1 max-w-full whitespace-pre-wrap break-all font-mono">
+                  {mapped().original}
+                </pre>
+              </CollapsibleContent>
+            </Collapsible>
           </>
         </Show>
       }

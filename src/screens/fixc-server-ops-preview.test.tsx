@@ -218,15 +218,17 @@ describe("server-ops-actions: o vazio filtrado dos checkpoints e a prévia legí
       "contagem de sessões do plano",
     ).toBe(true);
 
-    const details = reorgCard!.querySelector("details");
-    expect(details, "JSON no <details>").toBeTruthy();
-    expect(details!.querySelector("summary")?.textContent?.trim()).toBe("Technical details");
+    const trigger = buttonsByText(reorgCard!, "Technical details")[0];
+    const details = trigger?.closest('[data-slot="collapsible"]');
+    expect(trigger, "gatilho de detalhes técnicos").toBeTruthy();
+    expect(details, "JSON no collapsible").toBeTruthy();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
     expect(details!.querySelector("pre")?.textContent).toContain('"dry_run": true');
 
     const strayPre = Array.from(reorgCard!.querySelectorAll("pre")).filter(
-      (pre) => !pre.closest("details"),
+      (pre) => !pre.closest('[data-slot="collapsible"]'),
     );
-    expect(strayPre, "nenhum <pre> cru fora do <details>").toHaveLength(0);
+    expect(strayPre, "nenhum <pre> cru fora do collapsible").toHaveLength(0);
     dispose();
   });
 
