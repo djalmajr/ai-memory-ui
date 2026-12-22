@@ -615,7 +615,7 @@ function RestoreDialog(props: {
               {
                 id: "date",
                 label: t(() => m.page_col_date()),
-                class: "w-36 text-muted-foreground",
+                class: "w-52 text-muted-foreground",
                 sortValue: (checkpoint) => checkpoint.time,
                 cell: (checkpoint) => formatDateTime(fromUnixSeconds(checkpoint.time)),
               },

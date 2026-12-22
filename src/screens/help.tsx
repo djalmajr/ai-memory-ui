@@ -2,6 +2,15 @@ import type { JSX } from "@solidjs/web";
 import { For, Show, createSignal, onSettled } from "solid-js";
 
 import { CodeBlock } from "~/components/code-block";
+import { Button } from "~/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "~/components/ui/table";
 import {
   AlertTriangle,
   CircleHelp,
@@ -219,11 +228,11 @@ export function InlineCode(props: { children: JSX.Element }) {
 
 function TroubleRow(props: { symptom: JSX.Element; cause: JSX.Element; fix: JSX.Element }) {
   return (
-    <tr class="border-b border-hairline last:border-b-0">
-      <td class="px-3 py-2 align-top text-sm font-medium">{props.symptom}</td>
-      <td class="px-3 py-2 align-top text-sm leading-relaxed">{props.cause}</td>
-      <td class="px-3 py-2 align-top text-sm leading-relaxed">{props.fix}</td>
-    </tr>
+    <TableRow class="border-b border-hairline last:border-b-0">
+      <TableCell class="px-3 py-2 align-top text-sm whitespace-normal font-medium">{props.symptom}</TableCell>
+      <TableCell class="px-3 py-2 align-top text-sm whitespace-normal leading-relaxed">{props.cause}</TableCell>
+      <TableCell class="px-3 py-2 align-top text-sm whitespace-normal leading-relaxed">{props.fix}</TableCell>
+    </TableRow>
   );
 }
 
@@ -479,22 +488,22 @@ export function HelpScreen() {
           </Section>
 
           <Section id="trouble" title={t(() => m.help_trouble_title())}>
-            <div class="overflow-x-auto rounded-md border border-hairline">
-              <table class="w-full min-w-[640px] text-sm">
-                <thead>
-                  <tr class="border-b border-hairline bg-muted">
-                    <th class="px-3 py-2 text-left text-xs font-medium text-muted-foreground">
+            <div class="rounded-md border border-hairline">
+              <Table class="min-w-[640px]">
+                <TableHeader>
+                  <TableRow class="border-b border-hairline bg-muted">
+                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-muted-foreground">
                       {t(() => m.help_trouble_col_symptom())}
-                    </th>
-                    <th class="px-3 py-2 text-left text-xs font-medium text-muted-foreground">
+                    </TableHead>
+                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-muted-foreground">
                       {t(() => m.help_trouble_col_cause())}
-                    </th>
-                    <th class="px-3 py-2 text-left text-xs font-medium text-muted-foreground">
+                    </TableHead>
+                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-muted-foreground">
                       {t(() => m.help_trouble_col_fix())}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   <TroubleRow
                     cause={t(() => m.help_trouble1_cause())}
                     fix={t(() => m.help_trouble1_fix())}
@@ -526,8 +535,8 @@ export function HelpScreen() {
                     fix={t(() => m.help_trouble5_fix())}
                     symptom={t(() => m.help_trouble5_symptom())}
                   />
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           </Section>
         </article>
@@ -541,19 +550,21 @@ export function HelpScreen() {
               <For each={TOC_IDS}>
                 {(id) => (
                   <li>
-                    <button
+                    <Button
                       aria-current={activeId() === id ? "true" : undefined}
                       class={cn(
-                        "-ml-px block w-full border-l py-1 pr-2 pl-3 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        "-ml-px block h-auto w-full rounded-none border-0 border-l py-1 pr-2 pl-3 text-left text-xs whitespace-normal outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                         activeId() === id
                           ? "border-primary font-medium text-foreground"
-                          : "border-hairline text-muted-foreground hover:text-foreground",
+                          : "border-hairline font-normal text-muted-foreground hover:text-foreground",
                       )}
                       onClick={() => scrollToSection(id)}
+                      size="xs"
                       type="button"
+                      variant="ghost"
                     >
                       {tocTitle(id)}
-                    </button>
+                    </Button>
                   </li>
                 )}
               </For>

@@ -14,7 +14,7 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import MarkdownIt from "markdown-it";
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, getOwner, onCleanup, runWithOwner } from "solid-js";
 
 import { bindProseScrollAreas } from "~/components/scroll-area";
 import { cn } from "~/lib/utils";
@@ -407,12 +407,14 @@ export function Markdown(props: {
     }),
   );
   const [host, setHost] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true });
+  const owner = getOwner();
   let stop: (() => void) | undefined;
   createEffect(
     () => ({ el: host(), markup: html() }),
     (next) => {
       stop?.();
-      stop = next.el ? bindProseScrollAreas(next.el) : undefined;
+      const el = next.el;
+      stop = el ? runWithOwner(owner, () => bindProseScrollAreas(el)) : undefined;
     },
   );
   onCleanup(() => stop?.());
