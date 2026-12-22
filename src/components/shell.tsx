@@ -704,7 +704,7 @@ export function Shell(props: ShellProps) {
           <div class="flex min-w-0 items-center gap-2">
             <Button
               data-sidebar-mobile-trigger
-              class="-ml-1 text-muted-foreground lg:hidden"
+              class="-ml-1 size-[26px] rounded-md text-muted-foreground lg:hidden"
               type="button"
               variant="ghost"
               size="icon-sm"
@@ -712,11 +712,11 @@ export function Shell(props: ShellProps) {
               aria-expanded={mobileNavOpen() ? "true" : "false"}
               onClick={() => setMobileNavOpen(true)}
             >
-              <Menu size={18} />
+              <Menu class="size-[18px]" />
             </Button>
             <Tooltip class="hidden lg:inline-flex" content={t(() => m.shell_toggle_sidebar())} side="bottom">
               <Button
-                class="-ml-1 hidden text-muted-foreground lg:inline-flex aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-muted-foreground"
+                class="-ml-1 hidden size-[25px] rounded-md text-muted-foreground lg:inline-flex aria-expanded:not-hover:bg-transparent aria-expanded:not-hover:text-muted-foreground"
                 type="button"
                 variant="ghost"
                 size="icon-sm"
@@ -724,7 +724,7 @@ export function Shell(props: ShellProps) {
                 aria-label={t(() => m.shell_toggle_sidebar())}
                 onClick={toggleCollapsed}
               >
-                <PanelLeft size={17} />
+                <PanelLeft class="size-[17px]" />
               </Button>
             </Tooltip>
             <div class="flex min-w-0 flex-col">
