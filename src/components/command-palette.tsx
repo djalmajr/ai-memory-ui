@@ -93,6 +93,7 @@ export function CommandPalette(props: {
         <DialogDescription class="sr-only">{t(() => m.palette_ready_body())}</DialogDescription>
         <Command
           filter={false}
+          loop={false}
           value={activeValue()}
           onValueChange={setActiveValue}
           query={props.query}
@@ -120,10 +121,14 @@ export function CommandPalette(props: {
               placeholder={t(() => m.search_placeholder())}
               onKeyDown={(event) => {
                 // Por padrão, o 1º Esc só limparia o texto; aqui ele fecha.
-                if (event.key !== "Escape" || event.isComposing) return;
+                // Compondo texto (IME), ele só cancela a composição; o Safari a
+                // sinaliza só pelo código 229.
+                if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 event.stopPropagation();
-                props.onClose();
+                // Com a lista de escopos aberta, o Esc fecha só ela.
+                if (scopeOpen()) setScopeOpen(false);
+                else props.onClose();
               }}
             />
             <Show when={props.query.length > 0}>

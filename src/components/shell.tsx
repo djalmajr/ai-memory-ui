@@ -27,7 +27,7 @@ import {
   Waypoints,
   X,
 } from "~/components/icons";
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createMemo, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
@@ -46,6 +46,28 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { ScrollArea } from "~/components/scroll-area";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuBadge,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  useSidebar,
+} from "~/components/ui/sidebar";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "~/components/ui/breadcrumb";
 import { useShellSearch } from "~/components/shell-search";
 import { LanguageSwitcher, ThemeToggle, userInitials } from "~/components/user-menu";
 import {
@@ -252,22 +274,17 @@ function NavRow(props: { collapsed?: boolean; item: NavItem; onNavigate?: () => 
   });
   const active = createMemo(() => decodeURIComponent(location().pathname) === decodeURIComponent(href()));
 
-  return (
-    <Tooltip
-      class={props.collapsed ? "inline-flex" : "flex w-full min-w-0"}
-      content={props.collapsed ? t(props.item.label) : undefined}
-      side="right"
-    >
-    <Link
+  const button = () => (
+    <SidebarMenuButton
+      as={Link}
       to={props.item.to}
-      params={props.item.params}
+      params={props.item.params as never}
+      isActive={active()}
       class={cn(
-        "flex items-center rounded-md text-sm outline-none transition",
-        props.collapsed ? "justify-center p-1.5" : "w-full gap-2 px-2 py-1.5",
-        "focus-visible:ring-2 focus-visible:ring-ring",
-        active()
-          ? "bg-active-item font-medium text-foreground"
-          : "text-foreground hover:bg-hover",
+        "text-foreground",
+        props.collapsed ? "justify-center" : "w-full gap-2 px-2 py-1.5",
+        !props.collapsed && props.item.badge?.() && "pr-10",
+        active() ? "bg-active-item font-medium" : "hover:bg-hover",
       )}
       aria-current={active() ? "page" : undefined}
       aria-label={props.collapsed ? t(props.item.label) : undefined}
@@ -277,15 +294,24 @@ function NavRow(props: { collapsed?: boolean; item: NavItem; onNavigate?: () => 
       <Show when={!props.collapsed}>
         <span class="min-w-0 flex-1 truncate">{t(props.item.label)}</span>
       </Show>
+    </SidebarMenuButton>
+  );
+
+  return (
+    <SidebarMenuItem>
+      <Show when={props.collapsed} fallback={button()}>
+        <Tooltip class="inline-flex w-full justify-center" content={t(props.item.label)} side="right">
+          {button()}
+        </Tooltip>
+      </Show>
       <Show when={!props.collapsed && props.item.badge?.()}>
         {(count) => (
-          <span class="shrink-0 rounded bg-muted px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
+          <SidebarMenuBadge class="right-2 rounded bg-muted px-1.5 text-muted-foreground">
             {count()}
-          </span>
+          </SidebarMenuBadge>
         )}
       </Show>
-    </Link>
-    </Tooltip>
+    </SidebarMenuItem>
   );
 }
 
@@ -384,105 +410,119 @@ export function UserMenu() {
 }
 
 // Conteúdo da sidebar, compartilhado entre o painel fixo (desktop) e o
-// overlay móvel — mesma navegação, dois contêineres.
-function SidebarContent(props: {
-  /** Modo ícones (painel desktop colapsado): esconde rótulos e grupos. */
+// overlay móvel — a versão móvel mantém os rótulos mesmo com o desktop recolhido.
+function SidebarItems(props: {
   collapsed?: boolean;
   groups: NavGroup[];
   level: ShellProps["level"];
   scope?: ScopeRef;
-  /** Sufixo do testid da busca — a cópia móvel usa um id próprio para não colidir com a do painel desktop. */
   searchTestId: string;
   onSearch: () => void;
   onNavigate?: () => void;
 }) {
+  const { isMobile, openMobile } = useSidebar();
+  const collapsed = () => props.collapsed && !isMobile() && !openMobile();
+  const searchTestId = () => (isMobile() || openMobile() ? "search-trigger-mobile" : props.searchTestId);
+
   return (
     <>
-      <div class={cn("flex items-center gap-2 px-1", props.collapsed && "justify-center px-0")}>
-        <Brain class="shrink-0 text-foreground" size={22} />
-        <Show when={!props.collapsed}>
-          <div class="flex min-w-0 flex-1 flex-col">
-            <span class="truncate text-sm font-semibold leading-tight">{t(() => m.brand_name())}</span>
-            <span class="truncate text-xs leading-tight text-muted-foreground">{t(() => m.brand_subtitle())}</span>
-          </div>
-          <Tooltip content={t(() => m.search_placeholder())} side="bottom">
-          <button
-            class="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            data-testid={props.searchTestId}
-            type="button"
-            aria-label={t(() => m.search_placeholder())}
-            onClick={() => props.onSearch()}
-          >
-            <Search size={16} />
-          </button>
+      <SidebarHeader class="gap-4 p-0">
+        <div class={cn("flex items-center gap-2 px-1", collapsed() && "justify-center px-0")}>
+          <Brain class="shrink-0 text-foreground" size={22} />
+          <Show when={!collapsed()}>
+            <div class="flex min-w-0 flex-1 flex-col">
+              <span class="truncate text-sm font-semibold leading-tight">{t(() => m.brand_name())}</span>
+              <span class="truncate text-xs leading-tight text-muted-foreground">{t(() => m.brand_subtitle())}</span>
+            </div>
+            <Tooltip content={t(() => m.search_placeholder())} side="bottom">
+              <Button
+                class="shrink-0 text-muted-foreground"
+                data-testid={searchTestId()}
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={t(() => m.search_placeholder())}
+                onClick={() => props.onSearch()}
+              >
+                <Search size={16} />
+              </Button>
+            </Tooltip>
+          </Show>
+        </div>
+        <Show when={collapsed()}>
+          <Tooltip class="inline-flex self-center" content={t(() => m.search_placeholder())} side="right">
+            <Button
+              class="self-center text-muted-foreground"
+              data-testid={searchTestId()}
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t(() => m.search_placeholder())}
+              onClick={() => props.onSearch()}
+            >
+              <Search size={16} />
+            </Button>
           </Tooltip>
         </Show>
-      </div>
-      <Show when={props.collapsed}>
-        <Tooltip class="inline-flex self-center" content={t(() => m.search_placeholder())} side="right">
-        <button
-          class="grid size-7 place-items-center self-center rounded-md text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          data-testid={props.searchTestId}
-          type="button"
-          aria-label={t(() => m.search_placeholder())}
-          onClick={() => props.onSearch()}
-        >
-          <Search size={16} />
-        </button>
-        </Tooltip>
-      </Show>
 
-      <Show when={props.level === "scope" && props.scope}>
-        {(scope) => (
-          <Tooltip
-            class={props.collapsed ? "inline-flex justify-center" : "flex w-full min-w-0"}
-            content={props.collapsed ? `${scope().workspace}/${scope().project}` : undefined}
-            side="right"
-          >
-          <Link
-            to="/s/$workspace/$project"
-            params={{ project: scope().project, workspace: scope().workspace }}
-            class={cn(
-              "flex items-center rounded-md py-1 text-sm text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
-              props.collapsed ? "justify-center px-0" : "w-full gap-1.5 px-2",
-            )}
-            aria-label={props.collapsed ? `${scope().workspace}/${scope().project}` : undefined}
-          >
-            <ChevronLeft class="shrink-0" size={13} />
-            <Show when={!props.collapsed}>
-              <span class="min-w-0 truncate">
-                {scope().workspace}/{scope().project}
-              </span>
-            </Show>
-          </Link>
-          </Tooltip>
-        )}
-      </Show>
-
-      <ScrollArea fill class="min-h-0 flex-1">
-        <div class="flex flex-col gap-4">
-        <For each={props.groups}>
-          {(group) => (
-            <div class="flex flex-col gap-0.5">
-              <Show when={group.title && !props.collapsed}>
-                {(_) => (
-                  <span class="px-2 pb-1 text-[11px] font-normal uppercase tracking-wide text-muted-foreground/60">
-                    {t(group.title!)}
-                  </span>
+        <Show when={props.level === "scope" && props.scope}>
+          {(scope) => (
+            <Tooltip
+              class={collapsed() ? "inline-flex justify-center" : "flex w-full min-w-0"}
+              content={collapsed() ? `${scope().workspace}/${scope().project}` : undefined}
+              side="right"
+            >
+              <Link
+                to="/s/$workspace/$project"
+                params={{ project: scope().project, workspace: scope().workspace }}
+                class={cn(
+                  "flex items-center rounded-md py-1 text-sm text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                  collapsed() ? "justify-center px-0" : "w-full gap-1.5 px-2",
                 )}
-              </Show>
-              <For each={group.items}>
-                {(item) => <NavRow collapsed={props.collapsed} item={item} onNavigate={props.onNavigate} />}
-              </For>
-            </div>
+                aria-label={collapsed() ? `${scope().workspace}/${scope().project}` : undefined}
+              >
+                <ChevronLeft class="shrink-0" size={13} />
+                <Show when={!collapsed()}>
+                  <span class="min-w-0 truncate">
+                    {scope().workspace}/{scope().project}
+                  </span>
+                </Show>
+              </Link>
+            </Tooltip>
           )}
-        </For>
-        </div>
-      </ScrollArea>
+        </Show>
+      </SidebarHeader>
 
-      <div class={cn("flex", props.collapsed ? "justify-center" : "justify-end")}>
-        <AboutButton />
-      </div>
+      <SidebarContent class="overflow-hidden">
+        <ScrollArea fill class="min-h-0 flex-1">
+        <div class="flex flex-col gap-4">
+          <For each={props.groups}>
+            {(group) => (
+              <SidebarGroup class="gap-0.5 p-0">
+                <Show when={group.title && !collapsed()}>
+                  {(_) => (
+                    <SidebarGroupLabel class="h-auto px-2 pb-1 text-[11px] font-normal uppercase tracking-wide">
+                      {t(group.title!)}
+                    </SidebarGroupLabel>
+                  )}
+                </Show>
+                <SidebarMenu class="gap-0.5">
+                  <For each={group.items}>
+                    {(item) => <NavRow collapsed={collapsed()} item={item} onNavigate={props.onNavigate} />}
+                  </For>
+                </SidebarMenu>
+              </SidebarGroup>
+            )}
+          </For>
+        </div>
+        </ScrollArea>
+      </SidebarContent>
+
+      <SidebarFooter class="p-0">
+        <div class={cn("flex", collapsed() ? "justify-center" : "justify-end")}>
+          <AboutButton />
+        </div>
+      </SidebarFooter>
     </>
   );
 }
@@ -615,18 +655,18 @@ export function Shell(props: ShellProps) {
   }));
   const [assistantOpen, setAssistantOpen] = createSignal(false);
   let assistantButton: HTMLButtonElement | undefined;
-  // Registered in the component body, not in `onSettled`: that hook waits for
-  // the shell's queries to settle, and a keypress before then was lost.
-  const closeMobileNav = (event: KeyboardEvent) => {
-    // Um Esc já tratado é da camada de cima (diálogo, menu): o menu fica.
-    if (event.key === "Escape" && !event.defaultPrevented) setMobileNavOpen(false);
-  };
-  window.addEventListener("keydown", closeMobileNav);
-  onCleanup(() => window.removeEventListener("keydown", closeMobileNav));
+  onSettled(() => {
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    const closeOnDesktop = (event: MediaQueryListEvent | MediaQueryList) => {
+      if (event.matches) setMobileNavOpen(false);
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    closeOnDesktop(desktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  });
 
   const [collapsed, setCollapsed] = createSignal(loadSidebarCollapsed());
-  const toggleCollapsed = () => {
-    const next = !collapsed();
+  const updateCollapsed = (next: boolean) => {
     setCollapsed(next);
     try {
       localStorage.setItem(SIDEBAR_COLLAPSED_KEY, next ? "1" : "0");
@@ -634,116 +674,100 @@ export function Shell(props: ShellProps) {
       // storage indisponível — o estado vale só para a sessão
     }
   };
+  const toggleCollapsed = () => updateCollapsed(!collapsed());
 
   return (
-    <div class="flex h-screen min-h-0 w-full bg-sidebar-bg text-foreground">
-      <Show when={mobileNavOpen()}>
-        <button
-          class="fixed inset-0 z-40 bg-black/40 backdrop-blur-sm lg:hidden"
-          type="button"
-          aria-label={t(() => m.nav_close_aria())}
-          onClick={() => setMobileNavOpen(false)}
-        />
-      </Show>
-
-      {/* Sidebar móvel: overlay fixo por cima do conteúdo, sem redimensionar. */}
-      <nav
-        class={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[220px] min-h-0 flex-col gap-4 bg-sidebar-bg p-4 transition-transform lg:hidden",
-          mobileNavOpen() ? "visible translate-x-0" : "invisible -translate-x-full",
-        )}
+    <SidebarProvider
+      open={!collapsed()}
+      onOpenChange={(open) => updateCollapsed(!open)}
+      openMobile={mobileNavOpen()}
+      onOpenMobileChange={setMobileNavOpen}
+      class="bg-sidebar-bg text-foreground"
+    >
+      <Sidebar
         aria-label={t(() => m.nav_primary_aria())}
+        mobileCloseLabel={t(() => m.nav_close_aria())}
       >
-        <SidebarContent
-          groups={groups()}
-          level={props.level}
-          scope={props.scope}
-          searchTestId="search-trigger-mobile"
-          onSearch={() => search.open()}
-          onNavigate={() => setMobileNavOpen(false)}
-        />
-      </nav>
-
-      {/* Sidebar desktop: largura fixa; o botão do header alterna o rail de ícones. */}
-      <nav
-        class={cn(
-          "hidden min-h-0 shrink-0 flex-col gap-4 border-r border-hairline bg-sidebar-bg p-2 lg:flex",
-          collapsed() ? "w-[52px]" : "w-[220px]",
-        )}
-        aria-label={t(() => m.nav_primary_aria())}
-      >
-        <SidebarContent
+        <SidebarItems
           collapsed={collapsed()}
           groups={groups()}
           level={props.level}
           scope={props.scope}
           searchTestId="search-trigger"
           onSearch={() => search.open()}
+          onNavigate={() => setMobileNavOpen(false)}
         />
-      </nav>
+      </Sidebar>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-content-bg">
         <header class="relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 py-2">
-            <div class="flex min-w-0 items-center gap-2">
-              <button
-                class="-ml-1 rounded-md p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+          <div class="flex min-w-0 items-center gap-2">
+            <Button
+              data-sidebar-mobile-trigger
+              class="-ml-1 text-muted-foreground lg:hidden"
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t(() => m.nav_open_aria())}
+              aria-expanded={mobileNavOpen() ? "true" : "false"}
+              onClick={() => setMobileNavOpen(true)}
+            >
+              <Menu size={18} />
+            </Button>
+            <Tooltip class="hidden lg:inline-flex" content={t(() => m.shell_toggle_sidebar())} side="bottom">
+              <Button
+                class="-ml-1 hidden text-muted-foreground lg:inline-flex"
                 type="button"
-                aria-label={t(() => m.nav_open_aria())}
-                aria-expanded={mobileNavOpen() ? "true" : "false"}
-                onClick={() => setMobileNavOpen(true)}
+                variant="ghost"
+                size="icon-sm"
+                aria-expanded={!collapsed() ? "true" : "false"}
+                aria-label={t(() => m.shell_toggle_sidebar())}
+                onClick={toggleCollapsed}
               >
-                <Menu size={18} />
-              </button>
-              <Tooltip class="hidden lg:inline-flex" content={t(() => m.shell_toggle_sidebar())} side="bottom">
-                <button
-                  class="-ml-1 hidden rounded-md p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring lg:inline-flex"
-                  type="button"
-                  aria-expanded={!collapsed() ? "true" : "false"}
-                  aria-label={t(() => m.shell_toggle_sidebar())}
-                  onClick={toggleCollapsed}
-                >
-                  <PanelLeft size={17} />
-                </button>
-              </Tooltip>
-              <div class="flex min-w-0 flex-col">
-                <div class="flex min-w-0 items-center gap-0.5">
-                  <div class="min-w-0 truncate text-sm font-medium leading-tight">{props.heading}</div>
-                  <Show when={props.help}>
-                    <div class="shrink-0">{props.help}</div>
-                  </Show>
-                </div>
-                <Show when={props.description}>
-                  <div class="truncate text-xs leading-tight text-muted-foreground">{props.description}</div>
+                <PanelLeft size={17} />
+              </Button>
+            </Tooltip>
+            <div class="flex min-w-0 flex-col">
+              <div class="flex min-w-0 items-center gap-0.5">
+                <div class="min-w-0 truncate text-sm font-medium leading-tight">{props.heading}</div>
+                <Show when={props.help}>
+                  <div class="shrink-0">{props.help}</div>
                 </Show>
               </div>
-            </div>
-            <div class="ml-auto flex shrink-0 items-center gap-2">
-              <Show when={props.actions}>
-                <div class="flex items-center gap-2 text-xs text-muted-foreground">{props.actions}</div>
+              <Show when={props.description}>
+                <div class="truncate text-xs leading-tight text-muted-foreground">{props.description}</div>
               </Show>
-              <Show when={!assistantRouteMissing(assistantStatusQuery.error)}>
-                <Tooltip content={t(() => m.assistant_toggle())} side="bottom">
-                  <button
-                    aria-expanded={assistantOpen() ? "true" : "false"}
-                    aria-label={t(() => m.assistant_toggle())}
-                    class="rounded-md p-1.5 text-muted-foreground outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted"
-                    ref={(element) => {
-                      assistantButton = element;
-                    }}
-                    type="button"
-                    onClick={() => setAssistantOpen((value) => !value)}
-                  >
-                    <Brain size={16} />
-                  </button>
-                </Tooltip>
-              </Show>
-              <div class="flex items-center gap-0.5">
-                <LanguageSwitcher />
-                <ThemeToggle />
-              </div>
-              <UserMenu />
             </div>
-          </header>
+          </div>
+          <div class="ml-auto flex shrink-0 items-center gap-2">
+            <Show when={props.actions}>
+              <div class="flex items-center gap-2 text-xs text-muted-foreground">{props.actions}</div>
+            </Show>
+            <Show when={!assistantRouteMissing(assistantStatusQuery.error)}>
+              <Tooltip content={t(() => m.assistant_toggle())} side="bottom">
+                <Button
+                  aria-expanded={assistantOpen() ? "true" : "false"}
+                  aria-label={t(() => m.assistant_toggle())}
+                  class="text-muted-foreground"
+                  ref={(element) => {
+                    assistantButton = element;
+                  }}
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setAssistantOpen((value) => !value)}
+                >
+                  <Brain size={16} />
+                </Button>
+              </Tooltip>
+            </Show>
+            <div class="flex items-center gap-0.5">
+              <LanguageSwitcher />
+              <ThemeToggle />
+            </div>
+            <UserMenu />
+          </div>
+        </header>
         <ScrollArea fill class="min-h-0 flex-1">
           <div
             class={
@@ -760,7 +784,6 @@ export function Shell(props: ShellProps) {
         </ScrollArea>
       </div>
 
-      {/* Overlay: último filho do artboard, fora do card — como no protótipo. */}
       {search.palette()}
       <Show when={assistantOpen() && !assistantRouteMissing(assistantStatusQuery.error)}>
         <AssistantPanel
@@ -769,7 +792,7 @@ export function Shell(props: ShellProps) {
           scope={props.level === "scope" ? (props.scope ?? null) : null}
         />
       </Show>
-    </div>
+    </SidebarProvider>
   );
 }
 
@@ -802,16 +825,18 @@ function CopyPathButton(props: { text: string }) {
 
   return (
     <Tooltip class="inline-flex" content={copyLabel()}>
-    <button
-      aria-label={copyLabel()}
-      class="inline-flex size-5 shrink-0 items-center justify-center rounded-sm outline-none transition hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-      type="button"
-      onClick={() => void feedback.copy(props.text)}
-    >
-      <Show when={feedback.state() === "copied"} fallback={<Copy size={12} />}>
-        <Check size={12} />
-      </Show>
-    </button>
+      <Button
+        aria-label={copyLabel()}
+        class="size-5 shrink-0 rounded-sm text-muted-foreground"
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        onClick={() => void feedback.copy(props.text)}
+      >
+        <Show when={feedback.state() === "copied"} fallback={<Copy size={12} />}>
+          <Check size={12} />
+        </Show>
+      </Button>
     </Tooltip>
   );
 }
@@ -821,39 +846,53 @@ function CrumbBar(props: {
   scope?: ScopeRef;
 }) {
   return (
-    <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
-      <nav aria-label={t(() => m.nav_breadcrumb_aria())} class="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
+    <Breadcrumb
+      aria-label={t(() => m.nav_breadcrumb_aria())}
+      class="-mx-4 -mt-4 border-b border-hairline px-4 py-2"
+    >
+      <BreadcrumbList class="min-w-0 gap-1 text-xs text-muted-foreground">
         <For each={props.items}>
           {(item, index) => {
             const last = () => index() === props.items.length - 1;
             return (
-              <>
+              <BreadcrumbItem>
                 <Show when={index() > 0}>
-                  <span class="opacity-40">/</span>
+                  <BreadcrumbSeparator class="opacity-40">/</BreadcrumbSeparator>
                 </Show>
                 <Show
                   when={!last() && item.to}
                   fallback={
-                    <span class={last() ? "truncate font-medium text-foreground" : "truncate"}>{item.label}</span>
+                    last() ? (
+                      <BreadcrumbPage class="truncate font-medium text-foreground">
+                        {item.label}
+                      </BreadcrumbPage>
+                    ) : (
+                      <span class="truncate">{item.label}</span>
+                    )
                   }
                 >
-                  <Link
+                  <BreadcrumbLink
+                    as={Link}
                     activeOptions={{ exact: true }}
                     class="truncate rounded-sm hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                    params={item.params}
+                    params={item.params as never}
                     to={item.to!}
                   >
                     {item.label}
-                  </Link>
+                  </BreadcrumbLink>
                 </Show>
-              </>
+              </BreadcrumbItem>
             );
           }}
         </For>
         <Show when={props.scope}>
-          {(scope) => <CopyPathButton text={scopeCopyText(scope())} />}
+          {(scope) => (
+            <BreadcrumbItem>
+              <CopyPathButton text={scopeCopyText(scope())} />
+            </BreadcrumbItem>
+          )}
         </Show>
-      </nav>
-    </div>
+      </BreadcrumbList>
+    </Breadcrumb>
   );
 }
