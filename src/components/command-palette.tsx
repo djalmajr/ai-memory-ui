@@ -276,7 +276,7 @@ export function SearchScopeCascader(props: {
         side="bottom"
         align="start"
         sideOffset={4}
-        class="z-[60] mt-1 w-[28rem] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none"
+        class="z-[60] mt-1 w-[min(28rem,calc(100vw-1rem))] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none"
         data-testid="search-scope-cascader-content"
       >
         <button
