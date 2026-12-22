@@ -3,11 +3,7 @@ import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "~/components/ui/collapsible";
+import { Details } from "~/components/details";
 import { OffsetPager } from "~/components/table-pager";
 import { Checkbox } from "~/components/ui/checkbox";
 import { ConfirmDialog } from "~/components/confirm-dialog";
@@ -263,7 +259,7 @@ export function ScopeSessionsScreen(props: {
 }
 
 // Relatório de `/admin/move-session` (dry-run e confirmado): o resumo legível
-// sai de `from`/`to`/`summary`; o JSON cru fica no <details> "Detalhes
+// sai de `from`/`to`/`summary`; o JSON cru fica no quadro recolhido "Detalhes
 // técnicos" (r3-F8). Campos opcionais: o relatório é `unknown` na borda da API.
 type MoveReportView = {
   cwd?: string;
@@ -428,16 +424,11 @@ function SessionOps(props: {
                 }),
               )}
             </p>
-            <Collapsible class="text-xs text-muted-foreground">
-              <CollapsibleTrigger class="cursor-pointer">
-                {t(() => m.sessions_move_details())}
-              </CollapsibleTrigger>
-              <CollapsibleContent hiddenUntilFound>
-                <ScrollArea class="mt-1.5 max-h-80">
-                  <pre class="whitespace-pre-wrap">{JSON.stringify(report(), null, 2)}</pre>
-                </ScrollArea>
-              </CollapsibleContent>
-            </Collapsible>
+            <Details label={t(() => m.sessions_move_details())}>
+              <ScrollArea class="mt-1.5 max-h-80">
+                <pre class="whitespace-pre-wrap">{JSON.stringify(report(), null, 2)}</pre>
+              </ScrollArea>
+            </Details>
           </div>
         )}
       </Show>

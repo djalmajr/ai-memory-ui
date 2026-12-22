@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 //
 // - scope-ops: o slot JSX renderiza o `EngineError` — erro desconhecido
 //   (ApiError 503 "embedder not configured on server") vira a mensagem do
-//   catálogo + o texto original no `<details>` (o diagnóstico não se perde);
+//   catálogo + o texto original no quadro recolhido (o diagnóstico não se perde);
 // - scope-handoffs/messages/pending: os slots de string (diálogos e alertas)
 //   recebem `engineErrorText` — a recusa root-only vira a mensagem do
 //   catálogo no idioma ativo.
@@ -235,7 +235,7 @@ afterEach(() => {
 });
 
 describe("scope-ops-actions: as recusas do engine saem localizadas nas telas da A", () => {
-  it("scope-ops: o 503 do embedder vira mensagem do catálogo + original no <details>", async () => {
+  it("scope-ops: o 503 do embedder vira mensagem do catálogo + original no quadro recolhido", async () => {
     vi.mocked(adminEmbed).mockRejectedValueOnce(
       new ApiError(503, "embedder not configured on server"),
     );

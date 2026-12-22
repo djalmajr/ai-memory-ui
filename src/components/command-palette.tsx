@@ -27,6 +27,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal } from
 
 import { KindBadge } from "~/components/ui-bits";
 import { ScrollArea } from "~/components/scroll-area";
+import { Button } from "~/components/ui/button";
 import { HighlightMatch } from "~/components/highlight-match";
 import { paletteResultsText, pagesText, t } from "~/lib/i18n";
 import type { SearchHit, WorkspaceWithProjects } from "~/lib/types";
@@ -40,6 +41,10 @@ export type SearchTarget =
   | { kind: "project"; workspace: string; project: string };
 
 type PaletteItem = { hit: SearchHit; value: string };
+
+// Linha da lista de escopos: `Button` da biblioteca com texto à esquerda e altura livre.
+const scopeRowClass =
+  "h-auto w-full justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left font-normal whitespace-normal hover:bg-hover focus-visible:bg-hover focus-visible:ring-0 dark:hover:bg-hover";
 
 export function CommandPalette(props: {
   loading: boolean;
@@ -132,14 +137,15 @@ export function CommandPalette(props: {
               }}
             />
             <Show when={props.query.length > 0}>
-              <button
+              <Button
                 aria-label={t(() => m.palette_clear_aria())}
-                class="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-hover hover:text-foreground"
-                type="button"
+                class="text-muted-foreground hover:bg-hover hover:text-foreground dark:hover:bg-hover"
+                size="icon-xs"
+                variant="ghost"
                 onClick={() => props.onInput("")}
               >
-                <X size={14} />
-              </button>
+                <X class="size-3.5" />
+              </Button>
             </Show>
             <kbd class="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.7rem] text-muted-foreground sm:inline-block">
               esc
@@ -284,34 +290,35 @@ export function SearchScopeCascader(props: {
         class="z-[60] mt-1 w-[min(28rem,calc(100vw-1rem))] overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-xl outline-none"
         data-testid="search-scope-cascader-content"
       >
-        <button
+        <Button
           class={cn(
-            "flex w-full items-center gap-2 border-b px-3 py-2 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
+            scopeRowClass,
+            "rounded-none border-b border-border px-3 py-2",
             props.target.kind === "global" && "bg-active-item text-foreground",
           )}
-          type="button"
+          variant="ghost"
           onClick={() => pick({ kind: "global" })}
         >
-          <Globe class="shrink-0 text-primary" size={15} />
+          <Globe class="size-[15px] shrink-0 text-primary" />
           <span class="flex-1 font-medium">{t(() => m.palette_scope_global())}</span>
           <small class="text-xs text-muted-foreground">{t(() => m.palette_scope_global_hint())}</small>
-        </button>
+        </Button>
         <div class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x">
           <ScrollArea class="max-h-72 p-1">
             <For each={props.workspaces}>
               {(ws) => (
-                <button
+                <Button
                   class={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
+                    scopeRowClass,
                     props.target.kind === "workspace" && props.target.workspace === ws.workspace_name
-                      ? "bg-selected text-primary"
+                      ? "bg-selected text-primary hover:text-primary"
                       : activeWorkspace() === ws.workspace_name && "bg-hover",
                   )}
-                  type="button"
+                  variant="ghost"
                   onMouseEnter={() => setHoveredWs(ws.workspace_name)}
                   onClick={() => pick({ kind: "workspace", workspace: ws.workspace_name })}
                 >
-                  <Boxes class="shrink-0 text-primary" size={15} />
+                  <Boxes class="size-[15px] shrink-0 text-primary" />
                   <span class="flex min-w-0 flex-1 flex-col">
                     <strong class="truncate text-sm font-medium leading-tight">{ws.workspace_name}</strong>
                     <small class="truncate text-xs text-muted-foreground">
@@ -319,9 +326,9 @@ export function SearchScopeCascader(props: {
                     </small>
                   </span>
                   <Show when={ws.projects.length > 0}>
-                    <ChevronRight class="shrink-0 text-muted-foreground" size={14} />
+                    <ChevronRight class="size-3.5 shrink-0 text-muted-foreground" />
                   </Show>
-                </button>
+                </Button>
               )}
             </For>
           </ScrollArea>
@@ -336,25 +343,25 @@ export function SearchScopeCascader(props: {
             >
               <For each={activeProjects()}>
                 {(project) => (
-                  <button
+                  <Button
                     class={cn(
-                      "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm outline-none transition hover:bg-hover focus-visible:bg-hover",
+                      scopeRowClass,
                       props.target.kind === "project" &&
                         props.target.workspace === project.workspace_name &&
                         props.target.project === project.project_name &&
-                        "bg-selected text-primary",
+                        "bg-selected text-primary hover:text-primary",
                     )}
-                    type="button"
+                    variant="ghost"
                     onClick={() => pick({ kind: "project", workspace: project.workspace_name, project: project.project_name })}
                   >
-                    <Box class="shrink-0 text-primary" size={15} />
+                    <Box class="size-[15px] shrink-0 text-primary" />
                     <span class="flex min-w-0 flex-1 flex-col">
                       <strong class="truncate text-sm font-medium leading-tight">{project.project_name}</strong>
                       <small class="truncate text-xs text-muted-foreground">
                         {pagesText(project.page_count)}
                       </small>
                     </span>
-                  </button>
+                  </Button>
                 )}
               </For>
             </Show>

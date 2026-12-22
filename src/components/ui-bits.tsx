@@ -1,13 +1,8 @@
-import { AlertTriangle, ChevronRight } from "~/components/icons";
+import { AlertTriangle } from "~/components/icons";
 import type { JSX } from "@solidjs/web";
-import { Match, Switch, createSignal } from "solid-js";
+import { Match, Switch } from "solid-js";
 
 import { Badge } from "~/components/ui/badge";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "~/components/ui/collapsible";
 import {
   Empty,
   EmptyDescription,
@@ -25,36 +20,6 @@ export interface QueryState<T> {
   isError: boolean;
   isFetching: boolean;
   isPending: boolean;
-}
-
-export function CollapsibleSection(props: {
-  children: JSX.Element;
-  defaultOpen?: boolean;
-  icon: JSX.Element;
-  title: string;
-}) {
-  const [open, setOpen] = createSignal(props.defaultOpen ?? true);
-  return (
-    <Collapsible
-      defaultOpen={props.defaultOpen ?? true}
-      onOpenChange={(next) => setOpen(next)}
-      class="flex flex-col"
-    >
-      <CollapsibleTrigger class="flex items-center justify-between gap-2 px-4 py-3 text-left text-sm font-semibold outline-none transition hover:bg-hover focus-visible:bg-hover">
-        <span class="flex min-w-0 items-center gap-2">
-          {props.icon}
-          <span class="truncate">{props.title}</span>
-        </span>
-        <ChevronRight
-          class={cn("shrink-0 text-muted-foreground transition-transform", open() && "rotate-90")}
-          size={14}
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent class="px-4 pb-4">
-        {props.children}
-      </CollapsibleContent>
-    </Collapsible>
-  );
 }
 
 export function QueryBoundary<T>(props: { children: JSX.Element; query: QueryState<T> }) {

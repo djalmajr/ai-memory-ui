@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 //   "O wiki ainda não tem commits.";
 // - a prévia do reorg mostrava o `JSON.stringify` cru (r3-F8): agora é um
 //   resumo legível (dry-run/executado + contagem de sessões) e o JSON fica
-//   no `<details>` "Detalhes técnicos" — o mesmo tratamento da prévia do
+//   no quadro recolhido "Detalhes técnicos" — o mesmo tratamento da prévia do
 //   Mover em scope-sessions.tsx.
 
 const h = vi.hoisted(() => ({
@@ -200,7 +200,7 @@ describe("server-ops-actions: o vazio filtrado dos checkpoints e a prévia legí
     dispose();
   });
 
-  it("a prévia do reorg é resumo legível + JSON no <details> (dry-run)", async () => {
+  it("a prévia do reorg é resumo legível + JSON no quadro recolhido (dry-run)", async () => {
     h.reorgReport = { dry_run: true, plan: { moves: [] }, sessions_moved: 0 };
     const { dispose } = await mountScreen();
 

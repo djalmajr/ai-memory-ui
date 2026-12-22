@@ -1,21 +1,17 @@
 import { createFileRoute, useNavigate } from "@tanstack/solid-router";
-import { Brain, CheckCircle2, Eye, EyeOff, Loader2 } from "~/components/icons";
+import { Brain, CheckCircle2, Loader2 } from "~/components/icons";
 import { Match, Show, Switch, createSignal, onSettled } from "solid-js";
 
 import { LanguageSwitcher, ThemeToggle } from "~/components/user-menu";
 import { PasswordChangeForm } from "~/components/password-change-form";
 import { ScrollArea } from "~/components/scroll-area";
+import { PasswordInput } from "~/components/password-input";
 import { Button } from "~/components/ui/button";
 import {
   Field,
   FieldDescription,
   FieldLabel,
 } from "~/components/ui/field";
-import {
-  InputGroup,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { Input } from "~/components/ui/input";
 import {
   authMe,
@@ -33,6 +29,10 @@ import * as m from "~/paraglide/messages";
 type LoginOutcome = "idle" | "checking" | "invalid" | "rate_limited" | "unreachable";
 type AuthMode = "login" | "recovery";
 
+// A caixa dos campos desta tela: fundo da página e foco só na borda.
+const loginFieldClass =
+  "h-8.5 rounded-md bg-background dark:bg-background has-[[data-ui=input-group-control]:focus-visible]:border-primary has-[[data-ui=input-group-control]:focus-visible]:ring-0";
+
 // Não exportado de propósito: exportar componente de arquivo de rota faz o
 // code-splitting do TanStack avisar no console (o portão de avisos do /graph
 // reprova). O teste da troca obrigatória lê o componente das options da rota.
@@ -48,17 +48,13 @@ function AuthFrame() {
   );
   const [username, setUsername] = createSignal("");
   const [password, setPassword] = createSignal("");
-  const [showPassword, setShowPassword] = createSignal(false);
   const [outcome, setOutcome] = createSignal<LoginOutcome>("idle");
   let loginSubmitting = false;
 
   // Recovery form signals
   const [recoveryToken, setRecoveryToken] = createSignal("");
-  const [showRecoveryToken, setShowRecoveryToken] = createSignal(false);
   const [recoveryNewPassword, setRecoveryNewPassword] = createSignal("");
-  const [showRecoveryNewPassword, setShowRecoveryNewPassword] = createSignal(false);
   const [recoveryConfirmPassword, setRecoveryConfirmPassword] = createSignal("");
-  const [showRecoveryConfirmPassword, setShowRecoveryConfirmPassword] = createSignal(false);
   const [recoveryError, setRecoveryError] = createSignal<string | null>(null);
   const [recoverySuccess, setRecoverySuccess] = createSignal(false);
   const [recovering, setRecovering] = createSignal(false);
@@ -183,46 +179,6 @@ function AuthFrame() {
     return t(() => m.brand_name());
   };
 
-  const passwordToggle = (
-    show: () => boolean,
-    setShow: (fn: (v: boolean) => boolean) => void,
-    label: () => string,
-  ) => (
-    <InputGroupButton
-      type="button"
-      size="icon-xs"
-      aria-label={label()}
-      class="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={(event) => {
-        const input = event.currentTarget.parentElement?.querySelector("input");
-        const start = input?.selectionStart ?? null;
-        const end = input?.selectionEnd ?? null;
-        const direction = input?.selectionDirection ?? null;
-        const value = input?.value;
-        setShow((v) => !v);
-        if (input && start !== null && end !== null) {
-          queueMicrotask(() => {
-            if (input.isConnected && input.value === value) {
-              input.setSelectionRange(start, end, direction ?? undefined);
-            }
-          });
-        }
-      }}
-    >
-      <Show when={show()} fallback={<Eye size={16} />}>
-        <EyeOff size={16} />
-      </Show>
-    </InputGroupButton>
-  );
-
-  const passwordInputClass =
-    "h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 pr-9 text-sm outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
-  const loginPasswordInputClass =
-    "w-full rounded-md border bg-background px-2.5 py-1.5 pr-9 text-sm outline-none transition placeholder:text-muted-foreground focus-visible:border-primary";
-  const recoveryTokenInputClass =
-    "w-full rounded-md border border-hairline bg-background px-2.5 py-1.5 pr-9 font-mono text-sm outline-none transition placeholder:text-muted-foreground focus-visible:border-primary";
-
   return (
     <ScrollArea fill class="h-dvh bg-sidebar-bg text-foreground">
     <div class="flex min-h-full flex-col items-center justify-center p-4 py-8">
@@ -266,7 +222,7 @@ function AuthFrame() {
                   <PasswordChangeForm onSuccess={() => navigate({ to: "/" })} />
                   <Button
                     variant="ghost"
-                    class="mx-auto h-auto rounded-md px-0 py-0 text-center text-xs font-normal text-muted-foreground underline underline-offset-4 transition hover:text-foreground"
+                    class="mx-auto h-auto rounded border-0 px-0 py-0 text-center text-xs font-normal text-muted-foreground underline underline-offset-4 transition hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
                     data-testid="login-signout"
                     type="button"
                     onClick={() => void handleSignOut()}
@@ -283,59 +239,37 @@ function AuthFrame() {
                     <FieldLabel for="recovery-token" class="text-sm font-medium">
                       {t(() => m.login_recovery_token_label())}
                     </FieldLabel>
-                    <InputGroup class="relative flex w-full items-center h-auto rounded-none border-0 bg-transparent dark:bg-transparent">
-                      <InputGroupInput
-                        id="recovery-token"
-                        autofocus
-                        autocomplete="off"
-                        spellcheck={false}
-                        data-testid="recovery-token"
-                        placeholder={t(() => m.login_recovery_token_placeholder())}
-                        class={recoveryTokenInputClass}
-                        type={showRecoveryToken() ? "text" : "password"}
-                        value={recoveryToken()}
-                        onValueChange={(value) => {
-                          setRecoveryToken(value);
-                          setRecoveryError(null);
-                        }}
-                      />
-                      {passwordToggle(
-                        showRecoveryToken,
-                        setShowRecoveryToken,
-                        () =>
-                          showRecoveryToken()
-                            ? t(() => m.login_toggle_password_hide())
-                            : t(() => m.login_toggle_password_show()),
-                      )}
-                    </InputGroup>
+                    <PasswordInput
+                      id="recovery-token"
+                      autofocus
+                      autocomplete="off"
+                      spellcheck={false}
+                      data-testid="recovery-token"
+                      placeholder={t(() => m.login_recovery_token_placeholder())}
+                      class="font-mono"
+                      groupClass={cn(loginFieldClass, "border-hairline")}
+                      value={recoveryToken()}
+                      onValueChange={(value) => {
+                        setRecoveryToken(value);
+                        setRecoveryError(null);
+                      }}
+                    />
                   </Field>
 
                   <Field class="gap-1.5">
                     <FieldLabel for="recovery-new-password" class="text-sm font-medium">
                       {t(() => m.login_field_new_password())}
                     </FieldLabel>
-                    <InputGroup class="relative flex w-full items-center h-auto rounded-none border-0 bg-transparent dark:bg-transparent">
-                      <InputGroupInput
-                        id="recovery-new-password"
-                        autocomplete="new-password"
-                        data-testid="recovery-new-password"
-                        class={passwordInputClass}
-                        type={showRecoveryNewPassword() ? "text" : "password"}
-                        value={recoveryNewPassword()}
-                        onValueChange={(value) => {
-                          setRecoveryNewPassword(value);
-                          setRecoveryError(null);
-                        }}
-                      />
-                      {passwordToggle(
-                        showRecoveryNewPassword,
-                        setShowRecoveryNewPassword,
-                        () =>
-                          showRecoveryNewPassword()
-                            ? t(() => m.login_toggle_password_hide())
-                            : t(() => m.login_toggle_password_show()),
-                      )}
-                    </InputGroup>
+                    <PasswordInput
+                      id="recovery-new-password"
+                      autocomplete="new-password"
+                      data-testid="recovery-new-password"
+                      value={recoveryNewPassword()}
+                      onValueChange={(value) => {
+                        setRecoveryNewPassword(value);
+                        setRecoveryError(null);
+                      }}
+                    />
                     <FieldDescription
                       class={cn(
                         "text-xs",
@@ -352,28 +286,16 @@ function AuthFrame() {
                     <FieldLabel for="recovery-confirm-password" class="text-sm font-medium">
                       {t(() => m.login_field_confirm_password())}
                     </FieldLabel>
-                    <InputGroup class="relative flex w-full items-center h-auto rounded-none border-0 bg-transparent dark:bg-transparent">
-                      <InputGroupInput
-                        id="recovery-confirm-password"
-                        autocomplete="new-password"
-                        data-testid="recovery-confirm-password"
-                        class={passwordInputClass}
-                        type={showRecoveryConfirmPassword() ? "text" : "password"}
-                        value={recoveryConfirmPassword()}
-                        onValueChange={(value) => {
-                          setRecoveryConfirmPassword(value);
-                          setRecoveryError(null);
-                        }}
-                      />
-                      {passwordToggle(
-                        showRecoveryConfirmPassword,
-                        setShowRecoveryConfirmPassword,
-                        () =>
-                          showRecoveryConfirmPassword()
-                            ? t(() => m.login_toggle_password_hide())
-                            : t(() => m.login_toggle_password_show()),
-                      )}
-                    </InputGroup>
+                    <PasswordInput
+                      id="recovery-confirm-password"
+                      autocomplete="new-password"
+                      data-testid="recovery-confirm-password"
+                      value={recoveryConfirmPassword()}
+                      onValueChange={(value) => {
+                        setRecoveryConfirmPassword(value);
+                        setRecoveryError(null);
+                      }}
+                    />
                     <Show
                       when={
                         recoveryConfirmPassword().length > 0 &&
@@ -395,7 +317,7 @@ function AuthFrame() {
                   </Show>
 
                   <Button
-                    class="mt-2 h-auto rounded-md px-3 py-2"
+                    class="mt-2 h-auto rounded-md border-0 px-3 py-2"
                     data-testid="recovery-submit"
                     disabled={
                       recovering() ||
@@ -416,7 +338,7 @@ function AuthFrame() {
                   <Button
                     variant="ghost"
                     type="button"
-                    class="mt-1 h-auto rounded-md px-0 py-0 text-center text-xs font-normal text-muted-foreground underline underline-offset-4 transition hover:text-foreground"
+                    class="mt-1 h-auto rounded border-0 px-0 py-0 text-center text-xs font-normal text-muted-foreground underline underline-offset-4 transition hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
                     data-testid="recovery-back"
                     onClick={() => {
                       setMode("login");
@@ -449,7 +371,7 @@ function AuthFrame() {
                       spellcheck={false}
                       data-testid="login-username"
                       class={cn(
-                        "w-full rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none transition placeholder:text-muted-foreground focus-visible:border-primary",
+                        "h-8.5 rounded-md bg-background py-1.5 text-sm focus-visible:border-primary focus-visible:ring-0 dark:bg-background",
                         outcome() === "invalid" ? "border-destructive" : "border-hairline",
                       )}
                       type="text"
@@ -465,31 +387,17 @@ function AuthFrame() {
                     <FieldLabel for="login-password" class="text-sm font-medium">
                       {t(() => m.login_field_password())}
                     </FieldLabel>
-                    <InputGroup class="relative flex w-full items-center h-auto rounded-none border-0 bg-transparent dark:bg-transparent">
-                      <InputGroupInput
-                        id="login-password"
-                        autocomplete="current-password"
-                        data-testid="login-password"
-                        class={cn(
-                          loginPasswordInputClass,
-                          outcome() === "invalid" ? "border-destructive" : "border-hairline",
-                        )}
-                        type={showPassword() ? "text" : "password"}
-                        value={password()}
-                        onValueChange={(value) => {
-                          setPassword(value);
-                          if (outcome() !== "idle") setOutcome("idle");
-                        }}
-                      />
-                      {passwordToggle(
-                        showPassword,
-                        setShowPassword,
-                        () =>
-                          showPassword()
-                            ? t(() => m.login_toggle_password_hide())
-                            : t(() => m.login_toggle_password_show()),
-                      )}
-                    </InputGroup>
+                    <PasswordInput
+                      id="login-password"
+                      autocomplete="current-password"
+                      data-testid="login-password"
+                      groupClass={cn(loginFieldClass, outcome() === "invalid" ? "border-destructive" : "border-hairline")}
+                      value={password()}
+                      onValueChange={(value) => {
+                        setPassword(value);
+                        if (outcome() !== "idle") setOutcome("idle");
+                      }}
+                    />
                   </Field>
 
                   <Show when={outcome() === "invalid"}>
@@ -509,7 +417,7 @@ function AuthFrame() {
                   </Show>
 
                   <Button
-                    class="mt-2 h-auto rounded-md px-3 py-2"
+                    class="mt-2 h-auto rounded-md border-0 px-3 py-2"
                     data-testid="login-submit"
                     disabled={outcome() === "checking" || !username().trim() || !password()}
                     type="submit"
@@ -525,7 +433,7 @@ function AuthFrame() {
                   <Button
                     variant="ghost"
                     type="button"
-                    class="h-auto rounded-md px-0 py-0 text-center text-xs font-normal text-muted-foreground transition hover:text-foreground"
+                    class="h-auto rounded border-0 px-0 py-0 text-center text-xs font-normal text-muted-foreground transition hover:bg-transparent hover:text-foreground dark:hover:bg-transparent"
                     data-testid="recovery-trigger"
                     onClick={() => {
                       setMode("recovery");

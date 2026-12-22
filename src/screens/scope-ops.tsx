@@ -299,7 +299,7 @@ function createOp<T>() {
   const [busy, setBusy] = createSignal(false);
   const [result, setResult] = createSignal<T | null>(null);
   // O erro cru fica no sinal (`unknown`): o slot JSX (`OpError`) renderiza o
-  // `EngineError` — mensagem mapeada + texto original no `<details>` (o 503
+  // `EngineError` — mensagem mapeada + texto original no quadro recolhido (o 503
   // "embedder not configured" é diagnóstico operacional, não se perde);
   // o slot de string do diálogo recebe `engineErrorText`.
   const [error, setError] = createSignal<unknown>(null);

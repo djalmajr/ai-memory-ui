@@ -4,11 +4,7 @@ import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "~/components/ui/collapsible";
+import { Details } from "~/components/details";
 import { ConfirmDialog } from "~/components/confirm-dialog";
 import { Checkbox } from "~/components/ui/checkbox";
 import { DataGrid } from "~/components/data-grid";
@@ -44,7 +40,7 @@ function saveBlob(blob: Blob, filename: string): void {
 
 // O contrato de `POST /admin/reorg` é `unknown` (`adminReorg`): a prévia lê só
 // o que consegue confirmar — `dry_run` e `sessions_moved`, na raiz ou dentro
-// de `summary` — e monta o resumo legível; o JSON inteiro fica no `<details>`
+// de `summary` — e monta o resumo legível; o JSON inteiro fica no quadro recolhido
 // (mesmo tratamento da prévia do Mover em scope-sessions.tsx, r3-F8).
 function reorgPreview(report: unknown): { dryRun: boolean | null; moved: number | null } {
   if (typeof report !== "object" || report === null) return { dryRun: null, moved: null };
@@ -361,7 +357,7 @@ export function ServerOpsScreen() {
             )}
           </Show>
           <Show when={reorgReport() !== null}>
-            {/* Resumo legível + JSON no <details> (r3-F8): antes o relatório
+            {/* Resumo legível + JSON no quadro recolhido (r3-F8): antes o relatório
                 aparecia como `JSON.stringify` cru. O contrato é `unknown` —
                 `reorgPreview` lê só dry_run/sessions_moved quando existem. */}
             <div class="flex flex-col gap-1.5 rounded-md border border-hairline p-3 text-sm">
@@ -392,18 +388,13 @@ export function ServerOpsScreen() {
                   </Show>
                 </p>
               </Show>
-              <Collapsible class="text-xs text-muted-foreground">
-                <CollapsibleTrigger class="cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-                  {t(() => m.sessions_move_details())}
-                </CollapsibleTrigger>
-                <CollapsibleContent hiddenUntilFound>
-                  <ScrollArea class="mt-1.5 max-h-80">
-                    <pre class="whitespace-pre-wrap p-4 font-mono text-xs">
-                      {JSON.stringify(reorgReport(), null, 2)}
-                    </pre>
-                  </ScrollArea>
-                </CollapsibleContent>
-              </Collapsible>
+              <Details label={t(() => m.sessions_move_details())}>
+                <ScrollArea class="mt-1.5 max-h-80">
+                  <pre class="whitespace-pre-wrap p-4 font-mono text-xs">
+                    {JSON.stringify(reorgReport(), null, 2)}
+                  </pre>
+                </ScrollArea>
+              </Details>
             </div>
           </Show>
         </OpCard>

@@ -1,17 +1,13 @@
 import { Show, createSignal } from "solid-js";
 
-import { Eye, EyeOff, Loader2 } from "~/components/icons";
+import { Loader2 } from "~/components/icons";
+import { PasswordInput } from "~/components/password-input";
 import { Button } from "~/components/ui/button";
 import {
   Field,
   FieldDescription,
   FieldLabel,
 } from "~/components/ui/field";
-import {
-  InputGroup,
-  InputGroupButton,
-  InputGroupInput,
-} from "~/components/ui/input-group";
 import { changePassword } from "~/lib/auth";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -57,11 +53,8 @@ export function PasswordChangeForm(props: {
 }) {
   const prefix = () => props.idPrefix ?? "password-change";
   const [currentPassword, setCurrentPassword] = createSignal("");
-  const [showCurrentPassword, setShowCurrentPassword] = createSignal(false);
   const [newPassword, setNewPassword] = createSignal("");
-  const [showNewPassword, setShowNewPassword] = createSignal(false);
   const [confirmPassword, setConfirmPassword] = createSignal("");
-  const [showConfirmPassword, setShowConfirmPassword] = createSignal(false);
   const [changeError, setChangeError] = createSignal<string | null>(null);
   const [changing, setChanging] = createSignal(false);
   let submitInFlight = false;
@@ -104,96 +97,36 @@ export function PasswordChangeForm(props: {
     }
   };
 
-  const passwordToggle = (
-    show: () => boolean,
-    setShow: (fn: (v: boolean) => boolean) => void,
-    label: () => string,
-  ) => (
-    <InputGroupButton
-      type="button"
-      size="icon-xs"
-      aria-label={label()}
-      class="absolute right-2 rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={(event) => {
-        const input = event.currentTarget.parentElement?.querySelector("input");
-        const start = input?.selectionStart ?? null;
-        const end = input?.selectionEnd ?? null;
-        const direction = input?.selectionDirection ?? null;
-        const value = input?.value;
-        setShow((v) => !v);
-        if (input && start !== null && end !== null) {
-          queueMicrotask(() => {
-            if (input.isConnected && input.value === value) {
-              input.setSelectionRange(start, end, direction ?? undefined);
-            }
-          });
-        }
-      }}
-    >
-      <Show when={show()} fallback={<Eye size={16} />}>
-        <EyeOff size={16} />
-      </Show>
-    </InputGroupButton>
-  );
-
-  const inputClass =
-    "h-8 w-full min-w-0 rounded-lg border-0 bg-transparent px-2.5 py-1 pr-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-0";
-
   return (
     <form class="flex flex-col gap-3.5" onSubmit={(e) => void handleSubmit(e)}>
       <Field class="gap-1.5">
         <FieldLabel for={`${prefix()}-current`} class="text-sm font-medium">
           {t(() => m.login_field_current_password())}
         </FieldLabel>
-        <InputGroup class="relative flex w-full items-center">
-          <InputGroupInput
-            id={`${prefix()}-current`}
-            autocomplete="current-password"
-            class={inputClass}
-            type={showCurrentPassword() ? "text" : "password"}
-            value={currentPassword()}
-            onValueChange={(value) => {
-              setCurrentPassword(value);
-              setChangeError(null);
-            }}
-          />
-          {passwordToggle(
-            showCurrentPassword,
-            setShowCurrentPassword,
-            () =>
-              showCurrentPassword()
-                ? t(() => m.login_toggle_password_hide())
-                : t(() => m.login_toggle_password_show()),
-          )}
-        </InputGroup>
+        <PasswordInput
+          id={`${prefix()}-current`}
+          autocomplete="current-password"
+          value={currentPassword()}
+          onValueChange={(value) => {
+            setCurrentPassword(value);
+            setChangeError(null);
+          }}
+        />
       </Field>
 
       <Field class="gap-1.5">
         <FieldLabel for={`${prefix()}-new`} class="text-sm font-medium">
           {t(() => m.login_field_new_password())}
         </FieldLabel>
-        <InputGroup class="relative flex w-full items-center">
-          <InputGroupInput
-            id={`${prefix()}-new`}
-            autocomplete="new-password"
-            class={inputClass}
-            type={showNewPassword() ? "text" : "password"}
-            value={newPassword()}
-            onValueChange={(value) => {
-              setNewPassword(value);
-              setChangeError(null);
-            }}
-          />
-          {passwordToggle(
-            showNewPassword,
-            setShowNewPassword,
-            () =>
-              showNewPassword()
-                ? t(() => m.login_toggle_password_hide())
-                : t(() => m.login_toggle_password_show()),
-          )}
-        </InputGroup>
+        <PasswordInput
+          id={`${prefix()}-new`}
+          autocomplete="new-password"
+          value={newPassword()}
+          onValueChange={(value) => {
+            setNewPassword(value);
+            setChangeError(null);
+          }}
+        />
         <FieldDescription
           class={cn(
             "text-xs",
@@ -210,27 +143,15 @@ export function PasswordChangeForm(props: {
         <FieldLabel for={`${prefix()}-confirm`} class="text-sm font-medium">
           {t(() => m.login_field_confirm_password())}
         </FieldLabel>
-        <InputGroup class="relative flex w-full items-center">
-          <InputGroupInput
-            id={`${prefix()}-confirm`}
-            autocomplete="new-password"
-            class={inputClass}
-            type={showConfirmPassword() ? "text" : "password"}
-            value={confirmPassword()}
-            onValueChange={(value) => {
-              setConfirmPassword(value);
-              setChangeError(null);
-            }}
-          />
-          {passwordToggle(
-            showConfirmPassword,
-            setShowConfirmPassword,
-            () =>
-              showConfirmPassword()
-                ? t(() => m.login_toggle_password_hide())
-                : t(() => m.login_toggle_password_show()),
-          )}
-        </InputGroup>
+        <PasswordInput
+          id={`${prefix()}-confirm`}
+          autocomplete="new-password"
+          value={confirmPassword()}
+          onValueChange={(value) => {
+            setConfirmPassword(value);
+            setChangeError(null);
+          }}
+        />
         <Show when={confirmPassword().length > 0 && confirmPassword() !== newPassword()}>
           <p class="text-xs text-destructive" role="alert">
             {t(() => m.login_password_mismatch())}
@@ -247,7 +168,7 @@ export function PasswordChangeForm(props: {
       </Show>
 
       <Button
-        class="mt-2 h-auto rounded-md px-3 py-2"
+        class="mt-2 h-auto rounded-md border-0 px-3 py-2"
         disabled={
           changing() ||
           currentPassword().length === 0 ||
