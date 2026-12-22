@@ -32,7 +32,7 @@ await shot("/projects/centralit/smart-city", "project-overview.png");
 
 // Documento: frontmatter (card) expandido + rodapé de referências/back-links.
 await shot("/projects/centralit/smart-city/pages/README.md", "document.png", async () => {
-  await page.locator('[data-testid="frontmatter"] summary').click();
+  await page.locator('[data-testid="frontmatter"] button').click();
   await page.waitForTimeout(200);
 });
 

@@ -27,12 +27,13 @@ afterEach(() => {
 });
 
 describe("scope-page-reader: o anel de foco aparece pelo focus-visible no summary e no painel de abas", () => {
-  it("o <summary> do Frontmatter tem anel focus-visible (r4-F4)", async () => {
+  it("o gatilho do Frontmatter tem anel focus-visible (r4-F4)", async () => {
     const dispose = await mount(() => <Frontmatter frontmatter={{ tags: ["alpha"] }} />);
-    const summary = document.querySelector("details[data-testid=frontmatter] > summary");
-    expect(summary).not.toBeNull();
-    expect(summary?.className).toContain("focus-visible:ring-2");
-    expect(summary?.className).toContain("focus-visible:ring-ring");
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="frontmatter"] button');
+    expect(trigger).not.toBeNull();
+    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger?.className).toContain("focus-visible:ring-2");
+    expect(trigger?.className).toContain("focus-visible:ring-ring");
     dispose();
   });
 

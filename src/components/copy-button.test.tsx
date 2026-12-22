@@ -115,4 +115,31 @@ describe("CodeBlock: retorno visível de cópia", () => {
     expect(host.textContent).toContain("Copied");
     dispose();
   });
+
+  it("troca de snippet pelo papel de aba", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <CodeBlock
+          copiedLabel="Copied"
+          copyLabel="Copy"
+          errorLabel="Copy failed"
+          snippets={[
+            { id: "a", label: "A", code: "cmd-a" },
+            { id: "b", label: "B", code: "cmd-b" },
+          ]}
+        />
+      ),
+      host,
+    );
+    await tick();
+    const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    tabs[1]!.click();
+    await tick();
+    expect(tabs[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(host.querySelector("code")?.textContent).toBe("cmd-b");
+    dispose();
+  });
 });

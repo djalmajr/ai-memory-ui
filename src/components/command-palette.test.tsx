@@ -118,6 +118,16 @@ describe("command palette with ui-sdk", () => {
     dispose();
   });
 
+  it("marks the submitted snippet in the result path", async () => {
+    const { dispose } = await mountPalette({
+      results: [hit({ path: "notes/needle.md" })],
+      submitted: "needle",
+    });
+    const mark = document.querySelector("mark");
+    expect(mark?.textContent).toBe("needle");
+    dispose();
+  });
+
   it("keeps repeated titles and paths as distinct commands", async () => {
     const first = hit({ title: "Same", path: "same.md", project: "project-a" });
     const second = hit({ title: "Same", path: "same.md", project: "project-b" });

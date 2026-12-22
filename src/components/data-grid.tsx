@@ -180,7 +180,7 @@ function FacetFilter(props: {
               const on = () => props.selected.includes(option.value);
               return (
                 <Button
-                  class="flex w-full items-center justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal hover:bg-accent"
+                  class="flex h-auto w-full items-center justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal whitespace-normal hover:bg-accent dark:hover:bg-accent"
                   type="button"
                   variant="ghost"
                   onClick={() => toggle(option.value)}
@@ -192,7 +192,7 @@ function FacetFilter(props: {
                     )}
                   >
                     <Show when={on()}>
-                      <Check size={12} />
+                      <Check class="size-3" />
                     </Show>
                   </span>
                   <span class="truncate">{option.label}</span>
@@ -231,7 +231,7 @@ function ChoiceFilter(props: GridFilter) {
           <For each={props.options}>
             {(option) => (
               <Button
-                class="flex w-full items-center justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal hover:bg-accent"
+                class="flex h-auto w-full items-center justify-start gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-normal whitespace-normal hover:bg-accent dark:hover:bg-accent"
                 type="button"
                 variant="ghost"
                 onClick={() => {
@@ -246,7 +246,7 @@ function ChoiceFilter(props: GridFilter) {
                   )}
                 >
                   <Show when={option.value === props.value}>
-                    <Check size={12} />
+                    <Check class="size-3" />
                   </Show>
                 </span>
                 {option.label}
@@ -735,7 +735,7 @@ export function DataGrid<T>(props: {
                       >
                         <Button
                           aria-label={t(() => m.table_sort_drag({ column: columnLabel(criterion.id) }))}
-                          class="flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                          class="flex size-8 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing dark:hover:bg-accent"
                           data-sort-handle={criterion.id}
                           ref={(element) => {
                             if (element) dragEntity.handle = element;
@@ -753,7 +753,7 @@ export function DataGrid<T>(props: {
                             }
                           }}
                         >
-                          <GripVertical />
+                          <GripVertical class="size-6" />
                         </Button>
                         <Select
                           class="w-40"
@@ -835,7 +835,7 @@ export function DataGrid<T>(props: {
                     const locked = () => visible() && visibleHideable().length === 1;
                     return (
                       <Button
-                        class="flex w-full items-center justify-start gap-2 rounded-sm border-0 px-2 py-1.5 text-left text-sm font-normal outline-none hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
+                        class="flex h-auto w-full items-center justify-start gap-2 rounded-sm border-0 px-2 py-1.5 text-left text-sm font-normal whitespace-normal outline-none hover:bg-muted dark:hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
                         data-checked={visible() ? "" : undefined}
                         disabled={locked()}
                         type="button"
@@ -882,7 +882,7 @@ export function DataGrid<T>(props: {
                         }
                       >
                         <Button
-                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border-0 px-2 hover:bg-accent [&_svg]:size-3.5!"
+                          class="-ml-1.5 inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border-0 px-2 text-[length:inherit] hover:bg-accent dark:hover:bg-accent [&_svg]:size-3.5!"
                           title={column.label}
                           type="button"
                           variant="ghost"

@@ -1,6 +1,4 @@
 import {
-  Activity,
-  Box,
   Check,
   ChevronRight,
   CircleHelp,
@@ -9,21 +7,19 @@ import {
   History,
   ShieldCheck,
 } from "~/components/icons";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 
-import type { ProjectPages } from "~/components/file-tree";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { CopyButton } from "~/components/copy-button";
+import { Button } from "~/components/ui/button";
 import { KindBadge } from "~/components/ui-bits";
 import { formatDateShort, formatRelative } from "~/lib/datetime";
-import { pagesText, t } from "~/lib/i18n";
+import { t } from "~/lib/i18n";
 import type {
   BriefingSnapshot,
   HealthPage,
   MemoryHealth,
   PageSummary,
-  ProjectKey,
-  ProjectSummary,
   WorkspaceHandoff,
   WorkspaceOverview,
 } from "~/lib/types";
@@ -51,12 +47,13 @@ export function ProjectOverviewBody(props: {
           <div class="flex flex-col">
             <For each={props.recent}>
               {(item) => (
-                <button
-                  class="flex items-center gap-2 rounded-md p-2 text-left outline-none transition hover:bg-hover"
+                <Button
+                  class="h-auto w-full justify-start gap-2 rounded-md border-0 p-2 font-normal whitespace-normal text-left outline-none transition hover:bg-hover dark:hover:bg-hover"
+                  variant="ghost"
                   type="button"
                   onClick={() => props.onOpenDoc(item.path)}
                 >
-                  <FileText class="shrink-0 text-muted-foreground" size={15} />
+                  <FileText class="size-[15px] shrink-0 text-muted-foreground" size={15} />
                   <span class="flex min-w-0 flex-1 flex-col">
                     <strong class="truncate text-sm font-medium leading-tight">{item.title}</strong>
                     <small class="truncate text-xs text-muted-foreground">{item.path}</small>
@@ -65,7 +62,7 @@ export function ProjectOverviewBody(props: {
                     <KindBadge kind={item.kind} />
                   </Show>
                   <small class="shrink-0 text-xs text-muted-foreground">{formatDateShort(item.updated_at)}</small>
-                </button>
+                </Button>
               )}
             </For>
           </div>
@@ -93,23 +90,6 @@ export function ProjectOverviewBody(props: {
   );
 }
 
-export function kindCounts(pages: PageSummary[]): { count: number; kind: string }[] {
-  const map = new Map<string, number>();
-  for (const page of pages) {
-    map.set(page.kind, (map.get(page.kind) ?? 0) + 1);
-  }
-  return [...map.entries()]
-    .map(([kind, count]) => ({ count, kind }))
-    .sort((a, b) => b.count - a.count);
-}
-
-export function workspaceRecentDocs(entries: ProjectPages[]): (PageSummary & { project: string })[] {
-  return entries
-    .flatMap((entry) => entry.pages.map((page) => ({ ...page, project: entry.project })))
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-    .slice(0, 6);
-}
-
 export function HealthRow(props: {
   label: string;
   value: number;
@@ -120,15 +100,16 @@ export function HealthRow(props: {
   const expandable = () => (props.pages?.length ?? 0) > 0;
   return (
     <div>
-      <button
-        class="flex w-full items-center justify-between gap-2 text-left outline-none"
+      <Button
+        class="h-auto w-full justify-between gap-2 rounded-none border-0 p-0 font-normal whitespace-normal text-left outline-none hover:bg-transparent dark:hover:bg-transparent"
+        variant="ghost"
         disabled={!expandable()}
         onClick={() => setOpen((value) => !value)}
         type="button"
       >
         <span class="flex items-center gap-1 text-muted-foreground">
           <ChevronRight
-            class={cn("transition", expandable() ? "opacity-100" : "opacity-0", open() && "rotate-90")}
+            class={cn("size-[13px] transition", expandable() ? "opacity-100" : "opacity-0", open() && "rotate-90")}
             size={13}
           />
           {props.label}
@@ -141,14 +122,15 @@ export function HealthRow(props: {
         >
           {props.value}
         </span>
-      </button>
+      </Button>
       <Show when={open() && expandable()}>
         <ul class="mt-1.5 flex flex-col gap-0.5 border-l pl-3" data-testid="health-detail">
           <For each={props.pages}>
             {(item) => (
               <li>
-                <button
-                  class="flex w-full items-center gap-2 rounded-md p-1 text-left text-xs outline-none transition hover:bg-hover"
+                <Button
+                  class="h-auto w-full justify-start gap-2 rounded-md border-0 p-1 font-normal whitespace-normal text-left text-xs outline-none transition hover:bg-hover dark:hover:bg-hover"
+                  variant="ghost"
                   onClick={() => props.onOpenDoc?.(item.project, item.path)}
                   type="button"
                 >
@@ -157,7 +139,7 @@ export function HealthRow(props: {
                   <span class="ml-auto shrink-0 truncate text-[10px] text-muted-foreground/70">
                     {item.project}
                   </span>
-                </button>
+                </Button>
               </li>
             )}
           </For>
@@ -222,7 +204,7 @@ export function HandoffCard(props: { handoff: WorkspaceHandoff }) {
   );
 }
 
-export function HealthCard(props: { health: MemoryHealth; onOpenDoc: (project: string, path: string) => void }) {
+function HealthCard(props: { health: MemoryHealth; onOpenDoc: (project: string, path: string) => void }) {
   return (
     <div class="rounded-lg border bg-card p-4" data-testid="health-card">
       <div class="mb-3.5 flex items-center gap-2 text-sm font-semibold">
@@ -258,110 +240,7 @@ export function HealthCard(props: { health: MemoryHealth; onOpenDoc: (project: s
   );
 }
 
-export function WorkspaceOverviewBody(props: {
-  overview: WorkspaceOverview | null;
-  onOpenDoc: (project: string, path: string) => void;
-  onOpenProject: (key: ProjectKey) => void;
-  projects: ProjectSummary[];
-  workspacePages: ProjectPages[];
-}) {
-  const pagesOf = (project: string) =>
-    props.workspacePages.find((entry) => entry.project === project)?.pages ?? [];
-  const recent = createMemo(() => workspaceRecentDocs(props.workspacePages));
-  return (
-    <div class="flex flex-col gap-6">
-      <Show when={props.overview?.handoff}>{(h) => <HandoffCard handoff={h()} />}</Show>
-
-      <div class="grid grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] gap-5 max-lg:grid-cols-1">
-        <div class="flex min-w-0 flex-col gap-6">
-          <section class="rounded-lg border bg-card p-1.5" data-testid="ws-projects">
-            <div class="mb-3.5 flex items-center gap-2 px-2 pt-2.5 text-sm font-semibold">
-              <Box class="text-muted-foreground" size={15} />
-              {t(() => m.home_projects())}
-            </div>
-            <div class="flex flex-col">
-              <For each={props.projects}>
-                {(project) => {
-                  const meta = () => {
-                    const counts = kindCounts(pagesOf(project.project_name))
-                      .map((kc) => `${kc.count} ${kc.kind}`)
-                      .join(" · ");
-                    const pages = pagesText(project.page_count);
-                    return counts ? `${pages} · ${counts}` : pages;
-                  };
-                  return (
-                    <button
-                      class="flex items-center gap-3 rounded-md p-2 text-left outline-none transition hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring"
-                      type="button"
-                      onClick={() => props.onOpenProject(keyOf(project))}
-                    >
-                      <Box class="shrink-0 text-muted-foreground" size={16} />
-                      <span class="flex min-w-0 flex-1 flex-col">
-                        <strong class="truncate text-sm font-medium leading-tight">{project.project_name}</strong>
-                        <small class="truncate text-xs text-muted-foreground">{meta()}</small>
-                      </span>
-                      <small class="shrink-0 text-xs text-muted-foreground">{formatRelative(project.last_updated)}</small>
-                      <ChevronRight class="shrink-0 text-muted-foreground" size={15} />
-                    </button>
-                  );
-                }}
-              </For>
-            </div>
-          </section>
-
-          <Show when={recent().length > 0}>
-            <section class="rounded-lg border bg-card p-1.5">
-              <div class="mb-3.5 flex items-center gap-2 px-2 pt-2.5 text-sm font-semibold">
-                <FileText class="text-muted-foreground" size={15} />
-                {t(() => m.ws_recent_docs())}
-              </div>
-              <div class="flex flex-col">
-                <For each={recent()}>
-                  {(item) => (
-                    <button
-                      class="flex items-center gap-2 rounded-md p-2 text-left outline-none transition hover:bg-hover"
-                      type="button"
-                      onClick={() => props.onOpenDoc(item.project, item.path)}
-                    >
-                      <FileText class="shrink-0 text-muted-foreground" size={15} />
-                      <span class="flex min-w-0 flex-1 flex-col">
-                        <strong class="truncate text-sm font-medium leading-tight">{item.title}</strong>
-                        <small class="truncate text-xs text-muted-foreground">{item.project}</small>
-                      </span>
-                      <Show when={item.kind && item.kind.toLowerCase() !== "note"}>
-                        <KindBadge kind={item.kind} />
-                      </Show>
-                      <small class="shrink-0 text-xs text-muted-foreground">{formatRelative(item.updated_at)}</small>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </section>
-          </Show>
-        </div>
-
-        <aside class="flex min-w-0 flex-col gap-4">
-          <Show when={props.overview?.briefing}>
-            {(b) => (
-              <div class="rounded-lg border bg-card p-4">
-                <div class="mb-3.5 flex items-center gap-2 text-sm font-semibold">
-                  <Activity class="text-muted-foreground" size={15} />
-                  {t(() => m.inspector_briefing())}
-                </div>
-                <BriefingView briefing={b()} hidePendingHandoff />
-              </div>
-            )}
-          </Show>
-          <Show when={props.overview?.health}>
-            {(health) => <HealthCard health={health()} onOpenDoc={props.onOpenDoc} />}
-          </Show>
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-export function BriefingView(props: { briefing: BriefingSnapshot; hidePendingHandoff?: boolean }) {
+function BriefingView(props: { briefing: BriefingSnapshot; hidePendingHandoff?: boolean }) {
   return (
     <div class="flex flex-col gap-4" data-testid="briefing">
       <StatStrip>
@@ -409,11 +288,4 @@ export function BriefingView(props: { briefing: BriefingSnapshot; hidePendingHan
       </div>
     </div>
   );
-}
-
-export function keyOf(project: ProjectSummary): ProjectKey {
-  return {
-    project: project.project_name,
-    workspace: project.workspace_name,
-  };
 }

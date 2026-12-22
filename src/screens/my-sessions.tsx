@@ -3,6 +3,7 @@ import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
 import { Button, buttonVariants } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { OffsetPager } from "~/components/table-pager";
 import { Tooltip } from "~/components/tooltip";
 import { ConfirmDialog } from "~/components/confirm-dialog";
@@ -190,15 +191,15 @@ export function ProjectFilter(props: {
             <div role="listbox" class="flex flex-col gap-0 p-0">
             <div class="relative border-b border-input">
               <Search class="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-muted-foreground" size={14} />
-              <input
+              <Input
                 aria-label={t(() => m.cascader_search_placeholder())}
                 autofocus
-                class="h-8 w-full bg-transparent pr-2 pl-7 text-sm outline-none placeholder:text-muted-foreground"
+                class="h-8 w-full rounded-none border-0 bg-transparent px-0 pr-2 pl-7 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-0 dark:bg-transparent"
                 placeholder={t(() => m.cascader_search_placeholder())}
                 type="text"
                 value={query()}
-                onInput={(event) => {
-                  setQuery(event.currentTarget.value);
+                onValueChange={(value) => {
+                  setQuery(value);
                   setHighlight(0);
                 }}
                 onKeyDown={onSearchKeyDown}
@@ -218,24 +219,25 @@ export function ProjectFilter(props: {
                   {(project, index) => {
                     const isSelected = () => projectKey(project) === props.value;
                     return (
-                      <button
+                      <Button
                         aria-selected={isSelected() ? "true" : "false"}
                         class={cn(
-                          "relative flex w-full cursor-default items-center rounded-md py-1 pr-8 pl-1.5 text-left text-sm outline-hidden select-none hover:bg-accent hover:text-accent-foreground",
+                          "relative h-auto w-full cursor-default items-center justify-start gap-0 rounded-md border-0 px-0 py-1 pr-8 pl-1.5 font-normal whitespace-normal text-left text-sm outline-hidden select-none hover:bg-accent dark:hover:bg-accent hover:text-accent-foreground",
                           index() === highlight() && "bg-accent/60",
                           isSelected() && "font-medium",
                         )}
                         id={`my-sessions-project-option-${index()}`}
                         role="option"
                         type="button"
+                        variant="ghost"
                         onClick={() => pick(project)}
                         onMouseEnter={() => setHighlight(index())}
                       >
                         <span class="truncate">{projectLabel(project)}</span>
                         <Show when={isSelected()}>
-                          <Check class="pointer-events-none absolute right-2" size={16} />
+                          <Check class="pointer-events-none absolute right-2 size-4" size={16} />
                         </Show>
-                      </button>
+                      </Button>
                     );
                   }}
                 </For>
