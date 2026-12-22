@@ -7,7 +7,7 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 
-import { Ban, CornerDownLeft, Trash2, X } from "~/components/icons";
+import { Ban, ChevronDown, CornerDownLeft, Trash2, X } from "~/components/icons";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { trapTabFocus } from "~/components/confirm-dialog";
 import { Bubble, BubbleContent } from "~/components/ui/bubble";
@@ -92,6 +92,11 @@ function StepTrace(props: { step: AssistantStep }) {
       </TraceCollapsible>
     </Trace>
   );
+}
+
+/** Tira as marcas de Markdown que o leitor de tela soletraria. */
+function plainText(source: string): string {
+  return source.replace(/^\s*(#{1,6}|>)\s+/gm, "").replace(/\*\*|`/g, "");
 }
 
 function ReadyQuestion(props: {
@@ -230,6 +235,18 @@ export function AssistantPanel(props: {
   );
   onSettled(() => () => props.returnFocusTo?.focus());
 
+  // Leitor de tela: o Markdown é refeito a cada pedaço recebido, então a lista
+  // não é região viva. A resposta é anunciada uma vez, quando termina.
+  const [announcement, setAnnouncement] = createSignal("");
+  let wasStreaming = false;
+  createEffect(
+    () => ({ streaming: thread.streaming(), text: latestMessage()?.text ?? "" }),
+    ({ streaming, text }) => {
+      if (streaming !== wasStreaming) setAnnouncement(streaming ? "" : plainText(text));
+      wasStreaming = streaming;
+    },
+  );
+
   const askAgain = () => {
     // A proposta em conflito é pedida pelo painel; o cartão só executa as três
     // rotas de páginas na confirmação.
@@ -346,9 +363,7 @@ export function AssistantPanel(props: {
           <MessageScroller class="min-h-0 flex-1">
             <MessageScrollerViewport
               aria-label={t(() => m.assistant_conversation())}
-              aria-live="polite"
-              aria-relevant="additions"
-              aria-atomic="false"
+              aria-live="off"
               role="log"
             >
               <MessageScrollerContent class="gap-3 py-1">
@@ -422,14 +437,16 @@ export function AssistantPanel(props: {
                                 <Show when={citationCount() > 0}>
                                   <Collapsible>
                                     <CollapsibleTrigger
-                                      aria-label={`${t(() => m.assistant_citations())} ${sourcesLabel(citationCount())}`}
-                                      class="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs text-muted-foreground hover:text-foreground"
+                                      class="group/sources flex items-center gap-1 rounded-md py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
                                     >
-                                      <span>{t(() => m.assistant_citations())}</span>
                                       <span>{sourcesLabel(citationCount())}</span>
+                                      <ChevronDown
+                                        class="transition-transform group-aria-expanded/sources:rotate-180"
+                                        size={14}
+                                      />
                                     </CollapsibleTrigger>
                                     <CollapsibleContent>
-                                      <div class="flex flex-col gap-0.5 px-2 py-1">
+                                      <div class="flex flex-col gap-0.5 py-1">
                                         <For each={citations()}>
                                           {(citation) => (
                                             <Link
@@ -475,6 +492,10 @@ export function AssistantPanel(props: {
             <MessageScrollerButton aria-label={t(() => m.assistant_scroll_to_end())} />
           </MessageScroller>
 
+          <p class="sr-only" data-testid="assistant-announcement" role="status">
+            {announcement()}
+          </p>
+
           <InputGroup class="h-auto flex-col items-stretch gap-2 p-2">
             <InputGroupTextarea
               aria-label={t(() => m.assistant_placeholder())}
@@ -484,7 +505,6 @@ export function AssistantPanel(props: {
               ref={(element) => {
                 setComposer(element);
               }}
-              tabindex="0"
               value={draft()}
               onInput={(event) => setDraft(event.currentTarget.value)}
               onKeyDown={(event) => {

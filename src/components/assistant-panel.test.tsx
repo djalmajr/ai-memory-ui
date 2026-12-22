@@ -620,11 +620,10 @@ describe("assistant-panel: streaming da resposta", () => {
 
     const assistant = assistantHosts(m.host)[0]!;
     expect(assistant.textContent).toContain("Resposta final");
-    expect(assistant.textContent).toContain("Sources");
     const sourcesTrigger = Array.from(assistant.querySelectorAll("button")).find((element) =>
-      element.textContent?.includes("Sources"),
+      element.textContent?.includes("1 source"),
     )!;
-    expect(sourcesTrigger.getAttribute("aria-label")).toBe("Sources 1 source");
+    expect(sourcesTrigger.textContent?.trim()).toBe("1 source");
     expect(assistant.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
     sourcesTrigger.click();
     await settle();
@@ -1234,8 +1233,7 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     expect(assistant.querySelector('[data-slot="bubble"]')?.className).toContain("w-full");
     const log = m.host.querySelector('[role="log"]')!;
     expect(log.getAttribute("aria-label")).toBe("Conversation");
-    expect(log.getAttribute("aria-live")).toBe("polite");
-    expect(log.getAttribute("aria-relevant")).toBe("additions");
+    expect(log.getAttribute("aria-live")).toBe("off");
     expect(m.host.querySelector('[data-slot="scroll-area-scroll-to-end"]')?.getAttribute("aria-label")).toBe(
       "Scroll to end",
     );
@@ -1305,12 +1303,81 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     await settle();
     const assistant = assistantHosts(m.host)[0]!;
     const trigger = Array.from(assistant.querySelectorAll("button")).find((element) =>
-      element.textContent?.includes("Sources"),
+      element.textContent?.includes("3 sources"),
     )!;
     expect(trigger.textContent).toContain("3 sources");
     trigger.click();
     await settle();
     expect(assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')).toHaveLength(3);
+  });
+
+  it("anuncia a resposta uma vez, no fim, sem repetir cada pedaço", async () => {
+    const m = mountPanel();
+    await settle();
+    const spoken: string[] = [];
+    const region = m.host.querySelector('[data-testid="assistant-announcement"]')!;
+    const observer = new MutationObserver(() => spoken.push(region.textContent ?? ""));
+    observer.observe(region, { characterData: true, childList: true, subtree: true });
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    for (const text of ["## Título\n\n**Alfa**", " `beta`", " gama"]) {
+      push(`event: delta\ndata: ${JSON.stringify({ text })}`);
+      await settle();
+    }
+    expect(spoken.filter((text) => text !== "")).toEqual([]);
+    push("event: done");
+    await settle();
+    observer.disconnect();
+    expect(spoken.filter((text) => text !== "")).toEqual(["Título\n\nAlfa beta gama"]);
+  });
+
+  it("consulta aberta continua aberta enquanto a resposta chega", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push('event: step\ndata: {"tool":"search","summary":"resumo-1"}');
+    await settle();
+    const trigger = m.host.querySelector<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]')!;
+    trigger.click();
+    await settle();
+    push('event: step\ndata: {"tool":"read_page","summary":"resumo-2"}');
+    push('event: delta\ndata: {"text":"parte"}');
+    await settle();
+    expect(m.host.querySelector('[data-slot="trace-collapsible-trigger"]')).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(m.host.textContent).toContain("resumo-1");
+  });
+
+  it("Tab circula no painel com o assistente indisponível", async () => {
+    h.statusBody = JSON.stringify({ available: false, reason: "not_configured" });
+    const m = mountPanel();
+    await settle();
+    const clear = m.host.querySelector<HTMLButtonElement>('button[aria-label="Clear conversation"]')!;
+    const close = m.host.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+    const tab = (from: HTMLElement, shiftKey: boolean) => {
+      from.focus();
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      from.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const stops = () =>
+      Array.from(m.host.querySelectorAll<HTMLElement>('aside button:not(:disabled), aside [tabindex="0"]')).filter(
+        (element) => element.closest("[inert]") === null,
+      );
+    const last = stops().at(-1)!;
+    expect(last.matches(":disabled")).toBe(false);
+    expect(tab(last, false)).toBe(true);
+    expect(document.activeElement).toBe(clear);
+    expect(tab(clear, true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(close.disabled).toBe(false);
   });
 
   it("pergunta pronta envia na hora, remove o botão e devolve o foco", async () => {

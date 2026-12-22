@@ -18,9 +18,9 @@ export function trapTabFocus(event: KeyboardEvent, container: HTMLElement | unde
   if (event.key !== "Tab" || !container) return;
   const focusable = Array.from(
     container.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      'button, input, select, textarea, [href], [tabindex]:not([tabindex="-1"])',
     ),
-  );
+  ).filter((element) => !element.matches(":disabled") && element.closest("[inert]") === null);
   if (focusable.length === 0) {
     event.preventDefault();
     return;

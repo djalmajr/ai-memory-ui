@@ -930,7 +930,6 @@
   "assistant_scope_global": "En todo lo que puedes leer",
   "assistant_empty": "Pregunta lo que quieras sobre esta memoria.",
   "assistant_thinking": "Pensando…",
-  "assistant_citations": "Fuentes",
   "assistant_placeholder": "Pregunta sobre la memoria…",
   "assistant_send": "Enviar",
   "assistant_stop": "Detener",
