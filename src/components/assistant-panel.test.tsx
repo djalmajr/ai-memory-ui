@@ -42,6 +42,7 @@ import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-pa
 import { Shell } from "~/components/shell";
 import { clearAssistant, sendAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
+import { switchLocale } from "~/lib/i18n";
 
 const encoder = new TextEncoder();
 const SCOPE = { workspace: "default", project: "scratch" };
@@ -69,6 +70,8 @@ const h = vi.hoisted(() => ({
   managementStatus: 200,
   // E4a-2: segura o `/auth/me` da checagem pré-envio no meio do voo.
   authGate: undefined as undefined | Promise<void>,
+  authStatus: 200,
+  managementGate: undefined as undefined | Promise<void>,
 }));
 
 vi.stubGlobal(
@@ -93,7 +96,7 @@ vi.stubGlobal(
       // de produção: fetchAuthMe → GET /auth/me.
       return new Response(JSON.stringify(h.authMe), {
         headers: { "Content-Type": "application/json" },
-        status: 200,
+        status: h.authStatus,
       });
     }
     if (url.endsWith("/assistant/turn")) {
@@ -114,6 +117,7 @@ vi.stubGlobal(
       });
     }
     if (url.includes("/management/v1/pages/")) {
+      if (h.managementGate) await h.managementGate;
       h.managementCalls.push({ url, init });
       return new Response(
         JSON.stringify(
@@ -243,6 +247,8 @@ beforeEach(() => {
   h.managementCalls = [];
   h.managementStatus = 200;
   h.authGate = undefined;
+  h.authStatus = 200;
+  h.managementGate = undefined;
   // Modo de produção: o app já mostra o usuário que o `/auth/me` do mock
   // devolve (a checagem pré-envio compara com `authMe`).
   applyServerIdentity(h.authMe as AuthMe);
@@ -252,6 +258,7 @@ beforeEach(() => {
 afterEach(() => {
   clearAssistant();
   flush();
+  switchLocale("en");
   document.body.innerHTML = "";
 });
 
@@ -305,10 +312,13 @@ describe("assistant-panel: streaming da resposta", () => {
     press(textarea, { key: "Enter" });
     await settle();
 
+    expect(m.host.textContent).toContain("Thinking");
+    expect(m.host.querySelector(".shimmer")?.textContent).toContain("Thinking");
+
     push('event: delta\ndata: {"text":"Olá"}');
     await settle();
     expect(assistantHosts(m.host)[0]?.textContent).toContain("Olá");
-    expect(m.host.textContent).toContain("Thinking");
+    expect(m.host.textContent).not.toContain("Thinking");
 
     push('event: delta\ndata: {"text":" mundo"}');
     await settle();
@@ -375,9 +385,6 @@ describe("assistant-panel: streaming da resposta", () => {
     const card = m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')!;
     buttonByText(card, "Confirm")!.click();
     await settle();
-    const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'));
-    buttonByText(dialogs.at(-1)!, "Confirm")!.click();
-    await settle();
     expect(h.managementCalls).toHaveLength(1);
     expect(h.managementCalls[0]?.url).toBe("/management/v1/pages/write");
     expect(JSON.parse(h.managementCalls[0]?.init?.body as string)).toEqual(payload.body);
@@ -386,7 +393,7 @@ describe("assistant-panel: streaming da resposta", () => {
     ).toBe("done");
   });
 
-  it("E1/E2: retry mantém o cartão, abre o diálogo e devolve o foco", async () => {
+  it("E1/E2: retry mantém o cartão, executa direto e devolve o foco", async () => {
     const m = mountPanel();
     await settle();
     const payload = {
@@ -402,9 +409,6 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 500;
     buttonByText(card0, "Confirm")!.click();
     await settle();
-    const firstDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(firstDialog, "Confirm")!.click();
-    await settle();
     const card = () => m.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`)!;
     expect(card()).toBe(card0);
     expect(card().getAttribute("data-status")).toBe("failed");
@@ -414,11 +418,7 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 200;
     buttonByText(card(), "Try again")!.click();
     await settle();
-    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2);
     expect(card()).toBe(card0);
-    const retryDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(retryDialog, "Confirm")!.click();
-    await settle();
     expect(h.managementCalls).toHaveLength(2);
     expect(card().getAttribute("data-status")).toBe("done");
     expect(card().contains(document.activeElement)).toBe(true);
@@ -441,9 +441,6 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 409;
     buttonByText(card, "Confirm")!.click();
     await settle();
-    const firstDialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(firstDialog, "Confirm")!.click();
-    await settle();
     buttonByText(card, "Ask the assistant again")!.click();
     await settle();
 
@@ -451,8 +448,8 @@ describe("assistant-panel: streaming da resposta", () => {
     expect(h.turnCalls[0]?.init?.signal?.aborted).toBe(true);
     const body = JSON.parse(h.turnCalls[1]?.init?.body as string);
     expect(body.scope).toEqual(SCOPE);
-    expect(body.messages.at(-1).text).toBe(
-      "The previous page proposal conflicted. Please propose an updated version.",
+    expect(body.messages.at(-1).text).toMatch(
+      /: confirmed by the user, but it failed\n\nThe previous page proposal conflicted\. Please propose an updated version\.$/,
     );
   });
 
@@ -469,10 +466,7 @@ describe("assistant-panel: streaming da resposta", () => {
       body: { expected_page_id: "version-1" },
     };
     const card0 = await mountProposal(m, payload);
-    buttonByText(card0, "Confirm")!.click();
-    await settle();
-    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    const input = card0.querySelector<HTMLInputElement>("input")!;
     input.value = payload.path;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
@@ -480,17 +474,13 @@ describe("assistant-panel: streaming da resposta", () => {
     thread.setProposalStatus(payload.id, "running");
     await settle();
     expect(m.host.querySelector(`[data-proposal-id="${payload.id}"]`)).toBe(card0);
-    expect(
-      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector("input")?.value,
-    ).toBe(payload.path);
+    expect(input.value).toBe(payload.path);
     thread.setProposalStatus(payload.id, "failed", { status: 500 });
     await settle();
     thread.setProposalStatus(payload.id, "pending");
     await settle();
     expect(m.host.querySelector(`[data-proposal-id="${payload.id}"]`)).toBe(card0);
-    expect(
-      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)?.querySelector("input")?.value,
-    ).toBe(payload.path);
+    expect(input.value).toBe(payload.path);
   });
 
   it("F7: Descartar em pending e em failed deixa o foco no cartão, dentro do painel", async () => {
@@ -515,9 +505,6 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 500;
     buttonByText(failed, "Confirm")!.click();
     await settle();
-    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    buttonByText(dialog, "Confirm")!.click();
-    await settle();
     expect(failed.getAttribute("data-status")).toBe("failed");
     buttonByText(failed, "Discard")!.focus();
     buttonByText(failed, "Discard")!.click();
@@ -539,14 +526,11 @@ describe("assistant-panel: streaming da resposta", () => {
       body: { expected_page_id: "version-1" },
     };
     const card = await mountProposal(m, payload);
-    buttonByText(card, "Confirm")!.click();
-    await settle();
-    const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1)!;
-    const input = dialog.querySelector<HTMLInputElement>("input")!;
+    const input = card.querySelector<HTMLInputElement>("input")!;
     input.value = payload.path;
     input.dispatchEvent(new Event("input", { bubbles: true }));
     await settle();
-    buttonByText(dialog, "Confirm")!.click();
+    buttonByText(card, "Delete")!.click();
     await settle();
     expect(card.getAttribute("data-status")).toBe("done");
     expect(card.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
@@ -615,7 +599,13 @@ describe("assistant-panel: streaming da resposta", () => {
 
     const assistant = assistantHosts(m.host)[0]!;
     expect(assistant.textContent).toContain("Resposta final");
-    expect(assistant.textContent).toContain("Sources");
+    const sourcesTrigger = Array.from(assistant.querySelectorAll("button")).find((element) =>
+      element.textContent?.includes("1 source"),
+    )!;
+    expect(sourcesTrigger.textContent?.trim()).toBe("1 source");
+    expect(assistant.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
+    sourcesTrigger.click();
+    await settle();
     const link = assistant.querySelector('a[data-to="/s/$workspace/$project/pages/$"]');
     expect(link, "citação é <Link> para a rota de página").not.toBeNull();
     expect(JSON.parse(link!.getAttribute("data-params")!)).toEqual({
@@ -742,6 +732,41 @@ describe("assistant-panel: ciclo de vida (UI lifecycle)", () => {
     await settle();
     expect(again.host.textContent).toContain("depois do desmontar");
     expect(again.host.querySelector('[data-role="user"]')?.textContent).toContain("oi");
+  });
+
+  it("async: sair com a proposta em curso grava o resultado no thread e o cartão volta done", async () => {
+    const m = mountPanel();
+    await settle();
+    sendAssistant("oi", SCOPE);
+    await settle();
+    const payload = {
+      id: "async-page-result",
+      action: "write_page",
+      workspace: "default",
+      project: "scratch",
+      path: "notes/x.md",
+      summary: "criar",
+      body: { content: "# Hello", create_only: true },
+    };
+    push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+    await settle();
+    const card = m.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`)!;
+    let release!: () => void;
+    h.managementGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    buttonByText(card, "Confirm")!.click();
+    await settle();
+    m.dispose();
+    document.body.innerHTML = "";
+    release();
+    h.managementGate = undefined;
+    await settle();
+
+    const again = mountPanel();
+    await settle();
+    const returned = again.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`);
+    expect(returned?.getAttribute("data-status")).toBe("done");
   });
 });
 
@@ -1196,5 +1221,276 @@ describe("E4a-2 correção 1: app sem identidade e servidor devolvendo alguém",
     await settle();
     expect(h.turnCount).toBe(1);
     expect(m.host.querySelectorAll('[role="alert"]').length, "aviso some no envio aceito").toBe(0);
+  });
+});
+
+describe("AI Elements: conversa, consultas e perguntas prontas", () => {
+  it("usa MessageScroller, Message e Bubble com os variantes pedidos", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push('event: answer\ndata: {"text":"Resposta","citations":[]}');
+    push("event: done");
+    await settle();
+
+    const user = m.host.querySelector('[data-role="user"]')!;
+    expect(user.getAttribute("data-align")).toBe("end");
+    expect(user.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe("muted");
+    const assistant = assistantHosts(m.host)[0]!;
+    expect(assistant.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe(
+      "ghost",
+    );
+    expect(assistant.querySelector('[data-slot="bubble"]')?.className).toContain("w-full");
+    const log = m.host.querySelector('[role="log"]')!;
+    expect(log.getAttribute("aria-label")).toBe("Conversation");
+    expect(log.getAttribute("aria-live")).toBe("off");
+    expect(m.host.querySelector('[data-slot="scroll-area-scroll-to-end"]')?.getAttribute("aria-label")).toBe(
+      "Scroll to end",
+    );
+  });
+
+  it("cada step vira um Trace recolhido e o resumo aparece ao abrir", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    const tools = [
+      "search",
+      "read_page",
+      "briefing",
+      "sessions",
+      "propose_write_page",
+      "propose_patch_page",
+      "propose_delete_page",
+      "propose_operation",
+      "unknown_tool",
+    ];
+    for (const tool of tools) {
+      push(`event: step\ndata: ${JSON.stringify({ tool, summary: `summary-${tool}` })}`);
+    }
+    await settle();
+
+    const triggers = Array.from(
+      m.host.querySelectorAll<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]'),
+    );
+    expect(triggers).toHaveLength(tools.length);
+    const labels = [
+      "Memory search",
+      "Page read",
+      "Project summary",
+      "Sessions",
+      "Page proposal",
+      "Page proposal",
+      "Page proposal",
+      "Operation proposal",
+      "Query",
+    ];
+    labels.forEach((label, index) => expect(triggers[index]?.textContent).toContain(label));
+    expect(m.host.textContent).not.toContain("summary-search");
+    triggers[0]!.click();
+    await settle();
+    expect(m.host.textContent).toContain("summary-search");
+  });
+
+  it("mostra a contagem plural de fontes e abre os links", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push(
+      'event: answer\ndata: {"text":"Resposta","citations":[' +
+        '{"workspace":"default","project":"scratch","path":"a.md","title":"A"},' +
+        '{"workspace":"default","project":"scratch","path":"b.md","title":"B"},' +
+        '{"workspace":"default","project":"scratch","path":"c.md","title":"C"}]}',
+    );
+    push("event: done");
+    await settle();
+    const assistant = assistantHosts(m.host)[0]!;
+    const trigger = Array.from(assistant.querySelectorAll("button")).find((element) =>
+      element.textContent?.includes("3 sources"),
+    )!;
+    expect(trigger.textContent).toContain("3 sources");
+    trigger.click();
+    await settle();
+    expect(assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')).toHaveLength(3);
+  });
+
+  it("anuncia a resposta uma vez, no fim, sem repetir cada pedaço", async () => {
+    const m = mountPanel();
+    await settle();
+    const spoken: string[] = [];
+    const region = m.host.querySelector('[data-testid="assistant-announcement"]')!;
+    const observer = new MutationObserver(() => spoken.push(region.textContent ?? ""));
+    observer.observe(region, { characterData: true, childList: true, subtree: true });
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    for (const text of ["## Título\n\n**Alfa**", " `beta`", " gama"]) {
+      push(`event: delta\ndata: ${JSON.stringify({ text })}`);
+      await settle();
+    }
+    expect(spoken.filter((text) => text !== "")).toEqual([]);
+    push("event: done");
+    await settle();
+    observer.disconnect();
+    expect(spoken.filter((text) => text !== "")).toEqual(["Título\n\nAlfa beta gama"]);
+  });
+
+  it("na segunda pergunta, avisa que está pensando já durante a conferência da sessão", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    const ask = async (text: string) => {
+      typeInto(textarea, text);
+      flush();
+      press(textarea, { key: "Enter" });
+      await settle();
+    };
+    const region = m.host.querySelector('[data-testid="assistant-announcement"]')!;
+    await ask("primeira");
+    push('event: delta\ndata: {"text":"Resposta um"}');
+    push("event: done");
+    await settle();
+    expect(region.textContent).toBe("Resposta um");
+    expect(m.host.querySelector(".shimmer")).toBeNull();
+
+    let release!: () => void;
+    h.authGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.authStatus = 500;
+    await ask("segunda");
+    expect(h.turnCount).toBe(1);
+    expect(m.host.querySelector(".shimmer")).not.toBeNull();
+    release();
+    await settle();
+    expect(m.host.querySelector(".shimmer")).toBeNull();
+    expect(region.textContent, "conferência que falha não repete a resposta anterior").toBe("");
+
+    h.authGate = undefined;
+    h.authStatus = 200;
+    await ask("terceira");
+    expect(m.host.querySelector(".shimmer")).not.toBeNull();
+    push('event: delta\ndata: {"text":"Resposta dois"}');
+    await settle();
+    expect(m.host.querySelector(".shimmer")).toBeNull();
+    push("event: done");
+    await settle();
+    expect(region.textContent).toBe("Resposta dois");
+  });
+
+  it("consulta aberta continua aberta enquanto a resposta chega", async () => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push('event: step\ndata: {"tool":"search","summary":"resumo-1"}');
+    await settle();
+    const trigger = m.host.querySelector<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]')!;
+    trigger.click();
+    await settle();
+    push('event: step\ndata: {"tool":"read_page","summary":"resumo-2"}');
+    push('event: delta\ndata: {"text":"parte"}');
+    await settle();
+    expect(m.host.querySelector('[data-slot="trace-collapsible-trigger"]')).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(m.host.textContent).toContain("resumo-1");
+  });
+
+  it("Tab circula no painel com o assistente indisponível", async () => {
+    h.statusBody = JSON.stringify({ available: false, reason: "not_configured" });
+    const m = mountPanel();
+    await settle();
+    const clear = m.host.querySelector<HTMLButtonElement>('button[aria-label="Clear conversation"]')!;
+    const close = m.host.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
+    const tab = (from: HTMLElement, shiftKey: boolean) => {
+      from.focus();
+      const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true });
+      from.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const stops = () =>
+      Array.from(m.host.querySelectorAll<HTMLElement>('aside button:not(:disabled), aside [tabindex="0"]')).filter(
+        (element) => element.closest("[inert]") === null,
+      );
+    const last = stops().at(-1)!;
+    expect(last.matches(":disabled")).toBe(false);
+    expect(tab(last, false)).toBe(true);
+    expect(document.activeElement).toBe(clear);
+    expect(tab(clear, true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+    expect(close.disabled).toBe(false);
+  });
+
+  it("pergunta pronta envia na hora, remove o botão e devolve o foco", async () => {
+    const m = mountPanel();
+    await settle();
+    const question = buttonByText(m.host, "What has changed recently?")!;
+    expect(question).toBeDefined();
+    question.click();
+    await settle();
+    expect(JSON.parse(h.turnInit?.body as string).messages.at(-1).text).toBe(
+      "What has changed recently?",
+    );
+    expect(buttonByText(m.host, "What has changed recently?")).toBeUndefined();
+    expect(document.activeElement).toBe(m.host.querySelector("aside"));
+    push("event: done");
+    await settle();
+    expect(document.activeElement).toBe(m.host.querySelector("textarea"));
+  });
+
+  it("fora de projeto mostra só as duas perguntas globais", async () => {
+    const m = mountPanel(null);
+    await settle();
+    expect(buttonByText(m.host, "What does this project have in memory?")).toBeUndefined();
+    expect(buttonByText(m.host, "What has changed recently?")).toBeDefined();
+    expect(buttonByText(m.host, "What decisions have already been made?")).toBeDefined();
+    expect(buttonByText(m.host, "Where did we stop in the last session?")).toBeUndefined();
+  });
+
+  it("perguntas prontas ficam desabilitadas sem assistente", async () => {
+    h.statusBody = JSON.stringify({ available: false, reason: "not_configured" });
+    const m = mountPanel();
+    await settle();
+    const question = buttonByText(m.host, "What has changed recently?")!;
+    expect(question.disabled).toBe(true);
+    question.click();
+    await settle();
+    expect(h.turnInit).toBeUndefined();
+  });
+
+  it("traduz perguntas e nomes de consultas para pt-BR e español", async () => {
+    switchLocale("pt-BR");
+    const m = mountPanel();
+    await settle();
+    expect(buttonByText(m.host, "O que mudou recentemente?")).toBeDefined();
+
+    switchLocale("es");
+    await settle();
+    expect(buttonByText(m.host, "¿Qué ha cambiado recientemente?")).toBeDefined();
+    buttonByText(m.host, "¿Qué ha cambiado recientemente?")!.click();
+    await settle();
+    push('event: step\ndata: {"tool":"search","summary":"resumo"}');
+    await settle();
+    expect(m.host.textContent).toContain("Búsqueda en la memoria");
+
+    switchLocale("pt-BR");
+    await settle();
+    expect(m.host.textContent).toContain("Busca na memória");
   });
 });

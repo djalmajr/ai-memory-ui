@@ -12,9 +12,17 @@ vi.mock("@tanstack/solid-router", async (importOriginal) => {
   };
 });
 
+// jsdom não faz layout; o ScrollArea do painel precisa do observer para medir.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+import { AssistantOperation } from "~/components/assistant-operation";
 import { AssistantPanel } from "~/components/assistant-panel";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
-import { clearAssistant } from "~/lib/assistant-thread";
+import { clearAssistant, type OperationThreadProposal } from "~/lib/assistant-thread";
 
 const encoder = new TextEncoder();
 const ROOT: AuthMe = {
@@ -40,7 +48,7 @@ const h = vi.hoisted(() => ({
   adminReply: { body: {} as unknown, status: 200 },
 }));
 
-const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+async function defaultFetch(input: unknown, init?: RequestInit) {
   const url = String(input);
   if (url.endsWith("/assistant/status")) {
     return new Response(JSON.stringify({ available: true, reason: "ok" }), {
@@ -73,7 +81,8 @@ const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
     });
   }
   return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
-});
+}
+const fetchMock = vi.fn(defaultFetch);
 vi.stubGlobal("fetch", fetchMock);
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -95,20 +104,9 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
     (element) => element.textContent?.trim() === label,
   );
 }
-
 function buttonsByText(root: ParentNode, label: string): HTMLButtonElement[] {
   return Array.from(root.querySelectorAll("button")).filter(
     (element) => element.textContent?.trim() === label,
-  );
-}
-function dialog(): HTMLElement {
-  const element = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).at(-1);
-  if (!element) throw new Error("dialog not found");
-  return element;
-}
-function confirmDialog(): HTMLElement | undefined {
-  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).find(
-    (element) => element.querySelector("h2")?.textContent === "Confirm server operation",
   );
 }
 
@@ -163,7 +161,8 @@ beforeEach(() => {
   h.adminReply = { body: {}, status: 200 };
   applyServerIdentity(ROOT);
   flush();
-  fetchMock.mockClear();
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(defaultFetch);
 });
 
 afterEach(() => {
@@ -312,17 +311,13 @@ const operationCases = [
 
 describe("assistant operation cards in the mounted panel", () => {
   for (const item of operationCases.filter((candidate) => candidate.name !== "forget_sweep")) {
-    it(`${item.name}: Execute opens a dialog and sends one exact request`, async () => {
+    it(`${item.name}: Execute runs directly and sends one exact request`, async () => {
       h.adminReply = { body: item.response, status: 200 };
       const card = await mountProposal(item.payload);
+      expect(card.textContent).toContain(item.payload.summary);
       buttonByText(card, "Execute")!.click();
       await settle();
-      expect(h.adminCalls).toHaveLength(0);
-      if (item.name === "compact" || item.name === "reject_pending") {
-        expect(buttonByText(dialog(), "Execute")!.className).toContain("bg-destructive/10");
-      }
-      buttonByText(dialog(), "Execute")!.click();
-      await settle();
+      expect(document.querySelector('div[role="dialog"]')).toBeNull();
       expect(h.adminCalls).toHaveLength(1);
       const { url, init } = h.adminCalls[0]!;
       expect(url).toBe(item.url);
@@ -331,12 +326,11 @@ describe("assistant operation cards in the mounted panel", () => {
       else expect(JSON.parse(String(init?.body))).toEqual(item.body);
       expect(card.getAttribute("data-status")).toBe("done");
       expect(card.querySelector("[data-operation-result]")).not.toBeNull();
-      expect(confirmDialog()).toBeUndefined();
       expect(document.activeElement).toBe(card);
     });
   }
 
-  it("forget_sweep requires a successful preview and sends dry_run=true first", async () => {
+  it("[M4] sweep requires a successful preview and sends dry_run=true first", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
@@ -347,16 +341,51 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(h.adminCalls).toHaveLength(1);
     expect(JSON.parse(String(h.adminCalls[0]!.init?.body))).toEqual({ ...scope, dry_run: true });
     expect(execute().disabled).toBe(false);
+    expect(execute().getAttribute("data-variant")).toBe("destructive");
     execute().click();
-    await settle();
-    expect(buttonByText(dialog(), "Execute")!.className).toContain("bg-destructive/10");
-    buttonByText(dialog(), "Execute")!.click();
     await settle();
     expect(h.adminCalls).toHaveLength(2);
     expect(h.adminCalls[1]!.url).toBe(item.url);
     expect(JSON.parse(String(h.adminCalls[1]!.init?.body))).toEqual({ ...scope, dry_run: false });
-    expect(confirmDialog()).toBeUndefined();
-    expect(document.activeElement).toBe(card);
+    expect(document.querySelector('div[role="dialog"]')).toBeNull();
+    expect(card.querySelector("[data-operation-result]")).not.toBeNull();
+  });
+
+  // Mudar o papel limpa a conversa, então a guarda do estado de falha é a
+  // segunda proteção: o cartão é montado direto nesse estado.
+  it.each([
+    ["commit", ROOT, ["Try again"]],
+    ["commit", USER, []],
+    ["forget_sweep", ROOT, ["Preview", "Execute"]],
+    ["forget_sweep", USER, []],
+  ] as const)("%s: a failed card offers its actions only to the admin tier", async (name, me, expected) => {
+    h.authMe = me;
+    applyServerIdentity(me);
+    const item = operationCases.find((candidate) => candidate.name === name)!;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const proposal = {
+      ...item.payload,
+      error: { status: 500, code: "boom", message: "boom", retryable: true },
+      result: null,
+      status: "failed",
+    } as unknown as OperationThreadProposal;
+    const client = new QueryClient();
+    const dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <AssistantOperation proposal={proposal} />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    const shown = ["Preview", "Execute", "Try again"].filter(
+      (label) => buttonByText(host, label) !== undefined,
+    );
+    expect(shown).toEqual(expected);
+    expect(buttonByText(host, "Discard")).toBeDefined();
+    dispose();
   });
 
   it("hides both actions and sends nothing without the admin tier", async () => {
@@ -371,24 +400,30 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(h.adminCalls).toHaveLength(0);
   });
 
-  it("discard and double confirmation do not duplicate the request", async () => {
+  it("[M3] discard leaves focus on the card and double execution sends one request", async () => {
     const item = operationCases[0]!;
     h.adminReply = { body: item.response, status: 200 };
     const discarded = await mountProposal({ ...item.payload, id: "discard-operation" });
-    buttonByText(discarded, "Discard")!.click();
+    const discard = buttonByText(discarded, "Discard")!;
+    discard.focus();
+    discard.click();
     await settle();
     expect(discarded.getAttribute("data-status")).toBe("dismissed");
     expect(document.activeElement).toBe(discarded);
     expect(h.adminCalls).toHaveLength(0);
 
-    const card = await mountProposal(item.payload);
-    buttonByText(card, "Execute")!.click();
-    await settle();
-    const confirm = buttonByText(dialog(), "Execute")!;
-    confirm.click();
-    confirm.click();
-    await settle();
+    const card = await mountProposal({ ...item.payload, id: "double-operation" });
+    const resolvers: Array<(value: Response) => void> = [];
+    fetchMock.mockImplementationOnce((input: unknown, init?: RequestInit) => {
+      h.adminCalls.push({ url: String(input), init });
+      return new Promise<Response>((resolve) => resolvers.push(resolve));
+    });
+    const execute = buttonByText(card, "Execute")!;
+    execute.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    execute.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(h.adminCalls).toHaveLength(1);
+    for (const resolve of resolvers) resolve(new Response(JSON.stringify(item.response), { status: 200 }));
+    await settle();
   });
 
   it("renders summary, target, reason, and result as text rather than HTML", async () => {
@@ -406,11 +441,10 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(card.querySelector("img")).toBeNull();
     expect(card.textContent).toContain(payload.summary);
     expect(card.textContent).toContain(payload.target.path);
-    expect(card.textContent).toContain(payload.body.reason);
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(dialog().querySelector("img")).toBeNull();
-    expect(dialog().textContent).toContain(payload.summary);
+    expect(card.querySelector("img")).toBeNull();
+    expect(card.textContent).toContain(payload.summary);
   });
 
   it("renders a malicious lint finding message as text", async () => {
@@ -432,38 +466,22 @@ describe("assistant operation cards in the mounted panel", () => {
     const card = await mountProposal(item.payload);
     buttonByText(card, "Execute")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
     expect(card.querySelector("img")).toBeNull();
     expect(card.textContent).toContain('<img src=x onerror="globalThis.resultPwned=true">');
   });
 
-  it("cancel returns focus to Execute without sending", async () => {
-    const item = operationCases[0]!;
-    const card = await mountProposal(item.payload);
-    const execute = buttonByText(card, "Execute")!;
-    execute.focus();
-    execute.click();
-    await settle();
-    buttonByText(dialog(), "Cancel")!.click();
-    await settle();
-    expect(card.getAttribute("data-status")).toBe("pending");
-    expect(document.activeElement).toBe(execute);
-    expect(h.adminCalls).toHaveLength(0);
-  });
-
-  it("offers retry after a network failure", async () => {
+  it("offers direct retry after a network failure", async () => {
     const item = operationCases[0]!;
     const card = await mountProposal(item.payload);
     fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
     buttonByText(card, "Execute")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeDefined();
-    expect(confirmDialog()).toBeUndefined();
-    expect(document.activeElement).toBe(card);
+    buttonByText(card, "Try again")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(1);
+    expect(document.querySelector('div[role="dialog"]')).toBeNull();
   });
 
   it("invalidates pending writes and pages after a pending-write decision", async () => {
@@ -472,8 +490,6 @@ describe("assistant operation cards in the mounted panel", () => {
     const card = await mountProposal(item.payload);
     const invalidate = vi.spyOn(lastClient!, "invalidateQueries");
     buttonByText(card, "Execute")!.click();
-    await settle();
-    buttonByText(dialog(), "Execute")!.click();
     await settle();
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: ["admin", "pending-writes", "default", "scratch"],
@@ -487,30 +503,23 @@ describe("assistant operation cards in the mounted panel", () => {
     const card = await mountProposal(item.payload);
     buttonByText(card, "Execute")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeDefined();
 
     h.adminReply = { body: { error: "bad request" }, status: 400 };
     buttonByText(card, "Try again")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeUndefined();
     expect(buttonByText(card, "Execute")).toBeUndefined();
   });
 
-  it("stale Execute event cannot reopen the dialog after completion", async () => {
+  it("stale Execute cannot run after completion", async () => {
     const item = operationCases[0]!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
     const cardExecute = buttonByText(card, "Execute")!;
     cardExecute.click();
-    await settle();
-    const confirm = buttonByText(dialog(), "Execute")!;
-    confirm.click();
     await settle();
     expect(card.getAttribute("data-status")).toBe("done");
     card.appendChild(cardExecute);
@@ -518,7 +527,7 @@ describe("assistant operation cards in the mounted panel", () => {
     cardExecute.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await settle();
     expect(h.adminCalls).toHaveLength(1);
-    expect(confirmDialog()).toBeUndefined();
+    expect(document.querySelector('div[role="dialog"]')).toBeNull();
   });
 
   it("invalidates pages after a sweep", async () => {
@@ -530,15 +539,8 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     buttonByText(card, "Execute")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["pages", "default", "scratch"],
-    });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["pages", "default", "scratch"] });
     expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(1);
-    expect(card.querySelector("[data-operation-result]")?.getAttribute("data-operation-result")).toBe(
-      "forget_sweep",
-    );
   });
 
   it("invalidates checkpoints after a commit", async () => {
@@ -547,8 +549,6 @@ describe("assistant operation cards in the mounted panel", () => {
     const card = await mountProposal(item.payload);
     const invalidate = vi.spyOn(lastClient!, "invalidateQueries");
     buttonByText(card, "Execute")!.click();
-    await settle();
-    buttonByText(dialog(), "Execute")!.click();
     await settle();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["admin", "checkpoints"] });
   });
@@ -576,8 +576,6 @@ describe("assistant operation cards in the mounted panel", () => {
     h.adminReply = { body: { error: "boom" }, status: 500 };
     buttonByText(card, "Execute")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Execute")!.disabled).toBe(true);
     expect(buttonByText(card, "Try again")).toBeUndefined();
@@ -589,8 +587,6 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(buttonsByText(card, "Execute").filter((button) => !button.disabled)).toHaveLength(0);
     buttonByText(card, "Try again")!.click();
     await settle();
-    buttonByText(dialog(), "Execute")!.click();
-    await settle();
     expect(h.adminCalls).toHaveLength(4);
     expect(JSON.parse(String(h.adminCalls[3]!.init?.body))).toEqual({ ...scope, dry_run: false });
   });
@@ -600,13 +596,11 @@ describe("assistant operation cards in the mounted panel", () => {
     async (status) => {
       const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
       h.adminReply = { body: item.response, status: 200 };
-      const card = await mountProposal(item.payload);
+      const card = await mountProposal({ ...item.payload, id: `sweep-${status}` });
       buttonByText(card, "Preview")!.click();
       await settle();
       h.adminReply = { body: { error: "boom" }, status };
       buttonByText(card, "Execute")!.click();
-      await settle();
-      buttonByText(dialog(), "Execute")!.click();
       await settle();
       expect(card.getAttribute("data-status")).toBe("failed");
       expect(buttonByText(card, "Try again")).toBeUndefined();
@@ -618,15 +612,11 @@ describe("assistant operation cards in the mounted panel", () => {
       buttonByText(card, "Preview")!.click();
       await settle();
       expect(buttonByText(card, "Try again")).toBeUndefined();
-      expect(buttonsByText(card, "Execute")).toHaveLength(1);
       const restored = buttonByText(card, "Execute")!;
       expect(restored.disabled).toBe(false);
-
       const before = h.adminCalls.length;
       restored.click();
       restored.click();
-      await settle();
-      buttonByText(dialog(), "Execute")!.click();
       await settle();
       expect(h.adminCalls.length - before).toBe(1);
       expect(JSON.parse(String(h.adminCalls.at(-1)!.init?.body))).toEqual({ ...scope, dry_run: false });
@@ -634,21 +624,20 @@ describe("assistant operation cards in the mounted panel", () => {
     },
   );
 
-  it("does not execute from a stale dialog after a failed second preview", async () => {
+  it("does not execute from a stale button after a failed second preview", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
     buttonByText(card, "Preview")!.click();
     await settle();
-    buttonByText(card, "Execute")!.click();
-    await settle();
+    const stale = buttonByText(card, "Execute")!;
     h.adminReply = { body: { error: "boom" }, status: 500 };
     buttonByText(card, "Preview")!.click();
     await settle();
-    expect(confirmDialog()).toBeDefined();
-    buttonByText(dialog(), "Execute")!.click();
+    stale.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await settle();
     expect(h.adminCalls).toHaveLength(2);
+    expect(card.getAttribute("data-status")).not.toBe("done");
   });
 
   it("disables Execute while a preview is in flight", async () => {
@@ -680,7 +669,7 @@ describe("assistant operation cards in the mounted panel", () => {
     }
   });
 
-  it("compact 202 closes the dialog and Clear stops polling", async () => {
+  it("aborts polling on unmount", async () => {
     vi.useFakeTimers();
     try {
       const item = operationCases.find((candidate) => candidate.name === "compact")!;
@@ -700,10 +689,38 @@ describe("assistant operation cards in the mounted panel", () => {
       const card = await mountProposal(item.payload, settleFake);
       buttonByText(card, "Execute")!.click();
       await settleFake();
-      buttonByText(dialog(), "Execute")!.click();
+      expect(h.adminCalls).toHaveLength(1);
+      disposers.pop()?.();
+      await settleFake();
+      const callsAfterUnmount = h.adminCalls.length;
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(h.adminCalls).toHaveLength(callsAfterUnmount);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("compact 202 keeps running and Clear stops polling", async () => {
+    vi.useFakeTimers();
+    try {
+      const item = operationCases.find((candidate) => candidate.name === "compact")!;
+      const running = {
+        job_id: "job-1",
+        state: "running",
+        started_at: null,
+        finished_at: null,
+        elapsed_ms: null,
+        database_bytes_at_start: 100,
+        reclaimable_bytes_at_start: 20,
+        previous_duration_ms: null,
+        report: null,
+        error: null,
+      };
+      h.adminReply = { body: running, status: 202 };
+      const card = await mountProposal(item.payload, settleFake);
+      buttonByText(card, "Execute")!.click();
       await settleFake();
       expect(card.getAttribute("data-status")).toBe("running");
-      expect(confirmDialog()).toBeUndefined();
       expect(document.activeElement).toBe(card);
       expect(h.adminCalls).toHaveLength(1);
       buttonByText(document, "Clear conversation")!.click();
@@ -715,4 +732,27 @@ describe("assistant operation cards in the mounted panel", () => {
       vi.useRealTimers();
     }
   });
+
+  it("uses Collapsible for operation details", async () => {
+    const item = operationCases[0]!;
+    const card = await mountProposal(item.payload);
+    expect(card.querySelector("details")).toBeNull();
+    buttonByText(card, "Operation details")!.click();
+    await settle();
+    expect(card.querySelector('[data-slot="collapsible-panel"]')?.textContent).toContain("update pages");
+  });
+
+  it.each(["compact", "reject_pending", "forget_sweep"] as const)(
+    "[M5] %s Execute uses the destructive variant",
+    async (name) => {
+      const item = operationCases.find((candidate) => candidate.name === name)!;
+      h.adminReply = { body: item.response, status: 200 };
+      const card = await mountProposal({ ...item.payload, id: `variant-${name}` });
+      if (name === "forget_sweep") {
+        buttonByText(card, "Preview")!.click();
+        await settle();
+      }
+      expect(buttonByText(card, "Execute")!.getAttribute("data-variant")).toBe("destructive");
+    },
+  );
 });
