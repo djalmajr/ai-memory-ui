@@ -244,7 +244,7 @@ Não colocar breadcrumb, subtítulo de caminho ou hero no header.
 
 Plano. Cartão de dashboard e faixa de stat não têm sombra. A separação é o fio `border`.
 
-Overlay (`ConfirmDialog`, popover, menu) usa a superfície do primitivo. Não se redesenha a elevação na página. Ação irreversível abre `ConfirmDialog`. Não usar `window.alert`, `confirm` ou `prompt`.
+Overlay (`ConfirmDialog`, popover, menu) usa a superfície do primitivo. Não se redesenha a elevação na página. Ação irreversível abre `ConfirmDialog`, exceto no assistente: a confirmação fica no cartão. Não usar `window.alert`, `confirm` ou `prompt`.
 
 ## Shapes
 
@@ -289,7 +289,7 @@ Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outlin
 - Do usar `StatStrip` / `StatCell` para número de overview.
 - Do usar botão outline no cartão de operação e icon button com tooltip na linha.
 - Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra de ferramentas de tela — nunca classe de botão escrita à mão (exceção: o par paleta/cascader).
-- Do abrir `ConfirmDialog` antes de ação irreversível.
+- Do abrir `ConfirmDialog` antes de ação irreversível, exceto no assistente: a confirmação fica no cartão.
 - Don't inventar hex, segunda fonte, ou `text-[…]` fora da escala.
 - Don't colocar caminho de página no título do header.
 - Don't usar mono fora do CodeMirror da fonte markdown.
