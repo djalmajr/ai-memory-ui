@@ -120,7 +120,7 @@ export function CommandPalette(props: {
               placeholder={t(() => m.search_placeholder())}
               onKeyDown={(event) => {
                 // Por padrão, o 1º Esc só limparia o texto; aqui ele fecha.
-                if (event.key !== "Escape") return;
+                if (event.key !== "Escape" || event.isComposing) return;
                 event.preventDefault();
                 event.stopPropagation();
                 props.onClose();

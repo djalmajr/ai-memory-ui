@@ -105,4 +105,43 @@ describe("AboutDialog (Shell): o Esc é do diálogo (preventDefault) e fecha", (
     expect(document.activeElement).toBe(aboutButton);
     dispose();
   });
+
+  it("com o menu móvel aberto, o 1º Esc fecha só o diálogo e o 2º fecha o menu", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <Shell heading={<span>Mapa</span>} level="server">
+          <div />
+        </Shell>
+      ),
+      host,
+    );
+    await tick();
+    await tick();
+    const backdrop = () => document.querySelector('button[aria-label="Close navigation"]');
+    const about = () => document.querySelector<HTMLElement>('[aria-labelledby="about-dialog-title"]');
+    const escape = (target: Element) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+
+    document.querySelector<HTMLButtonElement>('button[aria-label="Open navigation"]')!.click();
+    await tick();
+    expect(backdrop()).not.toBeNull();
+    document.querySelector<HTMLButtonElement>('button[aria-label="About Memory"]')!.click();
+    await tick();
+    await tick();
+    expect(about()).not.toBeNull();
+
+    escape(about()!);
+    await tick();
+    expect(about()).toBeNull();
+    expect(backdrop()).not.toBeNull();
+
+    escape(document.body);
+    await tick();
+    expect(backdrop()).toBeNull();
+    dispose();
+  });
 });

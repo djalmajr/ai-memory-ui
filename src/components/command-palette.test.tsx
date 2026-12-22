@@ -218,6 +218,17 @@ describe("command palette with ui-sdk", () => {
     dispose();
   });
 
+  it("keeps the palette open when Escape cancels a text composition", async () => {
+    const { dispose, onClose } = await mountPalette();
+    input().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }),
+    );
+    await settle();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="command-palette"]')).not.toBeNull();
+    dispose();
+  });
+
   it("closes only the scope popover on the first Escape", async () => {
     const { dispose, onClose } = await mountPalette();
     const trigger = document.querySelector<HTMLButtonElement>('[data-testid="search-scope-cascader"]')!;

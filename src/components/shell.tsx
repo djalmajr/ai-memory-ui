@@ -618,7 +618,8 @@ export function Shell(props: ShellProps) {
   // Registered in the component body, not in `onSettled`: that hook waits for
   // the shell's queries to settle, and a keypress before then was lost.
   const closeMobileNav = (event: KeyboardEvent) => {
-    if (event.key === "Escape") setMobileNavOpen(false);
+    // Um Esc já tratado é da camada de cima (diálogo, menu): o menu fica.
+    if (event.key === "Escape" && !event.defaultPrevented) setMobileNavOpen(false);
   };
   window.addEventListener("keydown", closeMobileNav);
   onCleanup(() => window.removeEventListener("keydown", closeMobileNav));
@@ -652,9 +653,6 @@ export function Shell(props: ShellProps) {
           mobileNavOpen() ? "visible translate-x-0" : "invisible -translate-x-full",
         )}
         aria-label={t(() => m.nav_primary_aria())}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") setMobileNavOpen(false);
-        }}
       >
         <SidebarContent
           groups={groups()}
