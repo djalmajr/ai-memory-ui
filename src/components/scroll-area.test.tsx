@@ -111,4 +111,13 @@ describe("ScrollArea Solid UI adapter", () => {
     expect(root.querySelector("pre")?.textContent).toBe("probe");
     root.remove();
   });
+
+  it("leaves prose nodes alone when it is cleaned up before wrapping them", async () => {
+    const root = document.createElement("div");
+    root.innerHTML = "<pre>probe</pre>";
+    document.body.appendChild(root);
+    bindProseScrollAreas(root)();
+    await tick();
+    expect(root.innerHTML).toBe("<pre>probe</pre>");
+  });
 });

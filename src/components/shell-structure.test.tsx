@@ -191,4 +191,34 @@ describe("shell structure", () => {
     await settle();
     expect(document.activeElement).toBe(open);
   });
+
+  it("closes the mobile panel when the window grows to the desktop width", async () => {
+    let mobile = true;
+    const listeners = new Map<string, Set<(event: MediaQueryListEvent) => void>>();
+    const matches = (query: string) => (query.includes("max-width") ? mobile : !mobile);
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
+      const set = listeners.get(query) ?? new Set();
+      listeners.set(query, set);
+      return {
+        get matches() {
+          return matches(query);
+        },
+        media: query,
+        addEventListener: (_: string, listener: (event: MediaQueryListEvent) => void) => set.add(listener),
+        removeEventListener: (_: string, listener: (event: MediaQueryListEvent) => void) => set.delete(listener),
+      } as unknown as MediaQueryList;
+    });
+    const { host } = mountShell();
+    await settle();
+    host.querySelector<HTMLButtonElement>('button[aria-label="Open navigation"]')!.click();
+    await settle();
+    expect(document.querySelector('button[aria-label="Close navigation"]')).not.toBeNull();
+
+    mobile = false;
+    for (const [query, set] of listeners) {
+      for (const listener of set) listener({ matches: matches(query), media: query } as MediaQueryListEvent);
+    }
+    await settle();
+    expect(document.querySelector('button[aria-label="Close navigation"]')).toBeNull();
+  });
 });
