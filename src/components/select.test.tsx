@@ -141,6 +141,117 @@ describe("Select: listbox operável por teclado (F12)", () => {
     dispose();
   });
 
+  it("dentro de um <label>, clicar na opção escolhe uma vez e não abre a lista de novo", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const onChange = vi.fn();
+    const dispose = render(
+      () => (
+        <label>
+          Papel
+          <Select options={OPTIONS} value="asc" onChange={onChange} />
+        </label>
+      ),
+      host,
+    );
+    await settle();
+    await openSelect();
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    options().find((option) => option.textContent?.includes("Auto"))!.dispatchEvent(click);
+    await settle();
+    expect(onChange.mock.calls).toEqual([["auto"]]);
+    // É o que impede o navegador de repetir o clique no controle do rótulo.
+    expect(click.defaultPrevented).toBe(true);
+    expect(isClosed()).toBe(true);
+    dispose();
+  });
+
+  it("dentro de um diálogo com Esc próprio, o 1º Esc fecha só a lista e o 2º chega ao diálogo", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const onEscape = vi.fn();
+    const dispose = render(
+      () => (
+        <div role="dialog" onKeyDown={(event) => event.key === "Escape" && onEscape()}>
+          <Select options={OPTIONS} value="asc" onChange={vi.fn()} />
+        </div>
+      ),
+      host,
+    );
+    await settle();
+    await openSelect();
+    const escape = () =>
+      trigger().dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    escape();
+    await settle();
+    expect(isClosed()).toBe(true);
+    expect(onEscape).not.toHaveBeenCalled();
+    escape();
+    await settle();
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it("valor fora das opções mostra o placeholder; quando a opção chega, mostra o rótulo", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [items, setItems] = createSignal<typeof OPTIONS>([]);
+    const dispose = render(
+      () => <Select options={items()} placeholder="Escolha" value="desc" onChange={vi.fn()} />,
+      host,
+    );
+    await settle();
+    expect(trigger().textContent).toContain("Escolha");
+    expect(trigger().textContent).not.toContain("desc");
+    setItems(OPTIONS);
+    await settle();
+    expect(trigger().textContent).toContain("Desc");
+    dispose();
+  });
+
+  it("escolher o mesmo valor fecha a lista sem chamar onChange", async () => {
+    const onChange = vi.fn();
+    const { dispose } = mount("asc", onChange);
+    await settle();
+    await openSelect();
+    options().find((option) => option.textContent?.includes("Asc"))!.click();
+    await settle();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(isClosed()).toBe(true);
+    dispose();
+  });
+
+  it("desabilitado não abre", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <Select disabled options={OPTIONS} value="asc" onChange={vi.fn()} />,
+      host,
+    );
+    await settle();
+    expect(trigger().disabled).toBe(true);
+    await openSelect();
+    expect(isClosed()).toBe(true);
+    dispose();
+  });
+
+  it("Espaço na busca é texto: não escolhe nem fecha", async () => {
+    const onChange = vi.fn();
+    const { dispose } = mount("asc", onChange, true);
+    await settle();
+    await openSelect();
+    const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+    const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    input.dispatchEvent(space);
+    await settle();
+    expect(space.defaultPrevented).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(isClosed()).toBe(false);
+    dispose();
+  });
+
   it("ArrowDown não passa da última opção", async () => {
     const { dispose } = mount("auto", vi.fn());
     await settle();
@@ -153,7 +264,7 @@ describe("Select: listbox operável por teclado (F12)", () => {
     dispose();
   });
 
-  it("busca sem resultado não apunta para um item inexistente", async () => {
+  it("busca sem resultado não aponta para um item inexistente", async () => {
     const { dispose } = mount("asc", vi.fn(), true);
     await settle();
     await openSelect();

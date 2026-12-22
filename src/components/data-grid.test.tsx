@@ -557,6 +557,8 @@ describe("DataGrid: ordenação por várias colunas", () => {
     )!;
     expect(add.disabled).toBe(true);
     const wrapper = add.closest<HTMLElement>('[data-slot="tooltip-trigger"]')!;
+    // Depois do clique em "Add", a dica só volta quando o mouse sai e entra.
+    wrapper.dispatchEvent(new PointerEvent("pointerleave", { bubbles: true }));
     wrapper.dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(document.querySelector('[role="tooltip"]:not([hidden])')?.textContent).toContain(
@@ -1249,6 +1251,12 @@ describe("DataGrid: ordenação por várias colunas", () => {
         [...counts.entries()]
           .filter(([, count]) => count !== 0)
           .map(([key, count]) => `${key}=${String(count)}`),
+      // Os que a operação de arrasto registra; o ui-sdk também ouve
+      // `pointermove`/`scroll`, então a comparação é com o retrato de antes.
+      drag: () =>
+        ["pointermove", "pointerup", "pointercancel", "dragstart", "scroll", "selectionchange"].map(
+          (type) => `${type}=${String(counts.get(`document:${type}`) ?? 0)}`,
+        ),
       count: (key: string) => counts.get(key) ?? 0,
       headStyles: () => document.head.querySelectorAll("style").length,
     };
@@ -1258,7 +1266,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
     const tracker = trackDocumentWindowListeners();
     const stylesBefore = tracker.headStyles();
     const { dispose, host } = mountSortGrid();
-    let pointerMovesBeforeDrag = 0;
+    let beforeDrag: string[] = [];
     try {
       await tick();
       await openSortPopover(host);
@@ -1271,7 +1279,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
       mockRowRects(sortRowsInPopover());
       const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
       expect(handle, "alça do primeiro critério").toBeTruthy();
-      pointerMovesBeforeDrag = tracker.count("document:pointermove");
+      beforeDrag = tracker.drag();
       pressHandle(handle);
       await dragFlush();
       await dragTo(60);
@@ -1279,7 +1287,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
       await dragFlush();
       // Arrasto concluído: os ouvintes da operação saíram do document
       // (pointermove/up/cancel, dragstart, scroll, selectionchange).
-      expect(tracker.count("document:pointermove")).toBe(pointerMovesBeforeDrag);
+      expect(tracker.drag(), "ouvintes do arrasto").toEqual(beforeDrag);
       expect(tracker.liveListeners()).not.toContain("document:selectionchange=1");
 
       // Fechar o popover desmonta as linhas: o onCleanup de cada linha
@@ -1292,7 +1300,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
       await tick();
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       expect(tracker.count("window:touchmove"), "fechar devolve os ouvintes das linhas").toBe(0);
-      expect(tracker.count("document:pointermove")).toBe(pointerMovesBeforeDrag);
+      expect(tracker.drag(), "ouvintes do arrasto").toEqual(beforeDrag);
 
       // O arrasto injetou <style> no head (StyleInjector); eles só saem no
       // manager.destroy() — a asserção final abaixo os cobra.
@@ -1304,7 +1312,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
     // no head (mutante R-DESTROY-manager).
     await tick();
     expect(tracker.count("window:touchmove"), "desmontar não deixa ouvintes das linhas").toBe(0);
-    expect(tracker.count("document:pointermove")).toBe(pointerMovesBeforeDrag);
+    expect(tracker.drag(), "ouvintes do arrasto").toEqual(beforeDrag);
     expect(tracker.headStyles(), "desmontar remove os estilos do manager").toBe(stylesBefore);
   });
 
@@ -1312,7 +1320,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
     const tracker = trackDocumentWindowListeners();
     const stylesBefore = tracker.headStyles();
     const { dispose, host } = mountSortGrid();
-    let pointerMovesBeforeDrag = 0;
+    let beforeDrag: string[] = [];
     try {
       await tick();
       await openSortPopover(host);
@@ -1321,7 +1329,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
       mockRowRects(sortRowsInPopover());
       const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
       expect(handle, "alça do primeiro critério").toBeTruthy();
-      pointerMovesBeforeDrag = tracker.count("document:pointermove");
+      beforeDrag = tracker.drag();
       pressHandle(handle);
       await dragFlush();
       await dragTo(60);
@@ -1337,7 +1345,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
     // (onCleanup do componente): nenhum ouvinte nem estilo sobrevive.
     await tick();
     expect(tracker.count("window:touchmove"), "desmontar não deixa ouvintes das linhas").toBe(0);
-    expect(tracker.count("document:pointermove")).toBe(pointerMovesBeforeDrag);
+    expect(tracker.drag(), "ouvintes do arrasto").toEqual(beforeDrag);
     expect(tracker.headStyles(), "desmontar remove os estilos do manager").toBe(stylesBefore);
   });
 
@@ -1345,7 +1353,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
     const tracker = trackDocumentWindowListeners();
     const stylesBefore = tracker.headStyles();
     const { dispose, host } = mountSortGrid();
-    let pointerMovesBeforeDrag = 0;
+    let beforeDrag: string[] = [];
     try {
       await tick();
       await openSortPopover(host);
@@ -1354,14 +1362,13 @@ describe("DataGrid: ordenação por várias colunas", () => {
       mockRowRects(sortRowsInPopover());
       const handle = document.querySelector('[data-sort-handle="name"]') as HTMLElement;
       expect(handle, "alça do primeiro critério").toBeTruthy();
-      pointerMovesBeforeDrag = tracker.count("document:pointermove");
+      beforeDrag = tracker.drag();
       pressHandle(handle);
       await dragFlush();
       await dragTo(60);
       // Ramo: o ponteiro ainda está pressionado — a operação de arrasto está
       // ativa no momento do desmontar (sem pointerup de encerramento).
-      expect(tracker.count("document:pointermove")).toBeGreaterThan(pointerMovesBeforeDrag);
-      expect(tracker.count("document:pointerup")).toBeGreaterThan(0);
+      expect(tracker.drag(), "o arrasto registrou ouvintes").not.toEqual(beforeDrag);
     } finally {
       dispose();
     }
@@ -1371,7 +1378,7 @@ describe("DataGrid: ordenação por várias colunas", () => {
     // ficariam presos no document para sempre.
     await tick();
     expect(tracker.count("window:touchmove"), "desmontar no meio do arrasto não deixa ouvintes das linhas").toBe(0);
-    expect(tracker.count("document:pointermove")).toBe(pointerMovesBeforeDrag);
+    expect(tracker.drag(), "ouvintes do arrasto").toEqual(beforeDrag);
     expect(tracker.headStyles(), "desmontar remove os estilos do manager").toBe(stylesBefore);
   });
 });

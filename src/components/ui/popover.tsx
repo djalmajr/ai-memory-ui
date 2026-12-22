@@ -32,6 +32,11 @@ const PopoverContent = (props: PopoverContentProps) => {
           props.class,
         )}
         {...others}
+        onKeyDown={(event) => {
+          // Variante nossa: o Esc que fecha o popover não chega ao painel ou
+          // diálogo em volta, que ouve a mesma tecla.
+          if (event.key === "Escape") event.stopPropagation();
+        }}
       >
         {props.children}
       </PopoverPrimitive.PopoverContent>

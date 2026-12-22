@@ -119,13 +119,74 @@ describe("nested select and popover layers", () => {
   });
 });
 
-describe("tooltip content contract", () => {
-  it("does not open without content", async () => {
+describe("popover inside a panel with its own Escape", () => {
+  it("closes only the popover on the first Escape", async () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
+    const onEscape = vi.fn();
     const dispose = render(
       () => (
-        <Tooltip>
+        <div onKeyDown={(event) => event.key === "Escape" && onEscape()}>
+          <Popover>
+            <PopoverTrigger>Outer</PopoverTrigger>
+            <PopoverContent>
+              <button type="button">Inside</button>
+            </PopoverContent>
+          </Popover>
+        </div>
+      ),
+      host,
+    );
+    await settle();
+    const trigger = host.querySelector<HTMLButtonElement>('[data-slot="popover-trigger"]')!;
+    trigger.click();
+    await settle();
+    document
+      .querySelector('[data-slot="popover-content"] button')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(onEscape).not.toHaveBeenCalled();
+    dispose();
+  });
+});
+
+describe("tooltip content contract", () => {
+  it("keeps the children and their focus when the content comes and goes", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [text, setText] = createSignal<string | undefined>(undefined);
+    const dispose = render(
+      () => (
+        <Tooltip content={text()}>
+          <button type="button">Action</button>
+        </Tooltip>
+      ),
+      host,
+    );
+    await settle();
+    const button = host.querySelector("button")!;
+    button.focus();
+    for (const next of ["Help", undefined]) {
+      setText(next);
+      await settle();
+      expect(host.querySelector("button")).toBe(button);
+      expect(document.activeElement).toBe(button);
+    }
+    const wrapper = button.parentElement!;
+    expect(wrapper.hasAttribute("tabindex")).toBe(false);
+    expect(wrapper.hasAttribute("type")).toBe(false);
+    expect(wrapper.hasAttribute("aria-label")).toBe(false);
+    dispose();
+  });
+
+  it("does not open without content, nor when the text arrives after the hover", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const [text, setText] = createSignal<string | undefined>(undefined);
+    const dispose = render(
+      () => (
+        <Tooltip content={text()}>
           <button type="button">Action</button>
         </Tooltip>
       ),
@@ -136,6 +197,9 @@ describe("tooltip content contract", () => {
       .querySelector("button")!
       .dispatchEvent(new PointerEvent("pointerenter", { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(document.querySelector('[role="tooltip"]:not([hidden])')).toBeNull();
+    setText("Help");
+    await settle();
     expect(document.querySelector('[role="tooltip"]:not([hidden])')).toBeNull();
     dispose();
   });

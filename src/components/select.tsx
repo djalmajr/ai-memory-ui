@@ -12,8 +12,9 @@ import {
 } from "~/components/ui/select";
 import { cn } from "~/lib/utils";
 
-// Keep the appliance API as a thin adapter over the ui-sdk select. Passing
-// items as data keeps labels available before the popup has ever opened.
+// Seleção do app sobre o ui-sdk, com a API de sempre. A lista abre no próprio
+// lugar (top layer, sem portal): os eventos dela sobem por quem contém o campo,
+// então o Esc e o clique que ela já tratou param aqui.
 export function Select<T extends string>(props: {
   class?: string;
   disabled?: boolean;
@@ -37,14 +38,29 @@ export function Select<T extends string>(props: {
     setLinkedLabelId(labelEl.id);
   });
 
+  // Um valor fora das opções mostra o `placeholder`, nunca a chave crua.
+  const known = () => props.options.some((option) => option.value === props.value);
+
   const labelledBy = () =>
     [linkedLabelId(), valueId].filter(Boolean).join(" ") || undefined;
 
   return (
-    <div class={cn("w-full", props.class)} ref={anchor}>
+    <div
+      class={cn("w-full", props.class)}
+      ref={anchor}
+      onKeyDown={(event) => {
+        // O diálogo em volta não fecha junto com a lista. O ui-sdk ouve o Esc no
+        // documento, que não recebe mais a tecla: quem fecha a lista é aqui.
+        if (event.key !== "Escape" || !(open() || event.defaultPrevented)) return;
+        event.stopPropagation();
+        if (event.defaultPrevented || event.isComposing) return;
+        event.preventDefault();
+        setOpen(false);
+      }}
+    >
       <SelectRoot
         items={props.options}
-        value={props.value}
+        value={known() ? props.value : null}
         open={open()}
         onOpenChange={setOpen}
         onValueChange={(next) => {
@@ -57,7 +73,18 @@ export function Select<T extends string>(props: {
         <SelectTrigger aria-labelledby={labelledBy()} class="h-8 w-full">
           <SelectValue id={valueId} />
         </SelectTrigger>
-        <SelectContent searchable={props.searchable} side="bottom" align="start" class="z-[70] gap-0 p-0">
+        <SelectContent
+          searchable={props.searchable}
+          side="bottom"
+          align="start"
+          class="z-[70] gap-0 p-0"
+          onClick={(event) => {
+            // Dentro de um `<label>`, o clique na opção clicaria também no
+            // gatilho e abriria a lista de novo.
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
           {props.searchable ? (
             <>
               <SelectInput aria-label={props.placeholder} placeholder={props.placeholder} />

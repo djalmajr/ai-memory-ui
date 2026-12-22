@@ -1,4 +1,4 @@
-import { render } from "@solidjs/web";
+import { render as renderRoot } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { Show, createSignal, flush } from "solid-js";
@@ -162,6 +162,15 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
   );
 }
 
+// Cada raiz é desmontada no fim do teste: esvaziar o `body` com ela viva fazia a
+// limpeza de um portal rodar depois, sem achar o próprio nó.
+const roots: Array<() => void> = [];
+function render(...args: Parameters<typeof renderRoot>): () => void {
+  const dispose = renderRoot(...args);
+  roots.push(dispose);
+  return dispose;
+}
+
 function mountPanel(scope: typeof SCOPE | null = SCOPE) {
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -256,6 +265,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const dispose of roots.splice(0)) dispose();
   clearAssistant();
   flush();
   switchLocale("en");

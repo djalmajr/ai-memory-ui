@@ -144,7 +144,12 @@ export function ConfigBody(props: {
   return (
     // A aba vive na URL (`?tab=`, J4-F6): com `tab` da rota o conjunto é
     // controlado; sem a prop (uso direto) segue não controlado como antes.
-    <Tabs defaultValue={props.tab === undefined ? "general" : undefined} onValueChange={(value) => value && props.onTabChange?.(value)} value={props.tab}>
+    // `general` não aparece na URL: sem `?tab=`, a aba controlada é ela.
+    <Tabs
+      defaultValue="general"
+      onValueChange={(value) => value && props.onTabChange?.(value)}
+      value={props.tab ?? (props.onTabChange ? "general" : undefined)}
+    >
       <TabsList>
         <TabsTrigger value="general">{t(() => m.config_tab_general())}</TabsTrigger>
         <TabsTrigger value="derived">{t(() => m.config_derived())}</TabsTrigger>

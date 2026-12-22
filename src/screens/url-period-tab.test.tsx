@@ -1,6 +1,7 @@
 import { render } from "@solidjs/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import type { StatusReport } from "~/lib/admin-types";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Regressões do grupo 2 do brief A2 — período e aba na URL:
@@ -234,6 +235,26 @@ describe("admin/config-general-derived-tabs: a aba da URL abre o painel e o cliq
     general.click();
     await flush();
     expect(tabs, "clicar na aba espelha na URL").toContain("general");
+    dispose();
+  });
+
+  it("voltar para Geral tira o ?tab= da URL e a aba Geral volta a abrir", async () => {
+    // Como a rota faz: `general` vira ausência de `?tab=`.
+    const [tab, setTab] = createSignal<"derived" | undefined>("derived");
+    const { dispose, host } = mount(() => (
+      <ConfigScreen
+        onTabChange={(next) => setTab(next === "derived" ? "derived" : undefined)}
+        tab={tab()}
+      />
+    ));
+    await flush();
+    const tabByValue = (value: string) =>
+      host.querySelector<HTMLButtonElement>(`[role="tab"][id$="-tab-${value}"]`)!;
+    for (const value of ["general", "derived", "general"]) {
+      tabByValue(value).click();
+      await flush();
+      expect(tabByValue(value).getAttribute("aria-selected"), value).toBe("true");
+    }
     dispose();
   });
 });
