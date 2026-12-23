@@ -271,39 +271,41 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     screen,
     browser,
   }) => {
-    const question = "Qual é o melhor lugar para o contrato?";
-    const hold = `refazer-${randomUUID()}`;
-    await script(
-      question,
-      { plan: [step("search", { query: "contrato" })], text: "Primeira resposta." },
-      { holdPlan: hold, text: "Segunda resposta." },
-    );
-    const chat = assistantPanel(screen, browser);
-    await app.open("/help");
-    await chat.open();
-    await chat.ask(question);
-    await expect(chat.answer).toContainText("Primeira resposta.");
-    await chat.settled();
-    // A linha das etapas e a de "Pensando…" ocupam o mesmo lugar: sem salto.
-    const lineTop = (line: "steps" | "thinking") =>
-      browser.evaluate((name) => {
-        const question = document.querySelector('#assistant-panel [data-role="user"]')!.getBoundingClientRect();
-        const title = document.querySelector(`[data-testid="assistant-${name}"] [data-slot="trace-title"]`)!;
-        return Math.round(title.getBoundingClientRect().top - question.bottom);
-      }, line);
-    const steps = await lineTop("steps");
+    await withPages(async (project) => {
+      const question = "Qual é o melhor lugar para o contrato?";
+      const hold = `refazer-${randomUUID()}`;
+      await script(
+        question,
+        { plan: readBoth, citations: [CAIXA, CHAVE], text: "Primeira resposta." },
+        { holdPlan: hold, text: "Segunda resposta." },
+      );
+      const chat = assistantPanel(screen, browser);
+      await app.open(`/s/${workspace()}/${project}`);
+      await chat.open();
+      await chat.ask(question);
+      await expect(chat.answer).toContainText("Primeira resposta.");
+      await chat.settled();
+      // A linha das etapas e a de "Pensando…" ocupam o mesmo lugar: sem salto.
+      const lineTop = (line: "steps" | "thinking") =>
+        browser.evaluate((name) => {
+          const question = document.querySelector('#assistant-panel [data-role="user"]')!.getBoundingClientRect();
+          const title = document.querySelector(`[data-testid="assistant-${name}"] [data-slot="trace-title"]`)!;
+          return Math.round(title.getBoundingClientRect().top - question.bottom);
+        }, line);
+      const steps = await lineTop("steps");
 
-    await chat.button("Refazer resposta").tap();
-    await expect(chat.button("Parar")).toBeVisible();
-    await expect(chat.panel.getByText("Primeira resposta.")).toHaveCount(0);
-    await expect(chat.panel.getByText("Pensando…")).toBeVisible();
-    // Com a resposta já aberta no engine, e ainda vazia.
-    await expect(chat.answers).toHaveCount(1);
-    expect(await lineTop("thinking")).toBe(steps);
-    await release(hold);
-    await expect(chat.answer).toContainText("Segunda resposta.");
-    await expect(chat.answers).toHaveCount(1);
-    await expect(chat.questions).toHaveCount(1);
+      await chat.button("Refazer resposta").tap();
+      await expect(chat.button("Parar")).toBeVisible();
+      await expect(chat.panel.getByText("Primeira resposta.")).toHaveCount(0);
+      await expect(chat.panel.getByText("Pensando…")).toBeVisible();
+      // Com a resposta já aberta no engine, e ainda vazia.
+      await expect(chat.answers).toHaveCount(1);
+      expect(await lineTop("thinking")).toBe(steps);
+      await release(hold);
+      await expect(chat.answer).toContainText("Segunda resposta.");
+      await expect(chat.answers).toHaveCount(1);
+      await expect(chat.questions).toHaveCount(1);
+    });
   });
 
   test("assistant-control-the-conversation: editing asks again from that question down and keeps the previous version", async ({

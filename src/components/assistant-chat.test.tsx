@@ -1589,6 +1589,61 @@ describe("editing a question in place", () => {
     await answered("two", "second");
   };
 
+  it("follows the next answer again after a version switch let go of the end", async () => {
+    const following = () => panel()!.querySelector('[role="log"]')!.parentElement!.hasAttribute("data-sticking");
+    await twoPairs();
+    await edit(1);
+    type("second, better", 1);
+    key(field(1)!, "Enter");
+    await settle();
+    await finish("two, better");
+    expect(following()).toBe(true);
+    action("Previous version", picker(1)!)!.click();
+    await settle(3);
+    expect(following()).toBe(false);
+    await ask("third");
+    expect(following()).toBe(true);
+    await finish("three");
+    expect(following()).toBe(true);
+  });
+
+  it("without field-sizing, the edit field is measured by text and width, and let go", async () => {
+    vi.stubGlobal("CSS", { supports: () => false });
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        notify: () => void;
+        constructor(notify: () => void) {
+          this.notify = notify;
+        }
+        observe(element: Element) {
+          resized.set(element, this.notify);
+        }
+        unobserve() {}
+        disconnect() {
+          for (const [element, notify] of resized) if (notify === this.notify) resized.delete(element);
+        }
+      },
+    );
+    await twoPairs();
+    await edit(0);
+    const editor = field()!;
+    const size = { content: 40, width: 300 };
+    Object.defineProperty(editor, "clientWidth", { configurable: true, get: () => size.width });
+    Object.defineProperty(editor, "scrollHeight", { configurable: true, get: () => size.content });
+    type("typed");
+    await settle(2);
+    expect(editor.style.height).toBe("40px");
+    size.content = 90;
+    size.width = 200;
+    resized.get(editor)!();
+    expect(editor.style.height).toBe("90px");
+    key(editor, "Escape");
+    await settle(3);
+    expect(resized.has(editor)).toBe(false);
+  });
+
   it("swaps the bubble for a field with the text, focus and cursor at the end; the bottom field is untouched", async () => {
     await twoPairs();
     draft("half a thought");
