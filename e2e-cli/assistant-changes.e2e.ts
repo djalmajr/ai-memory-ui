@@ -192,8 +192,10 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
   }) => {
     await withProject(async (project, api) => {
       const question = "Acrescente a exceção de sábado ao prazo.";
+      // O pedido diz qual proposta refazer: caminho e motivo do cartão.
       const again =
-        "A proposta de página anterior entrou em conflito. Por favor, proponha uma versão atualizada.";
+        `A página mudou antes de eu confirmar a sua proposta para ${DECISAO}: “Registrar a exceção do prazo” ` +
+        "Leia a página de novo e proponha essa mesma mudança para a versão atual.";
       const plan = [step("read_page", { path: DECISAO }), append("Sábado não conta.")];
       await script(question, { plan, text: "Preparei o acréscimo." });
       await script(again, { plan, text: "Preparei outra, sobre a versão atual." });

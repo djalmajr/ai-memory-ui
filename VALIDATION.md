@@ -123,5 +123,8 @@ citações de um modelo real. O microfone é um oscilador, então a permissão d
 navegador e a transcrição de fala também ficam de fora.
 
 Exploração com modelo (`e2e explore`) e corridas longas de mutação não são
-gate: ficam fora desta fatia e rodam sob demanda. O engine local de
+gate: rodam sob demanda. A exploração do assistente usa o modelo de verdade
+(`AIMUI_E2E_LLM_*` no `scripts/e2e-engine.sh`) e entra em cada jornada como a
+sua persona (`node scripts/e2e-explore.mjs <jornada>`); cada achado confirmado
+vira um teste aqui ou no engine. O engine local de
 desenvolvimento e seus usuários não são tocados nem reutilizados aqui.

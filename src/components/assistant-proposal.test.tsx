@@ -99,6 +99,7 @@ function proposal(action: ProposalAction = "write_page", id = `proposal-${action
           { op: "append", target: "section", anchor: "Scope", content: "\n\nscope text\n" },
           { op: "add_section", anchor: "### Deep ##", content: "\n  - nested item\n" },
           { op: "append", target: "end_of_page", anchor: "  ", content: "last" },
+          { op: "append", target: "section", anchor: "#tag", content: "tagged" },
           { op: "future_op", content: "kept raw" },
         ],
       },
@@ -174,6 +175,7 @@ describe("assistant proposal cards", () => {
       ["In the section “Scope”", "scope text"],
       ["New subsection “Deep”", "  - nested item"],
       ["At the end of the page", "last"],
+      ["In the section “#tag”", "tagged"],
       ["Append to page", '{"op":"future_op","content":"kept raw"}'],
     ]);
     const link = mounted.host.querySelector('a[data-to="/s/$workspace/$project/pages/$"]');

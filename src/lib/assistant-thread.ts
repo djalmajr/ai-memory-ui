@@ -551,8 +551,10 @@ async function checkIdentityAndSend(
  * a resposta que estava sendo refeita volta. */
 export function stopAssistant(): void {
   // Sem `controller` não há resposta deste turno na conversa: ou nenhum turno
-  // corre, ou a sessão ainda está sendo conferida e a última é a anterior.
-  if (controller !== undefined && latestMessages.at(-1)?.role === "assistant") {
+  // corre, ou a sessão ainda está sendo conferida e a última é a anterior. Com
+  // `citations` o texto final já chegou: não há o que interromper.
+  const last = latestMessages.at(-1);
+  if (controller !== undefined && last?.role === "assistant" && last.citations === undefined) {
     replaceLast((message) => ({ ...message, stopped: true }));
   }
   settleRedo(true);

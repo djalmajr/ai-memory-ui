@@ -72,7 +72,7 @@ function describeEdit(edit: unknown): { where: string; text: string } {
       // Só as linhas vazias das pontas saem: o recuo da primeira muda o que é gravado.
       const text = content.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, "");
       const heading = typeof anchor === "string" ? anchor.trim() : "";
-      const section = heading.replace(/^#+\s*/, "").replace(/\s+#+$/, "");
+      const section = heading.replace(/^#+\s+/, "").replace(/\s+#+$/, "");
       if (op === "add_section" && section !== "") {
         return {
           text,

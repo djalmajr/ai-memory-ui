@@ -222,6 +222,18 @@ describe("a stopped answer says so", () => {
     },
   );
 
+  it("but not one whose final text had already arrived", async () => {
+    await start(A);
+    await open();
+    await ask("one");
+    net.turns.at(-1)!.push("answer", { citations: [], text: "whole" });
+    await settle();
+    action("Stop")!.click();
+    await settle();
+    expect(panel()!.textContent).toContain("whole");
+    expect(notice()).toEqual([false]);
+  });
+
   it("and an answer that came back from a redo was not the one stopped", async () => {
     await start(A);
     await open();
