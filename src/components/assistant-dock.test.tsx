@@ -204,6 +204,23 @@ describe("[D3] below 1024px: a modal sheet", () => {
 });
 
 describe("[D4] width", () => {
+  it("the screen gives up the panel's width only while it is a column", async () => {
+    const reserved = () => document.documentElement.style.getPropertyValue("--assistant-width");
+    await start(A);
+    await open();
+    await settle();
+    expect(reserved()).toBe("385px");
+    toggle()!.click();
+    await settle();
+    expect(reserved(), "closed").toBe("0px");
+    await open();
+    await settle();
+    expect(reserved(), "open again").toBe("385px");
+    setViewport(800);
+    await settle();
+    expect(reserved(), "sheet").toBe("0px");
+  });
+
   const value = () => Number(handle()!.getAttribute("aria-valuenow"));
 
   it("resizes by keyboard within 320 and 576 and stores the width", async () => {
@@ -838,12 +855,18 @@ describe("[F1] an action does not repeat the request per project", () => {
     expect(net.calls.some((call) => call.url.includes("/admin/checkpoints"))).toBe(true);
   }, 30_000);
 
+  /** The count in the row of a project of the "Needs attention" table. */
+  function pendingOf(project: string): string | undefined {
+    const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
+    return rows.find((row) => row.cells[0].textContent === `default/${project}`)?.cells[1].textContent ?? undefined;
+  }
+
   it("approving and rejecting refetch only the row of that project", async () => {
     const server = manyProjects();
     await start("/");
     await open();
     await loaded(server);
-    expect(screenText()).toContain("2 pending writes awaiting review");
+    expect(pendingOf("p3")).toBe("2");
     expect(screenText()).toContain("default/p200");
     const approve = await proposeDecision("approve_pending", "p3");
     const reject = await proposeDecision("reject_pending", "p200");
@@ -855,9 +878,7 @@ describe("[F1] an action does not repeat the request per project", () => {
       "p200",
       "p3",
     ]);
-    expect(screenText()).toContain("1 pending write awaiting review");
-    expect(screenText()).not.toContain("2 pending writes");
-    expect(screenText()).toContain("default/p3");
+    expect(pendingOf("p3")).toBe("1");
     expect(screenText()).not.toContain("default/p200");
   }, 30_000);
 
@@ -876,8 +897,7 @@ describe("[F1] an action does not repeat the request per project", () => {
     expect(approve.getAttribute("data-status")).toBe("done");
     release();
     await settle(40);
-    expect(screenText()).toContain("default/p3");
-    expect(screenText()).not.toContain("2 pending writes");
+    expect(pendingOf("p3")).toBe("1");
     expect(server.fanOut()).toHaveLength(PROJECTS + 1);
   }, 30_000);
 
@@ -894,9 +914,9 @@ describe("[F1] an action does not repeat the request per project", () => {
     execute(approve);
     await vi.waitFor(() => {
       flush();
-      expect(screenText()).not.toContain("pending writes awaiting review");
+      expect(screenText()).toContain("Could not load");
     }, { timeout: 5000 });
-    expect(screenText()).toContain("Could not load");
+    expect(pendingOf("p3")).toBeUndefined();
     expect(server.fanOut()).toHaveLength(1);
   }, 30_000);
 

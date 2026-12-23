@@ -603,7 +603,7 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
       }
       const from = turnsIn(line.body);
       assert(from.length <= 1, "answer-under-its-question", `one answer mixes turns ${from.join()}`);
-      // Refazendo, a resposta antiga sai quando a nova tem texto.
+      // Refazendo, a resposta antiga sai no clique.
       assert(
         lines[at - 1]?.role !== "assistant" || line.text.trim() === "",
         "answer-under-its-question",

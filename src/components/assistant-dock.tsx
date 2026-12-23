@@ -15,12 +15,11 @@ import {
 import { onIdentityChange } from "~/lib/auth";
 
 /**
- * Moldura da rota raiz: a tela à esquerda e o painel do assistente à direita.
- * O painel é irmão do `<Outlet>`, então navegar troca só a tela.
+ * Moldura da rota raiz: a tela na largura toda e o painel do assistente fixo à
+ * direita, abaixo do cabeçalho. O painel é irmão do `<Outlet>`, então navegar
+ * troca só a tela; o `Shell` reserva o espaço dele no miolo.
  *
- * A coluna da tela é o contêiner `app`: fechada, ela tem a largura da janela, e
- * os pontos de quebra `@…/app` valem o mesmo que os da janela; aberta, eles
- * passam a responder ao espaço que sobrou.
+ * O contêiner `app` daqui serve às telas sem `Shell` (login, troca de senha).
  */
 export function AssistantDock(props: { children: JSX.Element }) {
   const matches = useMatches();
@@ -40,8 +39,8 @@ export function AssistantDock(props: { children: JSX.Element }) {
   };
 
   return (
-    <div class="flex min-w-0">
-      <div class="@container/app min-w-0 flex-1">{props.children}</div>
+    <div class="min-w-0">
+      <div class="@container/app min-w-0">{props.children}</div>
       <Show when={assistantMounted()}>
         <AssistantPanel
           onClose={closeAssistant}

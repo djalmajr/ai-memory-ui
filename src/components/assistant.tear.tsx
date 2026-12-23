@@ -452,7 +452,7 @@ export default test<Act, State, { ui: typeof ui }>({
         "panel-answer-under-its-question",
         `one answer shows ${line.sources.join()} sources`,
       );
-      // Refazendo, a resposta antiga sai quando a nova tem texto.
+      // Refazendo, a resposta antiga sai no clique.
       assert(
         lines[at - 1]?.role !== "assistant" || line.answer === "",
         "panel-answer-under-its-question",

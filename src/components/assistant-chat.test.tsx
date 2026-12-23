@@ -316,7 +316,7 @@ describe("[C3] actions under a message", () => {
     expect(action("Copied", messages("assistant")[0])).not.toBeNull();
   });
 
-  it("edit and redo exist only on the last pair and never while an answer runs", async () => {
+  it("edit and redo exist only on the last pair, and stay in place but off while an answer runs", async () => {
     await start(A);
     await open();
     await answered("one", "first");
@@ -325,9 +325,16 @@ describe("[C3] actions under a message", () => {
       [...messages("user"), ...messages("assistant")].map((message) => action(label, message) !== null);
     expect(has("Edit question")).toEqual([false, true, false, false]);
     expect(has("Redo answer")).toEqual([false, false, false, true]);
-    await ask("third");
-    expect(action("Edit question")).toBeNull();
-    expect(action("Redo answer")).toBeNull();
+    const turn = await ask("third");
+    expect(isDisabled(action("Edit question"))).toBe(true);
+    action("Edit question")!.click();
+    await settle();
+    expect(composer().value, "nothing moves to the field").toBe("");
+    expect(action("Redo answer"), "there is no answer to redo yet").toBeNull();
+    turn.push("done", { citations: [], text: "three" });
+    await settle();
+    expect(isDisabled(action("Edit question"))).toBe(false);
+    expect(isDisabled(action("Redo answer"))).toBe(false);
     expect(panel()!.querySelector('[aria-label*="like" i]')).toBeNull();
   });
 
@@ -409,7 +416,7 @@ describe("[C3] actions under a message", () => {
     }
   });
 
-  it("an action confirmed while redo checks the session keeps its answer and asks nothing", async () => {
+  it("a card confirmed in the same tick as redo keeps its answer and asks nothing", async () => {
     await start(A);
     await open();
     const turn = await ask("write");
@@ -418,9 +425,9 @@ describe("[C3] actions under a message", () => {
     await settle();
     let release!: () => void;
     net.authGate = new Promise((resolve) => (release = resolve));
+    const confirm = button("Confirm", card())!;
     action("Redo answer")!.click();
-    await settle();
-    button("Confirm", card())!.click();
+    confirm.click();
     await settle();
     expect(card().dataset.status, "its own check is still running").toBe("running");
     release();
@@ -555,7 +562,39 @@ describe("redo after an action that may have run", () => {
   });
 });
 
-describe("redo keeps the old answer until the new one has text", () => {
+describe("redo takes the old answer away, and brings it back if the new one has no text", () => {
+  it("takes the old answer away at the click and thinks, as in the first time", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    let release!: () => void;
+    net.authGate = new Promise((resolve) => (release = resolve));
+    press("Redo answer");
+    await settle();
+    const thinking = () => panel()!.querySelector('[data-testid="assistant-thinking"]');
+    expect(messages("assistant"), "still checking the session").toHaveLength(0);
+    expect(thinking()).not.toBeNull();
+    expect(isDisabled(action("Edit question"))).toBe(true);
+    release();
+    await settle(30);
+    expect(net.turns).toHaveLength(2);
+    expect(conversation()).not.toContain("the long answer");
+    expect(thinking()).not.toBeNull();
+    expect(action("Redo answer")).toBeNull();
+  });
+
+  it("comes back when the session could not be checked", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    net.route = (url) => (url.endsWith("/auth/me") ? json({ error: "down" }, 503) : undefined);
+    press("Redo answer");
+    await settle(30);
+    expect(net.turns).toHaveLength(1);
+    expect(conversation()).toContain("the long answer");
+    expect(messages("assistant")[0]!.querySelector('[role="alert"]')).toBeNull();
+  });
+
   const conversation = () => panel()!.querySelector('[role="log"]')!.textContent!;
   async function redo(): Promise<(typeof net.turns)[number]> {
     const before = net.turns.length;
@@ -565,7 +604,7 @@ describe("redo keeps the old answer until the new one has text", () => {
     return net.turns.at(-1)!;
   }
 
-  it("shows it through the steps and an empty piece, then replaces it", async () => {
+  it("keeps the new one once it has text, even when it breaks after that", async () => {
     await start(A);
     await open();
     await answered("the long answer");
@@ -573,17 +612,15 @@ describe("redo keeps the old answer until the new one has text", () => {
     turn.push("step", { summary: "looked", tool: "search" });
     turn.push("delta", { text: "\n" });
     await settle();
-    expect(conversation()).toContain("the long answer");
+    expect(conversation()).not.toContain("the long answer");
     expect(conversation()).toContain("Memory search");
     turn.push("delta", { text: "new" });
-    await settle();
-    expect(conversation()).not.toContain("the long answer");
-    expect(messages("assistant")).toHaveLength(1);
     turn.push("error", { code: "provider", message: "broke" });
     turn.push("done");
     await settle();
-    expect(conversation(), "it had text: the new one stays").toContain("new");
+    expect(conversation()).toContain("new");
     expect(conversation()).not.toContain("the long answer");
+    expect(messages("assistant")).toHaveLength(1);
   });
 
   it.each([
@@ -682,24 +719,6 @@ describe("redo keeps the old answer until the new one has text", () => {
     await settle();
     expect(conversation()).not.toContain("the long answer");
     expect(card().dataset.status).toBe("pending");
-  });
-
-  it("confirming a card of the old answer gives up redoing it", async () => {
-    await start(A);
-    await open();
-    const first = await ask("write");
-    first.push("proposal", writeInAlpha);
-    first.push("answer", { citations: [], text: "the long answer" });
-    first.push("done");
-    await settle();
-    await redo();
-    button("Confirm", card())!.click();
-    await settle(30);
-    expect(card().dataset.status).toBe("done");
-    expect(conversation()).toContain("the long answer");
-    expect(messages("assistant")).toHaveLength(1);
-    expect(composer().disabled).toBe(false);
-    expect(action("Redo answer")).toBeNull();
   });
 
   it("a card of the new answer that was confirmed never disappears", async () => {

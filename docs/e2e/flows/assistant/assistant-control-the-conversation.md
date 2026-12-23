@@ -14,7 +14,7 @@ pergunta e recomeçar do zero.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. **Pergunta algo longo e clica em "Parar"** com a resposta no meio → o texto recebido fica, o campo volta na hora, e nada mais entra nessa resposta, nem depois de outra pergunta.
-2. Numa resposta pronta, **clica em "Refazer resposta"** → a resposta antiga continua legível até a nova ter texto; aí só a nova fica, sob a mesma pergunta.
+2. Numa resposta pronta, **clica em "Refazer resposta"** → a resposta antiga sai na hora e aparece “Pensando…”; se a nova falhar ou for parada antes de ter texto, a antiga volta, sob a mesma pergunta.
 3. (última pergunta) **clica em "Editar pergunta"** → o texto volta ao campo, com o foco nele; nada é enviado.
 4. (campo) **corrige e envia** → a pergunta corrigida entra como nova, com a própria resposta.
 5. (cabeçalho do painel) **clica em "Limpar conversa"** → a conversa some e as perguntas prontas voltam; a pergunta seguinte não carrega nada do que foi apagado.

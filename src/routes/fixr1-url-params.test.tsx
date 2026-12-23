@@ -106,6 +106,13 @@ vi.mock("~/screens/config", () => ({
     return null;
   },
 }));
+vi.mock("~/screens/server-overview", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("~/screens/server-overview")>()),
+  ServerOverviewScreen: (props: Record<string, unknown>) => {
+    h.captured.overview = props;
+    return null;
+  },
+}));
 vi.mock("~/screens/scope-wiki", () => ({
   ScopeWikiScreen: (props: Record<string, unknown>) => {
     h.captured.scopeWiki = props;
@@ -157,6 +164,7 @@ import { searchSerializer, parseSearch, searchText } from "~/lib/search-params";
 import { Route as ActivityRoute } from "~/routes/activity";
 import { Route as BackupsRoute } from "~/routes/backups";
 import { Route as ConfigRoute } from "~/routes/config";
+import { Route as OverviewRoute } from "~/routes/index";
 import { Route as MySessionsRoute } from "~/routes/my-sessions";
 import { Route as UsersRoute } from "~/routes/users";
 import { Route as WorkspacesIndexRoute } from "~/routes/workspaces.index";
@@ -390,6 +398,21 @@ describe("A-F4: a ligação das rotas com a URL (validateSearch + navigate)", ()
     expect(appliedSearch(h.routerState.navigate[0]!, {})).toEqual({ tab: "derived" });
     onTabChange("general");
     expect(appliedSearch(h.routerState.navigate[1]!, {})).toEqual({});
+  });
+
+  it("/ (visão geral): lê ?tab=, recusa aba desconhecida e omite o resumo", async () => {
+    h.routerState.search = { tab: "attention" };
+    await mountRoute(OverviewRoute.options.component);
+    expect(h.captured.overview?.tab).toBe("attention");
+    const onTabChange = h.captured.overview?.onTabChange as (t: string) => void;
+    onTabChange("activity");
+    expect(h.routerState.navigate[0]?.replace).toBe(true);
+    expect(appliedSearch(h.routerState.navigate[0]!, {})).toEqual({ tab: "activity" });
+    onTabChange("summary");
+    expect(appliedSearch(h.routerState.navigate[1]!, { tab: "activity" })).toEqual({ tab: undefined });
+    expect(validate(OverviewRoute, { tab: "attention" })).toEqual({ tab: "attention" });
+    expect(validate(OverviewRoute, { tab: "summary" })).toEqual({});
+    expect(validate(OverviewRoute, { tab: "outra" })).toEqual({});
   });
 
   it("/messages do escopo: lê ?q=/?tab= e escreve os dois com replace", async () => {

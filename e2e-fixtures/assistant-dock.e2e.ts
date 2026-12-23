@@ -55,11 +55,12 @@ const liveTracks = (browser: Browser): Promise<number> =>
       ).length,
   );
 
-function layout(browser: Browser): Promise<{ header: number; overflow: boolean; panel: number }> {
+function layout(browser: Browser): Promise<{ content: number; header: number; overflow: boolean; panel: number }> {
   return browser.evaluate(() => {
     const width = (selector: string) =>
       Math.round(document.querySelector(selector)?.getBoundingClientRect().width ?? 0);
     return {
+      content: width("header + *"),
       header: width("header"),
       overflow: document.documentElement.scrollWidth > window.innerWidth,
       panel: width("#assistant-panel"),
@@ -76,8 +77,9 @@ test("assistant-dock: a conversa e a largura sobrevivem à navegação, e a tela
   await app.open("/s/centralit/smart-city");
   await browser.locator(TOGGLE).click();
   await expect(browser.locator(PANEL)).toBeVisible();
-  // 1280 - 220 (sidebar) - 1 (divisória) - 384 (painel)
-  expect(await layout(browser)).toEqual({ header: 675, overflow: false, panel: 384 });
+  // O cabeçalho fica inteiro: 1280 - 220 (sidebar). O miolo cede mais
+  // 1 (divisória) + 384 (painel).
+  expect(await layout(browser)).toEqual({ content: 675, header: 1060, overflow: false, panel: 384 });
 
   await screen.getByRole("textbox", "Ask about the memory…").fill("What was decided?");
   await browser.keyboard.press("Enter");
@@ -104,7 +106,7 @@ test("assistant-dock: a coluna da tela nunca fica com menos de 320px", async ({ 
   await app.open("/users");
   await browser.locator(TOGGLE).click();
   await browser.locator(HANDLE).press("End");
-  await expect.poll(() => layout(browser)).toEqual({ header: 320, overflow: false, panel: 483 });
+  await expect.poll(() => layout(browser)).toEqual({ content: 320, header: 804, overflow: false, panel: 483 });
 });
 
 test("assistant-dock: abaixo de 1024px é uma folha; o link fecha e abre a página", async ({

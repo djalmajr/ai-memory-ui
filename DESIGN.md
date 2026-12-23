@@ -240,21 +240,21 @@ O miolo usa padding `content` (16px). Cada `gap` tem um dono, o pai (`flex` ou `
 
 Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 
-- A partir de 1024px ele é uma coluna fixa à direita, com a altura toda, e a tela encolhe. Sem fundo escurecido, sem `aria-modal`, sem prender o foco. Largura: 384px por padrão, de 320px a 576px, e o miolo da tela fica com pelo menos 320px. A divisória é o fio `border` com uma alça de 4px × 24px; ela responde ao ponteiro e ao teclado.
+- A partir de 1024px ele é uma coluna fixa à direita, abaixo do cabeçalho do sistema, que não muda de largura; só o miolo da tela encolhe. Sem fundo escurecido, sem `aria-modal`, sem prender o foco. Largura: 384px por padrão, de 320px a 576px, e o miolo da tela fica com pelo menos 320px. A divisória é o fio `border` com uma alça de 4px × 24px; ela responde ao ponteiro e ao teclado.
 - Abaixo de 1024px ele é uma folha modal de 480px, no máximo a janela.
 - Botão no cabeçalho da página: ícone na cor dos vizinhos (idioma e tema), aberto ou fechado; só o fundo diz que o painel está aberto.
-- Cabeçalho: ícone, título e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
+- Cabeçalho: título, sem ícone, e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Mensagem perguntada em outro projeto mostra o projeto dela numa linha `help`.
 - Depois de abrir, o painel não tira o foco da tela.
 - Balões: o da pessoa à direita em `primary`; o da resposta à esquerda em `muted`. Só o texto vai no balão. Consulta, cartão, fontes e erro usam a largura toda; com tabela ou código, o balão também.
 - Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Cartão de proposta é um `Item` com descartar e depois confirmar; feito ou descartado, encolhe para uma linha com a ação, a página e o desfecho.
-- Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar na última pergunta; refazer na última resposta. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com o cartão descartado depois. A resposta antiga fica até a nova ter texto; se a nova falhar ou for parada antes disso, a antiga volta, com o erro embaixo.
+- Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar na última pergunta; refazer na última resposta. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Durante uma resposta ou um ditado, editar e refazer ficam no lugar, desabilitados; copiar continua valendo. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com o cartão descartado depois. A resposta antiga sai no clique e aparece "Pensando…", como na primeira vez; se a nova falhar ou for parada antes de ter texto, a antiga volta, com o erro embaixo.
 - Composer: caixa `muted`; o campo cresce até seis linhas; embaixo, microfone à esquerda e botão redondo `primary` à direita, que é enviar ou parar. Vazio, só o botão de enviar esmaece.
 - Ditado: a barra (cancelar, relógio, onda, parar) troca os botões, não o campo. O texto entra no cursor e nunca é enviado sozinho. Esc cancela só a gravação. O foco segue a barra, mas nunca sai de um campo em que a pessoa digita. Se o servidor deixa de oferecer o ditado no meio, o microfone é solto na hora e a linha de erro diz isso. Com movimento reduzido, a onda fica parada. Erro numa linha `help` acima da caixa.
 
 O miolo é mais estreito que a janela quando o painel está aberto. Quebra de layout de tela usa o contêiner `app` (`@max-[48rem]/app:`, `@min-[64rem]/app:`), não `md:` ou `lg:`: com o painel fechado os dois valem o mesmo. Só a sidebar, o painel e os diálogos decidem pela janela.
 
-Tela com mais de um bloco de trabalho usa aba (`Tabs`). No workspace, Projects é a primeira aba. Métricas é a segunda e reúne os números e a saúde da memória. Danger zone é a seguinte e só existe para quem pode mutar.
+Tela com mais de um bloco de trabalho usa aba (`Tabs`), e a aba aberta vai no endereço (`?tab=`). Na visão geral: Resumo, Requer atenção (com a quantidade de projetos) e Atividade por cliente. No workspace, Projects é a primeira aba. Métricas é a segunda e reúne os números e a saúde da memória. Danger zone é a seguinte e só existe para quem pode mutar.
 
 Não colocar breadcrumb, subtítulo de caminho ou hero no header.
 

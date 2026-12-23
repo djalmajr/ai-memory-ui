@@ -14,6 +14,9 @@ export type AttentionRow =
   | { kind: "failed"; error: unknown; project: string; workspace: string }
   | { kind: "pending"; pending: number; project: string; workspace: string };
 
+/** O engine devolve no máximo 200 propostas: uma fila desse tamanho pode ser maior. */
+export const PENDING_LIMIT = 200;
+
 export const ATTENTION_KEY = ["admin", "attention"] as const;
 
 export async function loadAttention(signal: AbortSignal): Promise<AttentionRow[]> {
@@ -32,7 +35,7 @@ async function pendingForProject(
     // `status=pending` é o filtro documentado; sem ele o clamp 200 mistura aprovadas.
     const writes = await adminPendingWrites(
       { project, workspace },
-      { limit: 200, status: "pending" },
+      { limit: PENDING_LIMIT, status: "pending" },
       { signal },
     );
     if (writes.length === 0) return null;
