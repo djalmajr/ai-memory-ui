@@ -321,7 +321,7 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await chat.editor.fill(edited);
     // Pelo teclado: logo após abrir, o clique em Enviar é descartado (clique duplo).
     await chat.editor.press("Enter");
-    await expect(chat.panel.getByText("Pensando")).toBeVisible();
+    await expect(chat.panel.getByText("Pensando…")).toBeVisible();
     await expect(chat.questions).toHaveCount(1);
     await expect(chat.answers).toHaveCount(0);
     await release(hold);
@@ -340,6 +340,43 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await chat.button("Próxima versão").tap();
     await expect(chat.questions).toHaveCount(1);
     await expect(chat.answer).toContainText("Na caixa verde.");
+  });
+
+  test("assistant-control-the-conversation: switching to a longer version keeps the question in sight", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const [first, second, edited] = ["Qual a regra da caixa?", "E a da gaveta?", "E a da estante?"];
+    const long = "Quem precisa do original procura primeiro ali.\n\n".repeat(40);
+    await script(first, { text: `Regra da caixa.\n\n${long}` });
+    await script(second, { text: `Regra da gaveta.\n\n${long}` });
+    await script(edited, { text: "Regra da estante." });
+    const chat = assistantPanel(screen, browser);
+    await app.open("/help");
+    await chat.open();
+    for (const question of [first, second]) {
+      await chat.ask(question);
+      await chat.settled();
+    }
+    await chat.questions.last().getByRole("button", "Editar pergunta").tap();
+    await chat.editor.fill(edited);
+    await chat.editor.press("Enter");
+    await expect(chat.answer).toContainText("Regra da estante.");
+    await chat.settled();
+
+    // No fim da conversa, com a pergunta à vista: a versão antiga é bem maior.
+    await chat.button("Versão anterior").tap();
+    await expect(chat.answer).toContainText("Regra da gaveta.");
+    const inSight = () =>
+      browser.evaluate(() => {
+        const picker = document.querySelector("[data-version-step]")!.getBoundingClientRect();
+        const view = document.querySelector('#assistant-panel [role="log"]')!.getBoundingClientRect();
+        return picker.top >= view.top && picker.bottom <= view.bottom;
+      });
+    // A rolagem até o fim levaria alguns quadros.
+    await browser.evaluate(() => new Promise((done) => setTimeout(done, 400)));
+    expect(await inSight()).toBe(true);
   });
 
   test("assistant-control-the-conversation: clear empties the conversation and the next question starts from zero", async ({

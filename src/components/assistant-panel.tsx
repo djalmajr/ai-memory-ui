@@ -780,10 +780,17 @@ export function AssistantPanel(props: {
     if (!canMove() || !thread.edit(id, edits()[id] ?? "")) return;
     sentEdit = id;
   };
+  // Trocar de versão muda o tamanho do que vem abaixo: sem soltar o fim, a
+  // conversa rolaria até ele e levaria embora a pergunta e o seletor.
+  const [follow, setFollow] = createSignal(true);
+  createEffect(thread.streaming, (streaming) => {
+    if (streaming) setFollow(true);
+  });
   const showVersion = (id: string, version: number, step: VersionStep) => {
     const at = placeOf(id);
     const count = thread.messages()[at]?.versions?.length ?? 0;
     if (!canMove() || !thread.selectVersion(id, version)) return;
+    setFollow(false);
     setAnnouncement(versionPosition(version, count));
     focusInMessage(at, `[data-version-step="${step}"]`);
   };
@@ -921,7 +928,7 @@ export function AssistantPanel(props: {
             </p>
           </Show>
 
-          <MessageScroller class="min-h-0 flex-1">
+          <MessageScroller class="min-h-0 flex-1" stickToEnd={follow()}>
             <MessageScrollerViewport
               aria-label={t(() => m.assistant_conversation())}
               aria-live="off"

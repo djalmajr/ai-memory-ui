@@ -1352,6 +1352,22 @@ describe("editar uma pergunta: versões da conversa", () => {
     expect(h.turnCount).toBe(3);
   });
 
+  it("limpar durante a conferência de uma edição não deixa nada para a pergunta seguinte", async () => {
+    await ask("q1", "a1");
+    let confirm!: () => void;
+    h.authGates.push(new Promise((resolve) => (confirm = resolve)));
+    expect(thread.edit(idOf("q1"), "q1b")).toBe(true);
+    clearAssistant();
+    confirm();
+    await settle();
+    expect(thread.messages()).toEqual([]);
+    h.authGates.push(Promise.reject(new Error("down")));
+    thread.send("new", null);
+    await settle();
+    expect(thread.streaming()).toBe(false);
+    expect(thread.messages()).toEqual([]);
+  });
+
   it("resposta em curso ou cartão em execução em qualquer versão travam editar e trocar", async () => {
     await ask("q1", "a1", "card");
     await edit("q1", "q1b", "a1b");

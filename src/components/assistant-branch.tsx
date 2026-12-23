@@ -1,7 +1,8 @@
 // Editar uma pergunta no lugar dela e trocar entre as versões que ela já teve.
 
-import { Show, createEffect, onSettled } from "solid-js";
+import { Show, onSettled } from "solid-js";
 
+import { useGrowingField } from "~/components/assistant-growing-field";
 import { ChevronLeft, ChevronRight } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
@@ -24,15 +25,7 @@ export function QuestionEditor(props: {
   let form: HTMLDivElement | undefined;
   const canSubmit = () => !props.busy && props.text.trim() !== "";
 
-  // Navegador sem `field-sizing`: a altura acompanha o texto por medida.
-  createEffect(
-    () => props.text,
-    () => {
-      if (!field || globalThis.CSS?.supports?.("field-sizing", "content") === true) return;
-      field.style.height = "0px";
-      field.style.height = `${field.scrollHeight}px`;
-    },
-  );
+  useGrowingField(() => field, () => props.text);
 
   // Os botões entram perto de onde estava "Editar": o segundo clique de um
   // clique duplo enviaria. Clique de teclado tem `detail` 0.
