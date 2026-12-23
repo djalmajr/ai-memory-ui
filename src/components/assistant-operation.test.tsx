@@ -495,11 +495,16 @@ describe("assistant operation cards in the mounted panel", () => {
   it("offers direct retry after a network failure", async () => {
     const item = operationCases[0]!;
     const card = await mountProposal(item.payload);
-    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    fetchMock.mockImplementation((input, init) =>
+      String(input).includes("/admin/")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : defaultFetch(input, init),
+    );
     buttonByText(card, "Execute")!.click();
     await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeDefined();
+    fetchMock.mockImplementation(defaultFetch);
     buttonByText(card, "Try again")!.click();
     await settle();
     expect(h.adminCalls).toHaveLength(1);
@@ -548,6 +553,23 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     expect(h.adminCalls).toHaveLength(1);
     expect(document.querySelector('div[role="dialog"]')).toBeNull();
+  });
+
+  it("[F1] a lint refreshes only the page lists of its project and its own report", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "lint")!;
+    h.adminReply = { body: item.response, status: 200 };
+    const card = await mountProposal(item.payload);
+    const stale = seedScreens();
+    lastClient!.setQueryData(["pages", "other", "scratch"], []);
+    lastClient!.setQueryData(["page", "default", "scratch", "_lint/report.md"], {});
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(stale()).toEqual(["pages/default/scratch", "briefing/default/scratch"]);
+    expect(lastClient!.getQueryState(["pages", "other", "scratch"])?.isInvalidated).toBe(false);
+    expect(
+      lastClient!.getQueryState(["page", "default", "scratch", "_lint/report.md"])?.isInvalidated,
+    ).toBe(true);
   });
 
   it("refreshes every screen and the project's pages after a sweep", async () => {

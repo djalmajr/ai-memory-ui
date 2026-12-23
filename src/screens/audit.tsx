@@ -397,7 +397,7 @@ export function ReportRun(props: {
   const [open, setOpen] = createSignal(false);
   const catalogQ = useQuery(() => ({
     queryKey: ["admin", "projects"],
-    queryFn: adminProjects,
+    queryFn: () => adminProjects(),
   }));
   const catalog = () => catalogQ.data ?? [];
   const withCurrent = (names: string[], current: string) =>

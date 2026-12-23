@@ -167,3 +167,21 @@ describe("tratamento de erro", () => {
     await expect(projectOverview({ workspace: "ws", project: "pr" })).resolves.toBeNull();
   });
 });
+
+describe("[F2] overview refresh with data already on the screen", () => {
+  const scope = { project: "alpha", workspace: "default" };
+  const load = {
+    project: (keep?: boolean) => projectOverview(scope, undefined, { keep }),
+    workspace: (keep?: boolean) => workspaceOverview("default", { keep }),
+  };
+
+  it.each(["project", "workspace"] as const)("%s: a failure is an error, not an empty section", async (kind) => {
+    for (const status of [401, 500]) {
+      fetchMock.mockResolvedValue(jsonResponse({ error: "boom" }, { status }));
+      await expect(load[kind](true)).rejects.toMatchObject({ status });
+      expect(await load[kind](), "first load").toBeNull();
+    }
+    fetchMock.mockResolvedValue(jsonResponse({ error: "no route" }, { status: 404 }));
+    expect(await load[kind](true)).toBeNull();
+  });
+});

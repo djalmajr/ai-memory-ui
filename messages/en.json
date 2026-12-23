@@ -590,6 +590,7 @@
   "state_error_title": "Could not load",
   "state_loading": "Loading…",
   "state_retry": "Try again",
+  "state_stale": "Could not refresh. Showing the last data loaded.",
   "engine_error_admin_root_only": "Admin operation is root-only in multi-user mode.",
   "engine_error_details": "Original server message",
   "engine_error_invalid_credentials": "Invalid credentials.",

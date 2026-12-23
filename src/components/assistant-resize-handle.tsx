@@ -20,13 +20,17 @@ export function AssistantResizeHandle(props: {
   onResize: (width: number, options: { save: boolean }) => void;
 }) {
   const [dragging, setDragging] = createSignal(false);
-  let start: { width: number; x: number } | undefined;
+  let start: { resized: boolean; width: number; x: number } | undefined;
 
-  const resize = (width: number, save: boolean) =>
-    props.onResize(Math.min(Math.max(width, props.min), props.max), { save });
+  const clamp = (width: number) => Math.min(Math.max(width, props.min), props.max);
 
+  // A largura à vista pode ser menor que a guardada (janela estreita). Um gesto
+  // que não a muda não é uma escolha: não toca na guardada.
   const drag = (event: PointerEvent, save: boolean) => {
-    if (start) resize(start.width + start.x - event.clientX, save);
+    if (!start) return;
+    const width = clamp(start.width + start.x - event.clientX);
+    start.resized ||= width !== start.width;
+    if (start.resized) props.onResize(width, { save });
   };
   const finish = () => {
     start = undefined;
@@ -57,7 +61,8 @@ export function AssistantResizeHandle(props: {
         }[event.key];
         if (next === undefined) return;
         event.preventDefault();
-        resize(next, true);
+        const width = clamp(next);
+        if (width !== props.value) props.onResize(width, { save: true });
       }}
       onPointerCancel={finish}
       onPointerDown={(event) => {
@@ -65,7 +70,7 @@ export function AssistantResizeHandle(props: {
         // Sem isto o arrasto seleciona o texto da tela.
         event.preventDefault();
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        start = { width: props.value, x: event.clientX };
+        start = { resized: false, width: props.value, x: event.clientX };
         setDragging(true);
       }}
       onPointerMove={(event) => drag(event, false)}

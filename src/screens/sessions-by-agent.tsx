@@ -1,4 +1,6 @@
 import { useQuery } from "~/lib/query";
+import { createHeldRows } from "~/lib/query-state";
+import { fanOut } from "~/lib/fan-out";
 import { Show, createEffect, createSignal } from "solid-js";
 
 import { Button } from "~/components/ui/button";
@@ -76,30 +78,14 @@ interface AgentAggregate {
   projects: number;
 }
 
-/** Fan-out com teto de 6: cada projeto é uma ida a `/sessions/by-agent`.
- *  Sem teto vira thundering herd em instalações com muitos projetos. */
-async function mapPool<T, R>(
-  items: readonly T[],
-  concurrency: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      out[index] = await fn(items[index]!);
-    }
-  });
-  await Promise.all(workers);
-  return out;
-}
-
-async function loadAgentAggregates(sinceDays: SinceDays): Promise<AgentAggregate[]> {
-  const projects = await adminProjects();
-  const perProject = await mapPool(projects, 6, (project) => loadProjectAgents(project, sinceDays));
+async function loadAgentAggregates(
+  sinceDays: SinceDays,
+  signal: AbortSignal,
+): Promise<AgentAggregate[]> {
+  const projects = await adminProjects({ signal });
+  const perProject = await fanOut(projects, signal, (project, run) =>
+    loadProjectAgents(project, sinceDays, run),
+  );
   const byAgent = new Map<string, { sessions: number; projects: Set<string> }>();
   for (const { projectKey, rows } of perProject) {
     for (const row of rows) {
@@ -125,12 +111,14 @@ async function loadAgentAggregates(sinceDays: SinceDays): Promise<AgentAggregate
 async function loadProjectAgents(
   project: AdminProjectSummary,
   sinceDays: SinceDays,
+  signal: AbortSignal,
 ): Promise<{ projectKey: string; rows: AgentSessionCount[] }> {
   const projectKey = `${project.workspace_name}/${project.project_name}`;
   try {
     const rows = await adminSessionsByAgent(
       { workspace: project.workspace_name, project: project.project_name },
       sinceDays,
+      { signal },
     );
     return { projectKey, rows };
   } catch (error) {
@@ -164,33 +152,17 @@ export function SessionsByAgentScreen(props: {
   };
   const q = useQuery(() => ({
     queryKey: ["admin", "sessions-by-agent", sinceDays()],
-    queryFn: () => loadAgentAggregates(sinceDays()),
+    queryFn: ({ signal }) => loadAgentAggregates(sinceDays(), signal),
+    meta: { fanOut: "sessions" },
   }));
 
-  // Trocar o Período muda a chave da consulta. Em solid-query v6-rc o
-  // `placeholderData` na forma de função (`keepPreviousData`) computa do
-  // nada — o equivalente é segurar aqui o último dado confirmado: a grade
-  // permanece montada com as linhas anteriores enquanto a chave nova
-  // carrega (a busca e a ordenação não zeram na troca — decisão 1 do brief
-  // A1; IDs J1-F4/J7-F4).
-  // F7 (rodada 2): a retenção vale só para o MESMO período (a chave da
-  // consulta) — o dado fica guardado com a chave do período e só é usado
-  // quando a chave guardada é igual à atual. Trocar o período não mostra mais
-  // as linhas do período anterior sob o seletor novo enquanto a nova carga não
-  // chega.
-  const [heldRows, setHeldRows] = createSignal<
-    { key: string; rows: readonly AgentAggregate[] } | undefined
-  >(undefined);
-  createEffect(
-    () => ({ key: String(sinceDays()), rows: q.data }),
-    (held) => {
-      if (held.rows !== undefined) setHeldRows(held);
-    },
+  // Voltar a um período já visto mostra as linhas dele enquanto recarrega; as
+  // de outro período nunca aparecem sob o seletor novo.
+  const heldForPeriod = createHeldRows<readonly AgentAggregate[]>(
+    () => String(sinceDays()),
+    q,
+    () => q.data,
   );
-  const heldForPeriod = (): readonly AgentAggregate[] | undefined => {
-    const held = heldRows();
-    return held !== undefined && held.key === String(sinceDays()) ? held.rows : undefined;
-  };
 
   const rows = () => q.data ?? heldForPeriod() ?? [];
 

@@ -590,6 +590,7 @@
   "state_error_title": "No se pudo cargar",
   "state_loading": "Cargando…",
   "state_retry": "Intentar de nuevo",
+  "state_stale": "No se pudo actualizar. Se muestran los últimos datos cargados.",
   "engine_error_admin_root_only": "Operación administrativa solo para root en modo multiusuario.",
   "engine_error_details": "Mensaje original del servidor",
   "engine_error_invalid_credentials": "Credenciales inválidas.",

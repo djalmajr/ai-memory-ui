@@ -115,26 +115,44 @@ export function listWorkspaces(): Promise<WorkspaceSummary[]> {
   return requestJson<WorkspaceSummary[]>("/workspaces");
 }
 
+/** `null` esconde a seção. Com `keep` a tela já tem o dado, e só a rota ausente
+ * o apaga: outra falha é da atualização, e a tela fica com o que tinha. */
+function overviewFallback(keep = false): (error: unknown) => null {
+  return (error) => {
+    if (keep && !(error instanceof ApiError && error.status === 404)) throw error;
+    return null;
+  };
+}
+
 // Handoff + briefing de workspace + saúde da memória, via
 // GET /api/v1/workspaces/{workspace}/overview (fork ai-memory). Em um backend
 // sem esse endpoint, degrada p/ null (as seções do overview somem).
-export function workspaceOverview(workspace: string): Promise<WorkspaceOverview | null> {
+export function workspaceOverview(
+  workspace: string,
+  options: { keep?: boolean } = {},
+): Promise<WorkspaceOverview | null> {
   if (USE_FIXTURES) {
     return Promise.resolve(fixtureWorkspaceOverview(workspace));
   }
-  return requestJson<WorkspaceOverview>(`/workspaces/${segment(workspace)}/overview`).catch(() => null);
+  return requestJson<WorkspaceOverview>(`/workspaces/${segment(workspace)}/overview`).catch(
+    overviewFallback(options.keep),
+  );
 }
 
 // Handoff + briefing + saúde escopados a um projeto, via
 // GET /api/v1/workspaces/{ws}/projects/{proj}/overview (fork ai-memory). Em um
 // backend sem esse endpoint, degrada p/ null (handoff/saúde do projeto somem).
-export function projectOverview(key: ProjectKey, limit = 8): Promise<WorkspaceOverview | null> {
+export function projectOverview(
+  key: ProjectKey,
+  limit = 8,
+  options: { keep?: boolean } = {},
+): Promise<WorkspaceOverview | null> {
   if (USE_FIXTURES) {
     return Promise.resolve(fixtureProjectOverview(key));
   }
   return requestJson<WorkspaceOverview>(
     `/workspaces/${segment(key.workspace)}/projects/${segment(key.project)}/overview?limit=${limit}`,
-  ).catch(() => null);
+  ).catch(overviewFallback(options.keep));
 }
 
 export function listPages(key: ProjectKey): Promise<PageSummary[]> {

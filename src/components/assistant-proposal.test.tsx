@@ -14,6 +14,7 @@ vi.mock("@tanstack/solid-router", () => ({
 
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { clearAssistant } from "~/lib/assistant-thread";
+import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
 import type { ProposalAction } from "~/lib/assistant-api";
 import type { ThreadProposal } from "~/lib/assistant-thread";
@@ -34,7 +35,16 @@ function response(body: unknown, status = 200): Response {
   });
 }
 
+/** Só as chamadas do cartão; a conferência da sessão responde à parte. */
 const fetchMock = vi.fn();
+const ROOT: AuthMe = {
+  username: "root",
+  name: "Root",
+  role: "root",
+  must_change_password: false,
+  via: "session",
+  capabilities: { normal_read: true, normal_write: true, admin: true, user_management: true },
+};
 const disposers: Array<() => void> = [];
 
 beforeEach(() => {
@@ -42,7 +52,11 @@ beforeEach(() => {
   switchLocale("en");
   fetchMock.mockReset();
   fetchMock.mockResolvedValue(response({ page_id: "page-1" }));
-  vi.stubGlobal("fetch", fetchMock);
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith("/auth/me") ? Promise.resolve(response(ROOT)) : fetchMock(input, init),
+  );
+  applyServerIdentity(ROOT);
+  flush();
   document.cookie = "ai_memory_csrf=; path=/; max-age=0";
 });
 
@@ -375,6 +389,7 @@ describe("assistant proposal cards", () => {
     const confirm = buttonByText(mounted.host, "Confirm")!;
     confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     for (const resolve of resolvers) resolve(response({ page_id: "page-1" }));
     await settle();

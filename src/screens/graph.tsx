@@ -277,6 +277,70 @@ export function toCytoscapeElements(model: GraphModel): ElementDefinition[] {
   return elements;
 }
 
+/**
+ * Troca só o que mudou no mapa vivo: quem fica mantém a posição e a seleção.
+ * Um projeto novo entra no lugar livre mais perto de um vizinho já posicionado.
+ */
+export function syncGraphElements(instance: Core, model: GraphModel): void {
+  const next = toCytoscapeElements(model);
+  const ids = new Set(next.map((element) => String(element.data.id)));
+  const spots = new Map<string, { x: number; y: number }>();
+  instance.batch(() => {
+    for (const element of [...instance.edges().toArray(), ...instance.nodes().toArray()]) {
+      if (!ids.has(element.id())) element.remove();
+    }
+    for (const node of instance.nodes().toArray()) spots.set(node.id(), { ...node.position() });
+
+    const added: ElementDefinition[] = [];
+    for (const element of next) {
+      const id = String(element.data.id);
+      const live = instance.getElementById(id);
+      if (live.length === 0) added.push(element);
+      else if (element.data.weight !== undefined && live.data("weight") !== element.data.weight) {
+        const { edgeWidth, label, weight } = element.data;
+        live.data({ edgeWidth, label, weight });
+      }
+    }
+    if (spots.size > 0) {
+      for (const element of added) {
+        if (element.data.source !== undefined) continue;
+        const id = String(element.data.id);
+        const link = model.links.find(
+          ({ from, to }) => (from === id && spots.has(to)) || (to === id && spots.has(from)),
+        );
+        const near = link && spots.get(link.from === id ? link.to : link.from);
+        element.position = freeSpot(near ?? [...spots.values()][0]!, [...spots.values()]);
+        spots.set(id, element.position);
+      }
+    }
+    if (added.length > 0) instance.add(added);
+  });
+}
+
+/** Primeiro lugar em volta de `anchor`, em anéis, onde a caixa não cobre outra. */
+function freeSpot(
+  anchor: { x: number; y: number },
+  taken: readonly { x: number; y: number }[],
+): { x: number; y: number } {
+  for (let ring = 1; ; ring += 1) {
+    for (let row = -ring; row <= ring; row += 1) {
+      for (let column = -ring; column <= ring; column += 1) {
+        if (Math.max(Math.abs(row), Math.abs(column)) !== ring) continue;
+        const spot = {
+          x: anchor.x + column * PRESET_SPACING_X_PX,
+          y: anchor.y + row * PRESET_SPACING_Y_PX,
+        };
+        const free = taken.every(
+          ({ x, y }) =>
+            Math.abs(x - spot.x) >= PRESET_SPACING_X_PX ||
+            Math.abs(y - spot.y) >= PRESET_SPACING_Y_PX,
+        );
+        if (free) return spot;
+      }
+    }
+  }
+}
+
 export interface GraphTokens {
   accent: string;
   accentForeground: string;
@@ -1112,11 +1176,16 @@ export function GraphMapView(props: {
       }
       if (appliedModel !== model) {
         appliedModel = model;
-        // Troca de elementos reposiciona tudo: o popover não sobrevive.
+        // As ligações que o popover lista podem ter mudado: ele não sobrevive.
         closePopover();
-        cy.elements().remove();
-        cy.add(toCytoscapeElements(model));
-        runGraphLayout(cy, layoutName, () => !cancelled && cy !== null);
+        const before = new Set(cy.nodes().toArray().map((node) => node.id()));
+        syncGraphElements(cy, model);
+        applyHighlight(cy, cy.nodes(":selected").toArray()[0]?.id() ?? null);
+        // Quem já mexeu na vista não perde o lugar; sem nenhum projeto em comum
+        // com o mapa anterior não há lugar a manter.
+        if (!moved || !model.nodes.some((node) => before.has(node.key))) {
+          runGraphLayout(cy, layoutName, () => !cancelled && cy !== null);
+        }
       }
       if (host) cy.style(buildGraphStyle(readGraphTokens(host))).update();
       // Tema/idioma/modelo mudaram as cores ou as caixas: o minimapa redesenha.

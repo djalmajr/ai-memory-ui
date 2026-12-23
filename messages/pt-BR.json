@@ -590,6 +590,7 @@
   "state_error_title": "Não foi possível carregar",
   "state_loading": "Carregando…",
   "state_retry": "Tentar novamente",
+  "state_stale": "Não foi possível atualizar. Mostrando os últimos dados carregados.",
   "engine_error_admin_root_only": "Operação administrativa somente para root no modo multiusuário.",
   "engine_error_details": "Mensagem original do servidor",
   "engine_error_invalid_credentials": "Credenciais inválidas.",

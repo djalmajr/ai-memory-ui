@@ -25,6 +25,7 @@ import {
   type PageThreadProposal,
   type ProposalFailure,
   type ProposalStatus,
+  confirmSession,
   useAssistantThread,
 } from "~/lib/assistant-thread";
 import { exclusive } from "~/lib/exclusive";
@@ -158,12 +159,17 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
 
   const run = exclusive(async () => {
     if (!canConfirm()) return;
+    const before = { error: failure(), status: status() };
     changeStatus("running");
     // O botão clicado desabilita: sem isto o foco cai no body e o painel
     // deixa de ouvir Esc.
     focusCard();
     const { path, project, workspace } = props.proposal;
     const target = { path, project, workspace };
+    if (!(await confirmSession())) {
+      changeStatus(before.status, before.error);
+      return;
+    }
     try {
       await confirmPageProposal(props.proposal);
     } catch (caught) {
@@ -171,7 +177,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
       return;
     }
     changeStatus("done");
-    refresh(target);
+    refresh({ target });
   });
 
   const dismiss = () => {

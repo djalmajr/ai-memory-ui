@@ -118,6 +118,9 @@ let turnActive = false;
  * de um turno anterior (stream atrasado após `done`) falham na mesma conferência.
  */
 let generation = 0;
+/** Conta as conversas apagadas. Ao contrário de `generation`, o fim de um turno
+ * não a muda: um cartão pode ser confirmado enquanto outra resposta chega. */
+let conversation = 0;
 
 function endTurn(turn: AbortController | undefined): void {
   const current = turn ?? controller;
@@ -142,6 +145,7 @@ function writeMessages(next: ThreadMessage[]): void {
  * solta a trava, zera espelho+sinal, libera o composer e devolve a propriedade
  * da conversa. */
 function resetConversation(): void {
+  conversation += 1;
   endTurn(controller);
   writeMessages([]);
   setStreaming(false);
@@ -349,11 +353,13 @@ export function sendAssistant(text: string, scope: TurnScope | null): boolean {
   return true;
 }
 
-async function checkIdentityAndSend(
-  text: string,
-  scope: TurnScope | null,
-  gen: number,
-): Promise<void> {
+/**
+ * Confere no servidor se a sessão ainda é da pessoa desta conversa. Devolve a
+ * chave dela, ou `null` quando nada pode sair: outra pessoa e sessão perdida
+ * apagam a conversa, uma checagem que falha só avisa. `isCurrent` falso (a
+ * conversa mudou durante a checagem) não escreve nada.
+ */
+async function checkSession(isCurrent: () => boolean): Promise<string | null> {
   // Defesa contra "login em outra aba": esta aba não recebe notificação
   // alguma; descobre a troca no `/auth/me` do envio seguinte.
   let me: Awaited<ReturnType<typeof fetchAuthMe>>;
@@ -361,14 +367,12 @@ async function checkIdentityAndSend(
     me = await fetchAuthMe();
   } catch {
     // Limpar/troca de identidade durante a checagem: não escreve nada.
-    if (gen !== generation) return;
+    if (!isCurrent()) return null;
     // Sem confirmar a sessão, não sai nada (fail-closed); o painel avisa.
-    turnActive = false;
-    setStreaming(false);
     setIdentityNotice("check_failed");
-    return;
+    return null;
   }
-  if (gen !== generation) return;
+  if (!isCurrent()) return null;
   if (me === null) {
     // Sem sessão: `authMe` e `tier` refletem o servidor NA HORA (síncrono, sem
     // segundo `/auth/me`), a conversa morre e o envio não sai (o brief não pede
@@ -376,13 +380,13 @@ async function checkIdentityAndSend(
     // trava e o composer.
     applyServerIdentity(null);
     resetConversation();
-    return;
+    return null;
   }
   if (me.must_change_password) {
     applyServerIdentity(me); // tier `must-change-password`: o app vai à troca de senha.
     resetConversation();
     setIdentityNotice("session_changed");
-    return;
+    return null;
   }
   const key = identityKey(me);
   // Troca de identidade: ou a conversa tem dona e é outra, ou o app mostra uma
@@ -401,10 +405,32 @@ async function checkIdentityAndSend(
     applyServerIdentity(me);
     resetConversation();
     setIdentityNotice("session_changed");
+    return null;
+  }
+  setIdentityNotice(null);
+  return key;
+}
+
+/** Antes de executar uma proposta: `false` = não execute nada. */
+export async function confirmSession(): Promise<boolean> {
+  ensureIdentityHook();
+  const asked = conversation;
+  return (await checkSession(() => asked === conversation)) !== null;
+}
+
+async function checkIdentityAndSend(
+  text: string,
+  scope: TurnScope | null,
+  gen: number,
+): Promise<void> {
+  const key = await checkSession(() => gen === generation);
+  if (gen !== generation) return;
+  if (key === null) {
+    turnActive = false;
+    setStreaming(false);
     return;
   }
   ownerKey = key;
-  setIdentityNotice(null);
   // `controller` e `turnActive` andam juntos: com a trava tomada por este
   // envio, não há turno anterior vivo a abortar aqui.
   const history = [...latestMessages, { role: "user" as const, scope, text }];
