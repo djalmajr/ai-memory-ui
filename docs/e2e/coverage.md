@@ -86,6 +86,9 @@ longa (200 rodadas, sob demanda).
     (`assistant-proposal.test.tsx`);
   - troca de pessoa em outra aba durante a conversa: unit
     (`assistant-thread.test.ts`);
+  - versões aninhadas de uma pergunta, conferência de sessão que falha na edição e
+    cartão que termina fora da vista: unit (`assistant-thread.test.ts`,
+    `assistant-chat.test.tsx`);
   - limite de tempo e de tamanho do ditado e espera longa da transcrição: unit
     (minutos de espera real);
   - provedor que responde 5xx: o engine espera 63 s e repete; o teste usa 400.

@@ -81,6 +81,10 @@ export interface ThreadMessage {
   errorCode?: string;
   /** A pessoa parou esta resposta: o que está aqui pode estar pela metade. */
   stopped?: boolean;
+  /** Só na pergunta editada: cada versão dela com tudo o que vem abaixo. O lugar
+   * da que está à vista (`version`) fica vazio: ela é a própria conversa. */
+  versions?: ThreadMessage[][];
+  version?: number;
 }
 
 const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
@@ -128,6 +132,9 @@ let conversation = 0;
 /** Resposta que está sendo refeita: sai da conversa no clique e só volta se a
  * nova não chegar a ter texto. */
 let replaced: ThreadMessage | null = null;
+/** Pergunta editada cuja sessão ainda está sendo conferida, e a versão que volta
+ * se nada puder sair. */
+let editing: { id: string; back: number } | null = null;
 
 function endTurn(turn: AbortController | undefined): void {
   const current = turn ?? controller;
@@ -154,6 +161,7 @@ function writeMessages(next: ThreadMessage[]): void {
 function resetConversation(): void {
   conversation += 1;
   replaced = null;
+  editing = null;
   endTurn(controller);
   writeMessages([]);
   setStreaming(false);
@@ -169,7 +177,10 @@ export function buildTurnMessages(history: readonly ThreadMessage[]): TurnMessag
   return history
     .map(({ role, text }, index) => {
       if (role === "assistant") return { role, text: clip(text, TURN_MAX_TEXT_CHARS) };
-      const note = proposalOutcomes(history[index - 1]?.proposals ?? []);
+      const proposals = history[index - 1]?.proposals ?? [];
+      // Na última, que nunca sai no corte: o que já rodou nas versões guardadas.
+      const elsewhere = index === history.length - 1 ? keptProposals(history).filter(mayHaveRun) : [];
+      const note = proposalOutcomes([...proposals, ...elsewhere]);
       const room = TURN_MAX_TEXT_CHARS - Array.from(text).length - 2;
       return { role, text: note !== "" && room > 0 ? `${clip(note, room)}\n\n${text}` : text };
     })
@@ -222,22 +233,34 @@ function errorText(error: unknown): string {
   return String(error);
 }
 
-/** Atualiza um cartão em qualquer mensagem da conversa; ids são únicos por
- * proposta, inclusive quando já existe um turno mais novo. */
+/** Cartões das versões fora da vista, em qualquer profundidade. */
+function keptProposals(history: readonly ThreadMessage[]): AnyThreadProposal[] {
+  return history
+    .flatMap((message) => message.versions ?? [])
+    .flatMap((kept) => [...kept.flatMap((message) => message.proposals ?? []), ...keptProposals(kept)]);
+}
+
+/** Atualiza um cartão em qualquer mensagem da conversa, também nas versões fora
+ * da vista; ids são únicos por proposta, inclusive quando já existe um turno mais
+ * novo. */
 function updateProposal(
   id: string,
   update: (proposal: AnyThreadProposal) => AnyThreadProposal,
 ): void {
-  const next = latestMessages.map((message) => {
-    if (!message.proposals) return message;
-    return {
-      ...message,
-      proposals: message.proposals.map((proposal) =>
-        proposal.id === id ? update(proposal) : proposal,
-      ),
-    };
-  });
-  writeMessages(next);
+  const updated = (history: ThreadMessage[]): ThreadMessage[] =>
+    history.map((message) => {
+      if (!message.proposals && !message.versions) return message;
+      return {
+        ...message,
+        ...(message.proposals && {
+          proposals: message.proposals.map((proposal) =>
+            proposal.id === id ? update(proposal) : proposal,
+          ),
+        }),
+        ...(message.versions && { versions: message.versions.map(updated) }),
+      };
+    });
+  writeMessages(updated(latestMessages));
 }
 
 function setProposalStatus(
@@ -248,6 +271,11 @@ function setProposalStatus(
   // Refazer e confirmar no mesmo tick, com o cartão ainda na tela: a confirmação
   // vale, e a resposta dele volta para a conversa.
   if (status === "running" && replaced?.proposals?.some((proposal) => proposal.id === id)) stopAssistant();
+  // O mesmo ao editar: fora da vista o cartão desmontaria no meio da ação.
+  if (status === "running" && editing && keptProposals(latestMessages).some((proposal) => proposal.id === id)) {
+    undoEdit();
+    stopAssistant();
+  }
   updateProposal(id, (proposal) => {
     if (status === "failed") {
       return { ...proposal, status, error, ...(isUncertain(error) && { uncertain: true }) };
@@ -430,6 +458,67 @@ export function redoAssistant(): boolean {
   return true;
 }
 
+/** Editar e trocar de versão tiram mensagens da vista: não com uma ação em curso,
+ * em versão nenhuma. */
+export function canBranch(history: readonly ThreadMessage[]): boolean {
+  return ![...history.flatMap((message) => message.proposals ?? []), ...keptProposals(history)].some(
+    ({ status }) => status === "running",
+  );
+}
+
+/** As versões da pergunta em `at`, com a que está à vista no lugar dela. */
+function versionsAt(at: number): ThreadMessage[][] {
+  const [question, ...below] = latestMessages.slice(at);
+  const { version = 0, versions = [[]], ...plain } = question;
+  return versions.map((kept, index) => (index === version ? [plain, ...below] : kept));
+}
+
+/** Põe à vista uma das versões da pergunta em `at`; as outras ficam nela. */
+function showVersion(at: number, versions: ThreadMessage[][], version: number): void {
+  const [question, ...below] = versions[version];
+  const others = versions.map((kept, index) => (index === version ? [] : kept));
+  const shown = versions.length > 1 ? { ...question, version, versions: others } : question;
+  writeMessages([...latestMessages.slice(0, at), shown, ...below]);
+}
+
+function questionAt(id: string): number {
+  return latestMessages.findIndex((message) => message.id === id && message.role === "user");
+}
+
+/** Pergunta de novo a partir de `id`, no projeto dela. A versão anterior, com o
+ * que vinha abaixo, fica guardada na pergunta. */
+export function editAssistant(id: string, text: string): boolean {
+  const at = questionAt(id);
+  if (turnActive || at < 0 || text.trim() === "" || !canBranch(latestMessages)) return false;
+  const { scope = null, version = 0 } = latestMessages[at];
+  ensureIdentityHook();
+  turnActive = true;
+  setStreaming(true);
+  const versions = versionsAt(at);
+  showVersion(at, [...versions, [{ role: "user", scope, text }]], versions.length);
+  editing = { back: version, id: latestMessages[at].id! };
+  void checkIdentityAndSend(text, scope, generation, true);
+  return true;
+}
+
+/** A versão nova não chegou a ser perguntada: sai, e a anterior volta. */
+function undoEdit(): void {
+  if (editing === null) return;
+  const at = questionAt(editing.id);
+  showVersion(at, versionsAt(at).slice(0, -1), editing.back);
+  editing = null;
+}
+
+/** Troca a pergunta e tudo abaixo dela pela versão `version`. */
+export function selectVersion(id: string, version: number): boolean {
+  const at = questionAt(id);
+  if (turnActive || at < 0 || !canBranch(latestMessages)) return false;
+  const versions = versionsAt(at);
+  if (!versions[version]) return false;
+  showVersion(at, versions, version);
+  return true;
+}
+
 /** `changed`: outra pessoa, sessão perdida ou troca de senha; a conversa já foi
  * apagada. `abandoned`: quem pediu desistiu; nada foi escrito. */
 export type SessionCheck =
@@ -504,21 +593,24 @@ async function checkIdentityAndSend(
   text: string,
   scope: TurnScope | null,
   gen: number,
-  redo = false,
+  /** Refazer e editar: a pergunta já está na conversa. */
+  placed = false,
 ): Promise<void> {
   const session = await checkSession(() => gen === generation);
   if (gen !== generation) return;
   if (session.state !== "confirmed") {
     if (session.state === "failed") setIdentityNotice("check_failed");
     settleRedo();
+    undoEdit();
     turnActive = false;
     setStreaming(false);
     return;
   }
   ownerKey = session.owner;
+  editing = null;
   // `controller` e `turnActive` andam juntos: com a trava tomada por este
   // envio, não há turno anterior vivo a abortar aqui.
-  const history = redo ? latestMessages : [...latestMessages, { role: "user" as const, scope, text }];
+  const history = placed ? latestMessages : [...latestMessages, { role: "user" as const, scope, text }];
   const payload = buildTurnMessages(history);
   writeMessages([...history, { role: "assistant", scope, text: "", steps: [] }]);
   setChecking(false);
@@ -536,6 +628,12 @@ export function stopAssistant(): void {
   const last = latestMessages.at(-1);
   if (controller !== undefined && last?.role === "assistant" && last.citations === undefined) {
     replaceLast((message) => ({ ...message, stopped: true }));
+  }
+  // A pergunta editada já está na tela, com "Pensando…": parar vale como parar a
+  // resposta dela.
+  if (editing !== null) {
+    editing = null;
+    writeMessages([...latestMessages, { role: "assistant", scope: last?.scope, text: "", stopped: true }]);
   }
   settleRedo(true);
   endTurn(controller);
@@ -572,6 +670,9 @@ export interface AssistantThread {
   /** `false` quando o envio foi recusado (trava ocupada): o rascunho fica. */
   send: (text: string, scope: TurnScope | null) => boolean;
   redo: () => boolean;
+  /** `false` quando nada mudou: outra resposta ou uma ação está em curso. */
+  edit: (id: string, text: string) => boolean;
+  selectVersion: (id: string, version: number) => boolean;
   stop: () => void;
   clear: () => void;
   setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
@@ -588,6 +689,8 @@ export function useAssistantThread(): AssistantThread {
     notice: identityNotice,
     send: sendAssistant,
     redo: redoAssistant,
+    edit: editAssistant,
+    selectVersion,
     stop: stopAssistant,
     clear: clearAssistant,
     setProposalStatus,

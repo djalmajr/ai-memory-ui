@@ -32,6 +32,12 @@ import {
   Wrench,
   X,
 } from "~/components/icons";
+import {
+  QuestionEditor,
+  VersionPicker,
+  versionPosition,
+  type VersionStep,
+} from "~/components/assistant-branch";
 import { AssistantComposer } from "~/components/assistant-composer";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
@@ -72,7 +78,7 @@ import { turnErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { useQuery } from "~/lib/query";
-import { canRedo, useAssistantThread } from "~/lib/assistant-thread";
+import { canBranch, canRedo, useAssistantThread } from "~/lib/assistant-thread";
 import { createDictation, type DictationEvent } from "~/lib/dictation";
 import type { Markdown } from "~/components/markdown";
 import * as m from "~/paraglide/messages";
@@ -372,6 +378,7 @@ function MessageAction(props: {
   children: JSX.Element;
   disabled?: boolean;
   label: string;
+  name?: string;
   onClick: () => void;
 }) {
   return (
@@ -381,6 +388,7 @@ function MessageAction(props: {
           <Button
             {...part}
             aria-label={props.label}
+            data-action={props.name}
             disabled={props.disabled}
             focusableWhenDisabled
             onClick={() => props.onClick()}
@@ -398,14 +406,20 @@ function MessageAction(props: {
 }
 
 /** Ações sob uma mensagem. As do último par ficam visíveis; as outras aparecem
- * com o ponteiro ou o foco, e sempre em tela de toque. Com `busy` (resposta em
- * curso, ditado), editar e refazer ficam no lugar, desabilitados. */
+ * com o ponteiro ou o foco, e sempre em tela de toque. O seletor de versão
+ * aparece sempre. Com `busy` (resposta em curso, ditado) ou, para editar e trocar
+ * de versão, `locked` (também com uma ação em curso), ficam no lugar, desabilitados. */
 function MessageActions(props: {
   busy: boolean;
+  editing: boolean;
+  locked: boolean;
   latest: boolean;
   onEdit?: () => void;
   onRedo?: () => void;
+  onVersion: (version: number, step: VersionStep) => void;
   text: string;
+  version: number;
+  versions: number;
 }) {
   const feedback = useCopyFeedback();
   const copyLabel = () =>
@@ -414,29 +428,47 @@ function MessageActions(props: {
       return feedback.state() === "failed" ? m.copy_failed() : m.assistant_copy_message();
     });
   return (
-    <MessageFooter
-      class={cn(
-        "gap-0.5 px-0",
-        !props.latest &&
-          "opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
-      )}
-    >
-      <Show when={props.text !== ""}>
-        <MessageAction label={copyLabel()} onClick={() => void feedback.copy(props.text)}>
-          <Show fallback={<Copy />} when={feedback.state() === "copied"}>
-            <Check />
+    <MessageFooter class="gap-0.5 px-0">
+      <Show when={!props.editing}>
+        <div
+          class={cn(
+            "flex items-center gap-0.5",
+            !props.latest &&
+              "opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
+          )}
+          data-testid="assistant-message-actions"
+        >
+          <Show when={props.text !== ""}>
+            <MessageAction label={copyLabel()} onClick={() => void feedback.copy(props.text)}>
+              <Show fallback={<Copy />} when={feedback.state() === "copied"}>
+                <Check />
+              </Show>
+            </MessageAction>
           </Show>
-        </MessageAction>
+          <Show when={props.onEdit}>
+            <MessageAction
+              disabled={props.locked}
+              label={t(() => m.assistant_edit_question())}
+              name="edit"
+              onClick={() => props.onEdit?.()}
+            >
+              <Pencil />
+            </MessageAction>
+          </Show>
+          <Show when={props.onRedo}>
+            <MessageAction disabled={props.busy} label={t(() => m.assistant_redo_answer())} onClick={() => props.onRedo?.()}>
+              <RotateCw />
+            </MessageAction>
+          </Show>
+        </div>
       </Show>
-      <Show when={props.onEdit}>
-        <MessageAction disabled={props.busy} label={t(() => m.assistant_edit_question())} onClick={() => props.onEdit?.()}>
-          <Pencil />
-        </MessageAction>
-      </Show>
-      <Show when={props.onRedo}>
-        <MessageAction disabled={props.busy} label={t(() => m.assistant_redo_answer())} onClick={() => props.onRedo?.()}>
-          <RotateCw />
-        </MessageAction>
+      <Show when={props.versions > 1}>
+        <VersionPicker
+          busy={props.locked}
+          count={props.versions}
+          current={props.version}
+          onSelect={props.onVersion}
+        />
       </Show>
     </MessageFooter>
   );
@@ -490,6 +522,8 @@ export function AssistantPanel(props: {
   const canSubmit = () => canType() && !dictation.active() && draft().trim() !== "";
   // Uma ação que envia ou troca o texto não compete com a resposta nem com o ditado.
   const canAct = () => canType() && !dictation.active();
+  // Editar e trocar de versão também esperam a ação de um cartão.
+  const canMove = () => canAct() && canBranch(thread.messages());
   const scopeDescription = () => {
     const scope = props.scope;
     return scope
@@ -702,13 +736,56 @@ export function AssistantPanel(props: {
     setDraft("");
   };
 
-  /** A pergunta volta ao campo; o que já estava digitado fica embaixo dela. */
-  const edit = (text: string) => {
-    if (!canAct()) return;
-    const typed = draft();
-    setDraft(typed.trim() === "" ? text : `${text}\n\n${typed}`);
-    composer()?.focus();
-    placeCursor(text.length);
+  // Texto em edição por pergunta. Fica no painel, que não desmonta ao navegar ou
+  // fechar, e espera a pergunta voltar quando a versão dela sai da vista.
+  const [edits, setEdits] = createSignal<Record<string, string>>({});
+  const setEdit = (id: string, text: string | undefined) =>
+    setEdits((all) => {
+      const { [id]: _old, ...others } = all;
+      return text === undefined ? others : { ...others, [id]: text };
+    });
+  /** Edição enviada, com a sessão ainda em conferência: se nada sair, a pergunta
+   * volta com o campo aberto e o texto nele. */
+  let sentEdit: string | undefined;
+  createEffect(
+    () => ({ checking: thread.checking(), ids: thread.messages().map((message) => message.id) }),
+    ({ checking, ids }) => {
+      if (ids.length === 0) setEdits({});
+      if (checking || sentEdit === undefined) return;
+      if (!ids.includes(sentEdit)) setEdit(sentEdit, undefined);
+      sentEdit = undefined;
+    },
+  );
+  /** Foco num controle da pergunta depois que a tela muda: o anterior sumiu. */
+  const focusInMessage = (at: number, selector: string) =>
+    queueMicrotask(() => {
+      const row = aside?.querySelectorAll<HTMLElement>("[data-role]")[at];
+      const target = row?.querySelector<HTMLElement>(selector);
+      target?.focus();
+      if (target instanceof HTMLTextAreaElement) {
+        target.setSelectionRange(target.value.length, target.value.length);
+      }
+    });
+  const placeOf = (id: string) => thread.messages().findIndex((message) => message.id === id);
+  const startEdit = (id: string, text: string) => {
+    if (!canMove()) return;
+    setEdit(id, text);
+    focusInMessage(placeOf(id), "textarea");
+  };
+  const cancelEdit = (id: string) => {
+    setEdit(id, undefined);
+    focusInMessage(placeOf(id), '[data-action="edit"]');
+  };
+  const sendEdit = (id: string) => {
+    if (!canMove() || !thread.edit(id, edits()[id] ?? "")) return;
+    sentEdit = id;
+  };
+  const showVersion = (id: string, version: number, step: VersionStep) => {
+    const at = placeOf(id);
+    const count = thread.messages()[at]?.versions?.length ?? 0;
+    if (!canMove() || !thread.selectVersion(id, version)) return;
+    setAnnouncement(versionPosition(version, count));
+    focusInMessage(at, `[data-version-step="${step}"]`);
   };
 
   const askQuestion = (text: string) => {
@@ -911,6 +988,7 @@ export function AssistantPanel(props: {
                     // A última pergunta pode ter ou não resposta depois dela.
                     const lastQuestion = () =>
                       own() && (fromEnd() === 1 || (fromEnd() === 2 && latestMessage()?.role === "assistant"));
+                    const edited = () => edits()[message().id!];
                     const redoable = () => !own() && fromEnd() === 1 && canRedo(thread.messages());
                     return (
                       <Message
@@ -919,7 +997,16 @@ export function AssistantPanel(props: {
                       >
                         <MessageContent>
                           <AskedIn current={props.scope ?? null} scope={asked()} />
-                          <Show when={message().role === "user"}>
+                          <Show when={own() && edited() !== undefined}>
+                            <QuestionEditor
+                              busy={!canMove()}
+                              onCancel={() => cancelEdit(message().id!)}
+                              onInput={(text) => setEdit(message().id!, text)}
+                              onSubmit={() => sendEdit(message().id!)}
+                              text={edited() ?? ""}
+                            />
+                          </Show>
+                          <Show when={own() && edited() === undefined}>
                             <Bubble align="end" variant="default">
                               <BubbleContent class="whitespace-pre-wrap">
                                 {message().text}
@@ -981,10 +1068,15 @@ export function AssistantPanel(props: {
                           <Show when={fromEnd() > 1 || !thread.streaming() || thread.checking()}>
                             <MessageActions
                               busy={!canAct()}
+                              editing={own() && edited() !== undefined}
+                              locked={!canMove()}
                               latest={lastQuestion() || fromEnd() === 1}
-                              onEdit={lastQuestion() ? () => edit(message().text) : undefined}
+                              onEdit={own() ? () => startEdit(message().id!, message().text) : undefined}
                               onRedo={redoable() ? () => void thread.redo() : undefined}
+                              onVersion={(version, step) => showVersion(message().id!, version, step)}
                               text={message().text}
+                              version={message().version ?? 0}
+                              versions={message().versions?.length ?? 0}
                             />
                           </Show>
                         </MessageContent>

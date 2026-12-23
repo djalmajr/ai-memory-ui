@@ -291,15 +291,18 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await expect(chat.questions).toHaveCount(1);
   });
 
-  test("assistant-control-the-conversation: editing brings the last question back to the field and sends only on demand", async ({
+  test("assistant-control-the-conversation: editing asks again from that question down and keeps the previous version", async ({
     app,
     screen,
     browser,
   }) => {
     const question = "Onde guardar o contrato?";
+    const next = "E a cópia do contrato?";
     const edited = "Onde guardar o contrato de aluguel?";
+    const hold = `editar-${randomUUID()}`;
     await script(question, { text: "Na caixa azul." });
-    await script(edited, { text: "Na caixa verde." });
+    await script(next, { text: "Na gaveta." });
+    await script(edited, { holdPlan: hold, text: "Na caixa verde." });
     const chat = assistantPanel(screen, browser);
     await app.open("/help");
     await chat.open();
@@ -307,13 +310,36 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await expect(chat.answer).toContainText("Na caixa azul.");
     await chat.settled();
 
-    await chat.button("Editar pergunta").tap();
-    await expect(chat.field).toHaveValue(question);
-    await expect(chat.field).toBeFocused();
+    await chat.ask(next);
+    await expect(chat.answer).toContainText("Na gaveta.");
+    await chat.settled();
+
+    await chat.questions.first().getByRole("button", "Editar pergunta").tap();
+    await expect(chat.editor).toHaveValue(question);
+    await expect(chat.editor).toBeFocused();
+    await expect(chat.field).toHaveValue("");
+    await chat.editor.fill(edited);
+    // Pelo teclado: logo após abrir, o clique em Enviar é descartado (clique duplo).
+    await chat.editor.press("Enter");
+    await expect(chat.panel.getByText("Pensando")).toBeVisible();
     await expect(chat.questions).toHaveCount(1);
-    await chat.ask(edited);
+    await expect(chat.answers).toHaveCount(0);
+    await release(hold);
     await expect(chat.answer).toContainText("Na caixa verde.");
+    await chat.settled();
+    // O que chegou ao provedor pelo engine: nada da versão anterior.
+    const sent = JSON.stringify((await stubCalls(edited)).at(-1)?.messages);
+    expect(sent).toContain(edited);
+    expect(sent).not.toContain("Na caixa azul.");
+    expect(sent).not.toContain(next);
+
+    await chat.button("Versão anterior").tap();
     await expect(chat.questions).toHaveCount(2);
+    await expect(chat.questions.first()).toContainText(question);
+    await expect(chat.answer).toContainText("Na gaveta.");
+    await chat.button("Próxima versão").tap();
+    await expect(chat.questions).toHaveCount(1);
+    await expect(chat.answer).toContainText("Na caixa verde.");
   });
 
   test("assistant-control-the-conversation: clear empties the conversation and the next question starts from zero", async ({
