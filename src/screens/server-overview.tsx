@@ -227,7 +227,7 @@ function AttentionTable(props: { rows: readonly AttentionRow[] }) {
           cell: (row) => (
             <Show when={row.kind === "pending"}>
               <Link
-                class="font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                class="underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 to="/s/$workspace/$project/pending"
                 params={{ project: row.project, workspace: row.workspace }}
               >
@@ -241,7 +241,7 @@ function AttentionTable(props: { rows: readonly AttentionRow[] }) {
       emptyFiltered={t(() => m.table_no_results())}
       items={byUrgency(props.rows)}
       persistKey="overview-attention"
-      tableClass="table-fixed"
+      tableClass="min-w-[640px] table-fixed"
     />
   );
 }
