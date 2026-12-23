@@ -429,6 +429,15 @@ function MessageActions(props: {
     });
   return (
     <MessageFooter class="gap-0.5 px-0">
+      {/* Antes dos ícones: eles ficam no mesmo lugar com ou sem versões. */}
+      <Show when={props.versions > 1}>
+        <VersionPicker
+          busy={props.locked}
+          count={props.versions}
+          current={props.version}
+          onSelect={props.onVersion}
+        />
+      </Show>
       <Show when={!props.editing}>
         <div
           class={cn(
@@ -461,14 +470,6 @@ function MessageActions(props: {
             </MessageAction>
           </Show>
         </div>
-      </Show>
-      <Show when={props.versions > 1}>
-        <VersionPicker
-          busy={props.locked}
-          count={props.versions}
-          current={props.version}
-          onSelect={props.onVersion}
-        />
       </Show>
     </MessageFooter>
   );
@@ -995,12 +996,21 @@ export function AssistantPanel(props: {
                     // A última pergunta pode ter ou não resposta depois dela.
                     const lastQuestion = () =>
                       own() && (fromEnd() === 1 || (fromEnd() === 2 && latestMessage()?.role === "assistant"));
+                    const blank = () =>
+                      !own() &&
+                      answering() &&
+                      message().text === "" &&
+                      (message().steps ?? []).length === 0 &&
+                      (message().proposals ?? []).length === 0;
                     const edited = () => edits()[message().id!];
                     const redoable = () => !own() && fromEnd() === 1 && canRedo(thread.messages());
                     return (
                       <Message
                         align={message().role === "user" ? "end" : "start"}
                         data-role={message().role}
+                        // Ainda sem nada a mostrar, somaria um espaço acima de "Pensando…",
+                        // e a linha saltaria ao virar a primeira etapa.
+                        hidden={blank()}
                       >
                         <MessageContent>
                           <AskedIn current={props.scope ?? null} scope={asked()} />
