@@ -36,7 +36,7 @@ export function UserOverviewScreen() {
       heading={<span>{t(() => m.nav_overview())}</span>}
       level="server"
     >
-      <section class="grid gap-3 sm:grid-cols-3">
+      <section class="grid gap-3 @min-[40rem]/app:grid-cols-3">
         <For each={SHORTCUTS}>
           {(shortcut) => (
             <Link

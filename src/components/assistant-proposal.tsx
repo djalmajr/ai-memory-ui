@@ -18,6 +18,7 @@ import {
 } from "~/components/ui/item";
 import type { ScopeRef } from "~/components/shell";
 import { ApiError } from "~/lib/api";
+import { useRefreshAfterAssistant } from "~/lib/assistant-refresh";
 import {
   type AnyThreadProposal,
   type OperationThreadProposal,
@@ -32,12 +33,11 @@ import {
   confirmPageProposal,
   isManagementRouteMissing,
 } from "~/lib/management-api";
-import { useInvalidate } from "~/lib/query";
 import * as m from "~/paraglide/messages";
 
 export interface AssistantProposalProps {
   proposal: AnyThreadProposal;
-  /** Escopo da tela entregue ao adaptador de nova proposta. */
+  /** Projeto da pergunta que gerou a proposta, entregue ao pedir outra. */
   scope?: ScopeRef | null;
   /** Adaptadores opcionais para testes/integração; o padrão é o thread do módulo. */
   onStatusChange?: (
@@ -101,7 +101,7 @@ export function AssistantProposal(props: AssistantProposalProps) {
  * texto/JSX, sem renderer de markdown. */
 function PageAssistantProposal(props: PageAssistantProposalProps) {
   const thread = useAssistantThread();
-  const invalidate = useInvalidate();
+  const refresh = useRefreshAfterAssistant();
   const [status, setStatus] = createSignal<ProposalStatus>(props.proposal.status);
   const [failure, setFailure] = createSignal<ProposalFailure | null>(
     props.proposal.error ?? null,
@@ -139,15 +139,12 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
     else thread.setProposalStatus(props.proposal.id, next, error);
   };
 
-  // Na ação da pessoa o cartão sempre recebe o foco. O resultado que chega
-  // depois só o devolve se ele estava aqui ou se perdeu: não tira ninguém do
-  // campo de mensagem.
-  const focusCard = (from: "action" | "result") => {
+  // Na ação da pessoa o cartão recebe o foco e o mantém: ele não desmonta entre
+  // os estados. O resultado que chega depois não mexe no foco, porque a pessoa
+  // pode estar usando a tela ao lado, inclusive sem nada focado.
+  const focusCard = () => {
     queueMicrotask(() => {
-      if (disposed || !card?.isConnected) return;
-      const active = document.activeElement;
-      const free = active === null || active === document.body || card.contains(active);
-      if (from === "action" || free) card.focus();
+      if (!disposed && card?.isConnected) card.focus({ preventScroll: true });
     });
   };
 
@@ -164,23 +161,17 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
     changeStatus("running");
     // O botão clicado desabilita: sem isto o foco cai no body e o painel
     // deixa de ouvir Esc.
-    focusCard("action");
+    focusCard();
+    const { path, project, workspace } = props.proposal;
+    const target = { path, project, workspace };
     try {
       await confirmPageProposal(props.proposal);
     } catch (caught) {
       changeStatus("failed", failureFrom(caught));
-      focusCard("result");
       return;
     }
     changeStatus("done");
-    invalidate(["pages", props.proposal.workspace, props.proposal.project]);
-    invalidate([
-      "page",
-      props.proposal.workspace,
-      props.proposal.project,
-      props.proposal.path,
-    ]);
-    focusCard("result");
+    refresh(target);
   });
 
   const dismiss = () => {
@@ -189,7 +180,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
     setFailure(null);
     if (props.onDismiss) props.onDismiss(props.proposal.id);
     else thread.dismissProposal(props.proposal.id);
-    focusCard("action");
+    focusCard();
   };
 
   const retry = () => {

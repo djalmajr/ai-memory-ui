@@ -97,7 +97,6 @@ function mount(value: ThreadProposal, onAskAgain: () => void = () => undefined) 
   const host = document.createElement("div");
   document.body.appendChild(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const invalidate = vi.spyOn(client, "invalidateQueries");
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
@@ -107,7 +106,7 @@ function mount(value: ThreadProposal, onAskAgain: () => void = () => undefined) 
     host,
   );
   disposers.push(dispose);
-  return { host, client, invalidate, dispose };
+  return { host, client, dispose };
 }
 
 function buttonByText(root: ParentNode, label: string): HTMLButtonElement | undefined {
@@ -169,10 +168,22 @@ describe("assistant proposal cards", () => {
     expect(mounted.host.textContent).toContain("Type notes/x.md to confirm");
   });
 
-  it("[M6] confirm executes directly, sends the exact body once with CSRF and invalidates both queries", async () => {
+  it("[M6] confirm executes directly, sends the exact body once with CSRF and refreshes the screens beside it", async () => {
     document.cookie = "ai_memory_csrf=card-csrf; path=/";
     const value = proposal("write_page");
     const mounted = mount(value);
+    const keys = [
+      ["pages", "default", "scratch"],
+      ["page", "default", "scratch", "notes/x.md"],
+      ["recent", "default", "scratch"],
+      ["project-overview", "default", "scratch"],
+      ["api", "workspaces"],
+      ["graph"],
+      // Outra página pode estar aberta no editor: o corpo dela não é refeito.
+      ["page", "default", "scratch", "notes/other.md"],
+      ["assistant", "status"],
+    ];
+    for (const key of keys) mounted.client.setQueryData(key, { seeded: true });
     await settle();
     buttonByText(mounted.host, "Confirm")!.click();
     await settle();
@@ -185,10 +196,9 @@ describe("assistant proposal cards", () => {
     expect(init?.credentials).toBe("include");
     expect((init?.headers as Record<string, string>)["X-CSRF-Token"]).toBe("card-csrf");
     expect(JSON.parse(init?.body as string)).toEqual(value.body);
-    expect(mounted.invalidate).toHaveBeenCalledWith({ queryKey: ["pages", "default", "scratch"] });
-    expect(mounted.invalidate).toHaveBeenCalledWith({
-      queryKey: ["page", "default", "scratch", "notes/x.md"],
-    });
+    expect(keys.filter((key) => mounted.client.getQueryState(key)?.isInvalidated)).toEqual(
+      keys.slice(0, 6),
+    );
     expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("done");
     expect(mounted.host.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).not.toBeNull();
   });
@@ -324,6 +334,23 @@ describe("assistant proposal cards", () => {
     await settle();
     expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("done");
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("a late result does not take the focus after a click on plain page text", async () => {
+    let resolveFetch: (value: Response) => void = () => undefined;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    const mounted = mount(proposal("write_page", "focus-body"));
+    await settle();
+    buttonByText(mounted.host, "Confirm")!.click();
+    await settle();
+    const card = mounted.host.querySelector<HTMLElement>("[data-proposal-id]")!;
+    expect(document.activeElement).toBe(card);
+    card.blur();
+    expect(document.activeElement).toBe(document.body);
+    resolveFetch(response({ page_id: "page-1" }));
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("[M7] discard does not POST and leaves focus on the card", async () => {

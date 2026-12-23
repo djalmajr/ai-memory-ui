@@ -1,9 +1,8 @@
 // Estado da conversa do assistente: sinais de MÓDULO, sem `localStorage` e
 // sem `sessionStorage` (decisão do dono, 19/12/2026 — histórico só na aba).
-// O `Shell` remonta a cada tela, então o estado que mora no componente morre
-// na navegação; o estado de módulo sobrevive e morre no F5 — exatamente "só
-// na aba". O loop de leitura do turno também vive aqui (não no painel): ao
-// desmontar o painel durante um stream, o stream continua e a conversa segue
+// O estado de módulo sobrevive à navegação e morre no F5 — exatamente "só na
+// aba". O loop de leitura do turno também vive aqui (não no painel): com o
+// painel fechado durante um stream, o stream continua e a conversa segue
 // crescendo; quem aborta de verdade é "Parar"/"Limpar".
 
 import { createSignal } from "solid-js";
@@ -67,6 +66,9 @@ export interface ThreadMessage {
   id?: string;
   role: "user" | "assistant";
   text: string;
+  /** Projeto da tela em que a pergunta foi feita; `null` fora de um projeto.
+   * Links, propostas e "pedir de novo" usam este valor, nunca o da tela atual. */
+  scope?: TurnScope | null;
   /** Passos (`step`) vistos enquanto a resposta do assistente é montada. */
   steps?: AssistantStep[];
   /** Citações do evento `answer` (fonte real da resposta). */
@@ -341,7 +343,9 @@ export function sendAssistant(text: string, scope: TurnScope | null): boolean {
   ensureIdentityHook();
   turnActive = true;
   setStreaming(true);
-  void checkIdentityAndSend(text, scope, generation);
+  // Cópia: quem chama pode passar um objeto que acompanha a navegação.
+  const asked = scope && { workspace: scope.workspace, project: scope.project };
+  void checkIdentityAndSend(text, asked, generation);
   return true;
 }
 
@@ -403,9 +407,9 @@ async function checkIdentityAndSend(
   setIdentityNotice(null);
   // `controller` e `turnActive` andam juntos: com a trava tomada por este
   // envio, não há turno anterior vivo a abortar aqui.
-  const history = [...latestMessages, { role: "user" as const, text }];
+  const history = [...latestMessages, { role: "user" as const, scope, text }];
   const payload = buildTurnMessages(history);
-  writeMessages([...history, { role: "assistant", text: "", steps: [] }]);
+  writeMessages([...history, { role: "assistant", scope, text: "", steps: [] }]);
   setChecking(false);
   const turn = new AbortController();
   controller = turn;

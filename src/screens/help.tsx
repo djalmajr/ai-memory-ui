@@ -389,7 +389,7 @@ export function HelpScreen() {
 
           <Section id="daily" title={t(() => m.help_daily_title())}>
             <p class="text-sm leading-relaxed">{t(() => m.help_daily_intro())}</p>
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid gap-4 @min-[40rem]/app:grid-cols-2">
               <DailyCard
                 body={t(() => m.help_daily_ask_body())}
                 icon={<Search size={16} />}
@@ -435,40 +435,40 @@ export function HelpScreen() {
 
           <Section id="web" title={t(() => m.help_web_title())}>
             <ul class="flex flex-col gap-2">
-              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
-                <strong class="shrink-0 text-sm font-medium sm:w-44">
+              <li class="flex flex-col gap-1 @min-[40rem]/app:flex-row @min-[40rem]/app:gap-3">
+                <strong class="shrink-0 text-sm font-medium @min-[40rem]/app:w-44">
                   {t(() => m.help_web_workspaces_title())}
                 </strong>
                 <span class="min-w-0 text-sm leading-relaxed">
                   {t(() => m.help_web_workspaces_body())}
                 </span>
               </li>
-              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
-                <strong class="shrink-0 text-sm font-medium sm:w-44">
+              <li class="flex flex-col gap-1 @min-[40rem]/app:flex-row @min-[40rem]/app:gap-3">
+                <strong class="shrink-0 text-sm font-medium @min-[40rem]/app:w-44">
                   {t(() => m.help_web_sessions_title())}
                 </strong>
                 <span class="min-w-0 text-sm leading-relaxed">
                   {t(() => m.help_web_sessions_body())}
                 </span>
               </li>
-              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
-                <strong class="shrink-0 text-sm font-medium sm:w-44">
+              <li class="flex flex-col gap-1 @min-[40rem]/app:flex-row @min-[40rem]/app:gap-3">
+                <strong class="shrink-0 text-sm font-medium @min-[40rem]/app:w-44">
                   {t(() => m.help_web_handoffs_title())}
                 </strong>
                 <span class="min-w-0 text-sm leading-relaxed">
                   {t(() => m.help_web_handoffs_body())}
                 </span>
               </li>
-              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
-                <strong class="shrink-0 text-sm font-medium sm:w-44">
+              <li class="flex flex-col gap-1 @min-[40rem]/app:flex-row @min-[40rem]/app:gap-3">
+                <strong class="shrink-0 text-sm font-medium @min-[40rem]/app:w-44">
                   {t(() => m.help_web_access_title())}
                 </strong>
                 <span class="min-w-0 text-sm leading-relaxed">
                   {t(() => m.help_web_access_body())}
                 </span>
               </li>
-              <li class="flex flex-col gap-1 sm:flex-row sm:gap-3">
-                <strong class="shrink-0 text-sm font-medium sm:w-44">
+              <li class="flex flex-col gap-1 @min-[40rem]/app:flex-row @min-[40rem]/app:gap-3">
+                <strong class="shrink-0 text-sm font-medium @min-[40rem]/app:w-44">
                   {t(() => m.help_web_change_password_title())}
                 </strong>
                 <span class="min-w-0 text-sm leading-relaxed">
@@ -541,7 +541,7 @@ export function HelpScreen() {
           </Section>
         </article>
 
-        <aside class="sticky top-4 hidden w-48 shrink-0 lg:block">
+        <aside class="sticky top-4 hidden w-48 shrink-0 @min-[64rem]/app:block">
           <nav aria-label={t(() => m.help_on_this_page())}>
             <p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
               {t(() => m.help_on_this_page())}

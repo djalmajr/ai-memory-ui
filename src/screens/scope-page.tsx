@@ -2,7 +2,7 @@ import { useNavigate } from "@tanstack/solid-router";
 import { useInvalidate, useQuery } from "~/lib/query";
 import { Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
-import { Show, createSignal, onSettled, untrack } from "solid-js";
+import { Show, createMemo, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
@@ -125,6 +125,17 @@ export function ScopePageScreen(props: {
     queryFn: () => readPage({ project: props.project, workspace: props.workspace }, props.path),
     queryKey: ["page", props.workspace, props.project, props.path],
   }));
+
+  // Com o assistente ao lado, a consulta pode ser refeita durante a edição e
+  // falhar (rede, página apagada). O editor segura o último corpo lido: sem
+  // isto ele desmontaria e o texto digitado se perderia.
+  const held = createMemo<HeldPage | undefined>((previous) => {
+    const { path, project, workspace } = props;
+    if (page$.data) return { page: page$.data, path, project, workspace };
+    const same =
+      previous?.path === path && previous.project === project && previous.workspace === workspace;
+    return props.editing && same ? previous : undefined;
+  });
 
   // Página apagada (404): o motor ainda tem histórico deste caminho? Os
   // checkpoints são os commits do wiki inteiro — o que indica histórico é o
@@ -305,7 +316,7 @@ export function ScopePageScreen(props: {
         </Show>
       </Show>
 
-      <Show when={page$.data}>
+      <Show when={held()?.page}>
         {(page) => (
           <Show
             when={props.editing && canAdminWrite(tier())}
@@ -380,6 +391,13 @@ export function ScopePageScreen(props: {
       </Show>
     </Shell>
   );
+}
+
+interface HeldPage {
+  page: Awaited<ReturnType<typeof readPage>>;
+  path: string;
+  project: string;
+  workspace: string;
 }
 
 function stringTags(frontmatter: Record<string, unknown>): string[] {

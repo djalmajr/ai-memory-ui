@@ -236,6 +236,18 @@ O miolo usa padding `content` (16px). Cada `gap` tem um dono, o pai (`flex` ou `
 - Entre blocos da página: 16px
 - Sidebar: 220px
 
+### Painel do assistente
+
+Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
+
+- A partir de 1024px ele é uma coluna fixa à direita, com a altura toda, e a tela encolhe. Sem fundo escurecido, sem `aria-modal`, sem prender o foco. Largura: 384px por padrão, de 320px a 576px, e o miolo da tela fica com pelo menos 320px. A divisória é o fio `border` com uma alça de 4px × 24px; ela responde ao ponteiro e ao teclado.
+- Abaixo de 1024px ele é uma folha modal de 480px, no máximo a janela.
+- Cabeçalho: ícone, título e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
+- Mensagem perguntada em outro projeto mostra o projeto dela numa linha `help`.
+- Depois de abrir, o painel não tira o foco da tela.
+
+O miolo é mais estreito que a janela quando o painel está aberto. Quebra de layout de tela usa o contêiner `app` (`@max-[48rem]/app:`, `@min-[64rem]/app:`), não `md:` ou `lg:`: com o painel fechado os dois valem o mesmo. Só a sidebar, o painel e os diálogos decidem pela janela.
+
 Tela com mais de um bloco de trabalho usa aba (`Tabs`). No workspace, Projects é a primeira aba. Métricas é a segunda e reúne os números e a saúde da memória. Danger zone é a seguinte e só existe para quem pode mutar.
 
 Não colocar breadcrumb, subtítulo de caminho ou hero no header.
@@ -290,6 +302,7 @@ Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outlin
 - Do usar botão outline no cartão de operação e icon button com tooltip na linha.
 - Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra de ferramentas de tela — nunca classe de botão escrita à mão (exceção: o par paleta/cascader).
 - Do abrir `ConfirmDialog` antes de ação irreversível, exceto no assistente: a confirmação fica no cartão.
+- Do quebrar o layout do miolo pelo contêiner `@…/app`, para ele responder ao painel do assistente.
 - Don't inventar hex, segunda fonte, ou `text-[…]` fora da escala.
 - Don't colocar caminho de página no título do header.
 - Don't usar mono fora do CodeMirror da fonte markdown.

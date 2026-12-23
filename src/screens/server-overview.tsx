@@ -129,10 +129,10 @@ function providersSummary(providers: ProviderHealthSnapshot): { sub: string; val
 
 function StatStripSkeleton(props: { cells: number }) {
   return (
-    <div class="flex w-full rounded-lg border border-hairline max-md:flex-col">
+    <div class="flex w-full rounded-lg border border-hairline @max-[48rem]/app:flex-col">
       <For each={Array.from({ length: props.cells }, (_, index) => index)}>
         {() => (
-          <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-hairline p-4 not-last:border-r max-md:not-last:border-r-0 max-md:not-last:border-b">
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-hairline p-4 not-last:border-r @max-[48rem]/app:not-last:border-r-0 @max-[48rem]/app:not-last:border-b">
             <Skeleton class="h-3 w-16" />
             <Skeleton class="h-[22px] w-20" />
             <Skeleton class="h-3 w-28" />

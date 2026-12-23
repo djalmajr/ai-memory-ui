@@ -32,7 +32,8 @@ import type { JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
-import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
+import { assistantOpen, registerAssistantScreen, toggleAssistant } from "~/lib/assistant-panel-state";
+import { assistantRouteMissing } from "~/components/assistant-panel";
 import { Button } from "~/components/ui/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
@@ -602,6 +603,8 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
 // Sidebar de largura fixa: 220px expandida, rail de 52px no modo ícones (como
 // no pinar). Redimensionar foi removido por decisão de design — só o estado
 // colapsado persiste entre sessões.
+const SIDEBAR_WIDTH = 220;
+const SIDEBAR_RAIL_WIDTH = 52;
 const SIDEBAR_COLLAPSED_KEY = "ai-memory-ui.sidebar-collapsed";
 
 function loadSidebarCollapsed(): boolean {
@@ -651,13 +654,13 @@ export function Shell(props: ShellProps) {
   // Assistente (E4a): o status decide se o botão aparece — um engine sem a
   // rota `/assistant/*` (404) não oferece o painel; `available: false` é
   // decisão do painel (avisa e trava o envio). O botão vive na área de ações
-  // do cabeçalho, presente em toda tela.
+  // do cabeçalho, presente em toda tela; o painel vive na rota raiz
+  // (`assistant-dock.tsx`) e a navegação não o desmonta.
   const assistantStatusQuery = useQuery(() => ({
     queryFn: assistantStatus,
     queryKey: ["assistant", "status"],
     retry: false,
   }));
-  const [assistantOpen, setAssistantOpen] = createSignal(false);
   let assistantButton: HTMLButtonElement | undefined;
   onSettled(() => {
     const desktop = window.matchMedia("(min-width: 1024px)");
@@ -679,6 +682,14 @@ export function Shell(props: ShellProps) {
     }
   };
   const toggleCollapsed = () => updateCollapsed(!collapsed());
+
+  onSettled(() =>
+    registerAssistantScreen({
+      button: () => assistantButton,
+      scope: () => (props.level === "scope" ? (props.scope ?? null) : null),
+      sidebarWidth: () => (collapsed() ? SIDEBAR_RAIL_WIDTH : SIDEBAR_WIDTH),
+    }),
+  );
 
   return (
     <SidebarProvider
@@ -759,7 +770,7 @@ export function Shell(props: ShellProps) {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  onClick={() => setAssistantOpen((value) => !value)}
+                  onClick={toggleAssistant}
                 >
                   <Brain size={16} />
                 </Button>
@@ -789,13 +800,6 @@ export function Shell(props: ShellProps) {
       </div>
 
       {search.palette()}
-      <Show when={assistantOpen() && !assistantRouteMissing(assistantStatusQuery.error)}>
-        <AssistantPanel
-          onClose={() => setAssistantOpen(false)}
-          returnFocusTo={assistantButton ?? null}
-          scope={props.level === "scope" ? (props.scope ?? null) : null}
-        />
-      </Show>
     </SidebarProvider>
   );
 }

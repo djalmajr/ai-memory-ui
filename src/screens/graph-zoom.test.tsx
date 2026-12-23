@@ -1084,6 +1084,17 @@ describe("GraphMapView with mocked cytoscape", () => {
     fire();
     expect(inst.resize).toHaveBeenCalledTimes(2);
     expect(inst.fit).toHaveBeenCalledTimes(1);
+
+    // A coluna estreitou (painel do assistente): o mapa volta a caber…
+    rect = { height: 400, width: 500 };
+    fire();
+    expect(inst.fit).toHaveBeenCalledTimes(2);
+    // …a menos que a pessoa já tenha escolhido o enquadramento.
+    document.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.click();
+    rect = { height: 400, width: 700 };
+    fire();
+    expect(inst.resize).toHaveBeenCalledTimes(4);
+    expect(inst.fit).toHaveBeenCalledTimes(2);
     dispose();
   });
 

@@ -845,11 +845,16 @@ export function GraphMapView(props: {
   let miniTokens: GraphTokens | null = null;
   let miniDragging = false;
 
+  // A pessoa mexeu no enquadramento: mudar a largura da coluna (painel do
+  // assistente, sidebar) não o desfaz. Sem isso o mapa volta a caber inteiro.
+  let moved = false;
   const zoomAtCentre = (factor: number) => {
     if (!cy) return;
+    moved = true;
     cy.zoom(cy.zoom() * factor);
   };
   const fit = () => {
+    moved = false;
     cy?.fit(undefined, 24);
   };
 
@@ -1009,6 +1014,7 @@ export function GraphMapView(props: {
     // `center()` do Cytoscape só aceita elementos; centrar um ponto do
     // modelo é `pan` calculado: modelo*zoom + pan = centro do container.
     const zoom = cy.zoom();
+    moved = true;
     cy.pan({ x: cy.width() / 2 - point.x * zoom, y: cy.height() / 2 - point.y * zoom });
     drawMinimap();
   };
@@ -1042,6 +1048,12 @@ export function GraphMapView(props: {
     // Pan/zoom movem o nó sob o popover: fecha em vez de reposicionar.
     // (Resize/layoutstop junto: o painel também não sobrevive a remontagens
     // do modelo.)
+    instance.on("dragpan pinchzoom", () => {
+      moved = true;
+    });
+    instance.on("layoutstop", () => {
+      moved = false;
+    });
     instance.on("pan zoom resize layoutstop", () => {
       closePopover();
       drawMinimap();
@@ -1076,7 +1088,10 @@ export function GraphMapView(props: {
       cy = created;
       appliedModel = props.model;
       wireEvents(created);
-      host.addEventListener("wheel", (event) => onGraphWheel(created, event), { passive: false });
+      host.addEventListener("wheel", (event) => {
+        moved = true;
+        onGraphWheel(created, event);
+      }, { passive: false });
       runGraphLayout(created, layoutName, () => !cancelled && cy === created);
       setLoadState("ready");
     } catch {
@@ -1120,10 +1135,11 @@ export function GraphMapView(props: {
       if (!cy || !host) return;
       const rect = host.getBoundingClientRect();
       const wasHidden = lastSize.width === 0 || lastSize.height === 0;
+      const resized = rect.width !== lastSize.width || rect.height !== lastSize.height;
       lastSize = { height: rect.height, width: rect.width };
       if (rect.width === 0 || rect.height === 0) return;
         cy.resize();
-        if (wasHidden) cy.fit(undefined, 24);
+        if (wasHidden || (resized && !moved)) cy.fit(undefined, 24);
       });
       observer.observe(host);
     }

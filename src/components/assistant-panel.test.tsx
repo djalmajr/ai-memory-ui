@@ -1,7 +1,7 @@
 import { render as renderRoot } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
-import { Show, createSignal, flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tanstack/solid-router", async (importOriginal) => {
@@ -20,6 +20,7 @@ vi.mock("@tanstack/solid-router", async (importOriginal) => {
       </a>
     ),
     useLocation: () => () => ({ pathname: "/" }),
+    useMatches: () => () => [],
     useNavigate: () => vi.fn(),
   };
 });
@@ -39,7 +40,10 @@ vi.mock("~/components/shell-search", () => ({
 
 import { ApiError } from "~/lib/api";
 import { AssistantPanel, assistantRouteMissing } from "~/components/assistant-panel";
+import { AssistantDock } from "~/components/assistant-dock";
 import { Shell } from "~/components/shell";
+import { resetAssistantPanel } from "~/lib/assistant-panel-state";
+import { installViewport } from "~/lib/assistant-viewport.testkit";
 import { clearAssistant, sendAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
@@ -182,9 +186,12 @@ function mountPanel(scope: typeof SCOPE | null = SCOPE) {
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <Show when={open()}>
-          <AssistantPanel onClose={() => setOpen(false)} returnFocusTo={trigger} scope={scope} />
-        </Show>
+        <AssistantPanel
+          onClose={() => setOpen(false)}
+          open={open()}
+          returnFocus={() => trigger.focus()}
+          scope={scope}
+        />
       </QueryClientProvider>
     ),
     host,
@@ -199,9 +206,11 @@ async function mountShell() {
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <Shell heading={<span>tela</span>} level="server">
-          conteúdo da tela
-        </Shell>
+        <AssistantDock>
+          <Shell heading={<span>tela</span>} level="server">
+            conteúdo da tela
+          </Shell>
+        </AssistantDock>
       </QueryClientProvider>
     ),
     host,
@@ -235,7 +244,9 @@ async function mountProposal(
 }
 
 beforeEach(() => {
+  installViewport();
   clearAssistant();
+  resetAssistantPanel();
   flush();
   h.statusBody = JSON.stringify({ available: true, reason: "ok" });
   h.statusStatus = 200;
@@ -587,7 +598,7 @@ describe("assistant-panel: streaming da resposta", () => {
     confirm.click();
     discard.click();
     await settle();
-    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
     expect(card.getAttribute("data-status")).toBe("running");
     expect(h.managementCalls).toHaveLength(0);
   });
@@ -711,7 +722,8 @@ describe("assistant-panel: status do servidor", () => {
 });
 
 describe("assistant-panel: ciclo de vida (UI lifecycle)", () => {
-  it("abrir foca o composer; Esc fecha e devolve o foco ao gatilho", async () => {
+  it("na folha, abrir foca o composer; Esc fecha e devolve o foco ao gatilho", async () => {
+    installViewport(390);
     const m = mountPanel();
     await settle();
     const textarea = m.host.querySelector("textarea")!;
@@ -719,7 +731,7 @@ describe("assistant-panel: ciclo de vida (UI lifecycle)", () => {
 
     press(textarea, { key: "Escape" });
     await settle();
-    expect(m.host.querySelector("aside"), "Esc fecha o painel").toBeNull();
+    expect(m.host.querySelector("aside")!.hidden, "Esc fecha o painel").toBe(true);
     expect(document.activeElement).toBe(m.trigger);
   });
 
@@ -800,13 +812,13 @@ describe("Shell: botão do assistente no cabeçalho", () => {
     button!.click();
     await settle();
     expect(button!.getAttribute("aria-expanded")).toBe("true");
-    expect(m.host.querySelector('aside[role="dialog"]')).not.toBeNull();
+    expect(m.host.querySelector('aside[role="complementary"]:not([hidden])')).not.toBeNull();
     expect(m.host.textContent).toContain("conteúdo da tela");
 
     button!.click();
     await settle();
     expect(button!.getAttribute("aria-expanded")).toBe("false");
-    expect(m.host.querySelector('aside[role="dialog"]')).toBeNull();
+    expect(m.host.querySelector("aside:not([hidden])")).toBeNull();
   });
 });
 
@@ -931,7 +943,7 @@ describe("correção 1: foco, IME, turnos sobrepostos e contexto", () => {
     const dispose = render(
       () => (
         <QueryClientProvider client={client}>
-          <AssistantPanel onClose={() => {}} scope={scope()} />
+          <AssistantPanel open onClose={() => {}} scope={scope()} />
         </QueryClientProvider>
       ),
       host,
@@ -1422,7 +1434,8 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     expect(m.host.textContent).toContain("resumo-1");
   });
 
-  it("Tab circula no painel com o assistente indisponível", async () => {
+  it("na folha, Tab circula no painel com o assistente indisponível", async () => {
+    installViewport(390);
     h.statusBody = JSON.stringify({ available: false, reason: "not_configured" });
     const m = mountPanel();
     await settle();
