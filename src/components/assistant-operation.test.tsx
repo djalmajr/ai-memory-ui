@@ -466,7 +466,30 @@ describe("assistant operation cards in the mounted panel", () => {
     buttonByText(card, "Execute")!.click();
     await settle();
     expect(card.querySelector("img")).toBeNull();
-    expect(card.textContent).toContain(payload.summary);
+    // O cartão concluído vira uma linha: o alvo continua nela, o resumo não.
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(card.textContent).toContain(payload.target.path);
+  });
+
+  it("[3] actions follow the library order and the finished card keeps its result beside one line", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "commit")!;
+    const card = await mountProposal({ ...item.payload, id: "shrink-operation" });
+    expect(card.querySelector('[data-slot="item-media"] svg')).not.toBeNull();
+    const actions = [...card.querySelectorAll<HTMLElement>('[data-slot="item-actions"] button')];
+    expect(actions.map((action) => [action.textContent, action.dataset.variant])).toEqual([
+      ["Discard", "outline"],
+      ["Execute", "default"],
+    ]);
+    h.adminReply = { body: item.response, status: 200 };
+    actions[1]!.click();
+    await settle();
+    expect(card.isConnected).toBe(true);
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(document.activeElement).toBe(card);
+    expect(card.querySelector('[data-slot="item"]')).toBeNull();
+    expect(card.querySelectorAll('[data-slot="trace-line"]')).toHaveLength(1);
+    expect(card.querySelector('[role="status"]')!.textContent).toBe("done");
+    expect(card.querySelector("[data-operation-result]")).not.toBeNull();
   });
 
   it("renders a malicious lint finding message as text", async () => {
@@ -683,6 +706,33 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(card.getAttribute("data-status")).not.toBe("done");
   });
 
+  it("[3] a focus inside a running operation moves to the card when its contents leave", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "commit")!;
+    const card = await mountProposal({ ...item.payload, id: "focus-operation" });
+    h.adminReply = { body: item.response, status: 200 };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    fetchMock.mockImplementation(async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes("/admin/commit")) await gate;
+      return defaultFetch(input, init);
+    });
+    try {
+      buttonByText(card, "Execute")!.click();
+      await settle();
+      expect(card.getAttribute("data-status")).toBe("running");
+      const details = buttonByText(card, "Operation details")!;
+      details.focus();
+      expect(document.activeElement).toBe(details);
+      release();
+      await settle();
+      expect(card.getAttribute("data-status")).toBe("done");
+      expect(details.isConnected).toBe(false);
+      expect(document.activeElement).toBe(card);
+    } finally {
+      fetchMock.mockImplementation(defaultFetch);
+    }
+  });
+
   it("disables Execute while a preview is in flight", async () => {
     const item = operationCases.find((candidate) => candidate.name === "lint")!;
     let release: (() => void) | undefined;
@@ -782,7 +832,7 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(card.querySelector("details")).toBeNull();
     buttonByText(card, "Operation details")!.click();
     await settle();
-    expect(card.querySelector('[data-slot="collapsible-panel"]')?.textContent).toContain("update pages");
+    expect(card.querySelector('[data-slot="trace-collapsible-content"]')?.textContent).toContain("update pages");
   });
 
   it.each(["compact", "reject_pending", "forget_sweep"] as const)(

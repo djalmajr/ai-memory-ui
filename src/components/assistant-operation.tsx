@@ -1,18 +1,26 @@
+import type { JSX } from "@solidjs/web";
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
+import { Check, Settings2, X } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "~/components/ui/collapsible";
-import {
   Item,
+  ItemActions,
   ItemContent,
   ItemDescription,
-  ItemHeader,
+  ItemMedia,
   ItemTitle,
 } from "~/components/ui/item";
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "~/components/ui/trace";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { ApiError } from "~/lib/api";
 import { type RefreshTarget, useRefreshAfterAssistant } from "~/lib/assistant-refresh";
@@ -104,6 +112,75 @@ function reorgSummary(value: unknown): { dryRun: boolean | null; moved: number |
   return { dryRun, moved };
 }
 
+/**
+ * Cartão de proposta, no padrão "Confirmation" do Solid UI. O elemento de fora é
+ * quem recebe o foco e fica o mesmo em todos os estados; só o miolo troca, do
+ * cartão com botões para a linha do que já foi respondido.
+ */
+export function ProposalCard(props: {
+  answered: JSX.Element;
+  children: JSX.Element;
+  id: string;
+  operation?: string;
+  ref: (element: HTMLDivElement) => void;
+  status: ProposalStatus;
+}) {
+  return (
+    <div
+      aria-busy={props.status === "running" ? "true" : "false"}
+      class="w-full min-w-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      data-operation={props.operation}
+      data-proposal-id={props.id}
+      data-status={props.status}
+      ref={props.ref}
+      tabindex="-1"
+    >
+      <Show
+        fallback={
+          <Item class="border-hairline bg-card p-3" size="sm" variant="outline">
+            {props.children}
+          </Item>
+        }
+        when={props.status === "done" || props.status === "dismissed"}
+      >
+        {props.answered}
+      </Show>
+    </div>
+  );
+}
+
+/** O que sobra do cartão respondido: a ação, o alvo e o desfecho. */
+export function ProposalOutcome(props: {
+  done: boolean;
+  label: string;
+  target: JSX.Element;
+  title: string;
+}) {
+  return (
+    <Trace>
+      <TraceLine class="items-start">
+        <TraceIcon class="mt-0.5">
+          <Show fallback={<X />} when={props.done}>
+            <Check />
+          </Show>
+        </TraceIcon>
+        <TraceTitle class="text-clip wrap-anywhere">
+          {props.title} · {props.target}
+        </TraceTitle>
+        <TraceDescription class={props.done ? "text-success-foreground" : "text-muted-foreground"} role="status">
+          {props.label}
+        </TraceDescription>
+      </TraceLine>
+    </Trace>
+  );
+}
+
+/** Antes de o miolo do cartão sair: o foco que estava nele passa para o cartão. */
+export function keepFocusInCard(card: HTMLElement | undefined): void {
+  const active = document.activeElement;
+  if (card && active !== card && card.contains(active)) card.focus({ preventScroll: true });
+}
+
 function OperationResultView(props: { result: OperationResult }) {
   const result = () => props.result;
   return (
@@ -153,7 +230,9 @@ function OperationResultView(props: { result: OperationResult }) {
           <div class="flex flex-col gap-2">
             <p class="text-sm">
               {t(() =>
-                m.assistant_operation_result_lint({ count: current().value.findings.length }),
+                current().value.findings.length === 1
+                  ? m.assistant_operation_result_lint_one({ count: 1 })
+                  : m.assistant_operation_result_lint({ count: current().value.findings.length }),
               )}
             </p>
             <Show
@@ -302,6 +381,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
 
   const canAdmin = () => canAdminWrite(tier());
   const changeStatus = (next: ProposalStatus, error: ProposalFailure | null = null) => {
+    if (next === "done") keepFocusInCard(card);
     setStatus(next);
     setFailure(error);
     if (props.onStatusChange) props.onStatusChange(props.proposal.id, next, error);
@@ -367,7 +447,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     props.proposal.operation === "compact" ||
     props.proposal.operation === "reject_pending"
       ? "destructive"
-      : "outline";
+      : "default";
 
   const run = exclusive(async (mode: "preview" | "execute") => {
     if (!canAdmin()) return;
@@ -438,47 +518,58 @@ export function AssistantOperation(props: AssistantOperationProps) {
   };
 
   return (
-    <Item
+    <ProposalCard
+      answered={
+        <div class="flex flex-col gap-2">
+          <ProposalOutcome
+            done={status() === "done"}
+            label={
+              status() === "done"
+                ? t(() => m.assistant_operation_done())
+                : t(() => m.assistant_operation_dismissed())
+            }
+            target={targetLabel()}
+            title={operationTitle()}
+          />
+          <Show when={status() === "done" && result()}>
+            {(current) => (
+              <div class="pl-6">
+                <OperationResultView result={current()} />
+              </div>
+            )}
+          </Show>
+        </div>
+      }
+      id={props.proposal.id}
+      operation={props.proposal.operation}
       ref={(element) => {
         card = element;
       }}
-      class="rounded-lg border-hairline bg-card p-3"
-      data-proposal-id={props.proposal.id}
-      data-status={status()}
-      data-operation={props.proposal.operation}
-      size="sm"
-      tabindex="-1"
-      variant="outline"
-      aria-busy={status() === "running" ? "true" : "false"}
+      status={status()}
     >
-      <ItemContent class="gap-2">
-        <ItemHeader>
+      <ItemMedia variant="icon">
+        <Settings2 />
+      </ItemMedia>
+      <ItemContent class="min-w-0 gap-2">
+        <div class="flex items-center justify-between gap-2">
           <ItemTitle>{operationTitle()}</ItemTitle>
           <Show when={status() === "running"}>
-            <span class="text-xs text-muted-foreground" role="status">
+            <span class="shrink-0 text-xs text-muted-foreground" role="status">
               {t(() => m.assistant_operation_running())}
             </span>
           </Show>
-          <Show when={status() === "done"}>
-            <span class="text-xs text-success-foreground" role="status">
-              {t(() => m.assistant_operation_done())}
-            </span>
-          </Show>
-          <Show when={status() === "dismissed"}>
-            <span class="text-xs text-muted-foreground" role="status">
-              {t(() => m.assistant_operation_dismissed())}
-            </span>
-          </Show>
-        </ItemHeader>
-        <div class="text-xs text-muted-foreground">{targetLabel()}</div>
-        <ItemDescription class="line-clamp-none whitespace-pre-wrap">
+        </div>
+        <div class="text-xs wrap-anywhere text-muted-foreground">{targetLabel()}</div>
+        <ItemDescription class="line-clamp-none wrap-anywhere whitespace-pre-wrap">
           {props.proposal.summary}
         </ItemDescription>
-        <Collapsible class="rounded-md border border-hairline p-2">
-          <CollapsibleTrigger class="cursor-pointer text-xs text-muted-foreground">
-            {t(() => m.assistant_operation_details())}
-          </CollapsibleTrigger>
-          <CollapsibleContent class="mt-2">
+        <TraceCollapsible>
+          <TraceCollapsibleTrigger>
+            <TraceLine>
+              <TraceTitle>{t(() => m.assistant_operation_details())}</TraceTitle>
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent>
             <For each={Object.entries(props.proposal.body)}>
               {([key, value]) => (
                 <div class="mt-2 flex flex-col gap-0.5">
@@ -489,8 +580,8 @@ export function AssistantOperation(props: AssistantOperationProps) {
                 </div>
               )}
             </For>
-          </CollapsibleContent>
-        </Collapsible>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
         <Show when={!canAdmin()}>
           <p class="text-sm text-muted-foreground">{t(() => m.assistant_operation_only_admin())}</p>
         </Show>
@@ -498,91 +589,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
           <p class="text-sm text-destructive" role="alert">
             {failure() ? failureText(failure()!) : ""}
           </p>
-          <div class="flex flex-wrap gap-2">
-            <Show when={canAdmin() && canRetry() && previewReady()}>
-              <Button onClick={retry} size="sm" type="button" variant={executeVariant()}>
-                {t(() => m.assistant_operation_retry())}
-              </Button>
-            </Show>
-            <Show when={canAdmin() && !previewReady()}>
-              <Button
-                disabled={previewing() || status() === "running"}
-                onClick={() => void run("preview")}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                {t(() => m.assistant_operation_preview())}
-              </Button>
-              <Button
-                disabled={executeDisabled()}
-                onClick={() => void run("execute")}
-                size="sm"
-                type="button"
-                variant={executeVariant()}
-              >
-                {t(() => m.assistant_operation_execute())}
-              </Button>
-            </Show>
-            <Show
-              when={
-                canAdmin() &&
-                props.proposal.operation === "forget_sweep" &&
-                previewReady() &&
-                !canRetry()
-              }
-            >
-              <Button
-                disabled={executeDisabled()}
-                onClick={() => void run("execute")}
-                size="sm"
-                type="button"
-                variant={executeVariant()}
-              >
-                {t(() => m.assistant_operation_execute())}
-              </Button>
-            </Show>
-            <Button onClick={dismiss} size="sm" type="button" variant="ghost">
-              {t(() => m.assistant_operation_discard())}
-            </Button>
-          </div>
-        </Show>
-        <Show when={status() === "pending" || status() === "running"}>
-          <div class="flex flex-wrap gap-2">
-            <Show when={canAdmin()}>
-              <Show when={props.proposal.preview}>
-                <Button
-                  disabled={previewing() || status() === "running"}
-                  onClick={() => void run("preview")}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {previewing()
-                    ? t(() => m.assistant_operation_previewing())
-                    : t(() => m.assistant_operation_preview())}
-                </Button>
-              </Show>
-              <Button
-                disabled={executeDisabled()}
-                onClick={() => void run("execute")}
-                size="sm"
-                type="button"
-                variant={executeVariant()}
-              >
-                {status() === "running" ? t(() => m.assistant_operation_running()) : t(() => m.assistant_operation_execute())}
-              </Button>
-            </Show>
-            <Button
-              disabled={status() === "running" || previewing()}
-              onClick={dismiss}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              {t(() => m.assistant_operation_discard())}
-            </Button>
-          </div>
         </Show>
         <Show when={previewFailure()}>
           {(error) => <p class="text-sm text-destructive" role="alert">{failureText(error())}</p>}
@@ -590,10 +596,96 @@ export function AssistantOperation(props: AssistantOperationProps) {
         <Show when={previewResult()}>
           {(current) => <OperationResultView result={current()} />}
         </Show>
-        <Show when={status() === "done" && result()}>
-          {(current) => <OperationResultView result={current()} />}
-        </Show>
       </ItemContent>
-    </Item>
+      <Show when={status() === "failed"}>
+        <ItemActions class="basis-full flex-wrap justify-end">
+          <Button onClick={dismiss} size="sm" type="button" variant="outline">
+            {t(() => m.assistant_operation_discard())}
+          </Button>
+          <Show when={canAdmin() && canRetry() && previewReady()}>
+            <Button onClick={retry} size="sm" type="button" variant={executeVariant()}>
+              {t(() => m.assistant_operation_retry())}
+            </Button>
+          </Show>
+          <Show when={canAdmin() && !previewReady()}>
+            <Button
+              disabled={previewing() || status() === "running"}
+              onClick={() => void run("preview")}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {t(() => m.assistant_operation_preview())}
+            </Button>
+            <Button
+              disabled={executeDisabled()}
+              onClick={() => void run("execute")}
+              size="sm"
+              type="button"
+              variant={executeVariant()}
+            >
+              {t(() => m.assistant_operation_execute())}
+            </Button>
+          </Show>
+          <Show
+            when={
+              canAdmin() &&
+              props.proposal.operation === "forget_sweep" &&
+              previewReady() &&
+              !canRetry()
+            }
+          >
+            <Button
+              disabled={executeDisabled()}
+              onClick={() => void run("execute")}
+              size="sm"
+              type="button"
+              variant={executeVariant()}
+            >
+              {t(() => m.assistant_operation_execute())}
+            </Button>
+          </Show>
+        </ItemActions>
+      </Show>
+      <Show when={status() === "pending" || status() === "running"}>
+        <ItemActions class="basis-full flex-wrap justify-end">
+          <Button
+            disabled={status() === "running" || previewing()}
+            onClick={dismiss}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {t(() => m.assistant_operation_discard())}
+          </Button>
+          <Show when={canAdmin()}>
+            <Show when={props.proposal.preview}>
+              <Button
+                disabled={previewing() || status() === "running"}
+                onClick={() => void run("preview")}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {previewing()
+                  ? t(() => m.assistant_operation_previewing())
+                  : t(() => m.assistant_operation_preview())}
+              </Button>
+            </Show>
+            <Button
+              disabled={executeDisabled()}
+              onClick={() => void run("execute")}
+              size="sm"
+              type="button"
+              variant={executeVariant()}
+            >
+              {status() === "running"
+                ? t(() => m.assistant_operation_running())
+                : t(() => m.assistant_operation_execute())}
+            </Button>
+          </Show>
+        </ItemActions>
+      </Show>
+    </ProposalCard>
   );
 }

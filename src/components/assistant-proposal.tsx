@@ -1,19 +1,27 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 
-import { AssistantOperation } from "~/components/assistant-operation";
+import {
+  AssistantOperation,
+  ProposalCard,
+  ProposalOutcome,
+  keepFocusInCard,
+} from "~/components/assistant-operation";
+import { FilePlus, PencilLine, Trash2 } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "~/components/ui/collapsible";
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceLine,
+  TraceTitle,
+} from "~/components/ui/trace";
 import { Input } from "~/components/ui/input";
 import {
-  Item,
+  ItemActions,
   ItemContent,
   ItemDescription,
-  ItemHeader,
+  ItemMedia,
   ItemTitle,
 } from "~/components/ui/item";
 import type { ScopeRef } from "~/components/shell";
@@ -133,6 +141,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
 
   const changeStatus = (next: ProposalStatus, error: ProposalFailure | null = null) => {
     if (!disposed) {
+      if (next === "done") keepFocusInCard(card);
       setStatus(next);
       setFailure(error);
     }
@@ -243,66 +252,75 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
 
   const canAskAgain = () => failure()?.status === 409 && props.onAskAgain !== undefined;
   const destructiveDelete = () => props.proposal.action === "delete_page";
+  const creates = () =>
+    props.proposal.action === "write_page" && props.proposal.body.create_only === true;
+
+  const target = () => (
+    <>
+      <span>{props.proposal.workspace}/{props.proposal.project}/</span>
+      <Show fallback={<span>{props.proposal.path}</span>} when={pageExists()}>
+        <Link
+          class="text-foreground underline underline-offset-2 hover:no-underline"
+          params={{
+            _splat: props.proposal.path,
+            project: props.proposal.project,
+            workspace: props.proposal.workspace,
+          }}
+          to="/s/$workspace/$project/pages/$"
+        >
+          {props.proposal.path}
+        </Link>
+      </Show>
+    </>
+  );
 
   return (
-    <Item
+    <ProposalCard
+      answered={
+        <ProposalOutcome
+          done={status() === "done"}
+          label={
+            status() === "done"
+              ? t(() => m.assistant_proposal_done())
+              : t(() => m.assistant_proposal_dismissed())
+          }
+          target={target()}
+          title={actionTitle()}
+        />
+      }
+      id={props.proposal.id}
       ref={(element) => {
         card = element;
       }}
-      class="rounded-lg border-hairline bg-card p-3"
-      data-proposal-id={props.proposal.id}
-      data-status={status()}
-      size="sm"
-      tabindex="-1"
-      variant="outline"
-      aria-busy={status() === "running" ? "true" : "false"}
+      status={status()}
     >
-      <ItemContent class="gap-2">
-        <ItemHeader>
+      <ItemMedia variant="icon">
+        <Show fallback={<Trash2 />} when={!destructiveDelete()}>
+          <Show fallback={<PencilLine />} when={creates()}>
+            <FilePlus />
+          </Show>
+        </Show>
+      </ItemMedia>
+      <ItemContent class="min-w-0 gap-2">
+        <div class="flex items-center justify-between gap-2">
           <ItemTitle>{actionTitle()}</ItemTitle>
           <Show when={status() === "running"}>
-            <span class="text-xs text-muted-foreground" role="status">
+            <span class="shrink-0 text-xs text-muted-foreground" role="status">
               {t(() => m.assistant_proposal_running())}
             </span>
           </Show>
-          <Show when={status() === "done"}>
-            <span class="text-xs text-success-foreground" role="status">
-              {t(() => m.assistant_proposal_done())}
-            </span>
-          </Show>
-          <Show when={status() === "dismissed"}>
-            <span class="text-xs text-muted-foreground" role="status">
-              {t(() => m.assistant_proposal_dismissed())}
-            </span>
-          </Show>
-        </ItemHeader>
-        <div class="text-xs text-muted-foreground">
-          <span>{props.proposal.workspace}/{props.proposal.project}/</span>
-          <Show
-            fallback={<span>{props.proposal.path}</span>}
-            when={pageExists()}
-          >
-            <Link
-              class="text-primary hover:underline"
-              params={{
-                _splat: props.proposal.path,
-                project: props.proposal.project,
-                workspace: props.proposal.workspace,
-              }}
-              to="/s/$workspace/$project/pages/$"
-            >
-              {props.proposal.path}
-            </Link>
-          </Show>
         </div>
-        <ItemDescription class="line-clamp-none whitespace-pre-wrap">
+        <div class="text-xs wrap-anywhere text-muted-foreground">{target()}</div>
+        <ItemDescription class="line-clamp-none wrap-anywhere whitespace-pre-wrap">
           {props.proposal.summary}
         </ItemDescription>
-        <Collapsible class="rounded-md border border-hairline p-2">
-          <CollapsibleTrigger class="cursor-pointer text-xs text-muted-foreground">
-            {t(() => m.assistant_proposal_preview())}
-          </CollapsibleTrigger>
-          <CollapsibleContent class="mt-2">
+        <TraceCollapsible>
+          <TraceCollapsibleTrigger>
+            <TraceLine>
+              <TraceTitle>{t(() => m.assistant_proposal_preview())}</TraceTitle>
+            </TraceLine>
+          </TraceCollapsibleTrigger>
+          <TraceCollapsibleContent>
             <Show when={props.proposal.action === "write_page"}>
               <pre class="max-h-64 overflow-auto whitespace-pre-wrap font-mono text-xs">{rawText(props.proposal.body.content)}</pre>
             </Show>
@@ -325,11 +343,11 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
             <Show when={props.proposal.action === "delete_page"}>
               <pre class="whitespace-pre-wrap font-mono text-xs">{props.proposal.path}</pre>
             </Show>
-          </CollapsibleContent>
-        </Collapsible>
-        <Show when={destructiveDelete() && status() !== "done" && status() !== "dismissed"}>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+        <Show when={destructiveDelete()}>
           <label class="flex flex-col gap-1.5">
-            <span class="text-sm font-medium">
+            <span class="text-sm font-medium wrap-anywhere">
               {t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
             </span>
             <Input
@@ -355,54 +373,56 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
           <p class="text-sm text-destructive" role="alert">
             {errorMessage()}
           </p>
-          <div class="flex flex-wrap gap-2">
-            <Show when={canRetry()}>
-              <Button
-                disabled={!canConfirm()}
-                onClick={retry}
-                size="sm"
-                type="button"
-                variant={destructiveDelete() ? "destructive" : "outline"}
-              >
-                {t(() => m.assistant_proposal_retry())}
-              </Button>
-            </Show>
-            <Show when={canAskAgain()}>
-              <Button onClick={askAgain} size="sm" type="button" variant="outline">
-                {t(() => m.assistant_proposal_ask_again())}
-              </Button>
-            </Show>
-            <Button onClick={dismiss} size="sm" type="button" variant="ghost">
-              {t(() => m.assistant_proposal_dismiss())}
-            </Button>
-          </div>
         </Show>
-        <Show when={status() === "pending" || status() === "running"}>
-          <div class="flex flex-wrap gap-2">
+      </ItemContent>
+      <Show when={status() === "failed"}>
+        <ItemActions class="basis-full flex-wrap justify-end">
+          <Button onClick={dismiss} size="sm" type="button" variant="outline">
+            {t(() => m.assistant_proposal_dismiss())}
+          </Button>
+          <Show when={canAskAgain()}>
+            <Button onClick={askAgain} size="sm" type="button">
+              {t(() => m.assistant_proposal_ask_again())}
+            </Button>
+          </Show>
+          <Show when={canRetry()}>
             <Button
-              disabled={status() === "running" || !canConfirm()}
-              onClick={() => void run()}
+              disabled={!canConfirm()}
+              onClick={retry}
               size="sm"
               type="button"
               variant={destructiveDelete() ? "destructive" : "default"}
             >
-              {destructiveDelete()
-                ? t(() => m.page_delete_confirm())
-                : t(() => m.assistant_proposal_confirm())}
+              {t(() => m.assistant_proposal_retry())}
             </Button>
-            <Button
-              disabled={status() === "running"}
-              onClick={dismiss}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              {t(() => m.assistant_proposal_dismiss())}
-            </Button>
-          </div>
-        </Show>
-      </ItemContent>
-    </Item>
+          </Show>
+        </ItemActions>
+      </Show>
+      <Show when={status() === "pending" || status() === "running"}>
+        <ItemActions class="basis-full flex-wrap justify-end">
+          <Button
+            disabled={status() === "running"}
+            onClick={dismiss}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {t(() => m.assistant_proposal_dismiss())}
+          </Button>
+          <Button
+            disabled={status() === "running" || !canConfirm()}
+            onClick={() => void run()}
+            size="sm"
+            type="button"
+            variant={destructiveDelete() ? "destructive" : "default"}
+          >
+            {destructiveDelete()
+              ? t(() => m.page_delete_confirm())
+              : t(() => m.assistant_proposal_confirm())}
+          </Button>
+        </ItemActions>
+      </Show>
+    </ProposalCard>
   );
 }
 

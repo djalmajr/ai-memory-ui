@@ -7,11 +7,31 @@
 // O Markdown continua em import dinâmico: markdown-it + highlight.js não
 // precisam entrar no chunk inicial.
 
+import type { JSX } from "@solidjs/web";
 import { Link } from "@tanstack/solid-router";
-import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
+import { For, Match, Show, Switch, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 
-import { ArrowUpRight, Brain, Check, Copy, Globe, Pencil, RotateCw, Trash2, X } from "~/components/icons";
-import { AssistantComposer, IconAction } from "~/components/assistant-composer";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BookOpen,
+  Brain,
+  Check,
+  Clock,
+  Copy,
+  FileText,
+  Globe,
+  History,
+  Pencil,
+  PencilLine,
+  RotateCw,
+  Search,
+  Settings2,
+  Trash2,
+  Wrench,
+  X,
+} from "~/components/icons";
+import { AssistantComposer } from "~/components/assistant-composer";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { trapTabFocus } from "~/components/confirm-dialog";
@@ -19,7 +39,8 @@ import { useCopyFeedback } from "~/components/copy-button";
 import { ScrollBar } from "~/components/ui/scroll-area";
 import { Bubble, BubbleContent } from "~/components/ui/bubble";
 import { Button } from "~/components/ui/button";
-import { Message, MessageContent } from "~/components/ui/message";
+import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
+import { Message, MessageContent, MessageFooter } from "~/components/ui/message";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -97,16 +118,89 @@ function sourcesLabel(count: number): string {
   );
 }
 
-function StepTrace(props: { step: AssistantStep }) {
+function StepIcon(props: { tool: string }) {
   return (
-    <Trace>
+    <TraceIcon data-tool={props.tool}>
+      <Switch fallback={<Wrench />}>
+        <Match when={props.tool === "search"}>
+          <Search />
+        </Match>
+        <Match when={props.tool === "read_page"}>
+          <FileText />
+        </Match>
+        <Match when={props.tool === "briefing"}>
+          <BookOpen />
+        </Match>
+        <Match when={props.tool === "recent"}>
+          <Clock />
+        </Match>
+        <Match when={props.tool === "sessions"}>
+          <History />
+        </Match>
+        <Match when={/^propose_(write|patch|delete)_page$/.test(props.tool)}>
+          <PencilLine />
+        </Match>
+        <Match when={props.tool === "propose_operation"}>
+          <Settings2 />
+        </Match>
+      </Switch>
+    </TraceIcon>
+  );
+}
+
+function stepsLabel(count: number): string {
+  return t(() => (count === 1 ? m.assistant_steps_one({ count }) : m.assistant_steps_n({ count })));
+}
+
+function StepTrace(props: { step: AssistantStep }) {
+  const line = () => (
+    <TraceLine>
+      <StepIcon tool={props.step.tool} />
+      <TraceTitle>{stepLabel(props.step.tool)}</TraceTitle>
+    </TraceLine>
+  );
+  return (
+    <Show fallback={line()} when={props.step.summary !== ""}>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>{line()}</TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>{props.step.summary}</TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Show>
+  );
+}
+
+/**
+ * Etapas da resposta, no padrão "Chain of Thought" do Solid UI: uma linha só,
+ * que diz a etapa atual e depois vira resumo. Começa fechada; a linha é a mesma
+ * do início ao fim, então quem a abriu não a vê fechar quando chega outra etapa.
+ */
+function StepsTrace(props: { running: boolean; steps: AssistantStep[] }) {
+  const current = () => props.steps.at(-1)?.tool ?? "";
+  return (
+    <Trace data-testid="assistant-steps">
       <TraceCollapsible>
         <TraceCollapsibleTrigger>
-          <TraceLine>
-            <TraceTitle>{stepLabel(props.step.tool)}</TraceTitle>
+          <TraceLine status={props.running ? "running" : undefined}>
+            <Show
+              fallback={
+                <TraceIcon>
+                  <Check />
+                </TraceIcon>
+              }
+              when={props.running}
+            >
+              <StepIcon tool={current()} />
+            </Show>
+            <TraceTitle>
+              {props.running ? stepLabel(current()) : stepsLabel(props.steps.length)}
+            </TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
-        <TraceCollapsibleContent>{props.step.summary}</TraceCollapsibleContent>
+        <TraceCollapsibleContent>
+          <Trace>
+            <For each={props.steps}>{(step) => <StepTrace step={step} />}</For>
+          </Trace>
+        </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
   );
@@ -168,8 +262,15 @@ function ReadyQuestion(props: {
 }) {
   return (
     <Button
+      class="rounded-full"
       disabled={props.disabled}
       onClick={props.onSelect}
+      onFocus={(event) => {
+        // O navegador não rola até uma pergunta que já aparece em parte. Só com o
+        // teclado: rolar sob o ponteiro faria o clique perder o botão.
+        const pill = event.currentTarget;
+        if (pill.matches(":focus-visible")) pill.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }}
       size="sm"
       type="button"
       variant="outline"
@@ -234,10 +335,32 @@ function AskedIn(props: { current: TurnScope | null; scope: TurnScope | null }) 
   );
 }
 
+/** Ação do rodapé da mensagem, no tamanho da biblioteca ("Message" do Solid UI). */
+function MessageAction(props: { children: JSX.Element; label: string; onClick: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={(part) => (
+          <Button
+            {...part}
+            aria-label={props.label}
+            onClick={() => props.onClick()}
+            size="icon-sm"
+            type="button"
+            variant="ghost"
+          >
+            {props.children}
+          </Button>
+        )}
+      />
+      <TooltipContent side="top">{props.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 /** Ações sob uma mensagem. As do último par ficam visíveis; as outras aparecem
  * com o ponteiro ou o foco, e sempre em tela de toque. */
 function MessageActions(props: {
-  align: "start" | "end";
   latest: boolean;
   onEdit?: () => void;
   onRedo?: () => void;
@@ -250,41 +373,31 @@ function MessageActions(props: {
       return feedback.state() === "failed" ? m.copy_failed() : m.assistant_copy_message();
     });
   return (
-    <div
+    <MessageFooter
       class={cn(
-        "flex items-center gap-0.5 px-1 text-muted-foreground",
-        props.align === "end" && "justify-end",
+        "gap-0.5 px-0",
         !props.latest &&
           "opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
       )}
-      data-slot="message-actions"
     >
       <Show when={props.text !== ""}>
-        <IconAction label={copyLabel()} onClick={() => void feedback.copy(props.text)} size="icon-xs">
-          <Show fallback={<Copy class="size-3.5" />} when={feedback.state() === "copied"}>
-            <Check class="size-3.5" />
+        <MessageAction label={copyLabel()} onClick={() => void feedback.copy(props.text)}>
+          <Show fallback={<Copy />} when={feedback.state() === "copied"}>
+            <Check />
           </Show>
-        </IconAction>
+        </MessageAction>
       </Show>
       <Show when={props.onEdit}>
-        <IconAction
-          label={t(() => m.assistant_edit_question())}
-          onClick={() => props.onEdit?.()}
-          size="icon-xs"
-        >
-          <Pencil class="size-3.5" />
-        </IconAction>
+        <MessageAction label={t(() => m.assistant_edit_question())} onClick={() => props.onEdit?.()}>
+          <Pencil />
+        </MessageAction>
       </Show>
       <Show when={props.onRedo}>
-        <IconAction
-          label={t(() => m.assistant_redo_answer())}
-          onClick={() => props.onRedo?.()}
-          size="icon-xs"
-        >
-          <RotateCw class="size-3.5" />
-        </IconAction>
+        <MessageAction label={t(() => m.assistant_redo_answer())} onClick={() => props.onRedo?.()}>
+          <RotateCw />
+        </MessageAction>
       </Show>
-    </div>
+    </MessageFooter>
   );
 }
 
@@ -395,7 +508,7 @@ export function AssistantPanel(props: {
     (thread.checking() ||
       latestMessage() === undefined ||
       latestMessage()?.role !== "assistant" ||
-      latestMessage()?.text === "");
+      (latestMessage()?.text === "" && (latestMessage()?.steps ?? []).length === 0));
 
   // `document.activeElement` vira `body` tanto quando o controle focado do
   // painel desabilita quanto quando a pessoa clica no texto da página. O último
@@ -686,35 +799,47 @@ export function AssistantPanel(props: {
             >
               <MessageScrollerContent class="gap-3 p-4">
                 <Show when={thread.messages().length === 0}>
-                  <div class="flex flex-col gap-3 py-2">
-                    <p class="text-sm text-muted-foreground">{t(() => m.assistant_empty())}</p>
-                    <div class="flex flex-wrap gap-2">
-                      <Show when={props.scope}>
+                  <Empty class="px-0">
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <Brain />
+                      </EmptyMedia>
+                      <EmptyTitle>{t(() => m.assistant_empty())}</EmptyTitle>
+                    </EmptyHeader>
+                    <EmptyContent class="max-w-none">
+                      {/* O respiro em volta guarda o anel de foco, que a rolagem cortaria;
+                          o `scroll-px` tira a pergunta focada de baixo do esmaecido. */}
+                      <div
+                        class="flex max-w-full gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain p-1 scroll-px-10 scrollbar-none scroll-fade-x"
+                        data-testid="assistant-suggestions"
+                      >
+                        <Show when={props.scope}>
+                          <ReadyQuestion
+                            disabled={!canAct()}
+                            onSelect={() => askQuestion(t(() => m.assistant_question_project()))}
+                            text={t(() => m.assistant_question_project())}
+                          />
+                        </Show>
                         <ReadyQuestion
                           disabled={!canAct()}
-                          onSelect={() => askQuestion(t(() => m.assistant_question_project()))}
-                          text={t(() => m.assistant_question_project())}
+                          onSelect={() => askQuestion(t(() => m.assistant_question_recent()))}
+                          text={t(() => m.assistant_question_recent())}
                         />
-                      </Show>
-                      <ReadyQuestion
-                        disabled={!canAct()}
-                        onSelect={() => askQuestion(t(() => m.assistant_question_recent()))}
-                        text={t(() => m.assistant_question_recent())}
-                      />
-                      <ReadyQuestion
-                        disabled={!canAct()}
-                        onSelect={() => askQuestion(t(() => m.assistant_question_decisions()))}
-                        text={t(() => m.assistant_question_decisions())}
-                      />
-                      <Show when={props.scope}>
                         <ReadyQuestion
                           disabled={!canAct()}
-                          onSelect={() => askQuestion(t(() => m.assistant_question_resume()))}
-                          text={t(() => m.assistant_question_resume())}
+                          onSelect={() => askQuestion(t(() => m.assistant_question_decisions()))}
+                          text={t(() => m.assistant_question_decisions())}
                         />
-                      </Show>
-                    </div>
-                  </div>
+                        <Show when={props.scope}>
+                          <ReadyQuestion
+                            disabled={!canAct()}
+                            onSelect={() => askQuestion(t(() => m.assistant_question_resume()))}
+                            text={t(() => m.assistant_question_resume())}
+                          />
+                        </Show>
+                      </div>
+                    </EmptyContent>
+                  </Empty>
                 </Show>
 
                 <For each={thread.messages()} keyed={(message) => message.id}>
@@ -727,6 +852,8 @@ export function AssistantPanel(props: {
                       const all = thread.messages();
                       return all.length - all.findIndex((item) => item.id === message().id);
                     };
+                    const answering = () =>
+                      fromEnd() === 1 && thread.streaming() && !thread.checking();
                     // A última pergunta pode ter ou não resposta depois dela.
                     const lastQuestion = () =>
                       own() && (fromEnd() === 1 || (fromEnd() === 2 && latestMessage()?.role === "assistant"));
@@ -750,11 +877,7 @@ export function AssistantPanel(props: {
                                 usam a largura toda, e o balão também, com tabela ou código. */}
                             <div class="flex w-full min-w-0 flex-col gap-2.5">
                                 <Show when={(message().steps ?? []).length > 0}>
-                                  <div class="flex flex-col gap-0.5">
-                                    <For each={message().steps ?? []}>
-                                      {(step) => <StepTrace step={step} />}
-                                    </For>
-                                  </div>
+                                  <StepsTrace running={answering() && message().text.trim() === ""} steps={message().steps ?? []} />
                                 </Show>
                                 <For each={message().proposals ?? []} keyed={(proposal) => proposal.id}>
                                   {(proposal) => (
@@ -777,16 +900,20 @@ export function AssistantPanel(props: {
                                 </Show>
                                 <Show when={message().error}>
                                   {(text) => (
-                                    <p class="text-sm text-destructive" role="alert">
-                                      {text()}
-                                    </p>
+                                    <Trace role="alert">
+                                      <TraceLine class="items-start" status="error">
+                                        <TraceIcon class="mt-0.5">
+                                          <AlertTriangle />
+                                        </TraceIcon>
+                                        <TraceTitle class="text-clip wrap-anywhere">{text()}</TraceTitle>
+                                      </TraceLine>
+                                    </Trace>
                                   )}
                                 </Show>
                             </div>
                           </Show>
                           <Show when={fromEnd() > 1 || !thread.streaming() || thread.checking()}>
                             <MessageActions
-                              align={own() ? "end" : "start"}
                               latest={lastQuestion() || fromEnd() === 1}
                               onEdit={lastQuestion() && canAct() ? () => edit(message().text) : undefined}
                               onRedo={redoable() && canAct() ? () => void thread.redo() : undefined}
@@ -800,9 +927,14 @@ export function AssistantPanel(props: {
                 </For>
 
                 <Show when={thinking()}>
-                  <p class="shimmer text-sm text-muted-foreground">
-                    {t(() => m.assistant_thinking())}
-                  </p>
+                  <Trace data-testid="assistant-thinking">
+                    <TraceLine status="running">
+                      <TraceIcon>
+                        <Brain />
+                      </TraceIcon>
+                      <TraceTitle>{t(() => m.assistant_thinking())}</TraceTitle>
+                    </TraceLine>
+                  </Trace>
                 </Show>
               </MessageScrollerContent>
             </MessageScrollerViewport>
