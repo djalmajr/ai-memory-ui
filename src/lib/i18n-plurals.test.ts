@@ -77,9 +77,6 @@ describe("plurais: catálogos nos três idiomas", () => {
     expect(m.overview_sub_version({ count: 1 }, { locale: "pt-BR" })).toBe("1 versão no histórico");
     expect(m.overview_activity_read_one({ count: 1 }, { locale: "pt-BR" })).toBe("1 leitura");
     expect(m.overview_activity_write_one({ count: 1 }, { locale: "pt-BR" })).toBe("1 escrita");
-    expect(m.overview_attention_row_one({ count: 1 }, { locale: "en" })).toBe(
-      "1 pending write awaiting review",
-    );
     expect(m.sessions_elided_one({ n: 1 }, { locale: "pt-BR" })).toBe(
       "1 linha desta sessão está em outro escopo.",
     );

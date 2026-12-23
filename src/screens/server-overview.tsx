@@ -1,9 +1,10 @@
 import { useQuery } from "~/lib/query";
 import { Link } from "@tanstack/solid-router";
-import { For, Match, Show, Switch } from "solid-js";
+import { For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 
 import { Button } from "~/components/ui/button";
+import { DataGrid } from "~/components/data-grid";
 import { Tooltip } from "~/components/tooltip";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -20,7 +21,7 @@ import type {
   ProviderHealthSnapshot,
   StatusReport,
 } from "~/lib/admin-types";
-import { ATTENTION_KEY, loadAttention, type AttentionRow } from "~/lib/attention";
+import { ATTENTION_KEY, loadAttention, PENDING_LIMIT, type AttentionRow } from "~/lib/attention";
 import { isAdminTier, tier, type Tier } from "~/lib/auth";
 import { formatRelative, fromUnixSeconds } from "~/lib/datetime";
 import { engineErrorText } from "~/lib/engine-errors";
@@ -168,43 +169,80 @@ function QueryBlock(props: {
   );
 }
 
-type FailedRow = Extract<AttentionRow, { kind: "failed" }>;
-type PendingRow = Extract<AttentionRow, { kind: "pending" }>;
-
-/** Linha de falha: sem "Revisar" (não há fila) e tom de erro
- *  (`bg-destructive`/`text-destructive`), não o de aviso. */
-function FailedAttentionRow(props: { row: FailedRow }) {
-  return (
-    <div class="flex items-center gap-2.5 border-hairline px-3.5 py-2.5 not-last:border-b">
-      <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-destructive" />
-      <span class="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span class="truncate text-sm">
-          {t(() => m.overview_attention_row_failed({ project: props.row.project, workspace: props.row.workspace }))}
-        </span>
-        <span class="truncate text-xs text-destructive">{errorText(props.row.error)}</span>
-      </span>
-    </div>
-  );
+/** Falhas primeiro, depois as filas maiores. */
+function byUrgency(rows: readonly AttentionRow[]): AttentionRow[] {
+  return [...rows].sort((a, b) => pendingOf(b) - pendingOf(a));
 }
 
-function PendingAttentionRow(props: { row: PendingRow }) {
+function pendingOf(row: AttentionRow): number {
+  return row.kind === "failed" ? Number.MAX_SAFE_INTEGER : row.pending;
+}
+
+function pendingText(row: AttentionRow): string {
+  if (row.kind === "failed") return "—";
+  return row.pending >= PENDING_LIMIT ? `${PENDING_LIMIT}+` : String(row.pending);
+}
+
+function AttentionTable(props: { rows: readonly AttentionRow[] }) {
   return (
-    <div class="flex items-center gap-2.5 border-hairline px-3.5 py-2.5 not-last:border-b">
-      <span aria-hidden="true" class="size-2 shrink-0 rounded-full bg-warning" />
-      <span class="min-w-0 flex-1 truncate text-sm">
-        {t(() => (props.row.pending === 1 ? m.overview_attention_row_one({ count: props.row.pending }) : m.overview_attention_row({ count: props.row.pending })))}
-      </span>
-      <span class="shrink-0 text-xs text-muted-foreground">
-        {props.row.workspace}/{props.row.project}
-      </span>
-      <Link
-        class="shrink-0 text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-        to="/s/$workspace/$project/pending"
-        params={{ project: props.row.project, workspace: props.row.workspace }}
-      >
-        {t(() => m.overview_attention_review())}
-      </Link>
-    </div>
+    <DataGrid
+      columns={[
+        {
+          id: "project",
+          label: t(() => m.workspaces_col_project()),
+          class: "w-[60%]",
+          search: (row) => `${row.workspace}/${row.project}`,
+          sortValue: (row) => `${row.workspace}/${row.project}`,
+          cell: (row) => (
+            <Show
+              fallback={
+                <span class="block truncate">
+                  {row.workspace}/{row.project}
+                </span>
+              }
+              when={row.kind === "failed" ? row : null}
+            >
+              {(failed) => (
+                <span class="flex min-w-0 flex-col gap-0.5">
+                  <span class="truncate">
+                    {t(() => m.overview_attention_row_failed({ project: failed().project, workspace: failed().workspace }))}
+                  </span>
+                  <span class="truncate text-xs text-destructive">{errorText(failed().error)}</span>
+                </span>
+              )}
+            </Show>
+          ),
+        },
+        {
+          id: "pending",
+          label: t(() => m.overview_attention_col_pending()),
+          class: "w-48 text-center tabular-nums",
+          sortValue: pendingOf,
+          cell: pendingText,
+        },
+        {
+          id: "review",
+          label: t(() => m.table_actions()),
+          class: "w-28 text-center",
+          cell: (row) => (
+            <Show when={row.kind === "pending"}>
+              <Link
+                class="font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                to="/s/$workspace/$project/pending"
+                params={{ project: row.project, workspace: row.workspace }}
+              >
+                {t(() => m.overview_attention_review())}
+              </Link>
+            </Show>
+          ),
+        },
+      ]}
+      empty={t(() => m.overview_attention_empty())}
+      emptyFiltered={t(() => m.table_no_results())}
+      items={byUrgency(props.rows)}
+      persistKey="overview-attention"
+      tableClass="table-fixed"
+    />
   );
 }
 
@@ -322,7 +360,7 @@ function AdminOverviewScreen() {
         </QueryBlock>
       </section>
 
-      <section class="flex flex-col gap-1.5">
+      <section class="flex flex-auto flex-col gap-1.5">
         <h2 class="text-sm font-semibold">{t(() => m.overview_attention())}</h2>
         <QueryBlock
           empty={(attentionQ.data?.length ?? 0) === 0}
@@ -333,24 +371,7 @@ function AdminOverviewScreen() {
           onRetry={() => void attentionQ.refetch()}
           pending={<AttentionSkeleton />}
         >
-          <div class="flex flex-col rounded-lg border border-hairline">
-            {/* F1: toda leitura de campo da linha vive em escopo reativo — o
-                `when` do `<Match>` e o JSX dos componentes de linha; ler
-                `row.kind`/`row.pending` no corpo do callback (untracked)
-                congela a linha no refetch (`STRICT_READ_UNTRACKED`). */}
-            <For each={attentionQ.data}>
-              {(row) => (
-                <Switch>
-                  <Match when={row.kind === "failed"}>
-                    <FailedAttentionRow row={row as FailedRow} />
-                  </Match>
-                  <Match when={row.kind === "pending"}>
-                    <PendingAttentionRow row={row as PendingRow} />
-                  </Match>
-                </Switch>
-              )}
-            </For>
-          </div>
+          <AttentionTable rows={attentionQ.data ?? []} />
         </QueryBlock>
       </section>
 

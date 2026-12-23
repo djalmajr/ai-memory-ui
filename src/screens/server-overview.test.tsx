@@ -16,6 +16,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const AMBIGUOUS = "project 'beta' is ambiguous in workspace 'default': two projects share the name";
 
+// A área de rolagem da tabela observa o próprio tamanho, e o jsdom não tem isso.
+vi.stubGlobal(
+  "ResizeObserver",
+  class {
+    disconnect() {}
+    observe() {}
+    unobserve() {}
+  },
+);
+
 const h = vi.hoisted(() => ({
   /** Resposta de `/admin/pending-writes` por `workspace/project`. */
   writes: new Map<string, { error?: unknown; pending?: unknown[] }>(),
@@ -109,23 +119,20 @@ function attentionSection(): HTMLElement {
   return section!;
 }
 
-/** Linhas do quadro: divs cujos filhos diretos incluem o ponto de estado. */
-function attentionRows(section: HTMLElement): HTMLElement[] {
-  return Array.from(section.querySelectorAll("div")).filter((element) =>
-    element.querySelector(":scope > span[aria-hidden]"),
-  );
+/** Linhas da tabela, na ordem da tela. */
+function attentionRows(section: HTMLElement): HTMLTableRowElement[] {
+  return Array.from(section.querySelectorAll<HTMLTableRowElement>("tbody tr"));
 }
 
-function rowByText(section: HTMLElement, needle: string): HTMLElement {
+function rowByText(section: HTMLElement, needle: string): HTMLTableRowElement {
   const row = attentionRows(section).find((element) => element.textContent?.includes(needle));
   expect(row, `linha com ${needle}`).toBeTruthy();
   return row!;
 }
 
-function dotOf(row: HTMLElement): HTMLElement {
-  const dot = row.querySelector<HTMLElement>(":scope > span[aria-hidden]");
-  expect(dot, "ponto da linha").toBeTruthy();
-  return dot!;
+/** O número da coluna "Propostas pendentes". */
+function countOf(section: HTMLElement, needle: string): string | undefined {
+  return rowByText(section, needle).cells[1]?.textContent?.trim();
 }
 
 afterEach(() => {
@@ -149,7 +156,7 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
 
     // A: linha de pendência continua no quadro, com o link de revisão.
     expect(body).toContain("default/alpha");
-    expect(body).toContain("aguardando revisão");
+    expect(countOf(section, "default/alpha")).toBe("2");
     const review = Array.from(section.querySelectorAll("a")).filter(
       (anchor) => anchor.textContent?.trim() === "Revisar",
     );
@@ -161,8 +168,9 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     expect(body).toContain(AMBIGUOUS);
     const failedRow = rowByText(section, "default/beta");
     expect(failedRow.querySelector("a"), "linha de falha sem link Revisar").toBeNull();
-    // Tom de erro (não o de aviso): ponto e mensagem destrutivos.
-    expect(dotOf(failedRow).classList.contains("bg-destructive")).toBe(true);
+    expect(countOf(section, "default/beta"), "sem número inventado").toBe("—");
+    // A falha vem antes das filas.
+    expect(attentionRows(section)[0]).toBe(failedRow);
     expect(
       Array.from(failedRow.querySelectorAll("span")).some((element) => element.classList.contains("text-destructive")),
       "mensagem em text-destructive",
@@ -173,9 +181,6 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
 
     // O quadro não cai no estado vazio.
     expect(body).not.toContain("Nenhuma proposta pendente.");
-
-    // Controle de tom: a linha de pendência segue com o ponto de aviso.
-    expect(dotOf(rowByText(section, "default/alpha")).classList.contains("bg-warning")).toBe(true);
   });
 
   it("401 derruba o bloco inteiro: estado de erro, sem linhas nem Revisar", async () => {
@@ -239,7 +244,7 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     const data = h.client.getQueryData<Array<{ kind: string }>>(["admin", "attention"]);
     expect(data?.[0]?.kind).toBe("failed");
     expect(section.textContent).toContain("Não foi possível consultar as propostas de default/alpha");
-    expect(section.textContent).not.toContain("aguardando revisão");
+    expect(countOf(section, "default/alpha")).toBe("—");
     expect(section.querySelector("a"), "sem link Revisar após virar falha").toBeNull();
   });
 
@@ -254,7 +259,7 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     for (let i = 0; i < 6; i += 1) await tick();
     const data = h.client.getQueryData<Array<{ kind: string }>>(["admin", "attention"]);
     expect(data?.[0]?.kind).toBe("pending");
-    expect(section.textContent).toContain("2 pending writes aguardando revisão");
+    expect(countOf(section, "default/alpha")).toBe("2");
     expect(section.textContent).not.toContain("Não foi possível consultar");
     expect(section.querySelector("a"), "link Revisar volta").not.toBeNull();
   });
@@ -264,12 +269,30 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     h.writes.set("default/alpha", { pending: [{ id: "1" }] });
     await mount();
     const section = attentionSection();
-    expect(section.textContent).toContain("1 pending write aguardando revisão");
+    expect(countOf(section, "default/alpha")).toBe("1");
     h.writes.set("default/alpha", { pending: [{ id: "1" }, { id: "2" }] });
     await h.client.refetchQueries({ queryKey: ["admin", "attention"] });
     for (let i = 0; i < 6; i += 1) await tick();
-    expect(section.textContent).toContain("2 pending writes aguardando revisão");
-    expect(section.textContent).not.toContain("1 pending write aguardando");
+    expect(countOf(section, "default/alpha")).toBe("2");
+  });
+
+  it("é a tabela padrão: filas maiores primeiro, e no limite da consulta o número é 200+", async () => {
+    switchLocale("pt-BR");
+    const queue = (size: number) => ({
+      pending: Array.from({ length: size }, (_, index) => ({ id: String(index) })),
+    });
+    h.writes.set("default/alpha", queue(3));
+    h.writes.set("default/beta", queue(200));
+    h.writes.set("default/gamma", queue(199));
+    await mount();
+    const section = attentionSection();
+    expect(section.querySelector("thead")?.textContent).toContain("Propostas pendentes");
+    expect(attentionRows(section).map((row) => [row.cells[0].textContent, row.cells[1].textContent])).toEqual([
+      ["default/beta", "200+"],
+      ["default/gamma", "199"],
+      ["default/alpha", "3"],
+    ]);
+    expect(rowByText(section, "default/beta").querySelector("a")?.textContent).toBe("Revisar");
   });
 });
 
