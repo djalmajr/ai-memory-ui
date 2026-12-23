@@ -499,7 +499,7 @@ describe("assistant-panel: streaming da resposta", () => {
     const body = JSON.parse(h.turnCalls[1]?.init?.body as string);
     expect(body.scope).toEqual(SCOPE);
     expect(body.messages.at(-1).text).toMatch(
-      /: confirmed by the user, but it failed\n\nThe previous page proposal conflicted\. Please propose an updated version\.$/,
+      /: confirmed by the user, but it failed\n\nThe page changed before I confirmed your proposal for notes\/x\.md: “criar” Read the page again/,
     );
   });
 

@@ -63,6 +63,28 @@ function rawText(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
+/** Um acréscimo do patch: onde entra e o texto. Formato que a tela não conhece
+ * fica como veio. */
+function describeEdit(edit: unknown): { where: string; text: string } {
+  if (typeof edit === "object" && edit !== null) {
+    const { anchor, content, op, target } = edit as Record<string, unknown>;
+    if (typeof content === "string") {
+      const text = content.trim();
+      const section = typeof anchor === "string" ? anchor.replace(/^#+\s*/, "") : "";
+      if (op === "add_section") {
+        return { text, where: t(() => m.assistant_proposal_edit_new_section({ section })) };
+      }
+      if (op === "append" && section !== "") {
+        return { text, where: t(() => m.assistant_proposal_edit_section({ section })) };
+      }
+      if (op === "append" && target === "end_of_page") {
+        return { text, where: t(() => m.assistant_proposal_edit_end()) };
+      }
+    }
+  }
+  return { text: rawText(edit), where: t(() => m.assistant_proposal_patch()) };
+}
+
 function failureFrom(error: unknown): ProposalFailure {
   if (error instanceof ApiError) {
     const withDetails = error as ApiError & { code?: string; detail?: string };
@@ -329,12 +351,8 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
                 <For each={edits()}>
                   {(edit) => (
                     <div class="rounded-md bg-muted p-2">
-                      <span class="text-xs text-muted-foreground">
-                        {typeof edit === "object" && edit !== null && "op" in edit
-                          ? String(edit.op)
-                          : t(() => m.assistant_proposal_patch())}
-                      </span>
-                      <pre class="mt-1 whitespace-pre-wrap font-mono text-xs">{rawText(edit)}</pre>
+                      <span class="text-xs text-muted-foreground">{describeEdit(edit).where}</span>
+                      <pre class="mt-1 whitespace-pre-wrap font-mono text-xs">{describeEdit(edit).text}</pre>
                     </div>
                   )}
                 </For>

@@ -13,6 +13,7 @@ import { For, Match, Show, Switch, createEffect, createSignal, onCleanup, onSett
 
 import {
   AlertTriangle,
+  Ban,
   ArrowUpRight,
   BookOpen,
   Brain,
@@ -212,6 +213,15 @@ function StepsTrace(props: { running: boolean; steps: AssistantStep[] }) {
  * no próprio sistema, ao lado do painel, e não em outra aba.
  */
 function SourcesTrace(props: { citations: AssistantCitation[] }) {
+  // Título igual em duas fontes não diz qual é qual: aí o caminho vai junto, e
+  // o projeto também quando o caminho se repete entre projetos.
+  const label = (citation: AssistantCitation) => {
+    const name = (one: AssistantCitation) => one.title || one.path;
+    const same = props.citations.filter((one) => name(one) === name(citation));
+    if (same.length < 2) return name(citation);
+    const samePath = same.filter((one) => one.path === citation.path).length > 1;
+    return `${name(citation)} · ${samePath ? `${citation.project}/` : ""}${citation.path}`;
+  };
   return (
     <Trace>
       <TraceCollapsible>
@@ -236,7 +246,7 @@ function SourcesTrace(props: { citations: AssistantCitation[] }) {
                   to="/s/$workspace/$project/pages/$"
                 >
                   <TraceLine>
-                    <TraceTitle>{citation.title || citation.path}</TraceTitle>
+                    <TraceTitle>{label(citation)}</TraceTitle>
                     <TraceIcon>
                       <ArrowUpRight />
                     </TraceIcon>
@@ -647,7 +657,8 @@ export function AssistantPanel(props: {
       text: latestMessage()?.text ?? "",
     }),
     ({ active, id, streaming, text }) => {
-      if (streaming) setAnnouncement("");
+      // Limpar a conversa também apaga o que o leitor de tela ainda guarda.
+      if (streaming || id === undefined) setAnnouncement("");
       // Conferência de sessão que falha não tem resposta nova a anunciar.
       // Refazer que não deu em nada traz de volta a resposta já anunciada.
       else if (replying !== undefined && replying === id) setAnnouncement(plainText(text));
@@ -657,9 +668,11 @@ export function AssistantPanel(props: {
 
   // A proposta em conflito é pedida pelo painel, no projeto da pergunta dela; o
   // cartão só executa as três rotas de páginas na confirmação.
-  const askAgain = (scope: TurnScope | null) => {
+  const askAgain = (proposal: { path?: string; summary: string }, scope: TurnScope | null) => {
     thread.stop();
-    thread.send(t(() => m.assistant_proposal_ask_again_prompt()), scope);
+    // Com vários cartões na conversa, "a anterior" não diz qual refazer.
+    const { path = "", summary } = proposal;
+    thread.send(t(() => m.assistant_proposal_ask_again_prompt({ path, summary })), scope);
   };
 
   const submit = () => {
@@ -907,7 +920,7 @@ export function AssistantPanel(props: {
                                     <AssistantProposal
                                       proposal={proposal()}
                                       scope={asked()}
-                                      onAskAgain={() => askAgain(asked())}
+                                      onAskAgain={() => askAgain(proposal(), asked())}
                                     />
                                   )}
                                 </For>
@@ -920,6 +933,16 @@ export function AssistantPanel(props: {
                                 </Show>
                                 <Show when={citationCount() > 0}>
                                   <SourcesTrace citations={citations()} />
+                                </Show>
+                                <Show when={message().stopped}>
+                                  <Trace>
+                                    <TraceLine>
+                                      <TraceIcon>
+                                        <Ban />
+                                      </TraceIcon>
+                                      <TraceTitle>{t(() => m.assistant_stopped())}</TraceTitle>
+                                    </TraceLine>
+                                  </Trace>
                                 </Show>
                                 <Show when={message().error}>
                                   {(text) => (

@@ -79,6 +79,8 @@ export interface ThreadMessage {
   error?: string | null;
   /** O código que o engine mandou com o erro; a tela traduz os conhecidos. */
   errorCode?: string;
+  /** A pessoa parou esta resposta: o que está aqui pode estar pela metade. */
+  stopped?: boolean;
 }
 
 const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
@@ -548,6 +550,10 @@ async function checkIdentityAndSend(
 /** "Parar": aborta a leitura (a resposta parcial fica na tela). Sem texto ainda,
  * a resposta que estava sendo refeita volta. */
 export function stopAssistant(): void {
+  // Também é chamado sem turno em curso, por quem vai perguntar de novo.
+  if (turnActive && latestMessages.at(-1)?.role === "assistant") {
+    replaceLast((message) => ({ ...message, stopped: true }));
+  }
   settleRedo(true);
   endTurn(controller);
   setStreaming(false);

@@ -175,6 +175,87 @@ describe("[C1] composer", () => {
   });
 });
 
+describe("a stopped answer says so", () => {
+  const notice = () => messages("assistant").map((one) => one.textContent!.includes("Answer stopped"));
+
+  it("with no text and with part of it, until it is asked for again", async () => {
+    await start(A);
+    await open();
+    await ask("one");
+    net.turns.at(-1)!.push("step", { summary: "looked", tool: "search" });
+    await settle();
+    expect(notice()).toEqual([false]);
+    action("Stop")!.click();
+    await settle();
+    expect(notice()).toEqual([true]);
+    await ask("two");
+    net.turns.at(-1)!.push("delta", { text: "half of the" });
+    await settle();
+    action("Stop")!.click();
+    await settle();
+    expect(panel()!.textContent).toContain("half of the");
+    expect(notice()).toEqual([true, true]);
+    action("Redo answer")!.click();
+    await settle();
+    net.turns.at(-1)!.push("answer", { citations: [], text: "whole" });
+    net.turns.at(-1)!.push("done");
+    await settle();
+    expect(notice()).toEqual([true, false]);
+  });
+
+  it("and an answer that came back from a redo was not the one stopped", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    action("Redo answer")!.click();
+    await settle();
+    action("Stop")!.click();
+    await settle();
+    expect(panel()!.textContent).toContain("the long answer");
+    expect(notice()).toEqual([false]);
+  });
+});
+
+it("clearing the conversation also empties what the screen reader holds", async () => {
+  await start(A);
+  await open();
+  await answered("the box is blue");
+  expect(announced()).toContain("the box is blue");
+  action("Clear conversation")!.click();
+  await settle();
+  expect(announced()).toBe("");
+});
+
+it("two sources with the same title show which page each one is", async () => {
+  await start(A);
+  await open();
+  await ask("hi");
+  const source = (project: string, path: string, title: string) => ({ path, project, title, workspace: "w" });
+  net.turns.at(-1)!.push("answer", {
+    citations: [
+      source("p", "notes/a.md", "Contacts"),
+      source("p", "notes/b.md", "Contacts"),
+      source("q", "notes/b.md", "Contacts"),
+      source("p", "box.md", "Box"),
+    ],
+    text: "done",
+  });
+  net.turns.at(-1)!.push("done");
+  await settle();
+  const list = Array.from(messages("assistant")[0]!.querySelectorAll("button")).find((button) =>
+    button.textContent!.includes("4 sources"),
+  )!;
+  list.click();
+  await settle();
+  const names = Array.from(messages("assistant")[0]!.querySelectorAll("a")).map((link) => link.textContent!.trim());
+  expect(names).toEqual([
+    "Contacts · notes/a.md",
+    "Contacts · p/notes/b.md",
+    "Contacts · q/notes/b.md",
+    "Box",
+  ]);
+});
+
 describe("[C2] messages", () => {
   it("the person's bubble is primary, the answer's is muted, and cards stay outside it", async () => {
     await start(A);

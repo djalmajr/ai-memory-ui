@@ -96,6 +96,8 @@ function proposal(action: ProposalAction = "write_page", id = `proposal-${action
         edits: [
           { op: "append", target: "end_of_page", content: "appended text" },
           { op: "add_section", anchor: "## New section", content: "section body" },
+          { op: "append", target: "section", anchor: "Scope", content: "\n\nscope text\n" },
+          { op: "future_op", content: "kept raw" },
         ],
       },
     };
@@ -156,14 +158,20 @@ describe("assistant proposal cards", () => {
     expect(mounted.host.textContent).toContain("Create page");
   });
 
-  it("patch preview shows append and add_section edits and the page link", async () => {
+  it("patch preview says where each text goes, in words, and links the page", async () => {
     const mounted = mount(proposal("patch_page"));
     await settle();
     const preview = await openPreview(mounted.host);
-    expect(preview.textContent).toContain("append");
-    expect(preview.textContent).toContain("appended text");
-    expect(preview.textContent).toContain("add_section");
-    expect(preview.textContent).toContain("section body");
+    const texts = Array.from(preview.querySelectorAll("pre")).map((pre) => [
+      pre.previousElementSibling!.textContent,
+      pre.textContent,
+    ]);
+    expect(texts).toEqual([
+      ["At the end of the page", "appended text"],
+      ["New section “New section”", "section body"],
+      ["In the section “Scope”", "scope text"],
+      ["Append to page", '{"op":"future_op","content":"kept raw"}'],
+    ]);
     const link = mounted.host.querySelector('a[data-to="/s/$workspace/$project/pages/$"]');
     expect(JSON.parse(link?.getAttribute("data-params") ?? "{}")).toEqual({
       _splat: "notes/x.md",
