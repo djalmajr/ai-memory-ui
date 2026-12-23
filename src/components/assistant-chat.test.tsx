@@ -1678,6 +1678,28 @@ describe("editing a question in place", () => {
     expect(field()!.value, "the cancelled text is gone").toBe("first");
   });
 
+  // O jsdom aceita foco em elemento invisível, e o e2e roda sem animações: nenhum
+  // dos dois vê o navegador recusar o foco no meio de uma transição.
+  it("with versions, the icons keep their place while editing and turn visible at once after it", async () => {
+    await twoPairs();
+    await edit(0);
+    type("first, better");
+    key(field()!, "Enter");
+    await settle();
+    await finish("one, better");
+    const icons = () => messages("user")[0]!.querySelector('[data-testid="assistant-message-actions"]')!;
+    await edit(0);
+    expect(icons().classList).toContain("invisible");
+    key(field()!, "Escape");
+    await settle(3);
+    expect(icons().classList).not.toContain("invisible");
+    expect(document.activeElement).toBe(action("Edit question", messages("user")[0]));
+    for (const button of icons().querySelectorAll("button")) {
+      expect(button.classList).toContain("transition-colors");
+      expect(button.classList).not.toContain("transition-all");
+    }
+  });
+
   it("Escape in the field does not close the sheet", async () => {
     installViewport(390);
     await start(A);

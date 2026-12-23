@@ -388,6 +388,9 @@ function MessageAction(props: {
           <Button
             {...part}
             aria-label={props.label}
+            // Só cores: a transição de tudo levaria junto a visibilidade, e o lápis
+            // ainda estaria invisível, sem aceitar foco, ao cancelar uma edição.
+            class="transition-colors"
             data-action={props.name}
             disabled={props.disabled}
             focusableWhenDisabled
