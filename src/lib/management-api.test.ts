@@ -175,6 +175,21 @@ describe("isManagementRouteMissing (recurso desligado)", () => {
     expect(isManagementRouteMissing(new ApiError(405, "Method Not Allowed"))).toBe(true);
   });
 
+  // Na raiz do domínio, o engine responde a rota desligada com a página da SPA.
+  it("200 com a página do site conta como desligado, e não como JSON inválido", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response("<!doctype html><html></html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        }),
+      ),
+    );
+    const error = await myProjects().catch((caught: unknown) => caught);
+    expect(isManagementRouteMissing(error)).toBe(true);
+  });
+
   it("404 com error de escopo NÃO conta como desligado (vira erro comum)", () => {
     expect(isManagementRouteMissing(new ApiError(404, "project not found"))).toBe(false);
     expect(isManagementRouteMissing(new ApiError(404, "session not found"))).toBe(false);
