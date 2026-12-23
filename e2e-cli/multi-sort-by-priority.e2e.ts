@@ -47,9 +47,9 @@ describe("multi-sort-by-priority", () => {
     await expect(browser.locator("[data-sort-row]")).toHaveCount(2);
 
     // Passos 3-4: critérios viram (Papel, Usuário).
-    await dialog.getByRole("button", "Usuário").tap();
+    await dialog.getByRole("combobox", "Usuário").tap();
     await screen.getByRole("option", "Papel").tap();
-    await dialog.getByRole("button", "Nome").tap();
+    await dialog.getByRole("combobox", "Nome").tap();
     await screen.getByRole("option", "Usuário").tap();
 
     // Passo 5: (Papel asc, Usuário asc) → root primeiro; papéis "user"

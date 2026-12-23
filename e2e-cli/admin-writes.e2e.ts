@@ -81,7 +81,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
       // Reset de senha: menu Ações → Resetar senha → o diálogo exige digitar
       // o nome → a senha temporária aparece uma única vez no diálogo de segredo.
       await row.getByRole("button", "Ações").tap();
-      await screen.getByRole("button", "Resetar senha").tap();
+      await screen.getByRole("menuitem", "Resetar senha").tap();
       const confirm = screen.getByRole("dialog");
       await expect(confirm).toContainText("senha temporária");
       await confirm.getByLabel(`Digite ${username} para confirmar`).fill(username);
@@ -126,7 +126,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
       // Desabilitar: o diálogo exige digitar o nome; a linha vira
       // "Desabilitado" sem recarregar a página.
       await row.getByRole("button", "Ações").tap();
-      await screen.getByRole("button", "Desabilitar").tap();
+      await screen.getByRole("menuitem", "Desabilitar").tap();
       const disableDialog = screen.getByRole("dialog");
       await expect(disableDialog).toContainText("não poderá mais fazer login");
       await disableDialog.getByLabel(`Digite ${username} para confirmar`).fill(username);
@@ -137,7 +137,7 @@ describe("users-create-reset-disable", { session: "root" }, () => {
       // Reabilitar: sem diálogo, direto; a linha volta ao estado da conta
       // nova (senha temporária nunca trocada).
       await row.getByRole("button", "Ações").tap();
-      await screen.getByRole("button", "Habilitar").tap();
+      await screen.getByRole("menuitem", "Habilitar").tap();
       await expect(row).toContainText("Troca de senha pendente");
       await expect(screen.getByRole("alert")).toHaveCount(0);
     } finally {
@@ -333,7 +333,7 @@ describe("server-ops-actions", { session: "root" }, () => {
     // Export OKF: escolhe o projeto semeado no seletor (o botão habilita só
     // com projeto escolhido) → Executar → o navegador baixa o bundle.
     const exportCard = browser.locator('section:has(h2:text-is("Exportar OKF"))');
-    await exportCard.getByRole("button", "Projeto").tap();
+    await exportCard.getByRole("combobox", "Projeto").tap();
     await screen
       .getByRole("option", `${seeded.workspace} / ${seeded.project}`)
       .tap();
