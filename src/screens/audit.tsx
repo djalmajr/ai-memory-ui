@@ -124,19 +124,19 @@ export function AuditScreen() {
       screen={t(() => m.nav_audit())}
       description={<span>{t(() => m.audit_subtitle())}</span>}
     >
-      <Tabs defaultValue="contamination">
+      <Tabs class="flex-auto" defaultValue="contamination">
         <TabsList>
           <TabsTrigger value="contamination">{t(() => m.audit_contamination_title())}</TabsTrigger>
           <TabsTrigger value="reports">{t(() => m.audit_reports_title())}</TabsTrigger>
           <TabsTrigger value="log">{t(() => m.audit_log_title())}</TabsTrigger>
         </TabsList>
-        <TabsContent keepMounted value="contamination">
+        <TabsContent keepMounted class="flex flex-col" value="contamination">
           <ContaminationBlock />
         </TabsContent>
-        <TabsContent keepMounted value="reports">
+        <TabsContent keepMounted class="flex flex-col" value="reports">
           <ReportsBlock />
         </TabsContent>
-        <TabsContent keepMounted value="log">
+        <TabsContent keepMounted class="flex flex-col" value="log">
           <AuditLogBlock />
         </TabsContent>
       </Tabs>
@@ -209,7 +209,7 @@ function ContaminationBlock() {
   const findings = () => (q.data ?? heldForScope())?.findings ?? [];
 
   return (
-    <section class="flex flex-col gap-4">
+    <section class="flex flex-auto flex-col gap-4">
       <Show
         when={!(q.isPending && q.data === undefined && heldForScope() === undefined)}
         fallback={<LoadingBlock />}
@@ -241,6 +241,7 @@ function ContaminationBlock() {
             emptyFiltered={t(() => m.table_no_results())}
             items={findings()}
             persistKey="audit-contamination"
+            scrollKey={heldKey()}
             columns={[
               { id: "check", label: t(() => m.audit_col_check()), class: "w-[140px]", search: (row) => `${row.check} ${row.entity_id}`, sortValue: (row) => row.check, cell: (row) => row.check },
               { id: "confidence", label: t(() => m.audit_col_confidence()), class: "w-[110px]", filter: { label: t(() => m.audit_col_confidence()), value: (row) => row.confidence }, sortValue: (row) => row.confidence, cell: (row) => row.confidence },
@@ -265,6 +266,8 @@ function ReportsBlock() {
   const [lintPending, setLintPending] = createSignal(false);
   const [lintError, setLintError] = createSignal<string | null>(null);
   const [lintReport, setLintReport] = createSignal<LintReport | null>(null);
+  // O relatório do lint não diz de que projeto é; o campo pode já ter mudado.
+  const [lintScope, setLintScope] = createSignal("");
 
   const [curatorPending, setCuratorPending] = createSignal(false);
   const [curatorError, setCuratorError] = createSignal<string | null>(null);
@@ -282,7 +285,10 @@ function ReportsBlock() {
     setLintPending(true);
     setLintError(null);
     try {
-      setLintReport(await adminLint(scope(), { dry_run: true }));
+      const asked = scope();
+      const report = await adminLint(asked, { dry_run: true });
+      setLintScope(`${asked.workspace}/${asked.project}`);
+      setLintReport(report);
     } catch (error) {
       setLintError(failMessage(error));
     } finally {
@@ -313,7 +319,7 @@ function ReportsBlock() {
     }));
 
   return (
-    <section class="flex flex-col gap-4">
+    <section class="flex flex-auto flex-col gap-4">
       <Show when={lintError()}>
         {(message) => <ErrorBlock message={message()} onRetry={() => void runLint()} />}
       </Show>
@@ -333,6 +339,7 @@ function ReportsBlock() {
         empty={lintReport() ? t(() => m.audit_empty_lint()) : t(() => m.audit_empty_reports())}
         persistKey="audit-reports"
         rows={lintRows()}
+        scrollKey={lintScope()}
       />
 
       <Show when={curatorError()}>
@@ -340,7 +347,7 @@ function ReportsBlock() {
       </Show>
       <Show when={curatorReport()}>
         {(report) => (
-          <div class="flex flex-col gap-2">
+          <div class="flex flex-auto flex-col gap-2">
             <p class="text-sm">{report().summary}</p>
             <p class="text-xs text-muted-foreground">
               {formatDateTime(fromRfc3339(report().generated_at))} · {report().workspace}/
@@ -349,6 +356,7 @@ function ReportsBlock() {
             <FindingsTable
               empty={t(() => m.audit_empty_curator())}
               persistKey="audit-curator"
+              scrollKey={`${report().workspace}/${report().project}`}
               rows={report().findings.map((finding) => ({
                 kind: finding.kind,
                 severity: finding.severity,
@@ -481,7 +489,7 @@ function AuditLogBlock() {
   }));
 
   return (
-    <section class="flex flex-col gap-4">
+    <section class="flex flex-auto flex-col gap-4">
       <Show when={!q.isPending} fallback={<LoadingBlock />}>
         <Show
           when={!(q.isError && q.data === undefined)}
@@ -527,6 +535,8 @@ export function FindingsTable(props: {
   beforeSort?: JSX.Element;
   empty: string;
   persistKey?: string;
+  /** Escopo do relatório recebido: o de outro projeto começa do topo. */
+  scrollKey?: string;
   rows: { kind: string; severity: string; message: string; pages: string[]; detail: string | null }[];
 }) {
   return (
@@ -536,6 +546,7 @@ export function FindingsTable(props: {
       emptyFiltered={t(() => m.table_no_results())}
       items={props.rows}
       persistKey={props.persistKey}
+      scrollKey={props.scrollKey}
       columns={[
         { id: "kind", label: t(() => m.audit_col_kind()), class: "w-[120px]", search: (row) => row.message, sortValue: (row) => row.kind, cell: (row) => row.kind },
         { id: "severity", label: t(() => m.audit_col_severity()), class: "w-[110px]", filter: { label: t(() => m.audit_col_severity()), value: (row) => row.severity }, sortValue: (row) => row.severity, cell: (row) => <Badge variant={severityVariant(row.severity)}>{row.severity}</Badge> },

@@ -16,6 +16,10 @@ export interface SeededFile {
   otherSession?: { id: string; cwd: string; prompt: string };
   /** Sessão exclusiva do fixture de handoffs (`scope-handoffs-empty-filter`). */
   handoffSession?: { id: string; cwd: string; prompt: string };
+  /** Projeto restrito que o membro somente leitura (`reader`) lê. */
+  readonlyProject?: string;
+  /** Só com `AIMUI_E2E_ENGINE_BIN`: o stub do modelo e o engine sem provedor. */
+  assistant?: { stubUrl: string; plainUrl: string };
   users: Record<string, { username: string; password: string; apiKey?: string }>;
 }
 
@@ -76,7 +80,7 @@ export function seededCredentials(): SeededFile {
   return JSON.parse(readFileSync(path, "utf8")) as SeededFile;
 }
 
-type CredentialName = "common" | "pwchange" | "firstlogin" | "root";
+type CredentialName = "common" | "pwchange" | "firstlogin" | "root" | "reader";
 
 /** Login manual pela tela (usado onde não há sessão salva utilizável). */
 export async function signIn(
@@ -97,12 +101,12 @@ export async function signIn(
 // Abre o menu do avatar (o botão leva o nome de exibição = usuário semeado).
 export async function openAvatarMenu(screen: Screen, username: RegExp): Promise<void> {
   await screen.getByRole("button", username).tap();
-  await screen.getByRole("button", "Sair").waitFor();
+  await screen.getByRole("menuitem", "Sair").waitFor();
 }
 
 export async function signOutViaAvatar(screen: Screen, username: RegExp): Promise<void> {
   await openAvatarMenu(screen, username);
-  await screen.getByRole("button", "Sair").tap();
+  await screen.getByRole("menuitem", "Sair").tap();
   await expect(screen.getByTestId("login-username")).toBeVisible();
 }
 

@@ -105,7 +105,7 @@ export function isManagementRouteMissing(error: unknown): boolean {
 async function managementFetch(path: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
-  return fetch(`${BASE_PATH}/management/v1${path}`, {
+  const response = await fetch(`${BASE_PATH}/management/v1${path}`, {
     ...init,
     credentials: "include",
     headers: {
@@ -114,6 +114,12 @@ async function managementFetch(path: string, init?: RequestInit): Promise<Respon
       ...init?.headers,
     },
   });
+  // Com a interface na raiz, a rota desligada no engine cai na página da SPA:
+  // 200 com HTML. Para quem chama, é a mesma rota ausente do 404.
+  if (response.ok && response.headers.get("Content-Type")?.includes("text/html")) {
+    return new Response(null, { status: 404, statusText: "Not Found" });
+  }
+  return response;
 }
 
 async function managementError(response: Response): Promise<ApiError> {

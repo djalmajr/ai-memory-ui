@@ -96,6 +96,11 @@ function proposal(action: ProposalAction = "write_page", id = `proposal-${action
         edits: [
           { op: "append", target: "end_of_page", content: "appended text" },
           { op: "add_section", anchor: "## New section", content: "section body" },
+          { op: "append", target: "section", anchor: "Scope", content: "\n\nscope text\n" },
+          { op: "add_section", anchor: "### Deep ##", content: "\n  - nested item\n" },
+          { op: "append", target: "end_of_page", anchor: "  ", content: "last" },
+          { op: "append", target: "section", anchor: "#tag", content: "tagged" },
+          { op: "future_op", content: "kept raw" },
         ],
       },
     };
@@ -132,7 +137,7 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
 async function openPreview(host: HTMLElement): Promise<HTMLElement> {
   buttonByText(host, "Preview")!.click();
   await settle();
-  const panel = host.querySelector<HTMLElement>('[data-slot="collapsible-panel"]');
+  const panel = host.querySelector<HTMLElement>('[data-slot="trace-collapsible-content"]');
   if (!panel) throw new Error("collapsible panel not found");
   return panel;
 }
@@ -156,14 +161,23 @@ describe("assistant proposal cards", () => {
     expect(mounted.host.textContent).toContain("Create page");
   });
 
-  it("patch preview shows append and add_section edits and the page link", async () => {
+  it("patch preview says where each text goes, in words, and links the page", async () => {
     const mounted = mount(proposal("patch_page"));
     await settle();
     const preview = await openPreview(mounted.host);
-    expect(preview.textContent).toContain("append");
-    expect(preview.textContent).toContain("appended text");
-    expect(preview.textContent).toContain("add_section");
-    expect(preview.textContent).toContain("section body");
+    const texts = Array.from(preview.querySelectorAll("pre")).map((pre) => [
+      pre.previousElementSibling!.textContent,
+      pre.textContent,
+    ]);
+    expect(texts).toEqual([
+      ["At the end of the page", "appended text"],
+      ["New section “New section”", "section body"],
+      ["In the section “Scope”", "scope text"],
+      ["New subsection “Deep”", "  - nested item"],
+      ["At the end of the page", "last"],
+      ["In the section “#tag”", "tagged"],
+      ["Append to page", '{"op":"future_op","content":"kept raw"}'],
+    ]);
     const link = mounted.host.querySelector('a[data-to="/s/$workspace/$project/pages/$"]');
     expect(JSON.parse(link?.getAttribute("data-params") ?? "{}")).toEqual({
       _splat: "notes/x.md",
@@ -365,6 +379,83 @@ describe("assistant proposal cards", () => {
     await settle();
     expect(card.getAttribute("data-status")).toBe("done");
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("[3] a pending card is an Item with dismiss, then confirm; deletion confirms in destructive", async () => {
+    const icons = new Set<string>();
+    for (const [action, confirm] of [
+      ["write_page", ["Confirm", "default"]],
+      ["patch_page", ["Confirm", "default"]],
+      ["delete_page", ["Delete", "destructive"]],
+    ] as const) {
+      const { host } = mount(proposal(action, `item-${action}`));
+      await settle();
+      const item = host.querySelector('[data-proposal-id] > [data-slot="item"]')!;
+      icons.add(item.querySelector('[data-slot="item-media"] svg')!.innerHTML);
+      expect(item.querySelector('[data-slot="item-content"] [data-slot="item-title"]')).not.toBeNull();
+      expect(item.querySelector('[data-slot="item-content"] [data-slot="item-description"]')).not.toBeNull();
+      const actions = [...item.querySelectorAll<HTMLElement>(':scope > [data-slot="item-actions"] button')];
+      expect(actions.map((button) => [button.textContent, button.dataset.variant])).toEqual([
+        ["Discard", "outline"],
+        [...confirm],
+      ]);
+      for (const button of actions) expect(button.dataset.size).toBe("sm");
+    }
+    expect(icons.size).toBe(3);
+  });
+
+  it("[3] the answered card shrinks to a line with the action, the page and its link", async () => {
+    fetchMock.mockImplementation(async () => response({ page_id: "page-1" }));
+    const done = mount(proposal("write_page", "shrink-done"));
+    const dismissed = mount(proposal("patch_page", "shrink-dismissed"));
+    await settle();
+    buttonByText(done.host, "Confirm")!.click();
+    buttonByText(dismissed.host, "Discard")!.click();
+    await settle();
+    for (const [host, action, outcome, icon] of [
+      [done.host, "Create page", "done", "M20 6 9 17l-5-5"],
+      [dismissed.host, "Append to page", "discarded", "M18 6 6 18"],
+    ] as const) {
+      expect(host.querySelector("[data-status]")!.getAttribute("data-status")).toBe(
+        outcome === "done" ? "done" : "dismissed",
+      );
+      expect(host.querySelector('[data-slot="item"]')).toBeNull();
+      const line = host.querySelector('[data-slot="trace-line"]')!;
+      expect(line.textContent).toContain(action);
+      expect(line.textContent).toContain("default/scratch/notes/x.md");
+      expect(line.querySelector("svg path")!.getAttribute("d")).toBe(icon);
+      expect(line.querySelector("a")!.textContent).toBe("notes/x.md");
+      expect(line.querySelector("a")!.classList.contains("text-primary"), "contraste no escuro").toBe(false);
+      expect(line.querySelector('[role="status"]')!.textContent).toBe(outcome);
+    }
+  });
+
+  it("[3] a failure stays an open card", async () => {
+    fetchMock.mockImplementation(async () => response({ error: "boom" }, 500));
+    const { host } = mount(proposal("write_page", "stays-open"));
+    await settle();
+    buttonByText(host, "Confirm")!.click();
+    await settle();
+    expect(host.querySelector("[data-status]")!.getAttribute("data-status")).toBe("failed");
+    expect(host.querySelector('[data-slot="item"] [role="alert"]')).not.toBeNull();
+    expect(host.querySelector('[data-slot="trace-description"]'), "sem a linha do desfecho").toBeNull();
+  });
+
+  it("[3] a focus inside the card moves to the card when its contents leave", async () => {
+    let resolveFetch: (value: Response) => void = () => undefined;
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    const { host } = mount(proposal("write_page", "focus-inside"));
+    await settle();
+    const card = host.querySelector<HTMLElement>("[data-proposal-id]")!;
+    buttonByText(host, "Confirm")!.click();
+    await settle();
+    const preview = buttonByText(host, "Preview")!;
+    preview.focus();
+    resolveFetch(response({ page_id: "page-1" }));
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(preview.isConnected).toBe(false);
+    expect(document.activeElement).toBe(card);
   });
 
   it("[M7] discard does not POST and leaves focus on the card", async () => {

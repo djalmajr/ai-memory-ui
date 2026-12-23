@@ -175,6 +175,118 @@ describe("[C1] composer", () => {
   });
 });
 
+describe("a stopped answer says so", () => {
+  const notice = () => messages("assistant").map((one) => one.textContent!.includes("Answer stopped"));
+
+  it("with no text and with part of it, until it is asked for again", async () => {
+    await start(A);
+    await open();
+    await ask("one");
+    net.turns.at(-1)!.push("step", { summary: "looked", tool: "search" });
+    await settle();
+    expect(notice()).toEqual([false]);
+    action("Stop")!.click();
+    await settle();
+    expect(notice()).toEqual([true]);
+    await ask("two");
+    net.turns.at(-1)!.push("delta", { text: "half of the" });
+    await settle();
+    action("Stop")!.click();
+    await settle();
+    expect(panel()!.textContent).toContain("half of the");
+    expect(notice()).toEqual([true, true]);
+    action("Redo answer")!.click();
+    await settle();
+    net.turns.at(-1)!.push("answer", { citations: [], text: "whole" });
+    net.turns.at(-1)!.push("done");
+    await settle();
+    expect(notice()).toEqual([true, false]);
+  });
+
+  it.each(["a new question", "a redo"])(
+    "%s stopped while the session is checked leaves the finished answer as it was",
+    async (what) => {
+      await start(A);
+      await open();
+      await answered("the long answer");
+      const sent = net.turns.length;
+      net.route = (url) =>
+        url.endsWith("/auth/me") ? (new Promise(() => {}) as never) : undefined;
+      if (what === "a redo") action("Redo answer")!.click();
+      else useAssistantThread().send("second", null);
+      await settle();
+      action("Stop")!.click();
+      await settle();
+      expect(net.turns).toHaveLength(sent);
+      expect(notice()).toEqual([false]);
+    },
+  );
+
+  it("but not one whose final text had already arrived", async () => {
+    await start(A);
+    await open();
+    await ask("one");
+    net.turns.at(-1)!.push("answer", { citations: [], text: "whole" });
+    await settle();
+    action("Stop")!.click();
+    await settle();
+    expect(panel()!.textContent).toContain("whole");
+    expect(notice()).toEqual([false]);
+  });
+
+  it("and an answer that came back from a redo was not the one stopped", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    action("Redo answer")!.click();
+    await settle();
+    action("Stop")!.click();
+    await settle();
+    expect(panel()!.textContent).toContain("the long answer");
+    expect(notice()).toEqual([false]);
+  });
+});
+
+it("clearing the conversation also empties what the screen reader holds", async () => {
+  await start(A);
+  await open();
+  await answered("the box is blue");
+  expect(announced()).toContain("the box is blue");
+  action("Clear conversation")!.click();
+  await settle();
+  expect(announced()).toBe("");
+});
+
+it("two sources with the same title show which page each one is", async () => {
+  await start(A);
+  await open();
+  await ask("hi");
+  const source = (project: string, path: string, title: string) => ({ path, project, title, workspace: "w" });
+  net.turns.at(-1)!.push("answer", {
+    citations: [
+      source("p", "notes/a.md", "Contacts"),
+      source("p", "notes/b.md", "Contacts"),
+      source("q", "notes/b.md", "Contacts"),
+      source("p", "box.md", "Box"),
+    ],
+    text: "done",
+  });
+  net.turns.at(-1)!.push("done");
+  await settle();
+  const list = Array.from(messages("assistant")[0]!.querySelectorAll("button")).find((button) =>
+    button.textContent!.includes("4 sources"),
+  )!;
+  list.click();
+  await settle();
+  const names = Array.from(messages("assistant")[0]!.querySelectorAll("a")).map((link) => link.textContent!.trim());
+  expect(names).toEqual([
+    "Contacts · notes/a.md",
+    "Contacts · p/notes/b.md",
+    "Contacts · q/notes/b.md",
+    "Box",
+  ]);
+});
+
 describe("[C2] messages", () => {
   it("the person's bubble is primary, the answer's is muted, and cards stay outside it", async () => {
     await start(A);
@@ -475,10 +587,10 @@ describe("redo keeps the old answer until the new one has text", () => {
   });
 
   it.each([
-    ["the request is refused", 503],
-    ["the network fails", 0],
-    ["the turn reports an error", 200],
-  ])("comes back with the error under it when %s", async (_name, status) => {
+    ["the request is refused", 503, "it broke"],
+    ["the network fails", 0, "it broke"],
+    ["the turn reports an error", 200, "The model could not finish"],
+  ])("comes back with the error under it when %s", async (_name, status, shown) => {
     await start(A);
     await open();
     await answered("the long answer");
@@ -491,14 +603,14 @@ describe("redo keeps the old answer until the new one has text", () => {
       press("Redo answer");
     } else {
       const turn = await redo();
-      turn.push("error", { code: "provider", message: "it broke" });
+      turn.push("error", { code: "provider_error", message: "it broke" });
       turn.push("done");
     }
     await settle(30);
     expect(messages("assistant")).toHaveLength(1);
     const answer = messages("assistant")[0]!;
     expect(answer.textContent).toContain("the long answer");
-    expect(answer.querySelector('[role="alert"]')!.textContent).toContain("it broke");
+    expect(answer.querySelector('[role="alert"]')!.textContent).toContain(shown);
     expect(announced(), "an old answer is not read again").not.toContain("the long answer");
     expect(action("Redo answer"), "can try again").not.toBeNull();
     net.route = undefined;
@@ -509,6 +621,25 @@ describe("redo keeps the old answer until the new one has text", () => {
     expect(messages("assistant")).toHaveLength(1);
     expect(conversation()).toContain("finally");
     expect(conversation()).not.toContain("it broke");
+  });
+
+  it("names the last failure, not the one before it, when redone twice", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const turn = await redo();
+    turn.push("error", { code: "provider_error", message: "it broke" });
+    turn.push("done");
+    await settle(30);
+    net.route = (url) => {
+      if (url.endsWith("/assistant/turn")) throw new TypeError("the network is down");
+      return undefined;
+    };
+    press("Redo answer");
+    await settle(30);
+    const alert = messages("assistant")[0]!.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("the network is down");
+    expect(alert.textContent).not.toContain("The model could not finish");
   });
 
   it.each([
@@ -1256,6 +1387,20 @@ describe("[C7] recording lifecycle", () => {
       expect(composer().value).toBe("typed");
       expect(bar()).toBeNull();
     }
+  });
+
+  it("clearing the conversation takes the dictation error with it", async () => {
+    await start(A);
+    await open();
+    await answered("done");
+    await record();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, 500) : undefined);
+    action("Stop and transcribe")!.click();
+    await settle(30);
+    expect(voiceError()).toContain("Could not transcribe");
+    action("Clear conversation")!.click();
+    await settle();
+    expect(voiceError()).toBeUndefined();
   });
 
   it("a session lost during the upload discards the recording", async () => {

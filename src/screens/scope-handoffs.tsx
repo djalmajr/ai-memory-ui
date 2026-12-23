@@ -226,6 +226,7 @@ export function ScopeHandoffsScreen(props: {
               </label>
             ) : undefined
           }
+          scrollKey={String(allOwners())}
           tableClass="table-fixed"
           columns={[
             {

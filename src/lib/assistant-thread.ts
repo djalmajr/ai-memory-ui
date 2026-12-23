@@ -77,6 +77,10 @@ export interface ThreadMessage {
   proposals?: AnyThreadProposal[];
   /** Erro do turno (`error` do engine ou falha de rede), como texto. */
   error?: string | null;
+  /** O código que o engine mandou com o erro; a tela traduz os conhecidos. */
+  errorCode?: string;
+  /** A pessoa parou esta resposta: o que está aqui pode estar pela metade. */
+  stopped?: boolean;
 }
 
 const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
@@ -297,7 +301,7 @@ function settleRedo(stopped = false): void {
   writeMessages(
     latestMessages
       .slice(0, -1)
-      .map((message) => (message.id === old && next.error ? { ...message, error: next.error } : message)),
+      .map((message) => (message.id === old && next.error ? { ...message, error: next.error, errorCode: next.errorCode } : message)),
   );
 }
 
@@ -319,7 +323,7 @@ function applyEvent(event: AssistantEvent): void {
       writeAnswer((message) => ({ ...message, text: event.text, citations: event.citations }));
       break;
     case "error":
-      replaceLast((message) => ({ ...message, error: event.message }));
+      replaceLast((message) => ({ ...message, error: event.message, errorCode: event.code }));
       break;
     case "proposal": {
       const { type: _type, ...proposal } = event;
@@ -546,6 +550,13 @@ async function checkIdentityAndSend(
 /** "Parar": aborta a leitura (a resposta parcial fica na tela). Sem texto ainda,
  * a resposta que estava sendo refeita volta. */
 export function stopAssistant(): void {
+  // Sem `controller` não há resposta deste turno na conversa: ou nenhum turno
+  // corre, ou a sessão ainda está sendo conferida e a última é a anterior. Com
+  // `citations` o texto final já chegou: não há o que interromper.
+  const last = latestMessages.at(-1);
+  if (controller !== undefined && last?.role === "assistant" && last.citations === undefined) {
+    replaceLast((message) => ({ ...message, stopped: true }));
+  }
   settleRedo(true);
   endTurn(controller);
   setStreaming(false);

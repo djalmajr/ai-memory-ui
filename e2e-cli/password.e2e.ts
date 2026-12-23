@@ -11,7 +11,7 @@ const FIRSTLOGIN_AVATAR = /e2e-firstlogin/;
 
 async function openPasswordModal(screen: Screen): Promise<void> {
   await screen.getByRole("button", AVATAR).tap();
-  await screen.getByRole("button", "Trocar senha").tap();
+  await screen.getByRole("menuitem", "Trocar senha").tap();
   await screen.getByRole("dialog").getByLabel("Senha atual", { exact: false }).waitFor();
 }
 
@@ -22,13 +22,13 @@ describe("password-change-from-avatar-menu", { session: "pwchange" }, () => {
   }) => {
     await app.open("/");
     await openAvatarMenu(screen, AVATAR);
-    await screen.getByRole("button", "Trocar senha").tap();
+    await screen.getByRole("menuitem", "Trocar senha").tap();
 
     const dialog = screen.getByRole("dialog");
 
     await expect(dialog.getByLabel("Senha atual", { exact: false })).toBeVisible();
-    await expect(dialog.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./)).toBeVisible();
-    await expect(dialog.getByRole("textbox", "Confirmar nova senha Mostrar senha")).toBeVisible();
+    await expect(dialog.getByRole("textbox", "Nova senha")).toBeVisible();
+    await expect(dialog.getByRole("textbox", "Confirmar nova senha")).toBeVisible();
     await expect(dialog.getByRole("button", "Salvar nova senha")).toBeVisible();
   });
 
@@ -43,8 +43,8 @@ describe("password-change-from-avatar-menu", { session: "pwchange" }, () => {
     await openPasswordModal(screen);
     const dialog = screen.getByRole("dialog");
     await dialog.getByLabel("Senha atual", { exact: false }).fill(seeded.password);
-    await dialog.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./).fill(newPassword);
-    await dialog.getByRole("textbox", "Confirmar nova senha Mostrar senha").fill(newPassword);
+    await dialog.getByRole("textbox", "Nova senha").fill(newPassword);
+    await dialog.getByRole("textbox", "Confirmar nova senha").fill(newPassword);
     await dialog.getByRole("button", "Salvar nova senha").tap();
 
     await expect(screen.getByText("Senha alterada com sucesso.")).toBeVisible();
@@ -55,7 +55,7 @@ describe("password-change-from-avatar-menu", { session: "pwchange" }, () => {
     await signIn(app, screen, "pwchange", newPassword);
 
     await expect(screen.getByRole("link", "Minhas chaves de API")).toBeVisible();
-    await expect(screen.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./)).toHaveCount(0);
+    await expect(screen.getByRole("textbox", "Nova senha")).toHaveCount(0);
   });
 });
 
@@ -71,19 +71,19 @@ describe("forced-password-change-first-login", () => {
 
     await screen.getByLabel("Senha atual", { exact: false }).waitFor();
     await screen.getByLabel("Senha atual", { exact: false }).fill(seeded.password);
-    await screen.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./).fill(newPassword);
-    await screen.getByRole("textbox", "Confirmar nova senha Mostrar senha").fill(newPassword);
+    await screen.getByRole("textbox", "Nova senha").fill(newPassword);
+    await screen.getByRole("textbox", "Confirmar nova senha").fill(newPassword);
     await screen.getByRole("button", "Atualizar senha").tap();
 
     await expect(screen.getByRole("link", "Minhas chaves de API")).toBeVisible();
-    await expect(screen.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./)).toHaveCount(0);
+    await expect(screen.getByRole("textbox", "Nova senha")).toHaveCount(0);
 
     // Critério do fluxo: não volta a ver o formulário no próximo login.
     await signOutViaAvatar(screen, FIRSTLOGIN_AVATAR);
     await signIn(app, screen, "firstlogin", newPassword);
 
     await expect(screen.getByRole("link", "Minhas chaves de API")).toBeVisible();
-    await expect(screen.getByRole("textbox", /Nova senha Mostrar senha Mínimo de 12 caracteres\./)).toHaveCount(0);
+    await expect(screen.getByRole("textbox", "Nova senha")).toHaveCount(0);
     await expect(screen.getByLabel("Senha atual", { exact: false })).toHaveCount(0);
   });
 });

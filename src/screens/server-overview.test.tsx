@@ -272,3 +272,23 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     expect(section.textContent).not.toContain("1 pending write aguardando");
   });
 });
+
+describe("Visão geral · LLM + Embeddings diz o estado em palavras", () => {
+  afterEach(() => {
+    h.status.providers.llm.status = "ok";
+    h.status.providers.embedding.status = "ok";
+  });
+
+  it.each([
+    ["unknown", "ok", "Sem uso · OK"],
+    ["error", "disabled", "Com erro · Desligado"],
+    ["unknown", "unknown", "Sem uso"],
+  ])("%s e %s", async (llm, embedding, shown) => {
+    switchLocale("pt-BR");
+    h.status.providers.llm.status = llm;
+    h.status.providers.embedding.status = embedding;
+    await mount();
+    expect(document.body.textContent).toContain(`LLM + Embeddings${shown}`);
+    expect(document.body.textContent).not.toContain("unknown");
+  });
+});

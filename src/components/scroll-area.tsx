@@ -18,6 +18,8 @@ export function ScrollArea(props: {
   /** Fill a definite-height parent (`flex-1 min-h-0`, `h-dvh`) and scroll inside it. */
   fill?: boolean;
   tabIndex?: number;
+  /** Extra classes for the scrolling element itself. */
+  viewportClass?: string;
   viewportRef?: (el: HTMLDivElement | null) => void;
 }) {
   onSettled(() => () => props.viewportRef?.(null));
@@ -28,7 +30,7 @@ export function ScrollArea(props: {
     >
       <ScrollAreaViewport
         ref={(el) => props.viewportRef?.(el)}
-        class={cn(viewportClass, props.fill ? "absolute inset-0" : props.class)}
+        class={cn(viewportClass, props.fill ? "absolute inset-0" : props.class, props.viewportClass)}
         tabindex={props.tabIndex ?? 0}
       >
         {/* Sem `ScrollAreaContent`: com barra horizontal ele aplica `min-width:

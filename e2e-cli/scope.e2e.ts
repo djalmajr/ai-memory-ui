@@ -92,11 +92,23 @@ describe("scope-handoffs-empty-filter", { session: "root" }, () => {
         "O engine só expira handoffs do seu próprio usuário; handoffs de outros donos ficam abertos.",
       ),
     ).toBeVisible();
-
-    // Desmarcar volta ao filtro por dono (lista vazia de novo).
-    await screen.getByRole("checkbox", "todos os donos (Root)").uncheck();
-    await expect(screen.getByText("Nenhum handoff neste escopo.")).toBeVisible();
     await expect(screen.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("scope-handoffs-empty-filter: unchecking all-owners goes back to the empty owner list", async ({
+    app,
+    screen,
+  }) => {
+    const seeded = seededCredentials();
+    const empty = screen.getByText("Nenhum handoff neste escopo.");
+    const others = screen.getByText("claude-code").first();
+    await app.open(`/s/${seeded.workspace}/${seeded.project}/handoffs`);
+    await expect(empty).toBeVisible();
+    await screen.getByRole("checkbox", "todos os donos (Root)").check();
+    await expect(others).toBeVisible();
+    await screen.getByRole("checkbox", "todos os donos (Root)").uncheck();
+    await expect(empty).toBeVisible();
+    await expect(others).not.toBeVisible();
   });
 });
 

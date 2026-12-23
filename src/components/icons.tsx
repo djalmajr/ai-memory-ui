@@ -165,6 +165,15 @@ export function ArrowUp(props: IconProps) {
   );
 }
 
+export function ArrowUpRight(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M7 7h10v10" />
+      <path d="M7 17 17 7" />
+    </IconBase>
+  );
+}
+
 export function Mic(props: IconProps) {
   return (
     <IconBase {...props}>
@@ -417,6 +426,17 @@ export function FileText(props: IconProps) {
       <path d="M10 9H8" />
       <path d="M16 13H8" />
       <path d="M16 17H8" />
+    </IconBase>
+  );
+}
+
+export function FilePlus(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+      <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+      <path d="M9 15h6" />
+      <path d="M12 18v-6" />
     </IconBase>
   );
 }
@@ -831,6 +851,14 @@ export function Scan(props: IconProps) {
       <path d="M17 3h2a2 2 0 0 1 2 2v2" />
       <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
       <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+    </IconBase>
+  );
+}
+
+export function Wrench(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" />
     </IconBase>
   );
 }

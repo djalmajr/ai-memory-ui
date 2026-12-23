@@ -78,7 +78,7 @@ vi.mock("~/lib/query", () => ({
     };
     if (key[0] === "admin" && key[1] === "projects") {
       // Catálogo do Select de export e do popover de relatórios do audit.
-      return { ...base, data: [{ project_name: "alpha", workspace_name: "default" }] };
+      return { ...base, data: ["alpha", "beta"].map((name) => ({ project_name: name, workspace_name: "default" })) };
     }
     return { ...base, data: [] };
   },
@@ -327,6 +327,74 @@ describe("compact-job: duplo clique no confirm (revisão F4)", () => {
     await flush();
 
     expect(h.compact, "o POST de compact é único").toHaveBeenCalledTimes(1);
+    dispose();
+  });
+});
+
+describe("rolagem do relatório do lint", () => {
+  it("o de outro projeto começa do topo; escolher o projeto ou refazer o mesmo não mexe", async () => {
+    let run = 0;
+    h.lint.mockImplementation((async () => {
+      run += 1;
+      const findings = Array.from({ length: 40 }, (_, i) => ({
+        detail: null,
+        kind: "k",
+        message: `r${run}-${i}`,
+        pages: [],
+        severity: "low",
+      }));
+      return { findings };
+    }) as never);
+    const dispose = renderInto(() => <AuditScreen />);
+    await flush();
+    const named = (selector: string, text: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+        (el) => el.textContent?.trim() === text,
+      )!;
+    const openForm = async () => {
+      if (named("button", "Run lint")) return;
+      named("button", "Report").click();
+      await flush();
+    };
+    const lint = async () => {
+      await openForm();
+      named("button", "Run lint").click();
+      await flush();
+      expect(document.body.textContent).toContain(`r${run}-0`);
+    };
+    const viewport = () =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-slot="data-grid-frame"]'))
+        .find((frame) => frame.textContent!.includes(`r${run}-0`))!
+        .querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+
+    named('[role="tab"]', "On-demand reports").click();
+    await flush();
+    await lint();
+    viewport().scrollTop = 120;
+    await lint();
+    expect(viewport().scrollTop, "mesmo projeto").toBe(120);
+
+    await openForm();
+    const box = Array.from(document.querySelectorAll<HTMLElement>('[role="combobox"], select')).at(-1)!;
+    if (box instanceof HTMLSelectElement) {
+      box.value = "beta";
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    } else {
+      box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+      box.click();
+      await flush();
+      const option = named('[role="option"]', "beta");
+      option.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0 }));
+      option.click();
+    }
+    await flush();
+    expect(viewport().scrollTop, "só escolhido").toBe(120);
+    await lint();
+    expect((h.lint.mock.calls as unknown[][]).at(-1)![0]).toEqual({
+      project: "beta",
+      workspace: "default",
+    });
+    expect(viewport().scrollTop, "outro projeto").toBe(0);
     dispose();
   });
 });

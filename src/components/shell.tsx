@@ -126,7 +126,7 @@ interface ShellProps {
   actions?: JSX.Element;
   /** Contagem da fila de pending writes, quando conhecida. */
   pendingCount?: number;
-  /** O corpo preenche a viewport e não rola; o filho cuida do próprio scroll. */
+  /** O corpo tem a altura exata da viewport; o filho cuida do próprio scroll. O que não couber no mínimo dele rola na página. */
   fill?: boolean;
   /** Último item da faixa de breadcrumb. Com `scope`, o trilho é Workspaces / workspace / projeto / tela. */
   screen?: string;
@@ -764,7 +764,6 @@ export function Shell(props: ShellProps) {
                 <Button
                   aria-expanded={assistantOpen() ? "true" : "false"}
                   aria-label={t(() => m.assistant_toggle())}
-                  class="text-muted-foreground"
                   ref={(element) => {
                     assistantButton = element;
                   }}
@@ -784,11 +783,14 @@ export function Shell(props: ShellProps) {
             <UserMenu />
           </div>
         </header>
+        {/* `min-h-full` numa coluna flex: a tela que põe a tabela em
+            `flex-auto` dá a ela a altura que sobra (`DataGrid`), e a página só
+            rola quando os mínimos não cabem. */}
         <ScrollArea fill class="min-h-0 flex-1">
           <div
             class={
               props.fill
-                ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden p-4"
+                ? "flex h-full flex-col gap-4 p-4"
                 : "flex min-h-full flex-col gap-4 p-4"
             }
           >

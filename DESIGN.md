@@ -242,11 +242,13 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 
 - A partir de 1024px ele é uma coluna fixa à direita, com a altura toda, e a tela encolhe. Sem fundo escurecido, sem `aria-modal`, sem prender o foco. Largura: 384px por padrão, de 320px a 576px, e o miolo da tela fica com pelo menos 320px. A divisória é o fio `border` com uma alça de 4px × 24px; ela responde ao ponteiro e ao teclado.
 - Abaixo de 1024px ele é uma folha modal de 480px, no máximo a janela.
+- Botão no cabeçalho da página: ícone na cor dos vizinhos (idioma e tema), aberto ou fechado; só o fundo diz que o painel está aberto.
 - Cabeçalho: ícone, título e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Mensagem perguntada em outro projeto mostra o projeto dela numa linha `help`.
 - Depois de abrir, o painel não tira o foco da tela.
 - Balões: o da pessoa à direita em `primary`; o da resposta à esquerda em `muted`. Só o texto vai no balão. Consulta, cartão, fontes e erro usam a largura toda; com tabela ou código, o balão também.
-- Ações sob a mensagem: ícones de 14px em botão de 24px, com o nome na dica. Copiar nas duas; editar na última pergunta; refazer na última resposta. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com o cartão descartado depois. A resposta antiga fica até a nova ter texto; se a nova falhar ou for parada antes disso, a antiga volta, com o erro embaixo.
+- Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Cartão de proposta é um `Item` com descartar e depois confirmar; feito ou descartado, encolhe para uma linha com a ação, a página e o desfecho.
+- Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar na última pergunta; refazer na última resposta. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com o cartão descartado depois. A resposta antiga fica até a nova ter texto; se a nova falhar ou for parada antes disso, a antiga volta, com o erro embaixo.
 - Composer: caixa `muted`; o campo cresce até seis linhas; embaixo, microfone à esquerda e botão redondo `primary` à direita, que é enviar ou parar. Vazio, só o botão de enviar esmaece.
 - Ditado: a barra (cancelar, relógio, onda, parar) troca os botões, não o campo. O texto entra no cursor e nunca é enviado sozinho. Esc cancela só a gravação. O foco segue a barra, mas nunca sai de um campo em que a pessoa digita. Se o servidor deixa de oferecer o ditado no meio, o microfone é solto na hora e a linha de erro diz isso. Com movimento reduzido, a onda fica parada. Erro numa linha `help` acima da caixa.
 
@@ -282,6 +284,16 @@ Faixa `breadcrumb-bar` com borda inferior. Link ancestral: cor `muted-foreground
 
 Números de overview, briefing e resultado de operação usam `StatStrip`: uma borda, células divididas por fio. `StatCell` tem o rótulo (`help`) em cima e o valor (`stat-value`) embaixo. Não recriar o `Metric` antigo (valor em cima, rótulo embaixo).
 
+### Tabela
+
+A tabela usa a altura que sobra na tela. A barra de ferramentas e a paginação ficam paradas; só as linhas rolam, com o cabeçalho das colunas preso no topo e a barra horizontal no pé da moldura.
+
+- Poucas linhas: a tabela tem a altura delas e a paginação vem logo abaixo.
+- Mínimo: cinco linhas, até 320px. Se nem isso couber (janela baixa, cartão ou formulário na mesma tela, duas tabelas), a página rola.
+- Trocar página, ordem, busca ou filtro volta ao topo das linhas. Filtro ou página que o servidor resolve entra em `scrollKey`.
+- Paginação do servidor (`OffsetPager`) vai no `footer` do `DataGrid`, não depois dele.
+- A altura vem do `DataGrid` e do `Shell`. A tela só não quebra a cadeia: todo contêiner entre os dois leva `flex flex-auto flex-col`. Em diálogo, use `shrink`.
+
 ### Cartão de operação
 
 `op-card`: título `body-md` medium, descrição `help`, botão `button-outline` à direita com o rótulo Executar / Run. Enquanto corre, o rótulo é o estado pendente. Checkbox é o primitivo `Checkbox`, não o input nativo com `accent`.
@@ -307,6 +319,7 @@ Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outlin
 - Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra de ferramentas de tela — nunca classe de botão escrita à mão (exceção: o par paleta/cascader).
 - Do abrir `ConfirmDialog` antes de ação irreversível, exceto no assistente: a confirmação fica no cartão.
 - Do quebrar o layout do miolo pelo contêiner `@…/app`, para ele responder ao painel do assistente.
+- Don't limitar a altura de uma tabela na tela (`max-h-…`, `calc(100vh - …)`): a regra está em Tabela.
 - Don't inventar hex, segunda fonte, ou `text-[…]` fora da escala.
 - Don't colocar caminho de página no título do header.
 - Don't usar mono fora do CodeMirror da fonte markdown.

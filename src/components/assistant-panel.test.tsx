@@ -224,6 +224,30 @@ async function mountShell() {
   return { dispose, host };
 }
 
+/** A linha com brilho: "Pensando…" ou a etapa atual. */
+function runningLine(host: HTMLElement): HTMLElement | null {
+  return host.querySelector<HTMLElement>('[data-slot="trace-line"][data-status="running"]');
+}
+
+const stepsTrigger = (host: HTMLElement) =>
+  host.querySelector<HTMLButtonElement>(
+    '[data-testid="assistant-steps"] [data-slot="trace-collapsible-trigger"]',
+  )!;
+const innerSteps = (host: HTMLElement) =>
+  Array.from(
+    host.querySelectorAll<HTMLButtonElement>(
+      '[data-testid="assistant-steps"] [data-slot="trace-collapsible-content"] [data-slot="trace-collapsible-trigger"]',
+    ),
+  );
+
+async function askInPanel(host: HTMLElement, text = "oi"): Promise<void> {
+  const textarea = host.querySelector("textarea")!;
+  typeInto(textarea, text);
+  flush();
+  press(textarea, { key: "Enter" });
+  await settle();
+}
+
 function assistantHosts(host: HTMLElement): HTMLElement[] {
   return Array.from(host.querySelectorAll('[data-role="assistant"]'));
 }
@@ -339,7 +363,7 @@ describe("assistant-panel: streaming da resposta", () => {
     await settle();
 
     expect(m.host.textContent).toContain("Thinking");
-    expect(m.host.querySelector(".shimmer")?.textContent).toContain("Thinking");
+    expect(runningLine(m.host)?.textContent).toContain("Thinking");
 
     push('event: delta\ndata: {"text":"Olá"}');
     await settle();
@@ -475,7 +499,7 @@ describe("assistant-panel: streaming da resposta", () => {
     const body = JSON.parse(h.turnCalls[1]?.init?.body as string);
     expect(body.scope).toEqual(SCOPE);
     expect(body.messages.at(-1).text).toMatch(
-      /: confirmed by the user, but it failed\n\nThe previous page proposal conflicted\. Please propose an updated version\.$/,
+      /: confirmed by the user, but it failed\n\nThe page changed before I confirmed your proposal for notes\/x\.md: “criar” Read the page again/,
     );
   });
 
@@ -659,6 +683,25 @@ describe("assistant-panel: streaming da resposta", () => {
     expect(alert?.textContent).toContain("a ferramenta falhou");
     expect(textarea.disabled).toBe(false);
     expect(composerButton(m.host, "Stop"), "Parar some quando o turno acaba").toBeUndefined();
+  });
+
+  it.each([
+    ["provider_error", "the language model could not complete the turn", "The model could not finish"],
+    ["turn_timeout", "the turn exceeded its time budget", "The answer took too long"],
+  ])("diz no idioma da tela por que o turno falhou: %s", async (code, technical, shown) => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push(`event: error\ndata: ${JSON.stringify({ code, message: technical })}`);
+    push("event: done");
+    await settle();
+    const alert = m.host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(shown);
+    expect(alert?.textContent).not.toContain(technical);
   });
 
   it("Parar aborta a requisição e mantém a resposta parcial", async () => {
@@ -1303,10 +1346,10 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
       push(`event: step\ndata: ${JSON.stringify({ tool, summary: `summary-${tool}` })}`);
     }
     await settle();
+    stepsTrigger(m.host).click();
+    await settle();
 
-    const triggers = Array.from(
-      m.host.querySelectorAll<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]'),
-    );
+    const triggers = innerSteps(m.host);
     expect(triggers).toHaveLength(tools.length);
     const labels = [
       "Memory search",
@@ -1350,7 +1393,14 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     expect(trigger.textContent).toContain("3 sources");
     trigger.click();
     await settle();
-    expect(assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')).toHaveLength(3);
+    const links = [...assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')];
+    expect(links.map((link) => link.textContent)).toEqual(["A", "B", "C"]);
+    for (const link of links) {
+      expect(link.closest('[data-slot="trace-collapsible-content"]')).not.toBeNull();
+      expect(link.querySelector('[data-slot="trace-icon"] svg[aria-hidden="true"]')).not.toBeNull();
+      expect(link.getAttribute("target"), "abre no próprio sistema").toBeNull();
+    }
+    expect(trigger.querySelector('[data-slot="trace-line"] > [data-slot="trace-icon"]')).not.toBeNull();
   });
 
   it("anuncia a resposta uma vez, no fim, sem repetir cada pedaço", async () => {
@@ -1392,7 +1442,7 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     push("event: done");
     await settle();
     expect(region.textContent).toBe("Resposta um");
-    expect(m.host.querySelector(".shimmer")).toBeNull();
+    expect(runningLine(m.host)).toBeNull();
 
     let release!: () => void;
     h.authGate = new Promise<void>((resolve) => {
@@ -1401,19 +1451,19 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     h.authStatus = 500;
     await ask("segunda");
     expect(h.turnCount).toBe(1);
-    expect(m.host.querySelector(".shimmer")).not.toBeNull();
+    expect(runningLine(m.host)).not.toBeNull();
     release();
     await settle();
-    expect(m.host.querySelector(".shimmer")).toBeNull();
+    expect(runningLine(m.host)).toBeNull();
     expect(region.textContent, "conferência que falha não repete a resposta anterior").toBe("");
 
     h.authGate = undefined;
     h.authStatus = 200;
     await ask("terceira");
-    expect(m.host.querySelector(".shimmer")).not.toBeNull();
+    expect(runningLine(m.host)).not.toBeNull();
     push('event: delta\ndata: {"text":"Resposta dois"}');
     await settle();
-    expect(m.host.querySelector(".shimmer")).toBeNull();
+    expect(runningLine(m.host)).toBeNull();
     push("event: done");
     await settle();
     expect(region.textContent).toBe("Resposta dois");
@@ -1429,13 +1479,15 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     await settle();
     push('event: step\ndata: {"tool":"search","summary":"resumo-1"}');
     await settle();
-    const trigger = m.host.querySelector<HTMLButtonElement>('[data-slot="trace-collapsible-trigger"]')!;
+    stepsTrigger(m.host).click();
+    await settle();
+    const trigger = innerSteps(m.host)[0]!;
     trigger.click();
     await settle();
     push('event: step\ndata: {"tool":"read_page","summary":"resumo-2"}');
     push('event: delta\ndata: {"text":"parte"}');
     await settle();
-    expect(m.host.querySelector('[data-slot="trace-collapsible-trigger"]')).toBe(trigger);
+    expect(innerSteps(m.host)[0]).toBe(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(m.host.textContent).toContain("resumo-1");
   });
@@ -1521,5 +1573,214 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     switchLocale("pt-BR");
     await settle();
     expect(m.host.textContent).toContain("Busca na memória");
+  });
+});
+
+describe("Solid UI AI Elements no painel", () => {
+  const step = (tool: string, summary = `resumo-${tool}`) =>
+    push(`event: step\ndata: ${JSON.stringify({ summary, tool })}`);
+  const title = (line: Element) => line.querySelector('[data-slot="trace-title"]')!.textContent;
+  const drawing = (line: Element) => line.querySelector('[data-slot="trace-icon"] svg')!.innerHTML;
+
+  it("[1] as etapas ficam numa linha só, que diz a atual e vira resumo com a contagem", async () => {
+    const m = mountPanel();
+    await settle();
+    await askInPanel(m.host);
+    step("search");
+    await settle();
+    const trigger = stepsTrigger(m.host);
+    const line = () => trigger.querySelector<HTMLElement>('[data-slot="trace-line"]')!;
+    expect(line().dataset.status).toBe("running");
+    expect(title(line())).toBe("Memory search");
+    expect(trigger.getAttribute("aria-expanded"), "começa fechada").toBe("false");
+    const searching = drawing(line());
+
+    trigger.click();
+    await settle();
+    step("read_page");
+    await settle();
+    expect(stepsTrigger(m.host), "a linha não é refeita").toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded"), "a escolha da pessoa vale").toBe("true");
+    expect(title(line())).toBe("Page read");
+    expect(drawing(line())).not.toBe(searching);
+    expect(m.host.querySelectorAll('[data-testid="assistant-steps"]')).toHaveLength(1);
+    expect(innerSteps(m.host).map(title)).toEqual(["Memory search", "Page read"]);
+
+    push('event: delta\ndata: {"text":"parte"}');
+    await settle();
+    expect(line().dataset.status, "com o texto chegando, as etapas acabaram").toBeUndefined();
+    expect(title(line())).toBe("Completed 2 steps");
+    push("event: done");
+    await settle();
+    expect(line().dataset.status).toBeUndefined();
+    expect(title(line())).toBe("Completed 2 steps");
+    expect(line().querySelector("svg path")!.getAttribute("d")).toBe("M20 6 9 17l-5-5");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(m.host.textContent).not.toContain("resumo-search");
+    innerSteps(m.host)[0]!.click();
+    await settle();
+    expect(m.host.textContent).toContain("resumo-search");
+    expect(m.host.textContent).not.toContain("resumo-read_page");
+  });
+
+  it.each([
+    ["en", "Completed 1 step"],
+    ["pt-BR", "Concluiu 1 etapa"],
+    ["es", "Completó 1 paso"],
+  ] as const)("[1] uma etapa só, parada pela pessoa, fica no singular (%s)", async (locale, text) => {
+    const m = mountPanel();
+    await settle();
+    await askInPanel(m.host);
+    step("search");
+    await settle();
+    composerButton(m.host, "Stop")!.click();
+    switchLocale(locale);
+    await settle();
+    expect(runningLine(m.host)).toBeNull();
+    expect(title(stepsTrigger(m.host))).toBe(text);
+  });
+
+  it("[1] cada tipo de etapa tem o seu ícone, e a sem resumo não é botão", async () => {
+    const m = mountPanel();
+    await settle();
+    await askInPanel(m.host);
+    const tools = [
+      "search",
+      "read_page",
+      "briefing",
+      "recent",
+      "sessions",
+      "propose_write_page",
+      "propose_operation",
+      "other",
+    ];
+    for (const tool of tools) step(tool);
+    step("search", "");
+    await settle();
+    stepsTrigger(m.host).click();
+    await settle();
+    expect(innerSteps(m.host)).toHaveLength(tools.length);
+    expect(new Set(innerSteps(m.host).map(drawing)).size).toBe(tools.length);
+    const lines = m.host.querySelectorAll(
+      '[data-testid="assistant-steps"] [data-slot="trace-collapsible-content"] [data-slot="trace-line"]',
+    );
+    expect(lines).toHaveLength(tools.length + 1);
+    expect(lines[lines.length - 1]!.closest("button")).toBeNull();
+  });
+
+  it("[2] pensando é uma linha em curso, que sai na primeira etapa", async () => {
+    const m = mountPanel();
+    await settle();
+    await askInPanel(m.host);
+    const thinking = () => m.host.querySelector<HTMLElement>('[data-testid="assistant-thinking"]');
+    expect(title(thinking()!.querySelector('[data-slot="trace-line"][data-status="running"]')!)).toBe(
+      "Thinking…",
+    );
+    step("search");
+    await settle();
+    expect(thinking()).toBeNull();
+    expect(m.host.querySelectorAll('[data-slot="trace-line"][data-status="running"]')).toHaveLength(1);
+  });
+
+  it("[4] as perguntas prontas são uma fileira que rola, na ordem do teclado", async () => {
+    const m = mountPanel();
+    await settle();
+    const row = m.host.querySelector<HTMLElement>('[data-testid="assistant-suggestions"]')!;
+    for (const name of ["overflow-x-auto", "scroll-fade-x"]) expect(row.classList).toContain(name);
+    expect(row.classList).not.toContain("flex-wrap");
+    const pills = Array.from(row.querySelectorAll("button"));
+    expect(pills).toHaveLength(4);
+    for (const pill of pills) {
+      expect(pill.classList).toContain("shrink-0");
+      expect(pill.tabIndex).toBe(0);
+      expect(pill.closest('[inert],[aria-hidden="true"]')).toBeNull();
+    }
+  });
+
+  it("[4] a pergunta focada pelo teclado rola até aparecer; pelo ponteiro, não", async () => {
+    const m = mountPanel();
+    await settle();
+    const pill = buttonByText(m.host, "What decisions have already been made?")!;
+    const scrolled = vi.fn();
+    pill.scrollIntoView = scrolled;
+    const matches = pill.matches.bind(pill);
+    let keyboard = false;
+    pill.matches = ((selector: string) =>
+      selector === ":focus-visible" ? keyboard : matches(selector)) as typeof pill.matches;
+    pill.focus();
+    expect(scrolled).not.toHaveBeenCalled();
+    pill.blur();
+    keyboard = true;
+    pill.focus();
+    expect(scrolled).toHaveBeenCalledTimes(1);
+  });
+
+  it("[4] a roda do mouse leva às últimas perguntas e, no fim, volta a ser da conversa", async () => {
+    const m = mountPanel();
+    await settle();
+    const row = m.host.querySelector<HTMLElement>('[data-testid="assistant-suggestions"]')!;
+    Object.defineProperty(row, "scrollWidth", { value: 900 });
+    Object.defineProperty(row, "clientWidth", { value: 300 });
+    const wheel = (init: WheelEventInit) => {
+      const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init });
+      row.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(wheel({ deltaY: -100 }), "no começo, para cima é da conversa").toBe(false);
+    expect(wheel({ deltaY: 400 })).toBe(true);
+    expect(row.scrollLeft).toBe(400);
+    expect(wheel({ deltaMode: 1, deltaY: 3 })).toBe(true);
+    expect(row.scrollLeft).toBe(448);
+    expect(wheel({ deltaX: 50, deltaY: 10 }), "gesto horizontal é do navegador").toBe(false);
+    expect(wheel({ ctrlKey: true, deltaY: 10 }), "zoom é do navegador").toBe(false);
+    expect(wheel({ deltaY: 400 })).toBe(true);
+    expect(row.scrollLeft).toBe(600);
+    expect(wheel({ deltaY: 100 }), "no fim, para baixo é da conversa").toBe(false);
+  });
+
+  it("[5] a conversa vazia usa as partes de Empty e some na primeira pergunta", async () => {
+    const m = mountPanel();
+    await settle();
+    const empty = m.host.querySelector('[role="log"] [data-slot="empty"]')!;
+    expect(empty.querySelector('[data-slot="empty-media"] svg')).not.toBeNull();
+    expect(empty.querySelector('[data-slot="empty-title"]')!.textContent).toContain("Ask anything");
+    expect(empty.querySelector('[data-slot="empty-content"] button')).not.toBeNull();
+    await askInPanel(m.host);
+    expect(m.host.querySelector('[data-slot="empty"]')).toBeNull();
+  });
+
+  it("[6] as ações ficam no rodapé da mensagem, no tamanho da biblioteca", async () => {
+    const m = mountPanel();
+    await settle();
+    await askInPanel(m.host);
+    push('event: answer\ndata: {"text":"Resposta","citations":[]}');
+    push("event: done");
+    await settle();
+    const names = (role: string) => {
+      const footer = m.host.querySelector(`[data-role="${role}"] [data-slot="message-footer"]`)!;
+      const actions = Array.from(footer.querySelectorAll("button"));
+      for (const action of actions) expect(action.dataset.size).toBe("icon-sm");
+      return actions.map((action) => action.getAttribute("aria-label"));
+    };
+    expect(names("user")).toEqual(["Copy message", "Edit question"]);
+    expect(names("assistant")).toEqual(["Copy message", "Redo answer"]);
+  });
+
+  it("[7] o erro da resposta é uma linha de erro anunciada e inteira", async () => {
+    const m = mountPanel();
+    await settle();
+    await askInPanel(m.host);
+    const message = `falhou em ${"caminho/".repeat(60)}fim`;
+    push(`event: error\ndata: ${JSON.stringify({ code: "tool_error", message })}`);
+    push("event: done");
+    await settle();
+    const alert = assistantHosts(m.host)[0]!.querySelector('[role="alert"]')!;
+    const line = alert.querySelector<HTMLElement>('[data-slot="trace-line"]')!;
+    expect(line.dataset.status).toBe("error");
+    expect(line.querySelector('[data-slot="trace-icon"] svg')).not.toBeNull();
+    const text = line.querySelector('[data-slot="trace-title"]')!;
+    expect(text.textContent).toBe(message);
+    expect(text.classList).not.toContain("truncate");
+    expect(text.classList).toContain("wrap-anywhere");
   });
 });

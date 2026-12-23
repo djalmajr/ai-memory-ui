@@ -216,7 +216,8 @@ export function PageReader(props: {
         <div class="mt-2 flex flex-wrap items-center gap-2">
           <p class="text-xs text-muted-foreground">
             {t(() => m.reader_updated())} {formatDateShort(props.page.updated_at)}
-            <Show when={props.page.supersedes}>
+            {/* Editar também grava a versão anterior aqui, com o próprio caminho. */}
+            <Show when={props.page.supersedes !== props.page.path && props.page.supersedes}>
               {(supersedes) => (
                 <>
                   {" · "}

@@ -51,15 +51,30 @@ function formatFull(value: number): string {
   return new Intl.NumberFormat(useLocale()).format(value);
 }
 
+/** Estado de um provedor em palavras; um que a tela não conhece fica como veio. */
+function providerStatus(status: string): string {
+  switch (status) {
+    case "ok":
+      return t(() => m.overview_provider_ok());
+    case "error":
+      return t(() => m.overview_provider_error());
+    case "disabled":
+      return t(() => m.overview_provider_disabled());
+    // Configurado, mas nenhuma chamada desde que o servidor subiu.
+    case "unknown":
+      return t(() => m.overview_provider_unused());
+    default:
+      return status;
+  }
+}
+
 /** Resumo da célula LLM + Embeddings a partir do snapshot de providers. */
 function providersSummary(providers: ProviderHealthSnapshot): { sub: string; value: string } {
   const { llm, embedding } = providers;
   const value =
     llm.status === embedding.status
-      ? llm.provider && llm.status === "ok"
-        ? `${llm.provider} ok`
-        : llm.status
-      : `${llm.status} · ${embedding.status}`;
+      ? providerStatus(llm.status)
+      : `${providerStatus(llm.status)} · ${providerStatus(embedding.status)}`;
   const models = [llm.model, embedding.model].filter((model): model is string => model !== null);
   return { sub: models.length > 0 ? models.join(" · ") : "—", value };
 }
