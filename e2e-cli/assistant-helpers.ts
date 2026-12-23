@@ -87,6 +87,8 @@ export function assistantPanel(screen: Screen, browser: Browser) {
     /** O cartão da proposta, em qualquer estado. */
     card: cards.last(),
     cards,
+    /** O campo que toma o lugar do balão da pergunta em edição. */
+    editor: panel.getByRole("textbox", "Editar pergunta"),
     field,
     panel,
     questions,

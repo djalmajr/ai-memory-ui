@@ -1215,3 +1215,270 @@ describe("E4a-2 correção 2: depois do pré-envio, ensureTier reutiliza o tier 
     }
   });
 });
+
+describe("editar uma pergunta: versões da conversa", () => {
+  const texts = () => thread.messages().map((message) => message.text);
+  const idOf = (text: string) => thread.messages().find((message) => message.text === text)!.id!;
+  const sent = () => JSON.parse(h.bodies.at(-1)!) as { messages: { role: string; text: string }[]; scope: unknown };
+  const write = (id: string) => ({
+    action: "write_page",
+    body: {},
+    id,
+    path: `${id}.md`,
+    project: "scratch",
+    summary: id,
+    workspace: "default",
+  });
+  const answer = async (text: string, proposal?: string) => {
+    if (proposal) push(`event: proposal\ndata: ${JSON.stringify(write(proposal))}`);
+    push(`event: answer\ndata: ${JSON.stringify({ citations: [], text })}`);
+    push("event: done");
+    await settle();
+  };
+  const ask = async (question: string, reply: string, proposal?: string) => {
+    expect(thread.send(question, SCOPE)).toBe(true);
+    await settle();
+    await answer(reply, proposal);
+  };
+  const edit = async (from: string, to: string, reply: string, proposal?: string) => {
+    expect(thread.edit(idOf(from), to)).toBe(true);
+    await settle();
+    await answer(reply, proposal);
+  };
+  const version = (question: string, index: number) => {
+    expect(thread.selectVersion(idOf(question), index)).toBe(true);
+    flush();
+  };
+
+  it("uma pergunta do meio: o que vinha abaixo sai na hora e o turno leva só o que está acima mais ela", async () => {
+    await ask("q1", "a1");
+    expect(thread.send("q2", { project: "other", workspace: "w" })).toBe(true);
+    await settle();
+    await answer("a2");
+    await ask("q3", "a3");
+    expect(thread.edit(idOf("q2"), "q2 new")).toBe(true);
+    flush();
+    expect(texts(), "antes de a sessão responder").toEqual(["q1", "a1", "q2 new"]);
+    expect(thread.streaming()).toBe(true);
+    await settle();
+    expect(sent()).toEqual({
+      messages: [
+        { role: "user", text: "q1" },
+        { role: "assistant", text: "a1" },
+        { role: "user", text: "q2 new" },
+      ],
+      scope: { project: "other", workspace: "w" },
+    });
+    await answer("a2 new");
+    expect(texts()).toEqual(["q1", "a1", "q2 new", "a2 new"]);
+    version("q2 new", 0);
+    expect(texts()).toEqual(["q1", "a1", "q2", "a2", "q3", "a3"]);
+    version("q2", 1);
+    expect(texts()).toEqual(["q1", "a1", "q2 new", "a2 new"]);
+  });
+
+  it("versões aninhadas, e a pergunta nova continua a versão à vista", async () => {
+    await ask("q1", "a1");
+    await ask("q2", "a2");
+    await edit("q2", "q2b", "a2b");
+    await edit("q1", "q1b", "a1b");
+    await ask("q4", "a4");
+    expect(sent().messages.map(({ text }) => text)).toEqual(["q1b", "a1b", "q4"]);
+    version("q1b", 0);
+    expect(texts()).toEqual(["q1", "a1", "q2b", "a2b"]);
+    version("q2b", 0);
+    expect(texts()).toEqual(["q1", "a1", "q2", "a2"]);
+    version("q1", 1);
+    expect(texts()).toEqual(["q1b", "a1b", "q4", "a4"]);
+    version("q1b", 0);
+    expect(texts(), "a de dentro ficou onde estava").toEqual(["q1", "a1", "q2", "a2"]);
+    expect(thread.messages().map((message) => message.versions?.length ?? 0)).toEqual([2, 0, 2, 0]);
+  });
+
+  it("o mesmo texto vale como versão nova; texto vazio não envia", async () => {
+    await ask("q1", "a1");
+    expect(thread.edit(idOf("q1"), " \n ")).toBe(false);
+    expect(h.turnCount).toBe(1);
+    await edit("q1", "q1", "again");
+    expect(h.turnCount).toBe(2);
+    expect(thread.messages()[0]).toMatchObject({ version: 1 });
+    expect(thread.messages()[0]!.versions).toHaveLength(2);
+  });
+
+  it("falhar ou parar mantém a versão nova, e a anterior continua guardada", async () => {
+    await ask("q1", "a1");
+    h.mode = "http";
+    thread.edit(idOf("q1"), "failed");
+    await settle();
+    expect(thread.messages().at(-1)).toMatchObject({ error: "assistant unavailable", text: "" });
+    h.mode = "stream";
+    thread.edit(idOf("failed"), "stopped");
+    await settle();
+    thread.stop();
+    await settle();
+    expect(texts()).toEqual(["stopped", ""]);
+    expect(thread.messages().at(-1)).toMatchObject({ stopped: true });
+    version("stopped", 0);
+    expect(texts()).toEqual(["q1", "a1"]);
+  });
+
+  it("parar com a sessão ainda em conferência: nada sai, e a versão nova fica como interrompida", async () => {
+    await ask("q1", "a1");
+    h.authGates.push(new Promise(() => {}));
+    thread.edit(idOf("q1"), "q1b");
+    thread.stop();
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(texts()).toEqual(["q1b", ""]);
+    expect(thread.messages().at(-1)).toMatchObject({ role: "assistant", stopped: true });
+    expect(thread.streaming()).toBe(false);
+    version("q1b", 0);
+    expect(texts()).toEqual(["q1", "a1"]);
+  });
+
+  it("check_failed: volta exatamente a conversa anterior, com o aviso", async () => {
+    await ask("q1", "a1");
+    await edit("q1", "q1b", "a1b");
+    await ask("q2", "a2");
+    const before = structuredClone(thread.messages());
+    for (const question of ["q1b", "q2"]) {
+      h.authGates.push(Promise.reject(new Error("down")));
+      expect(thread.edit(idOf(question), "lost")).toBe(true);
+      await settle();
+      expect(thread.messages()).toEqual(before);
+      expect(thread.notice()).toBe("check_failed");
+      expect(thread.streaming()).toBe(false);
+    }
+    expect(h.turnCount).toBe(3);
+  });
+
+  it("limpar durante a conferência de uma edição não deixa nada para a pergunta seguinte", async () => {
+    await ask("q1", "a1");
+    let confirm!: () => void;
+    h.authGates.push(new Promise((resolve) => (confirm = resolve)));
+    expect(thread.edit(idOf("q1"), "q1b")).toBe(true);
+    clearAssistant();
+    confirm();
+    await settle();
+    expect(thread.messages()).toEqual([]);
+    h.authGates.push(Promise.reject(new Error("down")));
+    thread.send("new", null);
+    await settle();
+    expect(thread.streaming()).toBe(false);
+    expect(thread.messages()).toEqual([]);
+  });
+
+  it("resposta em curso ou cartão em execução em qualquer versão travam editar e trocar", async () => {
+    await ask("q1", "a1", "card");
+    await edit("q1", "q1b", "a1b");
+    const locked = () => {
+      const before = thread.messages();
+      expect(thread.edit(idOf("q1b"), "no")).toBe(false);
+      expect(thread.selectVersion(idOf("q1b"), 0)).toBe(false);
+      expect(thread.messages()).toBe(before);
+    };
+    thread.setProposalStatus("card", "running");
+    flush();
+    locked();
+    thread.setProposalStatus("card", "done");
+    flush();
+    thread.send("q2", SCOPE);
+    await settle();
+    locked();
+    await answer("a2");
+    version("q1b", 0);
+  });
+
+  it("o resultado chega ao cartão de uma versão fora da vista, também aninhada", async () => {
+    await ask("q1", "a1", "outer");
+    await ask("q2", "a2", "inner");
+    await edit("q2", "q2b", "a2b");
+    await edit("q1", "q1b", "a1b");
+    thread.setProposalStatus("outer", "done");
+    thread.setProposalStatus("inner", "failed", { status: 500 });
+    flush();
+    expect(texts(), "a vista não muda").toEqual(["q1b", "a1b"]);
+    expect(thread.messages().some((message) => message.proposals)).toBe(false);
+    version("q1b", 0);
+    expect(thread.messages()[1]!.proposals).toMatchObject([{ id: "outer", status: "done" }]);
+    version("q2b", 0);
+    expect(thread.messages()[3]!.proposals).toMatchObject([{ id: "inner", status: "failed", uncertain: true }]);
+  });
+
+  it("confirmar no mesmo tick de editar: a ação vale, a versão do cartão volta e nada é perguntado", async () => {
+    await ask("q1", "a1", "card");
+    thread.edit(idOf("q1"), "q1b");
+    thread.setProposalStatus("card", "running");
+    await settle();
+    expect(h.turnCount).toBe(1);
+    expect(texts()).toEqual(["q1", "a1"]);
+    expect(thread.messages()[1]!.proposals).toMatchObject([{ status: "running" }]);
+    expect(thread.messages()[0]!.versions).toBeUndefined();
+    expect(thread.streaming()).toBe(false);
+  });
+
+  it("conta ao modelo só o que rodou, ou pode ter rodado, numa versão fora da vista", async () => {
+    await ask("q1", "a1", "ran");
+    await ask("q2", "a2", "maybe");
+    await ask("q3", "a3", "offered");
+    await ask("q4", "a4", "refused");
+    thread.setProposalStatus("ran", "done");
+    thread.setProposalStatus("maybe", "failed", { status: 0 });
+    thread.setProposalStatus("refused", "failed", { status: 409 });
+    await edit("q2", "q2b", "a2b");
+    expect(sent().messages.map(({ text }) => text)).toEqual([
+      "q1",
+      "a1",
+      '[State of your earlier proposals in the panel]\n- write_page "default/scratch/ran.md": confirmed by the user and applied\n- write_page "default/scratch/maybe.md": confirmed by the user, but it failed; it may have been applied\n\nq2b',
+    ]);
+    await edit("q1", "q1b", "a1b");
+    await ask("q5", "a5");
+    expect(sent().messages.map(({ text }) => text)).toEqual([
+      "q1b",
+      "a1b",
+      '[State of your earlier proposals in the panel]\n- write_page "default/scratch/ran.md": confirmed by the user and applied\n- write_page "default/scratch/maybe.md": confirmed by the user, but it failed; it may have been applied\n\nq5',
+    ]);
+    // De volta à versão delas, cada uma é contada uma vez só.
+    version("q1b", 0);
+    await ask("q6", "a6");
+    const all = sent().messages.map(({ text }) => text).join("\n");
+    expect(all.match(/ran\.md/g)).toHaveLength(1);
+    expect(all.match(/maybe\.md/g)).toHaveLength(1);
+  });
+
+  it("um cartão em execução fora da vista também é contado", () => {
+    const running = { ...write("busy"), status: "running" } as never;
+    const payload = buildTurnMessages([
+      { role: "user", text: "q1b", version: 1, versions: [[{ role: "user", text: "q1" }, { proposals: [running], role: "assistant", text: "a1" }], []] },
+    ]);
+    expect(payload[0]!.text).toContain('busy.md": confirmed by the user and still running');
+  });
+
+  it.each(["limpar", "trocar de identidade"])("%s apaga também as versões guardadas", async (how) => {
+    await ask("secret one", "a1", "card");
+    thread.setProposalStatus("card", "done");
+    await edit("secret one", "secret two", "a2");
+    if (how === "limpar") clearAssistant();
+    else {
+      h.authMe = { ...USER_A, username: "bia" };
+      setAuthMe(h.authMe);
+    }
+    flush();
+    expect(thread.messages()).toEqual([]);
+    await ask("fresh", "b1");
+    expect(sent().messages).toEqual([{ role: "user", text: "fresh" }]);
+    expect(thread.messages()[0]!.versions).toBeUndefined();
+    expect(localStorage.length + sessionStorage.length).toBe(0);
+  });
+
+  it("refazer a resposta de uma versão mantém as outras", async () => {
+    await ask("q1", "a1");
+    await edit("q1", "q1b", "a1b");
+    expect(thread.redo()).toBe(true);
+    await settle();
+    await answer("redone");
+    expect(texts()).toEqual(["q1b", "redone"]);
+    version("q1b", 0);
+    expect(texts()).toEqual(["q1", "a1"]);
+  });
+});

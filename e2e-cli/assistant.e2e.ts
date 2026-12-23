@@ -70,6 +70,7 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
 
       const steps = chat.answer.getByTestId("assistant-steps");
       await expect(steps).toContainText("Leitura de página");
+      await expect(steps).toBeVisible();
       await expect(chat.button("Parar")).toBeVisible();
       await expect(chat.field).toBeDisabled();
 
@@ -271,35 +272,55 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     screen,
     browser,
   }) => {
-    const question = "Qual é o melhor lugar para o contrato?";
-    const hold = `refazer-${randomUUID()}`;
-    await script(question, { text: "Primeira resposta." }, { holdPlan: hold, text: "Segunda resposta." });
-    const chat = assistantPanel(screen, browser);
-    await app.open("/help");
-    await chat.open();
-    await chat.ask(question);
-    await expect(chat.answer).toContainText("Primeira resposta.");
-    await chat.settled();
+    await withPages(async (project) => {
+      const question = "Qual é o melhor lugar para o contrato?";
+      const hold = `refazer-${randomUUID()}`;
+      await script(
+        question,
+        { plan: readBoth, citations: [CAIXA, CHAVE], text: "Primeira resposta." },
+        { holdPlan: hold, text: "Segunda resposta." },
+      );
+      const chat = assistantPanel(screen, browser);
+      await app.open(`/s/${workspace()}/${project}`);
+      await chat.open();
+      await chat.ask(question);
+      await expect(chat.answer).toContainText("Primeira resposta.");
+      await chat.settled();
+      // A linha das etapas e a de "Pensando…" ocupam o mesmo lugar: sem salto.
+      const lineTop = (line: "steps" | "thinking") =>
+        browser.evaluate((name) => {
+          const question = document.querySelector('#assistant-panel [data-role="user"]')!.getBoundingClientRect();
+          const title = document.querySelector(`[data-testid="assistant-${name}"] [data-slot="trace-title"]`)!;
+          return Math.round(title.getBoundingClientRect().top - question.bottom);
+        }, line);
+      const steps = await lineTop("steps");
 
-    await chat.button("Refazer resposta").tap();
-    await expect(chat.button("Parar")).toBeVisible();
-    await expect(chat.panel.getByText("Primeira resposta.")).toHaveCount(0);
-    await expect(chat.panel.getByText("Pensando…")).toBeVisible();
-    await release(hold);
-    await expect(chat.answer).toContainText("Segunda resposta.");
-    await expect(chat.answers).toHaveCount(1);
-    await expect(chat.questions).toHaveCount(1);
+      await chat.button("Refazer resposta").tap();
+      await expect(chat.button("Parar")).toBeVisible();
+      await expect(chat.panel.getByText("Primeira resposta.")).toHaveCount(0);
+      await expect(chat.panel.getByText("Pensando…")).toBeVisible();
+      // Com a resposta já aberta no engine, e ainda vazia.
+      await expect(chat.answers).toHaveCount(1);
+      expect(await lineTop("thinking")).toBe(steps);
+      await release(hold);
+      await expect(chat.answer).toContainText("Segunda resposta.");
+      await expect(chat.answers).toHaveCount(1);
+      await expect(chat.questions).toHaveCount(1);
+    });
   });
 
-  test("assistant-control-the-conversation: editing brings the last question back to the field and sends only on demand", async ({
+  test("assistant-control-the-conversation: editing asks again from that question down and keeps the previous version", async ({
     app,
     screen,
     browser,
   }) => {
     const question = "Onde guardar o contrato?";
+    const next = "E a cópia do contrato?";
     const edited = "Onde guardar o contrato de aluguel?";
+    const hold = `editar-${randomUUID()}`;
     await script(question, { text: "Na caixa azul." });
-    await script(edited, { text: "Na caixa verde." });
+    await script(next, { text: "Na gaveta." });
+    await script(edited, { holdPlan: hold, text: "Na caixa verde." });
     const chat = assistantPanel(screen, browser);
     await app.open("/help");
     await chat.open();
@@ -307,13 +328,100 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await expect(chat.answer).toContainText("Na caixa azul.");
     await chat.settled();
 
-    await chat.button("Editar pergunta").tap();
-    await expect(chat.field).toHaveValue(question);
-    await expect(chat.field).toBeFocused();
+    await chat.ask(next);
+    await expect(chat.answer).toContainText("Na gaveta.");
+    await chat.settled();
+
+    // Os ícones ficam no mesmo lugar com e sem o seletor de versões.
+    const pencilRight = () =>
+      browser.evaluate(() => {
+        const row = document.querySelector('#assistant-panel [data-role="user"]')!;
+        return Math.round(row.querySelector('[aria-label="Editar pergunta"]')!.getBoundingClientRect().right);
+      });
+    const alone = await pencilRight();
+    await chat.questions.first().getByRole("button", "Editar pergunta").tap();
+    await expect(chat.editor).toHaveValue(question);
+    await expect(chat.editor).toBeFocused();
+    await expect(chat.field).toHaveValue("");
+    await chat.editor.fill(edited);
+    // Pelo teclado: logo após abrir, o clique em Enviar é descartado (clique duplo).
+    await chat.editor.press("Enter");
+    await expect(chat.panel.getByText("Pensando…")).toBeVisible();
     await expect(chat.questions).toHaveCount(1);
-    await chat.ask(edited);
+    await expect(chat.panel.getByText("Na caixa azul.")).toHaveCount(0);
+    await expect(chat.panel.getByText("Na gaveta.")).toHaveCount(0);
+    await release(hold);
     await expect(chat.answer).toContainText("Na caixa verde.");
+    await chat.settled();
+    // O que chegou ao provedor pelo engine: nada da versão anterior.
+    const sent = JSON.stringify((await stubCalls(edited)).at(-1)?.messages);
+    expect(sent).toContain(edited);
+    expect(sent).not.toContain("Na caixa azul.");
+    expect(sent).not.toContain(next);
+    await expect(chat.button("Versão anterior")).toBeVisible();
+    expect(await pencilRight()).toBe(alone);
+    // Ao editar, o seletor não desliza para baixo do ponteiro que clicou no lápis.
+    const nextRight = () =>
+      browser.evaluate(() =>
+        Math.round(document.querySelector('[data-version-step="next"]')!.getBoundingClientRect().right),
+      );
+    const reading = await nextRight();
+    await chat.questions.first().getByRole("button", "Editar pergunta").tap();
+    await expect(chat.editor).toBeFocused();
+    expect(await nextRight()).toBe(reading);
+    await chat.editor.press("Escape");
+    await expect(chat.questions.first().getByRole("button", "Editar pergunta")).toBeFocused();
+
+    await chat.button("Versão anterior").tap();
     await expect(chat.questions).toHaveCount(2);
+    await expect(chat.questions.first()).toContainText(question);
+    await expect(chat.answer).toContainText("Na gaveta.");
+    await chat.button("Próxima versão").tap();
+    await expect(chat.questions).toHaveCount(1);
+    await expect(chat.answer).toContainText("Na caixa verde.");
+  });
+
+  test("assistant-control-the-conversation: switching to a longer version keeps the question in sight", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const [first, second, edited] = ["Qual a regra da caixa?", "E a da gaveta?", "E a da estante?"];
+    const long = "Quem precisa do original procura primeiro ali.\n\n".repeat(40);
+    await script(first, { text: `Regra da caixa.\n\n${long}` });
+    await script(second, { text: `Regra da gaveta.\n\n${long}` });
+    await script(edited, { text: "Regra da estante." });
+    const chat = assistantPanel(screen, browser);
+    await app.open("/help");
+    await chat.open();
+    for (const question of [first, second]) {
+      await chat.ask(question);
+      await chat.settled();
+    }
+    await chat.questions.last().getByRole("button", "Editar pergunta").tap();
+    await chat.editor.fill(edited);
+    await chat.editor.press("Enter");
+    await expect(chat.answer).toContainText("Regra da estante.");
+    await chat.settled();
+
+    // Presa ao fim, com a pergunta à vista: a versão antiga é bem maior, e
+    // seguir até o novo fim levaria embora a pergunta e o seletor.
+    const place = (toEnd: boolean) =>
+      browser.evaluate(async (end) => {
+        const log = document.querySelector('#assistant-panel [role="log"]')!;
+        if (end) log.scrollTop = log.scrollHeight;
+        await new Promise((done) => setTimeout(done, 400));
+        const view = log.getBoundingClientRect();
+        const picker = document.querySelector("[data-version-step]")!.getBoundingClientRect();
+        return {
+          atEnd: log.scrollHeight - log.scrollTop - log.clientHeight < 2,
+          pickerInSight: picker.top >= view.top && picker.bottom <= view.bottom,
+        };
+      }, toEnd);
+    expect(await place(true)).toEqual({ atEnd: true, pickerInSight: true });
+    await chat.button("Versão anterior").tap();
+    await expect(chat.answer).toContainText("Regra da gaveta.");
+    expect(await place(false)).toEqual({ atEnd: false, pickerInSight: true });
   });
 
   test("assistant-control-the-conversation: clear empties the conversation and the next question starts from zero", async ({

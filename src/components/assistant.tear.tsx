@@ -155,11 +155,25 @@ export const ui = browser<void, Ui, Snap>({
         case "close":
           return press("Close", panel);
         case "press":
-          return press(action.label, panel);
+          press(action.label, panel);
+          if (action.label === "Edit question") {
+            // Editar e enviar num passo só: o texto novo vai no campo da pergunta.
+            await new Promise<void>((resolve) => {
+              const next = new MessageChannel();
+              next.port1.onmessage = () => resolve();
+              next.port2.postMessage(0);
+            });
+            panel
+              ?.querySelector('[data-testid="assistant-edit"] textarea')
+              ?.dispatchEvent(
+                new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }),
+              );
+          }
+          return;
         case "go":
           return (window as unknown as TearWindow).tearApp.go(action.to);
         case "ask": {
-          const field = panel!.querySelector("textarea")!;
+          const field = [...panel!.querySelectorAll("textarea")].at(-1)!;
           field.focus();
           field.value = `${field.value} ${action.text}`.trim();
           field.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -192,7 +206,7 @@ export const ui = browser<void, Ui, Snap>({
     page.evaluate(() => {
       const app = (window as unknown as TearWindow).tearApp;
       const panel = document.querySelector<HTMLElement>("#assistant-panel");
-      const field = panel?.querySelector("textarea");
+      const field = [...(panel?.querySelectorAll("textarea") ?? [])].at(-1);
       const labels = [...(panel?.querySelectorAll("button") ?? [])]
         .filter((item) => !item.disabled && item.getAttribute("aria-disabled") !== "true")
         .map((item) => (item.getAttribute("aria-label") ?? item.textContent ?? "").trim());
@@ -285,6 +299,7 @@ export default test<Act, State, { ui: typeof ui }>({
         ["Stop", 1],
         ["Redo answer", 12],
         ["Edit question", 2],
+        ["Previous version", 2],
         ["Clear conversation", 1],
         ["Dictate", 2],
         ["Stop and transcribe", 5],

@@ -2,6 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { For, Show, createEffect, onSettled } from "solid-js";
 
 import { ArrowUp, Mic, Square, X } from "~/components/icons";
+import { useGrowingField } from "~/components/assistant-growing-field";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupTextarea } from "~/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
@@ -158,15 +159,6 @@ function DictationBar(props: {
 /** Tempo em que um clique de ponteiro ainda é o segundo de um clique duplo. */
 const DOUBLE_CLICK_MS = 500;
 
-const sizesItself = () => globalThis.CSS?.supports?.("field-sizing", "content") === true;
-
-/** Navegador sem `field-sizing`: a altura acompanha o texto por medida. */
-function growField(field: HTMLTextAreaElement): void {
-  if (sizesItself()) return;
-  field.style.height = "0px";
-  field.style.height = `${field.scrollHeight}px`;
-}
-
 export function AssistantComposer(props: {
   actionsRef: (element: HTMLDivElement) => void;
   answering: boolean;
@@ -188,27 +180,7 @@ export function AssistantComposer(props: {
   let cancelButton: HTMLButtonElement | undefined;
   let actions: HTMLDivElement | undefined;
 
-  createEffect(
-    () => props.draft,
-    () => {
-      if (field) growField(field);
-    },
-  );
-
-  // Com o painel escondido a medida é zero, e outra largura quebra o texto em
-  // outras linhas. Abrir também muda a largura: de zero para a do painel.
-  onSettled(() => {
-    if (!field || sizesItself()) return;
-    const measured = field;
-    let width = measured.clientWidth;
-    const observer = new ResizeObserver(() => {
-      if (measured.clientWidth === width) return;
-      width = measured.clientWidth;
-      if (width > 0) growField(measured);
-    });
-    observer.observe(measured);
-    return () => observer.disconnect();
-  });
+  useGrowingField(() => field, () => props.draft);
 
   // A barra e os botões ocupam o mesmo lugar: o segundo clique de um clique
   // duplo cairia no controle que acabou de aparecer (Ditar vira Cancelar, Parar

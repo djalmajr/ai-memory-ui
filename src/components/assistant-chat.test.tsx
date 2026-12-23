@@ -316,42 +316,26 @@ describe("[C3] actions under a message", () => {
     expect(action("Copied", messages("assistant")[0])).not.toBeNull();
   });
 
-  it("edit and redo exist only on the last pair, and stay in place but off while an answer runs", async () => {
+  it("edit exists on every question and redo on the last answer, and they stay in place but off while an answer runs", async () => {
     await start(A);
     await open();
     await answered("one", "first");
     await answered("two", "second");
     const has = (label: string) =>
       [...messages("user"), ...messages("assistant")].map((message) => action(label, message) !== null);
-    expect(has("Edit question")).toEqual([false, true, false, false]);
+    expect(has("Edit question")).toEqual([true, true, false, false]);
     expect(has("Redo answer")).toEqual([false, false, false, true]);
     const turn = await ask("third");
-    expect(isDisabled(action("Edit question"))).toBe(true);
+    expect(messages("user").map((one) => isDisabled(action("Edit question", one)))).toEqual([true, true, true]);
     action("Edit question")!.click();
     await settle();
-    expect(composer().value, "nothing moves to the field").toBe("");
+    expect(panel()!.querySelectorAll("textarea"), "no field opens").toHaveLength(1);
     expect(action("Redo answer"), "there is no answer to redo yet").toBeNull();
     turn.push("done", { citations: [], text: "three" });
     await settle();
     expect(isDisabled(action("Edit question"))).toBe(false);
     expect(isDisabled(action("Redo answer"))).toBe(false);
     expect(panel()!.querySelector('[aria-label*="like" i]')).toBeNull();
-  });
-
-  it("edit puts the question back in the field and keeps what was typed", async () => {
-    await start(A);
-    await open();
-    await answered("one", "first");
-    action("Edit question")!.click();
-    await settle();
-    expect(composer().value).toBe("first");
-    expect(document.activeElement).toBe(composer());
-    expect(net.turns, "nothing is sent").toHaveLength(1);
-    draft("half a thought");
-    action("Edit question")!.click();
-    await settle();
-    expect(composer().value).toBe("first\n\nhalf a thought");
-    expect(composer().selectionEnd).toBe("first".length);
   });
 
   it("redo replaces the answer, asking the same question in the project it was asked in", async () => {
@@ -1571,5 +1555,409 @@ describe("[C8] helpers", () => {
     expect(action("Ditar")).not.toBeNull();
     expect(action("Enviar")).not.toBeNull();
     applyServerIdentity(root);
+  });
+});
+
+describe("editing a question in place", () => {
+  const bubbles = () =>
+    [...panel()!.querySelectorAll('[data-role] [data-slot="bubble-content"]')].map((one) => one.textContent!.trim());
+  const field = (at = 0) => messages("user")[at]!.querySelector("textarea");
+  const bottom = () => [...panel()!.querySelectorAll("textarea")].at(-1)!;
+  const picker = (at = 0) => messages("user")[at]!.querySelector<HTMLElement>('[role="group"][aria-label="Question versions"]');
+  const position = (at = 0) => picker(at)?.querySelector(".sr-only")!.textContent;
+  const thinking = () => panel()!.querySelector('[data-testid="assistant-thinking"]');
+  const edit = async (at = 0) => {
+    const trigger = action("Edit question", messages("user")[at])!;
+    trigger.focus();
+    trigger.click();
+    await settle(3);
+  };
+  const type = (text: string, at = 0) => {
+    field(at)!.value = text;
+    field(at)!.dispatchEvent(new Event("input", { bubbles: true }));
+    flush();
+  };
+  const finish = async (text: string) => {
+    net.turns.at(-1)!.push("answer", { citations: [], text });
+    net.turns.at(-1)!.push("done");
+    await settle();
+  };
+  const twoPairs = async () => {
+    await start(A);
+    await open();
+    await answered("one", "first");
+    await answered("two", "second");
+  };
+
+  it("follows the next answer again after a version switch let go of the end", async () => {
+    const following = () => panel()!.querySelector('[role="log"]')!.parentElement!.hasAttribute("data-sticking");
+    await twoPairs();
+    await edit(1);
+    type("second, better", 1);
+    key(field(1)!, "Enter");
+    await settle();
+    await finish("two, better");
+    expect(following()).toBe(true);
+    action("Previous version", picker(1)!)!.click();
+    await settle(3);
+    expect(following()).toBe(false);
+    await ask("third");
+    expect(following()).toBe(true);
+    await finish("three");
+    expect(following()).toBe(true);
+  });
+
+  it("without field-sizing, the edit field is measured by text and width, and let go", async () => {
+    vi.stubGlobal("CSS", { supports: () => false });
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        notify: () => void;
+        constructor(notify: () => void) {
+          this.notify = notify;
+        }
+        observe(element: Element) {
+          resized.set(element, this.notify);
+        }
+        unobserve() {}
+        disconnect() {
+          for (const [element, notify] of resized) if (notify === this.notify) resized.delete(element);
+        }
+      },
+    );
+    await twoPairs();
+    await edit(0);
+    const editor = field()!;
+    const size = { content: 40, width: 300 };
+    Object.defineProperty(editor, "clientWidth", { configurable: true, get: () => size.width });
+    Object.defineProperty(editor, "scrollHeight", { configurable: true, get: () => size.content });
+    type("typed");
+    await settle(2);
+    expect(editor.style.height).toBe("40px");
+    size.content = 90;
+    size.width = 200;
+    resized.get(editor)!();
+    expect(editor.style.height).toBe("90px");
+    key(editor, "Escape");
+    await settle(3);
+    expect(resized.has(editor)).toBe(false);
+  });
+
+  it("swaps the bubble for a field with the text, focus and cursor at the end; the bottom field is untouched", async () => {
+    await twoPairs();
+    draft("half a thought");
+    await edit(0);
+    expect(field()!.value).toBe("first");
+    expect(document.activeElement).toBe(field());
+    expect([field()!.selectionStart, field()!.selectionEnd]).toEqual([5, 5]);
+    expect(messages("user")[0]!.querySelector('[data-slot="bubble"]')).toBeNull();
+    expect(button("Cancel", messages("user")[0])).toBeDefined();
+    expect(button("Send", messages("user")[0])).toBeDefined();
+    expect(bubbles(), "the rest stays").toEqual(["one", "second", "two"]);
+    expect(bottom().value).toBe("half a thought");
+    type("first, better");
+    key(field()!, "Enter");
+    await settle();
+    expect(net.turns).toHaveLength(3);
+    expect(bottom().value).toBe("half a thought");
+  });
+
+  it.each(["Escape", "Cancel"])("%s cancels, sends nothing and gives focus back to the edit button", async (how) => {
+    await twoPairs();
+    await edit(0);
+    type("changed");
+    if (how === "Escape") key(field()!, "Escape");
+    else button("Cancel", messages("user")[0])!.click();
+    await settle(3);
+    expect(field()).toBeNull();
+    expect(bubbles()).toEqual(["first", "one", "second", "two"]);
+    expect(document.activeElement).toBe(action("Edit question", messages("user")[0]));
+    expect(net.turns).toHaveLength(2);
+    await edit(0);
+    expect(field()!.value, "the cancelled text is gone").toBe("first");
+  });
+
+  // O jsdom aceita foco em elemento invisível, e o e2e roda sem animações: nenhum
+  // dos dois vê o navegador recusar o foco no meio de uma transição.
+  it("with versions, the icons keep their place while editing and turn visible at once after it", async () => {
+    await twoPairs();
+    await edit(0);
+    type("first, better");
+    key(field()!, "Enter");
+    await settle();
+    await finish("one, better");
+    const icons = () => messages("user")[0]!.querySelector('[data-testid="assistant-message-actions"]')!;
+    await edit(0);
+    expect(icons().classList).toContain("invisible");
+    key(field()!, "Escape");
+    await settle(3);
+    expect(icons().classList).not.toContain("invisible");
+    expect(document.activeElement).toBe(action("Edit question", messages("user")[0]));
+    for (const button of icons().querySelectorAll("button")) {
+      expect(button.classList).toContain("transition-colors");
+      expect(button.classList).not.toContain("transition-all");
+    }
+  });
+
+  it("Escape in the field does not close the sheet", async () => {
+    installViewport(390);
+    await start(A);
+    await open();
+    await answered("one", "first");
+    await edit();
+    key(field()!, "Escape");
+    await settle(3);
+    expect(shown()).toBe(true);
+    expect(field()).toBeNull();
+    key(document.activeElement!, "Escape");
+    await settle(3);
+    expect(shown(), "control: the next one does").toBe(false);
+  });
+
+  it("Enter sends, but not with Shift, held down, composing or empty", async () => {
+    await twoPairs();
+    await edit(1);
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", ...init });
+      field(1)!.dispatchEvent(event);
+      return event;
+    };
+    expect(press({ shiftKey: true }).defaultPrevented, "a new line").toBe(false);
+    press({ isComposing: true });
+    press({ repeat: true });
+    type("  \n ", 1);
+    press({});
+    expect(isDisabled(button("Send", messages("user")[1])!)).toBe(true);
+    button("Send", messages("user")[1])!.click();
+    await settle();
+    expect(net.turns).toHaveLength(2);
+    expect(field(1)).not.toBeNull();
+    type("second, better", 1);
+    press({});
+    await settle();
+    expect(net.turns).toHaveLength(3);
+  });
+
+  it("the second click of a double click on edit does not send", async () => {
+    await twoPairs();
+    await edit(1);
+    pointerClick(button("Send", messages("user")[1])!);
+    await settle();
+    expect(net.turns).toHaveLength(2);
+    button("Send", messages("user")[1])!.click();
+    await settle();
+    expect(net.turns, "control: a keyboard click does").toHaveLength(3);
+  });
+
+  it("sending takes everything below away at once and thinks, asking in the question's own project", async () => {
+    await twoPairs();
+    await go(B);
+    await answered("three", "third");
+    let release!: () => void;
+    net.authGate = new Promise((resolve) => (release = resolve));
+    await edit(0);
+    type("first, better");
+    key(field()!, "Enter");
+    await settle(3);
+    expect(bubbles(), "still checking the session").toEqual(["first, better"]);
+    expect(thinking()).not.toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(panel()!.contains(document.activeElement)).toBe(true);
+    release();
+    await settle(30);
+    expect(net.turns.at(-1)!.body).toEqual({
+      messages: [{ role: "user", text: "first, better" }],
+      scope: { project: "alpha", workspace: "default" },
+    });
+    await finish("one, better");
+    expect(bubbles()).toEqual(["first, better", "one, better"]);
+    expect(document.activeElement, "as after any answer").toBe(composer());
+  });
+
+  it("the picker says the position, moves the question and all below it, and keeps the focus", async () => {
+    await twoPairs();
+    expect(picker()).toBeNull();
+    await edit(0);
+    type("first, better");
+    key(field()!, "Enter");
+    await settle();
+    await finish("one, better");
+    expect(position()).toBe("Version 2 of 2");
+    expect(picker()!.textContent).toContain("2/2");
+    action("Previous version", picker()!)!.focus();
+    action("Previous version", picker()!)!.click();
+    await settle(3);
+    expect(bubbles()).toEqual(["first", "one", "second", "two"]);
+    expect(position()).toBe("Version 1 of 2");
+    expect(announced()).toBe("Version 1 of 2");
+    expect(document.activeElement).toBe(action("Previous version", picker()!));
+    action("Next version", picker()!)!.click();
+    await settle(3);
+    expect(bubbles()).toEqual(["first, better", "one, better"]);
+    expect(document.activeElement).toBe(action("Next version", picker()!));
+    action("Next version", picker()!)!.click();
+    await settle(3);
+    expect(position(), "around, as in AI Elements").toBe("Version 1 of 2");
+  });
+
+  it("the picker is always visible; the actions of an older question only with pointer or focus", async () => {
+    await twoPairs();
+    await edit(0);
+    key(field()!, "Enter");
+    await settle();
+    await finish("again");
+    await answered("two", "second");
+    const hidden = (element: Element) => element.closest('[class*="opacity-0"]') !== null;
+    expect(hidden(picker(0)!)).toBe(false);
+    expect(hidden(action("Edit question", messages("user")[0])!)).toBe(true);
+    expect(hidden(action("Edit question", messages("user")[1])!)).toBe(false);
+    await edit(0);
+    expect(picker(0), "while editing too").not.toBeNull();
+  });
+
+  it("a failed answer keeps the new version with its error, and the old one in the picker", async () => {
+    await twoPairs();
+    await edit(1);
+    type("second, better", 1);
+    key(field(1)!, "Enter");
+    await settle();
+    net.turns.at(-1)!.push("error", { code: "x", message: "it broke" });
+    net.turns.at(-1)!.push("done");
+    await settle();
+    expect(bubbles()).toEqual(["first", "one", "second, better"]);
+    expect(messages("assistant").at(-1)!.querySelector('[role="alert"]')!.textContent).toContain("it broke");
+    action("Previous version", picker(1)!)!.click();
+    await settle(3);
+    expect(bubbles()).toEqual(["first", "one", "second", "two"]);
+  });
+
+  it("a session check that fails changes nothing: the old version is back, with the notice and the typed text", async () => {
+    await twoPairs();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({ error: "down" }, 503) : undefined);
+    await edit(0);
+    type("first, better");
+    key(field()!, "Enter");
+    await settle(30);
+    expect(net.turns).toHaveLength(2);
+    expect(panel()!.textContent).toContain("Could not confirm the session");
+    expect(bubbles()).toEqual(["one", "second", "two"]);
+    expect(field()!.value).toBe("first, better");
+    expect(picker()).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    key(field()!, "Escape");
+    await settle(3);
+    expect(bubbles()).toEqual(["first", "one", "second", "two"]);
+    net.route = undefined;
+    await edit(0);
+    key(field()!, "Enter");
+    await settle();
+    await finish("again");
+    action("Previous version", picker()!)!.click();
+    await settle(3);
+    expect(field(), "a sent edit is over in the old version").toBeNull();
+  });
+
+  it("while an answer runs or during dictation, edit, send and the picker stay in place, off", async () => {
+    await twoPairs();
+    await edit(0);
+    key(field()!, "Enter");
+    await settle();
+    await finish("again");
+    await answered("two", "second");
+    await edit(1);
+    const off = () => [
+      action("Edit question", messages("user")[0]),
+      action("Previous version", picker(0)!),
+      action("Next version", picker(0)!),
+      button("Send", messages("user")[1])!,
+    ].map(isDisabled);
+    expect(off()).toEqual([false, false, false, false]);
+    press("Dictate");
+    await settle();
+    expect(off(), "dictation").toEqual([true, true, true, true]);
+    key(field(1)!, "Enter");
+    action("Cancel dictation")!.click();
+    await settle();
+    expect(off()).toEqual([false, false, false, false]);
+    useAssistantThread().send("third", null);
+    await settle();
+    const turns = net.turns.length;
+    expect(off(), "an answer").toEqual([true, true, true, true]);
+    key(field(1)!, "Enter");
+    action("Previous version", picker(0)!)!.click();
+    await settle();
+    expect(net.turns).toHaveLength(turns);
+    expect(position(0)).toBe("Version 2 of 2");
+    expect(field(1)!.value).toBe("second");
+  });
+
+  it("a running card holds edit and the picker; its outcome stays in its version", async () => {
+    await start(A);
+    await open();
+    await answered("zero", "earlier");
+    const turn = await ask("write");
+    turn.push("proposal", writeInAlpha);
+    turn.push("done");
+    await settle();
+    let release!: () => void;
+    net.gate = new Promise((resolve) => (release = resolve));
+    button("Confirm", card())!.click();
+    await settle();
+    expect(messages("user").map((one) => isDisabled(action("Edit question", one)))).toEqual([true, true]);
+    release();
+    await settle();
+    expect(messages("user").map((one) => isDisabled(action("Edit question", one)))).toEqual([false, false]);
+    await edit(1);
+    type("write less", 1);
+    key(field(1)!, "Enter");
+    await settle();
+    expect(JSON.stringify(net.turns.at(-1)!.body)).toContain("confirmed by the user and applied");
+    await finish("fine");
+    expect(card()).toBeNull();
+    action("Previous version", picker(1)!)!.click();
+    await settle(3);
+    expect(card().dataset.status).toBe("done");
+    expect(net.calls.filter((call) => call.url.includes("/management/v1/pages/"))).toHaveLength(1);
+  });
+
+  it("the text being edited survives another screen, closing the panel and its version leaving the view", async () => {
+    await twoPairs();
+    await edit(1);
+    type("second, half", 1);
+    await go(B);
+    expect(field(1)!.value).toBe("second, half");
+    action("Close")!.click();
+    await settle();
+    await open();
+    expect(field(1)!.value).toBe("second, half");
+    await edit(0);
+    key(field(0)!, "Enter");
+    await settle();
+    await finish("again");
+    action("Previous version", picker(0)!)!.click();
+    await settle(3);
+    expect(field(1)!.value).toBe("second, half");
+  });
+
+  it.each(["clear", "another person"])("%s forgets the versions and the text being edited", async (how) => {
+    await twoPairs();
+    await edit(0);
+    key(field()!, "Enter");
+    await settle();
+    await finish("again");
+    await edit(0);
+    type("secret");
+    if (how === "clear") action("Clear conversation")!.click();
+    else {
+      net.me = bob;
+      applyServerIdentity(bob);
+    }
+    await settle();
+    if (panel() === null || !shown()) await open();
+    expect(messages("user")).toHaveLength(0);
+    await answered("one", "fresh");
+    expect(picker()).toBeNull();
+    expect(bubbles()).toEqual(["fresh", "one"]);
   });
 });
