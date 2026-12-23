@@ -127,7 +127,7 @@ function mountPanel() {
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <AssistantPanel onClose={() => undefined} scope={scope} />
+        <AssistantPanel open onClose={() => undefined} scope={scope} />
       </QueryClientProvider>
     ),
     host,
@@ -135,6 +135,28 @@ function mountPanel() {
   disposers.push(dispose);
   return { host, client, dispose };
 }
+
+/** Semeia uma consulta por tela e diz quais ficaram obsoletas depois da ação. */
+const SCREEN_KEYS = [
+  ["admin", "pending-writes", "default", "scratch", "pending", 200],
+  ["admin", "checkpoints", 100],
+  ["pages", "default", "scratch"],
+  ["briefing", "default", "scratch"],
+  ["api", "sessions", "default", "scratch"],
+  ["graph"],
+  ["page", "default", "scratch", "notes/a.md"],
+  ["page", "other", "scratch", "notes/a.md"],
+  ["assistant", "status"],
+];
+function seedScreens(): () => string[] {
+  const client = lastClient!;
+  for (const key of SCREEN_KEYS) {
+    if (key[0] !== "assistant") client.setQueryData(key, { seeded: true });
+  }
+  return () =>
+    SCREEN_KEYS.filter((key) => client.getQueryState(key)?.isInvalidated).map((key) => key.join("/"));
+}
+const SCREENS_BUT_PAGES = SCREEN_KEYS.slice(0, 6).map((key) => key.join("/"));
 async function mountProposal(
   payload: Record<string, unknown> & { id: string },
   settleFn: () => Promise<void> = settle,
@@ -473,28 +495,31 @@ describe("assistant operation cards in the mounted panel", () => {
   it("offers direct retry after a network failure", async () => {
     const item = operationCases[0]!;
     const card = await mountProposal(item.payload);
-    fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    fetchMock.mockImplementation((input, init) =>
+      String(input).includes("/admin/")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : defaultFetch(input, init),
+    );
     buttonByText(card, "Execute")!.click();
     await settle();
     expect(card.getAttribute("data-status")).toBe("failed");
     expect(buttonByText(card, "Try again")).toBeDefined();
+    fetchMock.mockImplementation(defaultFetch);
     buttonByText(card, "Try again")!.click();
     await settle();
     expect(h.adminCalls).toHaveLength(1);
     expect(document.querySelector('div[role="dialog"]')).toBeNull();
   });
 
-  it("invalidates pending writes and pages after a pending-write decision", async () => {
+  it("refreshes every screen after a pending-write decision", async () => {
     const item = operationCases.find((candidate) => candidate.name === "approve_pending")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
-    const invalidate = vi.spyOn(lastClient!, "invalidateQueries");
+    const stale = seedScreens();
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["admin", "pending-writes", "default", "scratch"],
-    });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["pages", "default", "scratch"] });
+    // A página aprovada é outra (`target.path`): o corpo de `notes/a.md` fica.
+    expect(stale()).toEqual(SCREENS_BUT_PAGES);
   });
 
   it("offers retry only for network or 500 failures", async () => {
@@ -530,27 +555,45 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(document.querySelector('div[role="dialog"]')).toBeNull();
   });
 
-  it("invalidates pages after a sweep", async () => {
+  it("[F1] a lint refreshes only the page lists of its project and its own report", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "lint")!;
+    h.adminReply = { body: item.response, status: 200 };
+    const card = await mountProposal(item.payload);
+    const stale = seedScreens();
+    lastClient!.setQueryData(["pages", "other", "scratch"], []);
+    lastClient!.setQueryData(["page", "default", "scratch", "_lint/report.md"], {});
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("done");
+    expect(stale()).toEqual(["pages/default/scratch", "briefing/default/scratch"]);
+    expect(lastClient!.getQueryState(["pages", "other", "scratch"])?.isInvalidated).toBe(false);
+    expect(
+      lastClient!.getQueryState(["page", "default", "scratch", "_lint/report.md"])?.isInvalidated,
+    ).toBe(true);
+  });
+
+  it("refreshes every screen and the project's pages after a sweep", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
-    const invalidate = vi.spyOn(lastClient!, "invalidateQueries");
+    const stale = seedScreens();
     buttonByText(card, "Preview")!.click();
     await settle();
+    expect(stale(), "a prévia não muda nada").toEqual([]);
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["pages", "default", "scratch"] });
+    expect(stale()).toEqual([...SCREENS_BUT_PAGES, "page/default/scratch/notes/a.md"]);
     expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(1);
   });
 
-  it("invalidates checkpoints after a commit", async () => {
+  it("refreshes every screen after a commit, without touching page bodies", async () => {
     const item = operationCases[0]!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
-    const invalidate = vi.spyOn(lastClient!, "invalidateQueries");
+    const stale = seedScreens();
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["admin", "checkpoints"] });
+    expect(stale()).toEqual(SCREENS_BUT_PAGES);
   });
 
   it("keeps sweep Execute disabled after a failed second preview", async () => {

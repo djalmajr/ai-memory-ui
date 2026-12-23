@@ -26,13 +26,14 @@ const TooltipContent = (props: TooltipContentProps) => {
     <>
       <TooltipPrimitive.TooltipContent
         class={cn(
-          "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs has-data-[slot=kbd]:pr-1.5 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 [&_*]:data-[slot=kbd]:relative [&_*]:data-[slot=kbd]:isolate [&_*]:data-[slot=kbd]:z-50 [&_*]:data-[slot=kbd]:rounded-sm z-50 w-fit max-w-xs origin-(--transform-origin) bg-foreground text-background",
+          "group/tooltip inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs has-data-[slot=kbd]:pr-1.5 data-ending-style:animate-out data-ending-style:fade-out-0 data-ending-style:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in-0 data-[state=delayed-open]:zoom-in-95 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 [&_*]:data-[slot=kbd]:relative [&_*]:data-[slot=kbd]:isolate [&_*]:data-[slot=kbd]:z-50 [&_*]:data-[slot=kbd]:rounded-sm z-50 w-fit max-w-xs origin-(--transform-origin) bg-foreground text-background",
           props.class
         )}
         {...others}
       >
         {props.children}
-        <TooltipPrimitive.TooltipArrow class="size-2.5 translate-y-[calc(-50%-2px)] rotate-45 rounded-[2px] z-50 bg-foreground fill-foreground" />
+        {/* The primitive only sets the arrow's cross axis; without an edge it lands on the text. */}
+        <TooltipPrimitive.TooltipArrow class="size-2.5 rotate-45 rounded-[2px] bg-foreground group-data-[side=bottom]/tooltip:-top-1 group-data-[side=left]/tooltip:-right-1 group-data-[side=right]/tooltip:-left-1 group-data-[side=top]/tooltip:-bottom-1" />
       </TooltipPrimitive.TooltipContent>
     </>
   )

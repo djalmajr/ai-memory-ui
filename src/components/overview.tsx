@@ -38,7 +38,7 @@ export function ProjectOverviewBody(props: {
   return (
     <div class="flex flex-col gap-6">
       <Show when={props.overview?.handoff}>{(h) => <HandoffCard handoff={h()} />}</Show>
-      <div class="grid grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] gap-5 max-lg:grid-cols-1">
+      <div class="grid grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)] gap-5 @max-[64rem]/app:grid-cols-1">
         <section class="min-w-0 rounded-lg border bg-card p-1.5">
           <div class="mb-1 flex items-center gap-2 px-2 pt-1.5 text-sm font-semibold">
             <Clock3 class="text-muted-foreground" size={15} />
@@ -175,7 +175,7 @@ export function HandoffCard(props: { handoff: WorkspaceHandoff }) {
         />
       </div>
       <p class="mt-3 text-sm">{props.handoff.summary}</p>
-      <div class="mt-4 grid grid-cols-2 gap-5 max-sm:grid-cols-1">
+      <div class="mt-4 grid grid-cols-2 gap-5 @max-[40rem]/app:grid-cols-1">
         <div class="flex flex-col gap-2">
           <h3 class="text-xs font-bold uppercase text-muted-foreground">
             {t(() => m.ws_handoff_questions())}

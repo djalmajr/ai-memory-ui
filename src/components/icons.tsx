@@ -156,6 +156,43 @@ export function Calendar(props: IconProps) {
   );
 }
 
+export function ArrowUp(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m5 12 7-7 7 7" />
+      <path d="M12 19V5" />
+    </IconBase>
+  );
+}
+
+export function Mic(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M12 19v3" />
+      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+      <rect height="13" rx="3" width="6" x="9" y="2" />
+    </IconBase>
+  );
+}
+
+/** Preenchido: é o "parar" de um botão redondo, não um contorno. */
+export function Square(props: IconProps) {
+  return (
+    <IconBase fill="currentColor" {...props}>
+      <rect height="12" rx="2" width="12" x="6" y="6" />
+    </IconBase>
+  );
+}
+
+export function RotateCw(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+      <path d="M21 3v5h-5" />
+    </IconBase>
+  );
+}
+
 export function Check(props: IconProps) {
   return (
     <IconBase {...props}>

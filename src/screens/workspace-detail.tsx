@@ -180,7 +180,8 @@ export function WorkspaceDetailScreen(props: {
     queryKey: ["api", "projects", props.workspace],
   }));
   const overviewQ = useQuery<WorkspaceOverview | null>(() => ({
-    queryFn: () => workspaceOverview(props.workspace),
+    queryFn: ({ client, queryKey }) =>
+      workspaceOverview(props.workspace, { keep: Boolean(client.getQueryData(queryKey)) }),
     queryKey: ["api", "overview", props.workspace],
   }));
   const workspacesQ = useQuery<WorkspaceSummary[]>(() => ({

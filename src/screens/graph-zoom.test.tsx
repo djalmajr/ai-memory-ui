@@ -104,9 +104,13 @@ vi.mock("cytoscape", async () => {
     const handlers = new Map<string, (event: unknown) => void>();
     const nodeLike = (el: { data: Record<string, unknown>; position?: { x: number; y: number } }) => {
       const like = {
-        data: (key: string) => el.data[key],
+        data: (key: string | Record<string, unknown>) =>
+          typeof key === "string" ? el.data[key] : Object.assign(el.data, key),
         id: () => String(el.data.id),
         length: 1,
+        remove: () => {
+          inst.currentElements = inst.currentElements.filter((item) => item !== el);
+        },
         position: () => el.position ?? { x: 0, y: 0 },
         select: vi.fn(() => {
           inst.selectedId = String(el.data.id);
@@ -135,6 +139,9 @@ vi.mock("cytoscape", async () => {
           .map((el) => ({
             data: (key: string) => el.data[key],
             id: () => String(el.data.id),
+            remove: () => {
+              inst.currentElements = inst.currentElements.filter((item) => item !== el);
+            },
             source: () => nodeLikeById(String(el.data.source)),
             target: () => nodeLikeById(String(el.data.target)),
           }));
@@ -1051,6 +1058,30 @@ describe("GraphMapView with mocked cytoscape", () => {
     dispose();
   });
 
+  it("[F3] new data after the person moved the view does not lay the map out again", async () => {
+    const { dispose, inst, setM } = await setupReactive(modelA());
+    button("Zoom in").click();
+    inst.layout.mockClear();
+    inst.fit.mockClear();
+    inst.pan.mockClear();
+    inst.zoom.mockClear();
+    const kept = inst.currentElements[0]!;
+    setM(layout([edge("alpha", "beta"), edge("beta", "gamma"), edge("alpha", "brand-new")]));
+    await ticks();
+    expect(inst.currentElements).toContain(kept);
+    expect(inst.currentElements.map((el) => el.data.id)).toContain("ws/brand-new");
+    expect(inst.layout).not.toHaveBeenCalled();
+    expect(inst.fit).not.toHaveBeenCalled();
+    expect(inst.pan.mock.calls.filter((call) => call.length > 0)).toEqual([]);
+    expect(inst.zoom.mock.calls.filter((call) => call.length > 0)).toEqual([]);
+
+    button("Fit to screen").click();
+    setM(modelA());
+    await ticks();
+    expect(inst.layout, "back to the whole map, new data is laid out again").toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
   it("returning to the tab (ResizeObserver 0 -> size) resizes and fits; a steady size only resizes", async () => {
     const callbacks: Array<() => void> = [];
     class FakeResizeObserver {
@@ -1084,6 +1115,17 @@ describe("GraphMapView with mocked cytoscape", () => {
     fire();
     expect(inst.resize).toHaveBeenCalledTimes(2);
     expect(inst.fit).toHaveBeenCalledTimes(1);
+
+    // A coluna estreitou (painel do assistente): o mapa volta a caber…
+    rect = { height: 400, width: 500 };
+    fire();
+    expect(inst.fit).toHaveBeenCalledTimes(2);
+    // …a menos que a pessoa já tenha escolhido o enquadramento.
+    document.querySelector<HTMLButtonElement>('button[aria-label="Zoom in"]')!.click();
+    rect = { height: 400, width: 700 };
+    fire();
+    expect(inst.resize).toHaveBeenCalledTimes(4);
+    expect(inst.fit).toHaveBeenCalledTimes(2);
     dispose();
   });
 

@@ -125,6 +125,15 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   return encoded ? `?${encoded}` : "";
 }
 
+/** Cancelamento das leituras que uma consulta repete por projeto. */
+export interface RequestSignal {
+  signal?: AbortSignal;
+}
+
+function withSignal({ signal }: RequestSignal): RequestInit | undefined {
+  return signal && { signal };
+}
+
 export interface ScopeArgs {
   workspace: string;
   project: string;
@@ -136,8 +145,8 @@ export function adminStatus(): Promise<StatusReport> {
   return adminRequest<StatusReport>("/status");
 }
 
-export function adminProjects(): Promise<AdminProjectSummary[]> {
-  return adminRequest<{ projects: AdminProjectSummary[] }>("/projects").then((r) => r.projects);
+export function adminProjects(request: RequestSignal = {}): Promise<AdminProjectSummary[]> {
+  return adminRequest<{ projects: AdminProjectSummary[] }>("/projects", withSignal(request)).then((r) => r.projects);
 }
 
 /** `limit` default 20 no engine, clamp 1..100. `time` volta em segundos. */
@@ -163,9 +172,11 @@ export function adminActivityByClient(sinceDays = 0): Promise<ClientActivityCoun
 export function adminSessionsByAgent(
   scope: ScopeArgs,
   sinceDays = 0,
+  request: RequestSignal = {},
 ): Promise<AgentSessionCount[]> {
   return adminRequest<{ by_agent: AgentSessionCount[] }>(
     `/sessions/by-agent${query({ ...scope, since_days: sinceDays, all_owners: true })}`,
+    withSignal(request),
   ).then((r) => r.by_agent);
 }
 
@@ -281,8 +292,12 @@ export function adminCurator(
 export function adminPendingWrites(
   scope: ScopeArgs,
   options: { status?: ProposalStatus; limit?: number } = {},
+  request: RequestSignal = {},
 ): Promise<ProposalSummary[]> {
-  return adminRequest<ProposalSummary[]>(`/pending-writes${query({ ...scope, ...options })}`);
+  return adminRequest<ProposalSummary[]>(
+    `/pending-writes${query({ ...scope, ...options })}`,
+    withSignal(request),
+  );
 }
 
 export function adminPendingWrite(scope: ScopeArgs, id: string): Promise<ProposalDetail> {

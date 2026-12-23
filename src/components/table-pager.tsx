@@ -25,7 +25,7 @@ export function TablePager(props: {
 
   return (
     <ScrollArea class="w-full">
-    <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1 sm:gap-4">
+    <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1 @min-[40rem]/app:gap-4">
       <Show when={props.leading}>
         {(leading) => <div class="mr-auto self-start text-sm text-muted-foreground">{leading()}</div>}
       </Show>
@@ -35,7 +35,7 @@ export function TablePager(props: {
       <div class="flex items-center gap-2">
         <Button
           aria-label={t(() => m.table_first_page())}
-          class="hidden disabled:text-muted-foreground lg:inline-flex"
+          class="hidden disabled:text-muted-foreground @min-[64rem]/app:inline-flex"
           disabled={!canPrev()}
           size="icon"
           type="button"
@@ -68,7 +68,7 @@ export function TablePager(props: {
         </Button>
         <Button
           aria-label={t(() => m.table_last_page())}
-          class="hidden disabled:text-muted-foreground lg:inline-flex"
+          class="hidden disabled:text-muted-foreground @min-[64rem]/app:inline-flex"
           disabled={!canNext()}
           size="icon"
           type="button"
@@ -105,7 +105,7 @@ export function OffsetPager(props: {
 }) {
   return (
     <ScrollArea class="w-full">
-      <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1 sm:gap-4">
+      <div class="flex w-full flex-wrap items-center justify-end gap-3 p-1 @min-[40rem]/app:gap-4">
         <div class="text-sm font-medium">{t(() => m.sessions_page({ n: props.page }))}</div>
         <div class="flex items-center gap-2">
           <Button

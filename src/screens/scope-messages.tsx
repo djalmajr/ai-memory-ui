@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { createHeldRows } from "~/lib/query-state";
 import { exclusive } from "~/lib/exclusive";
 import { Show, createEffect, createSignal } from "solid-js";
 
@@ -99,22 +100,7 @@ export function ScopeMessagesScreen(props: {
   // aba não mostra mais as linhas da caixa anterior (com os botões da aba
   // nova) até o dado da aba nova chegar; a troca de projeto também não.
   const heldKey = () => `${props.workspace}/${props.project}/${box()}`;
-  const [heldMessages, setHeldMessages] = createSignal<
-    { key: string; rows: readonly AgentMessageView[] } | undefined
-  >(undefined);
-  // F4 (rodada 2): a chave é lida no `compute` (escopo e aba reativos
-  // rastreados); o `apply` só grava — ler `heldKey()` no apply disparava
-  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
-  createEffect(
-    () => ({ key: heldKey(), rows: list$.data }),
-    (held) => {
-      if (held.rows !== undefined) setHeldMessages(held);
-    },
-  );
-  const heldForScope = () => {
-    const held = heldMessages();
-    return held !== undefined && held.key === heldKey() ? held.rows : undefined;
-  };
+  const heldForScope = createHeldRows<readonly AgentMessageView[]>(heldKey, list$, () => list$.data);
 
   const fail = (caught: unknown) => {
     setError(engineErrorText(caught));

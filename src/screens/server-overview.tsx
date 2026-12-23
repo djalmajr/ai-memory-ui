@@ -12,18 +12,15 @@ import { EmptyState } from "~/components/ui-bits";
 import {
   adminActivityByClient,
   adminCheckpoints,
-  adminPendingWrites,
-  adminProjects,
   adminStatus,
 } from "~/lib/admin-api";
 import type {
-  AdminProjectSummary,
   Checkpoint,
   ClientActivityCount,
   ProviderHealthSnapshot,
   StatusReport,
 } from "~/lib/admin-types";
-import { ApiError } from "~/lib/api";
+import { ATTENTION_KEY, loadAttention, type AttentionRow } from "~/lib/attention";
 import { isAdminTier, tier, type Tier } from "~/lib/auth";
 import { formatRelative, fromUnixSeconds } from "~/lib/datetime";
 import { engineErrorText } from "~/lib/engine-errors";
@@ -36,66 +33,6 @@ import * as m from "~/paraglide/messages";
 // "Requer atenção" e "Atividade por cliente". Páginas e observações vêm de
 // `counts`. Disco, tamanho do banco e bytes recuperáveis vêm de `storage`
 // (`data_dir_free_bytes` pode ser null).
-
-/** Linha do quadro "Requer atenção": pendência de um projeto, ou falha ao
- *  consultar um projeto (404 não gera linha; 401/403/rede derrubam a consulta). */
-type AttentionRow =
-  | { kind: "failed"; error: unknown; project: string; workspace: string }
-  | { kind: "pending"; pending: number; project: string; workspace: string };
-
-/** Fan-out limitado: o engine não agrega pending writes server-wide. */
-async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let cursor = 0;
-  const n = Math.min(limit, items.length);
-  await Promise.all(
-    Array.from({ length: n }, async () => {
-      while (cursor < items.length) {
-        const i = cursor;
-        cursor += 1;
-        out[i] = await fn(items[i]);
-      }
-    }),
-  );
-  return out;
-}
-
-async function loadAttention(): Promise<AttentionRow[]> {
-  const projects = await adminProjects();
-  const rows = await mapLimit(projects, 6, pendingForProject);
-  return rows.filter((row): row is AttentionRow => row !== null);
-}
-
-async function pendingForProject(project: AdminProjectSummary): Promise<AttentionRow | null> {
-  try {
-    // `status=pending` é o filtro documentado; sem ele o clamp 200 mistura aprovadas.
-    const writes = await adminPendingWrites(
-      { project: project.project_name, workspace: project.workspace_name },
-      { limit: 200, status: "pending" },
-    );
-    if (writes.length === 0) return null;
-    return {
-      kind: "pending",
-      pending: writes.length,
-      project: project.project_name,
-      workspace: project.workspace_name,
-    };
-  } catch (error) {
-    // Escopo que 404 é ignorado (projeto sumiu entre /projects e a fila).
-    if (error instanceof ApiError && error.status === 404) return null;
-    // 401/403 são estado global (sessão expirada, sem permissão) e erro que
-    // não é `ApiError` é de rede: os dois rejeitam a consulta inteira.
-    if (!(error instanceof ApiError) || error.status === 401 || error.status === 403) throw error;
-    // Qualquer outra recusa de UM projeto (400 de escopo ambíguo, 5xx…) vira
-    // linha própria no quadro, sem esconder as pendências dos outros projetos.
-    return {
-      kind: "failed",
-      error,
-      project: project.project_name,
-      workspace: project.workspace_name,
-    };
-  }
-}
 
 function errorText(error: unknown): string {
   // B-F6: a recusa do engine sai localizada (engineErrorText); o texto cru só
@@ -129,10 +66,10 @@ function providersSummary(providers: ProviderHealthSnapshot): { sub: string; val
 
 function StatStripSkeleton(props: { cells: number }) {
   return (
-    <div class="flex w-full rounded-lg border border-hairline max-md:flex-col">
+    <div class="flex w-full rounded-lg border border-hairline @max-[48rem]/app:flex-col">
       <For each={Array.from({ length: props.cells }, (_, index) => index)}>
         {() => (
-          <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-hairline p-4 not-last:border-r max-md:not-last:border-r-0 max-md:not-last:border-b">
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-hairline p-4 not-last:border-r @max-[48rem]/app:not-last:border-r-0 @max-[48rem]/app:not-last:border-b">
             <Skeleton class="h-3 w-16" />
             <Skeleton class="h-[22px] w-20" />
             <Skeleton class="h-3 w-28" />
@@ -284,8 +221,9 @@ function AdminOverviewScreen() {
     queryKey: ["admin", "activity", 7],
   }));
   const attentionQ = useQuery<AttentionRow[]>(() => ({
-    queryFn: loadAttention,
-    queryKey: ["admin", "attention"],
+    meta: { fanOut: "pending-writes" },
+    queryFn: ({ signal }) => loadAttention(signal),
+    queryKey: ATTENTION_KEY,
   }));
 
   const backup = () => checkpointsQ.data?.[0] ?? null;

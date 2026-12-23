@@ -234,7 +234,7 @@ export function ConfigBody(props: {
             <p>{t(() => m.config_readonly_note())}</p>
           </HelpPopover>
         </div>
-        <div class="flex flex-col gap-4 sm:flex-row">
+        <div class="flex flex-col gap-4 @min-[40rem]/app:flex-row">
           <ProviderCard role={props.status.providers.llm} title={t(() => m.config_provider_llm())} />
           <ProviderCard role={props.status.providers.embedding} title={t(() => m.config_provider_embedding())} />
         </div>

@@ -18,9 +18,17 @@ import { ApiError } from "~/lib/api";
 import { csrfHeaders } from "~/lib/auth";
 import { API_ROOT } from "~/lib/base-path";
 
+export interface TranscriptionStatus {
+  available: boolean;
+  max_bytes: number;
+  max_seconds: number;
+}
+
 export interface AssistantStatus {
   available: boolean;
   reason: string;
+  /** Ausente num engine sem o ditado. */
+  transcription?: TranscriptionStatus;
 }
 
 /** Escopo da conversa: o projeto da tela atual, ou `null` fora de um projeto. */
@@ -523,6 +531,31 @@ export function assistantStatus(): Promise<AssistantStatus> {
     }
     return (await response.json()) as AssistantStatus;
   });
+}
+
+/** Limites do ditado, ou `null` quando o servidor não o oferece. */
+export function transcriptionLimits(
+  status: AssistantStatus | undefined,
+): Pick<TranscriptionStatus, "max_bytes" | "max_seconds"> | null {
+  const offered = status?.transcription;
+  if (offered?.available !== true) return null;
+  const { max_bytes, max_seconds } = offered;
+  return max_bytes > 0 && max_seconds > 0 ? { max_bytes, max_seconds } : null;
+}
+
+/** Transcreve uma gravação. O corpo é o áudio, com o tipo dele. */
+export async function transcribeAudio(recording: Blob, signal: AbortSignal): Promise<string> {
+  const response = await fetch(`${API_ROOT}/assistant/transcribe`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": recording.type, Accept: "application/json", ...csrfHeaders() },
+    body: recording,
+    signal,
+  });
+  if (!response.ok) throw await apiErrorFrom(response);
+  const payload = (await response.json()) as { text?: unknown } | null;
+  if (typeof payload?.text !== "string") throw new Error("transcription without text");
+  return payload.text;
 }
 
 export interface AssistantTurnOptions {

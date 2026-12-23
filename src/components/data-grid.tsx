@@ -654,7 +654,7 @@ export function DataGrid<T>(props: {
         <div class="flex flex-1 flex-wrap items-center gap-2">
           <Show when={searchable()}>
             <Input
-              class="h-8 w-48 sm:w-56"
+              class="h-8 w-48 @min-[40rem]/app:w-56"
               placeholder={props.searchPlaceholder ?? t(() => m.table_search())}
               value={query()}
               onValueChange={(value) => changeQuery(value)}
@@ -688,7 +688,9 @@ export function DataGrid<T>(props: {
             </Button>
           </Show>
         </div>
-        <div class="flex items-center gap-2">
+        {/* `lg:`: a coluna só fica mais estreita que a janela com o painel do
+            assistente ao lado, e ele só existe a partir daí. */}
+        <div class="flex items-center gap-2 lg:flex-wrap">
           <Show when={props.busy}>
             <span aria-hidden="true" class="inline-flex items-center text-muted-foreground">
               <Loader2 class="animate-spin" size={14} />

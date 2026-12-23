@@ -15,13 +15,14 @@ import {
 } from "~/components/ui/item";
 import { StatCell, StatStrip } from "~/components/stat-strip";
 import { ApiError } from "~/lib/api";
+import { type RefreshTarget, useRefreshAfterAssistant } from "~/lib/assistant-refresh";
 import { canAdminWrite, tier } from "~/lib/auth";
 import { engineErrorText } from "~/lib/engine-errors";
 import { exclusive } from "~/lib/exclusive";
 import { t } from "~/lib/i18n";
-import { useInvalidate } from "~/lib/query";
 import { runOperation, type OperationResult } from "~/lib/operation-actions";
 import {
+  confirmSession,
   useAssistantThread,
   type OperationThreadProposal,
   type ProposalFailure,
@@ -255,7 +256,7 @@ function OperationResultView(props: { result: OperationResult }) {
 /** A server-operation proposal. All model-provided values are JSX text. */
 export function AssistantOperation(props: AssistantOperationProps) {
   const thread = useAssistantThread();
-  const invalidate = useInvalidate();
+  const refresh = useRefreshAfterAssistant();
   const [status, setStatus] = createSignal<ProposalStatus>(props.proposal.status);
   const [failure, setFailure] = createSignal<ProposalFailure | null>(
     props.proposal.error ?? null,
@@ -290,15 +291,12 @@ export function AssistantOperation(props: AssistantOperationProps) {
     activeController?.abort();
   });
 
-  // Na ação da pessoa o cartão sempre recebe o foco. O resultado que chega
-  // depois só o devolve se ele estava aqui ou se perdeu: não tira ninguém do
-  // campo de mensagem.
-  const focusCard = (from: "action" | "result") => {
+  // Na ação da pessoa o cartão recebe o foco e o mantém: ele não desmonta entre
+  // os estados. O resultado que chega depois não mexe no foco, porque a pessoa
+  // pode estar usando a tela ao lado, inclusive sem nada focado.
+  const focusCard = () => {
     queueMicrotask(() => {
-      if (disposed || !card?.isConnected) return;
-      const active = document.activeElement;
-      const free = active === null || active === document.body || card.contains(active);
-      if (from === "action" || free) card.focus();
+      if (!disposed && card?.isConnected) card.focus({ preventScroll: true });
     });
   };
 
@@ -379,16 +377,23 @@ export function AssistantOperation(props: AssistantOperationProps) {
     const controller = new AbortController();
     activeController = controller;
     setPreviewFailure(null);
+    const before = { error: failure(), status: status() };
     if (mode === "preview") {
       setPreviewing(true);
       setPreviewResult(null);
-      focusCard("action");
+      focusCard();
     } else {
       changeStatus("running");
-      changeResult(null);
-      focusCard("action");
+      focusCard();
     }
     try {
+      // A prévia também roda no servidor, com a sessão de quem estiver nela.
+      if (!(await confirmSession())) {
+        if (mode === "execute") changeStatus(before.status, before.error);
+        return;
+      }
+      if (disposed) return;
+      if (mode === "execute") changeResult(null);
       const outcome = await runOperation(props.proposal, mode === "preview", controller.signal);
       if (disposed) return;
       if (mode === "preview") {
@@ -397,17 +402,12 @@ export function AssistantOperation(props: AssistantOperationProps) {
         setPreviewResult(null);
         changeResult(outcome);
         changeStatus("done");
-        const operation = props.proposal.operation;
-        if (operation === "approve_pending" || operation === "reject_pending") {
-          invalidate(["admin", "pending-writes", props.proposal.target.workspace, props.proposal.target.project]);
-          invalidate(["pages", props.proposal.target.workspace, props.proposal.target.project]);
-        } else if (operation === "forget_sweep") {
-          invalidate(["pages", props.proposal.target.workspace, props.proposal.target.project]);
-        } else if (operation === "commit") {
-          invalidate(["admin", "checkpoints"]);
-        }
+        const target = props.proposal.target;
+        refresh({
+          operation: props.proposal.operation,
+          target: "workspace" in target ? (target as RefreshTarget) : undefined,
+        });
       }
-      focusCard("result");
     } catch (caught) {
       if (disposed) return;
       const nextFailure = failureFrom(caught);
@@ -415,7 +415,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
       else {
         if (props.proposal.operation === "forget_sweep") setPreviewResult(null);
         changeStatus("failed", nextFailure);
-        focusCard("result");
       }
     } finally {
       if (!disposed) setPreviewing(false);
@@ -430,7 +429,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     setFailure(null);
     if (props.onDismiss) props.onDismiss(props.proposal.id);
     else thread.dismissProposal(props.proposal.id);
-    focusCard("action");
+    focusCard();
   };
 
   const retry = () => {

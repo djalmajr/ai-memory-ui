@@ -1,5 +1,6 @@
 import { Outlet, createRootRoute, redirect } from "@tanstack/solid-router";
 
+import { AssistantDock } from "~/components/assistant-dock";
 import { ensureTier, shouldRedirectToLogin } from "~/lib/auth";
 import { NotFoundScreen } from "~/screens/not-found";
 
@@ -21,6 +22,10 @@ export const Route = createRootRoute({
       throw redirect({ to: "/login", replace: true });
     }
   },
-  component: () => <Outlet />,
+  component: () => (
+    <AssistantDock>
+      <Outlet />
+    </AssistantDock>
+  ),
   notFoundComponent: () => <NotFoundScreen />,
 });

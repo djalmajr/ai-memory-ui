@@ -29,7 +29,10 @@ export function ScopeOverviewScreen(props: { project: string; workspace: string 
   const scope = () => ({ project: props.project, workspace: props.workspace });
 
   const overview$ = useQuery(() => ({
-    queryFn: () => projectOverview({ project: props.project, workspace: props.workspace }),
+    queryFn: ({ client, queryKey }) =>
+      projectOverview({ project: props.project, workspace: props.workspace }, undefined, {
+        keep: Boolean(client.getQueryData(queryKey)),
+      }),
     queryKey: ["project-overview", props.workspace, props.project],
   }));
   const recent$ = useQuery(() => ({

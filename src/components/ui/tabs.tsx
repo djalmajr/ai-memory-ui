@@ -47,8 +47,13 @@ const TabsList = (props: TabsListProps) => {
   const variant = () => props.variant ?? "default"
   return (
     <TabsPrimitive.TabsList
-      class={cn(tabsListVariants({ variant: variant() }), props.class)}
-
+      class={cn(
+        tabsListVariants({ variant: variant() }),
+        // Coluna estreita ao lado do painel do assistente: as abas rolam na faixa,
+        // só na horizontal (`overflow-x` sozinho liga também a rolagem vertical).
+        "lg:max-w-full lg:justify-start lg:overflow-x-auto lg:overflow-y-hidden lg:[scrollbar-width:none]",
+        props.class
+      )}
       data-variant={variant()}
       {...others}
     />
