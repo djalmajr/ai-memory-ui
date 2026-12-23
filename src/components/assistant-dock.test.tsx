@@ -1,240 +1,17 @@
-import { render } from "@solidjs/web";
-import { QueryClientProvider } from "@tanstack/solid-query";
-import { RouterProvider, createMemoryHistory } from "@tanstack/solid-router";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetAssistantPanel, resizeAssistant } from "~/lib/assistant-panel-state";
-import { clearAssistant, useAssistantThread } from "~/lib/assistant-thread";
+import { A, B, ask, askedIn, bob, button, card, commit, composer, draft, go, handle, host, key, net, nextScope, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
+import { resizeAssistant } from "~/lib/assistant-panel-state";
+import { useAssistantThread } from "~/lib/assistant-thread";
 import { installViewport, setViewport } from "~/lib/assistant-viewport.testkit";
-import { applyServerIdentity, signOut, type AuthMe } from "~/lib/auth";
-import { queryClient } from "~/lib/query-client";
-import { createAppRouter } from "~/router";
+import { applyServerIdentity, signOut } from "~/lib/auth";
 
 // Painel do assistente na rota raiz, com o roteador, o Shell, as telas e o
-// cache REAIS; só a rede é falsa.
+// cache REAIS; só a rede é falsa (`assistant-app.testkit.tsx`).
 
-globalThis.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-} as unknown as typeof ResizeObserver;
-Element.prototype.scrollIntoView ??= function () {};
-Element.prototype.getAnimations ??= function () { return []; };
-(Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };
-HTMLElement.prototype.showPopover ??= function () { this.removeAttribute("popover"); };
-HTMLElement.prototype.hidePopover ??= function () { this.removeAttribute("popover"); };
-Element.prototype.checkVisibility ??= function () { return true; };
-window.scrollTo = () => undefined;
-Element.prototype.setPointerCapture = () => undefined;
-
-const root: AuthMe = {
-  username: "root",
-  name: "Root",
-  role: "root",
-  must_change_password: false,
-  via: "session",
-  capabilities: { normal_read: true, normal_write: true, admin: true, user_management: true },
-};
-const bob: AuthMe = { ...root, username: "bob", name: "Bob" };
-
-const net = {
-  calls: [] as Array<{ body: string; url: string }>,
-  gate: undefined as Promise<void> | undefined,
-  me: root,
-  pages: ["notes/old.md"],
-  status: { available: true, reason: "ok" },
-  turns: [] as Array<{ body: { messages: unknown[]; scope: unknown }; push: (event: string, data?: unknown) => void }>,
-  writeStatus: 200,
-  pageStatus: 200,
-};
-
-function json(value: unknown, status = 200): Response {
-  return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" }, status });
-}
-
-const summary = (path: string) => ({ kind: "note", path, tier: "core", title: path, updated_at: null });
-
-async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const url = String(input);
-  net.calls.push({ body: String(init?.body ?? ""), url });
-  if (url.endsWith("/auth/me")) return json(net.me);
-  if (url.endsWith("/auth/logout")) return json({});
-  if (url.endsWith("/assistant/status")) return json(net.status);
-  if (url.endsWith("/assistant/turn")) {
-    const encoder = new TextEncoder();
-    let controller!: ReadableStreamDefaultController<Uint8Array>;
-    const stream = new ReadableStream<Uint8Array>({ start: (value) => void (controller = value) });
-    init?.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
-    net.turns.push({
-      body: JSON.parse(String(init?.body)),
-      push: (event, data) =>
-        controller.enqueue(encoder.encode(`event: ${event}\n${data === undefined ? "" : `data: ${JSON.stringify(data)}\n`}\n`)),
-    });
-    return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
-  }
-  if (url.includes("/management/v1/pages/")) {
-    await net.gate;
-    return net.writeStatus === 200 ? json({ page_id: "p1" }) : json({ error: "conflict" }, net.writeStatus);
-  }
-  if (url.endsWith("/admin/commit")) {
-    await net.gate;
-    return json({ committed: true, oid: "abc" });
-  }
-  if (/\/projects\/[^/]+\/pages$/.test(url)) return json(net.pages.map(summary));
-  if (url.includes("/pages/")) {
-    if (net.pageStatus !== 200) return json({ error: "page not found" }, net.pageStatus);
-    return json({
-      ...summary("notes/old.md"),
-      body_markdown: "# Old",
-      backlinks: [],
-      frontmatter: {},
-      links: [],
-      pinned: false,
-      project: "beta",
-      workspace: "default",
-    });
-  }
-  return json([]);
-}
-
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-async function settle(times = 14): Promise<void> {
-  for (let index = 0; index < times; index += 1) {
-    await tick();
-    flush();
-  }
-}
-
-type AppRouter = ReturnType<typeof createAppRouter>;
-let router: AppRouter;
-let host: HTMLElement;
-let dispose: () => void;
-
-async function start(path: string): Promise<void> {
-  queryClient.mount();
-  router = createAppRouter({ history: createMemoryHistory({ initialEntries: [path] }) });
-  await router.load();
-  host = document.createElement("div");
-  document.body.appendChild(host);
-  dispose = render(
-    () => (
-      <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>
-    ),
-    host,
-  );
-  await vi.waitFor(() => {
-    flush();
-    expect(toggle()).not.toBeNull();
-  }, { timeout: 5000 });
-  await settle();
-}
-
-const A = "/s/default/alpha";
-const B = "/s/default/beta";
-async function go(path: string): Promise<void> {
-  await router.navigate({ to: path });
-  await settle();
-  await vi.waitFor(() => {
-    flush();
-    expect(toggle()).not.toBeNull();
-  }, { timeout: 5000 });
-}
-
-const toggle = () => host.querySelector<HTMLButtonElement>('button[aria-label="Open the assistant"]');
-const panel = () => host.querySelector<HTMLElement>("#assistant-panel");
-const shown = () => panel() !== null && !panel()!.hidden;
-const composer = () => panel()!.querySelector("textarea")!;
-const handle = () => host.querySelector<HTMLElement>('[role="separator"][aria-controls="assistant-panel"]');
-const nextScope = () => panel()!.querySelector('[data-testid="assistant-next-scope"]')!.textContent;
-const askedIn = () =>
-  [...panel()!.querySelectorAll('[data-testid="assistant-asked-in"]')].map((line) => line.textContent);
-const button = (label: string, scope: ParentNode = panel()!) =>
-  [...scope.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
-const card = () => panel()!.querySelector<HTMLElement>("[data-proposal-id]")!;
-const writes = () => net.calls.filter((call) => call.url.includes("/management/v1/pages/"));
-
-async function open(): Promise<void> {
-  toggle()!.focus();
-  toggle()!.click();
-  await settle();
-  expect(shown()).toBe(true);
-}
-
-function draft(text: string): void {
-  composer().value = text;
-  composer().dispatchEvent(new Event("input", { bubbles: true }));
-  flush();
-}
-
-async function ask(text: string): Promise<(typeof net.turns)[number]> {
-  const before = net.turns.length;
-  draft(text);
-  key(composer(), "Enter");
-  await settle();
-  expect(net.turns).toHaveLength(before + 1);
-  return net.turns.at(-1)!;
-}
-
-function key(target: Element, name: string): KeyboardEvent {
-  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: name });
-  target.dispatchEvent(event);
-  return event;
-}
-
-const writeInAlpha = {
-  action: "write_page",
-  body: { content: "# New", create_only: true, path: "notes/new.md", project: "alpha", workspace: "default" },
-  id: "write-alpha",
-  path: "notes/new.md",
-  project: "alpha",
-  summary: "create it",
-  workspace: "default",
-};
-
-const commit = {
-  action: "operation",
-  body: { message: "save" },
-  id: "op",
-  operation: "commit",
-  preview: false,
-  summary: "commit",
-  target: {},
-};
-
-beforeEach(() => {
-  Object.assign(net, {
-    calls: [],
-    gate: undefined,
-    me: root,
-    pages: ["notes/old.md"],
-    status: { available: true, reason: "ok" },
-    turns: [],
-    writeStatus: 200,
-    pageStatus: 200,
-  });
-  vi.stubGlobal("fetch", vi.fn(network));
-  localStorage.clear();
-  installViewport(1440);
-  resizeAssistant(384, { save: false });
-  applyServerIdentity(root);
-  flush();
-});
-
-afterEach(async () => {
-  dispose?.();
-  router?.dispose();
-  clearAssistant();
-  resetAssistantPanel();
-  queryClient.unmount();
-  queryClient.clear();
-  applyServerIdentity(null);
-  await settle(2);
-  document.body.innerHTML = "";
-  vi.unstubAllGlobals();
-});
+beforeEach(setUpApp);
+afterEach(tearDownApp);
 
 describe("[D1] one instance beside the router outlet", () => {
   it("navigation keeps the same panel element and the same open state", async () => {
@@ -309,8 +86,9 @@ describe("[D3] below 1024px: a modal sheet", () => {
     expect(handle()).toBeNull();
     const stops = [...panel()!.querySelectorAll<HTMLElement>("button:not(:disabled), textarea")];
     composer().focus();
-    expect(stops.at(-1)).toBe(composer());
-    expect(key(composer(), "Tab").defaultPrevented, "Tab wraps").toBe(true);
+    expect(stops).toContain(composer());
+    stops.at(-1)!.focus();
+    expect(key(stops.at(-1)!, "Tab").defaultPrevented, "Tab wraps").toBe(true);
     expect(panel()!.contains(document.activeElement)).toBe(true);
     key(composer(), "Escape");
     await settle();

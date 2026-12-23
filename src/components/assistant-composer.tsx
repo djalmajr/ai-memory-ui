@@ -1,0 +1,284 @@
+import type { JSX } from "@solidjs/web";
+import { For, Show, createEffect, onSettled } from "solid-js";
+
+import { ArrowUp, Mic, Square, X } from "~/components/icons";
+import { Button } from "~/components/ui/button";
+import { InputGroup, InputGroupTextarea } from "~/components/ui/input-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
+import type { Dictation, DictationError } from "~/lib/dictation";
+import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
+import * as m from "~/paraglide/messages";
+
+const WAVE_BARS = 40;
+
+/** Botão só de ícone: o nome vai para o leitor de tela e para a dica. */
+export function IconAction(props: {
+  children: JSX.Element;
+  class?: string;
+  disabled?: boolean;
+  label: string;
+  onClick: () => void;
+  primary?: boolean;
+  ref?: (element: HTMLButtonElement) => void;
+  size?: "icon" | "icon-xs";
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={(part) => (
+          <Button
+            {...part}
+            aria-label={props.label}
+            class={props.class}
+            disabled={props.disabled}
+            focusableWhenDisabled
+            onClick={() => props.onClick()}
+            ref={(element: HTMLButtonElement) => {
+              (part.ref as ((element: HTMLButtonElement) => void) | undefined)?.(element);
+              props.ref?.(element);
+            }}
+            size={props.size ?? "icon"}
+            type="button"
+            variant={props.primary ? "default" : "ghost"}
+          >
+            {props.children}
+          </Button>
+        )}
+      />
+      <TooltipContent side="top">{props.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function errorText(error: DictationError): string {
+  return t(() => {
+    switch (error) {
+      case "busy":
+        return m.assistant_voice_error_busy();
+      case "denied":
+        return m.assistant_voice_error_denied();
+      case "empty":
+        return m.assistant_voice_error_empty();
+      case "no_microphone":
+        return m.assistant_voice_error_no_microphone();
+      case "timeout":
+        return m.assistant_voice_error_timeout();
+      case "too_large":
+        return m.assistant_voice_error_too_large();
+      case "unsupported":
+        return m.assistant_voice_error_unsupported();
+      default:
+        return m.assistant_voice_error_failed();
+    }
+  });
+}
+
+/** `0:07 / 2:00` */
+export function voiceClock(seconds: number, limit: number): string {
+  const clock = (value: number) =>
+    `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+  return `${clock(seconds)} / ${clock(limit)}`;
+}
+
+function DictationBar(props: {
+  cancelRef: (element: HTMLButtonElement) => void;
+  dictation: Dictation;
+  maxSeconds: number;
+  stopRef: (element: HTMLButtonElement) => void;
+}) {
+  const state = () => props.dictation.state();
+  const label = () =>
+    t(() => {
+      if (state() === "requesting") return m.assistant_voice_requesting();
+      if (state() === "recording") return m.assistant_voice_recording();
+      return props.dictation.slow() ? m.assistant_voice_slow() : m.assistant_voice_transcribing();
+    });
+  onSettled(() => () => props.dictation.setWave(undefined));
+  return (
+    <div
+      aria-label={label()}
+      class="flex w-full min-w-0 items-center gap-2"
+      data-state={state()}
+      data-testid="assistant-dictation"
+      role="group"
+    >
+      <IconAction
+        class="rounded-full text-muted-foreground"
+        label={t(() => m.assistant_voice_cancel())}
+        onClick={props.dictation.cancel}
+        ref={props.cancelRef}
+      >
+        <X size={16} />
+      </IconAction>
+      <Show
+        fallback={
+          <span class="min-w-0 flex-1 text-xs leading-tight text-foreground/70">{label()}</span>
+        }
+        when={state() !== "requesting" && !props.dictation.slow()}
+      >
+        <span class="shrink-0 text-xs text-foreground/70 tabular-nums" data-testid="assistant-voice-clock">
+          {voiceClock(props.dictation.seconds(), props.maxSeconds)}
+        </span>
+        <span
+          aria-hidden="true"
+          class="flex h-6 min-w-0 flex-1 items-center justify-end gap-0.5 overflow-hidden"
+          ref={(element) => props.dictation.setWave(element)}
+        >
+          <For each={Array.from({ length: WAVE_BARS }, (_, index) => index)}>
+            {(index) => (
+              <i
+                class={cn("voice-bar", state() === "transcribing" && "voice-bar-processing")}
+                style={{ "animation-delay": `${index * -28}ms` }}
+              />
+            )}
+          </For>
+        </span>
+      </Show>
+      <IconAction
+        class="rounded-full"
+        disabled={state() !== "recording"}
+        label={t(() => m.assistant_voice_stop())}
+        onClick={props.dictation.stop}
+        primary
+        ref={props.stopRef}
+      >
+        <Square size={16} />
+      </IconAction>
+    </div>
+  );
+}
+
+/** Navegador sem `field-sizing`: a altura acompanha o texto por medida. */
+function growField(field: HTMLTextAreaElement): void {
+  if (globalThis.CSS?.supports?.("field-sizing", "content")) return;
+  field.style.height = "0px";
+  field.style.height = `${field.scrollHeight}px`;
+}
+
+export function AssistantComposer(props: {
+  actionsRef: (element: HTMLDivElement) => void;
+  answering: boolean;
+  canSubmit: boolean;
+  canType: boolean;
+  dictation: Dictation;
+  draft: string;
+  fieldRef: (element: HTMLTextAreaElement) => void;
+  /** O foco está no painel: só então o ditado pode movê-lo. */
+  ownsFocus: () => boolean;
+  onDraft: (text: string) => void;
+  onStop: () => void;
+  onSubmit: () => void;
+  /** `null`: o servidor não transcreve e não há microfone. */
+  voiceSeconds: number | null;
+}) {
+  let field: HTMLTextAreaElement | undefined;
+  let stopButton: HTMLButtonElement | undefined;
+  let cancelButton: HTMLButtonElement | undefined;
+
+  createEffect(
+    () => props.draft,
+    () => {
+      if (field) growField(field);
+    },
+  );
+
+  // Gravando, o foco fica em Parar; transcrevendo, em Cancelar; no fim, no
+  // campo, com o texto para revisar.
+  let previous = "idle";
+  createEffect(
+    () => props.dictation.state(),
+    (state) => {
+      const before = previous;
+      previous = state;
+      if (state === before || !props.ownsFocus()) return;
+      queueMicrotask(() => {
+        if (state === "recording") stopButton?.focus();
+        else if (state === "idle") field?.focus();
+        else cancelButton?.focus();
+      });
+    },
+  );
+
+  return (
+    <div class="flex shrink-0 flex-col gap-2 px-3 pb-3">
+      <Show when={props.dictation.error()}>
+        {(error) => (
+          <p class="px-1 text-xs text-destructive" data-testid="assistant-voice-error" role="alert">
+            {errorText(error())}
+          </p>
+        )}
+      </Show>
+      {/* O grupo do Solid UI esmaece quando QUALQUER controle dentro dele está
+          desabilitado; aqui só o campo travado esmaece, e por conta própria. */}
+      <InputGroup class="h-auto flex-col items-stretch rounded-xl bg-muted has-disabled:bg-muted has-disabled:opacity-100 dark:bg-muted dark:has-disabled:bg-muted">
+        <InputGroupTextarea
+          aria-label={t(() => m.assistant_placeholder())}
+          class="max-h-40 min-h-10 flex-none overflow-y-auto px-3 pt-2.5 pb-1 [scrollbar-width:none] placeholder:text-foreground/60 md:max-h-34"
+          disabled={!props.canType}
+          placeholder={t(() => m.assistant_placeholder())}
+          ref={(element) => {
+            field = element;
+            props.fieldRef(element);
+          }}
+          value={props.draft}
+          onInput={(event) => {
+            props.dictation.clearError();
+            props.onDraft(event.currentTarget.value);
+          }}
+          onKeyDown={(event) => {
+            // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.isComposing &&
+              event.keyCode !== 229
+            ) {
+              event.preventDefault();
+              props.onSubmit();
+            }
+          }}
+        />
+        <div class="flex items-center gap-2 p-1.5" ref={props.actionsRef}>
+          <Show
+            fallback={
+              <DictationBar
+                cancelRef={(element) => {
+                  cancelButton = element;
+                }}
+                dictation={props.dictation}
+                maxSeconds={props.voiceSeconds ?? 0}
+                stopRef={(element) => {
+                  stopButton = element;
+                }}
+              />
+            }
+            when={!props.dictation.active()}
+          >
+            <Show when={props.voiceSeconds !== null}>
+              <IconAction
+                class="rounded-full text-muted-foreground"
+                disabled={!props.canType}
+                label={t(() => m.assistant_voice_start())}
+                onClick={props.dictation.start}
+              >
+                <Mic size={16} />
+              </IconAction>
+            </Show>
+            <IconAction
+              class="ml-auto rounded-full"
+              disabled={!props.answering && !props.canSubmit}
+              label={props.answering ? t(() => m.assistant_stop()) : t(() => m.assistant_send())}
+              onClick={() => (props.answering ? props.onStop() : props.onSubmit())}
+              primary
+            >
+              <Show fallback={<ArrowUp size={16} />} when={props.answering}>
+                <Square size={16} />
+              </Show>
+            </IconAction>
+          </Show>
+        </div>
+      </InputGroup>
+    </div>
+  );
+}

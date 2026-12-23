@@ -101,6 +101,40 @@
     transition: opacity 150ms;
   }
 
+  /* Onda do ditado: altura e opacidade vêm do medidor (`lib/dictation.ts`). */
+  .voice-bar {
+    @apply block min-w-0.5 max-w-[3px] flex-1 rounded-full bg-primary;
+    height: var(--voice-height, 3px);
+    opacity: var(--voice-opacity, 0.3);
+    transition:
+      height 80ms linear,
+      opacity 80ms linear;
+  }
+  .voice-bar-processing {
+    height: 14px;
+    animation: voice-processing 900ms ease-in-out infinite alternate;
+  }
+  @keyframes voice-processing {
+    from {
+      opacity: 0.35;
+      transform: scaleY(0.35);
+    }
+    to {
+      opacity: 0.9;
+      transform: scaleY(1);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .voice-bar {
+      transition: none;
+    }
+    .voice-bar-processing {
+      animation: none;
+      height: 6px;
+      opacity: 0.6;
+    }
+  }
+
   /* Code blocks (highlight.js) + inline code — tematizados light/dark.
      O scroll horizontal fica no ScrollArea que envolve `pre`/`table`. */
   .prose pre.hljs {

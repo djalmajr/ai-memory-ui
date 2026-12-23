@@ -245,6 +245,10 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 - Cabeçalho: ícone, título e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Mensagem perguntada em outro projeto mostra o projeto dela numa linha `help`.
 - Depois de abrir, o painel não tira o foco da tela.
+- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda em `muted`. Só o texto vai no balão. Consulta, cartão, fontes e erro usam a largura toda; com tabela ou código, o balão também.
+- Ações sob a mensagem: ícones de 14px em botão de 24px, com o nome na dica. Copiar nas duas; editar na última pergunta; refazer na última resposta. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Refazer some quando uma ação da resposta foi ou pode ter sido executada.
+- Composer: caixa `muted`; o campo cresce até seis linhas; embaixo, microfone à esquerda e botão redondo `primary` à direita, que é enviar ou parar. Vazio, só o botão de enviar esmaece.
+- Ditado: a barra (cancelar, relógio, onda, parar) troca os botões, não o campo. O texto entra no cursor e nunca é enviado sozinho. Esc cancela só a gravação. Com movimento reduzido, a onda fica parada. Erro numa linha `help` acima da caixa.
 
 O miolo é mais estreito que a janela quando o painel está aberto. Quebra de layout de tela usa o contêiner `app` (`@max-[48rem]/app:`, `@min-[64rem]/app:`), não `md:` ou `lg:`: com o painel fechado os dois valem o mesmo. Só a sidebar, o painel e os diálogos decidem pela janela.
 

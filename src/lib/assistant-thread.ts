@@ -349,10 +349,53 @@ export function sendAssistant(text: string, scope: TurnScope | null): boolean {
   return true;
 }
 
+/** A ação do cartão aconteceu, está acontecendo, ou pode ter acontecido (a
+ * rede caiu ou o engine falhou no meio). */
+function mayHaveRun({ error, status }: AnyThreadProposal): boolean {
+  if (status === "running" || status === "done") return true;
+  return status === "failed" && (error == null || error.status === 0 || error.status >= 500);
+}
+
+/** A última resposta pode ser refeita: tem a pergunta antes dela e nenhuma ação
+ * executada, que refazer esconderia e poderia repetir. */
+export function canRedo(history: readonly ThreadMessage[]): boolean {
+  const answer = history.at(-1);
+  if (answer?.role !== "assistant" || history.at(-2)?.role !== "user") return false;
+  return !(answer.proposals ?? []).some(mayHaveRun);
+}
+
+/** Troca a última resposta: a mesma pergunta, no projeto em que foi feita. */
+export function redoAssistant(): boolean {
+  if (turnActive || !canRedo(latestMessages)) return false;
+  const question = latestMessages.at(-2)!;
+  ensureIdentityHook();
+  turnActive = true;
+  setStreaming(true);
+  void checkIdentityAndSend(question.text, question.scope ?? null, generation, true);
+  return true;
+}
+
+/**
+ * Confere no servidor se a sessão ainda é de `owner` antes de enviar algo que
+ * essa pessoa gravou. Troca ou perda de sessão é refletida no app, que limpa a
+ * conversa. `isCurrent` falso: quem pediu já desistiu, nada é aplicado.
+ */
+export async function confirmSession(owner: string, isCurrent: () => boolean): Promise<boolean> {
+  ensureIdentityHook();
+  const me = await fetchAuthMe();
+  if (!isCurrent()) return false;
+  if (me !== null && identityKey(me) === owner) return true;
+  applyServerIdentity(me);
+  resetConversation();
+  if (me !== null) setIdentityNotice("session_changed");
+  return false;
+}
+
 async function checkIdentityAndSend(
   text: string,
   scope: TurnScope | null,
   gen: number,
+  redo = false,
 ): Promise<void> {
   // Defesa contra "login em outra aba": esta aba não recebe notificação
   // alguma; descobre a troca no `/auth/me` do envio seguinte.
@@ -405,9 +448,18 @@ async function checkIdentityAndSend(
   }
   ownerKey = key;
   setIdentityNotice(null);
+  // Um cartão da resposta pode ter sido confirmado durante a conferência: aí ela
+  // fica, e nada é perguntado de novo.
+  if (redo && !canRedo(latestMessages)) {
+    turnActive = false;
+    setStreaming(false);
+    return;
+  }
   // `controller` e `turnActive` andam juntos: com a trava tomada por este
   // envio, não há turno anterior vivo a abortar aqui.
-  const history = [...latestMessages, { role: "user" as const, scope, text }];
+  const history = redo
+    ? latestMessages.slice(0, -1)
+    : [...latestMessages, { role: "user" as const, scope, text }];
   const payload = buildTurnMessages(history);
   writeMessages([...history, { role: "assistant", scope, text: "", steps: [] }]);
   setChecking(false);
@@ -451,6 +503,7 @@ export interface AssistantThread {
   notice: () => "session_changed" | "check_failed" | null;
   /** `false` quando o envio foi recusado (trava ocupada): o rascunho fica. */
   send: (text: string, scope: TurnScope | null) => boolean;
+  redo: () => boolean;
   stop: () => void;
   clear: () => void;
   setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
@@ -466,6 +519,7 @@ export function useAssistantThread(): AssistantThread {
     checking,
     notice: identityNotice,
     send: sendAssistant,
+    redo: redoAssistant,
     stop: stopAssistant,
     clear: clearAssistant,
     setProposalStatus,

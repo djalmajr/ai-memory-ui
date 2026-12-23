@@ -166,6 +166,11 @@ function buttonByText(root: ParentNode, label: string): HTMLButtonElement | unde
   );
 }
 
+/** Enviar e Parar são só ícone: o nome está no `aria-label`. */
+function composerButton(root: ParentNode, label: string): HTMLButtonElement | undefined {
+  return root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ?? undefined;
+}
+
 // Cada raiz é desmontada no fim do teste: esvaziar o `body` com ela viva fazia a
 // limpeza de um portal rodar depois, sem achar o próprio nó.
 const roots: Array<() => void> = [];
@@ -653,7 +658,7 @@ describe("assistant-panel: streaming da resposta", () => {
     const alert = m.host.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain("a ferramenta falhou");
     expect(textarea.disabled).toBe(false);
-    expect(buttonByText(m.host, "Stop"), "Parar some quando o turno acaba").toBeUndefined();
+    expect(composerButton(m.host, "Stop"), "Parar some quando o turno acaba").toBeUndefined();
   });
 
   it("Parar aborta a requisição e mantém a resposta parcial", async () => {
@@ -667,12 +672,12 @@ describe("assistant-panel: streaming da resposta", () => {
     push('event: delta\ndata: {"text":"parcial"}');
     await settle();
 
-    buttonByText(m.host, "Stop")!.click();
+    composerButton(m.host, "Stop")!.click();
     await settle();
 
     expect(h.turnInit?.signal?.aborted).toBe(true);
     expect(textarea.disabled).toBe(false);
-    expect(buttonByText(m.host, "Stop")).toBeUndefined();
+    expect(composerButton(m.host, "Stop")).toBeUndefined();
     expect(assistantHosts(m.host)[0]?.textContent).toContain("parcial");
   });
 
@@ -705,7 +710,7 @@ describe("assistant-panel: status do servidor", () => {
     expect(m.host.querySelector('[role="alert"]')?.textContent).toContain("not configured");
     const textarea = m.host.querySelector("textarea")!;
     expect(textarea.disabled).toBe(true);
-    expect(buttonByText(m.host, "Send")!.disabled).toBe(true);
+    expect(composerButton(m.host, "Send")!.getAttribute("aria-disabled")).toBe("true");
 
     typeInto(textarea, "oi");
     flush();
@@ -872,7 +877,7 @@ describe("correção 1: foco, IME, turnos sobrepostos e contexto", () => {
     typeInto(textarea, "oi");
     flush();
     press(textarea, { key: "Enter" });
-    buttonByText(m.host, "Send")?.click();
+    composerButton(m.host, "Send")?.click();
     await settle();
     expect(h.turnCount).toBe(1);
     expect(m.host.querySelectorAll('[data-role="user"]')).toHaveLength(1);
@@ -1191,13 +1196,13 @@ describe("E4a-2 complemento Q3: foco ao reabilitar o composer", () => {
     press(textarea, { key: "Enter" });
     await settle();
     expect(h.turnCount).toBe(1);
-    const stop = buttonByText(m.host, "Stop")!;
+    const stop = composerButton(m.host, "Stop")!;
     expect(stop, "botão Parar visível durante o stream").toBeDefined();
     stop.focus();
     expect(document.activeElement).toBe(stop);
     stop.click();
     await settle();
-    expect(buttonByText(m.host, "Stop"), "o botão some").toBeUndefined();
+    expect(composerButton(m.host, "Stop"), "o botão some").toBeUndefined();
     expect(textarea.disabled).toBe(false);
     expect(document.activeElement, "foco recuperado no composer, não no BODY").toBe(textarea);
   });
@@ -1261,12 +1266,11 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
 
     const user = m.host.querySelector('[data-role="user"]')!;
     expect(user.getAttribute("data-align")).toBe("end");
-    expect(user.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe("muted");
+    expect(user.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe("default");
     const assistant = assistantHosts(m.host)[0]!;
     expect(assistant.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe(
-      "ghost",
+      "muted",
     );
-    expect(assistant.querySelector('[data-slot="bubble"]')?.className).toContain("w-full");
     const log = m.host.querySelector('[role="log"]')!;
     expect(log.getAttribute("aria-label")).toBe("Conversation");
     expect(log.getAttribute("aria-live")).toBe("off");

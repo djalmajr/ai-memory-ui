@@ -30,6 +30,31 @@ test.beforeEach(async ({ browser }) => {
   );
 });
 
+/** Microfone de verdade para o MediaRecorder, sem hardware: um oscilador. */
+async function fakeMicrophone(browser: Browser): Promise<void> {
+  await browser.evaluate(() => {
+    const tracks: MediaStreamTrack[] = [];
+    Object.assign(window, { dictationTracks: tracks });
+    navigator.mediaDevices.getUserMedia = async () => {
+      const context = new AudioContext();
+      const output = context.createMediaStreamDestination();
+      const tone = context.createOscillator();
+      tone.connect(output);
+      tone.start();
+      tracks.push(...output.stream.getTracks());
+      return output.stream;
+    };
+  });
+}
+
+const liveTracks = (browser: Browser): Promise<number> =>
+  browser.evaluate(
+    () =>
+      (window as unknown as { dictationTracks: MediaStreamTrack[] }).dictationTracks.filter(
+        (track) => track.readyState === "live",
+      ).length,
+  );
+
 function layout(browser: Browser): Promise<{ header: number; overflow: boolean; panel: number }> {
   return browser.evaluate(() => {
     const width = (selector: string) =>
@@ -101,4 +126,50 @@ test("assistant-dock: abaixo de 1024px é uma folha; o link fecha e abre a pági
   await screen.getByRole("link", "Front manager").click();
   await expect(browser).toHaveURL(/\/front-manager\/pages\/README\.md$/);
   await expect(browser.locator(PANEL)).toBeHidden();
+});
+
+test("assistant-dock: ditar, revisar e enviar; cancelar solta o microfone", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await browser.route("**/assistant/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        available: true,
+        reason: "ok",
+        transcription: { available: true, max_bytes: 8_388_608, max_seconds: 120 },
+      }),
+    }),
+  );
+  await browser.route("**/assistant/transcribe", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ text: "What was decided?" }),
+    }),
+  );
+  await browser.setViewport({ width: 1280, height: 900 });
+  await app.open("/s/centralit/smart-city");
+  await fakeMicrophone(browser);
+  await browser.locator(TOGGLE).click();
+
+  await screen.getByRole("button", "Dictate").click();
+  await expect(browser.locator('[data-testid="assistant-voice-clock"]')).toContainText(/0:01/);
+  await browser.keyboard.press("Escape");
+  await expect(screen.getByRole("button", "Dictate")).toBeVisible();
+  await expect(browser.locator(PANEL)).toBeVisible();
+  expect(await liveTracks(browser)).toBe(0);
+
+  await screen.getByRole("button", "Dictate").click();
+  await expect(browser.locator('[data-testid="assistant-voice-clock"]')).toContainText(/0:01/);
+  await screen.getByRole("button", "Stop and transcribe").click();
+  const field = screen.getByRole("textbox", "Ask about the memory…");
+  await expect(field).toHaveValue("What was decided?");
+  expect(await liveTracks(browser)).toBe(0);
+  await expect(browser.locator(`${PANEL} [data-role="user"]`)).toHaveCount(0);
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
 });

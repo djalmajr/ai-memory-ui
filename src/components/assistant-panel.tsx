@@ -10,14 +10,16 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 
-import { Ban, Brain, ChevronDown, CornerDownLeft, Trash2, X } from "~/components/icons";
+import { Brain, Check, ChevronDown, Copy, Pencil, RotateCw, Trash2, X } from "~/components/icons";
+import { AssistantComposer, IconAction } from "~/components/assistant-composer";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { trapTabFocus } from "~/components/confirm-dialog";
+import { useCopyFeedback } from "~/components/copy-button";
+import { ScrollBar } from "~/components/ui/scroll-area";
 import { Bubble, BubbleContent } from "~/components/ui/bubble";
 import { Button } from "~/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";
-import { InputGroup, InputGroupButton, InputGroupTextarea } from "~/components/ui/input-group";
 import { Message, MessageContent } from "~/components/ui/message";
 import {
   MessageScroller,
@@ -36,7 +38,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { useIsMobile } from "~/hooks/use-mobile";
 import { ApiError } from "~/lib/api";
-import { assistantStatus } from "~/lib/assistant-api";
+import { assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
 import type { AssistantStep, TurnScope } from "~/lib/assistant-api";
 import {
   PANEL_MIN_WIDTH,
@@ -47,7 +49,8 @@ import {
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { useQuery } from "~/lib/query";
-import { useAssistantThread } from "~/lib/assistant-thread";
+import { canRedo, useAssistantThread } from "~/lib/assistant-thread";
+import { createDictation, type DictationEvent } from "~/lib/dictation";
 import type { Markdown } from "~/components/markdown";
 import * as m from "~/paraglide/messages";
 
@@ -185,6 +188,60 @@ function AskedIn(props: { current: TurnScope | null; scope: TurnScope | null }) 
   );
 }
 
+/** Ações sob uma mensagem. As do último par ficam visíveis; as outras aparecem
+ * com o ponteiro ou o foco, e sempre em tela de toque. */
+function MessageActions(props: {
+  align: "start" | "end";
+  latest: boolean;
+  onEdit?: () => void;
+  onRedo?: () => void;
+  text: string;
+}) {
+  const feedback = useCopyFeedback();
+  const copyLabel = () =>
+    t(() => {
+      if (feedback.state() === "copied") return m.help_copied();
+      return feedback.state() === "failed" ? m.copy_failed() : m.assistant_copy_message();
+    });
+  return (
+    <div
+      class={cn(
+        "flex items-center gap-0.5 px-1 text-muted-foreground",
+        props.align === "end" && "justify-end",
+        !props.latest &&
+          "opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
+      )}
+      data-slot="message-actions"
+    >
+      <Show when={props.text !== ""}>
+        <IconAction label={copyLabel()} onClick={() => void feedback.copy(props.text)} size="icon-xs">
+          <Show fallback={<Copy class="size-3.5" />} when={feedback.state() === "copied"}>
+            <Check class="size-3.5" />
+          </Show>
+        </IconAction>
+      </Show>
+      <Show when={props.onEdit}>
+        <IconAction
+          label={t(() => m.assistant_edit_question())}
+          onClick={() => props.onEdit?.()}
+          size="icon-xs"
+        >
+          <Pencil class="size-3.5" />
+        </IconAction>
+      </Show>
+      <Show when={props.onRedo}>
+        <IconAction
+          label={t(() => m.assistant_redo_answer())}
+          onClick={() => props.onRedo?.()}
+          size="icon-xs"
+        >
+          <RotateCw class="size-3.5" />
+        </IconAction>
+      </Show>
+    </div>
+  );
+}
+
 export function AssistantPanel(props: {
   open: boolean;
   onClose: () => void;
@@ -221,7 +278,9 @@ export function AssistantPanel(props: {
 
   const available = () => status.data?.available === true;
   const canType = () => available() && !thread.streaming();
-  const canSubmit = () => canType() && draft().trim() !== "";
+  const canSubmit = () => canType() && !dictation.active() && draft().trim() !== "";
+  // Uma ação que envia ou troca o texto não compete com a resposta nem com o ditado.
+  const canAct = () => canType() && !dictation.active();
   const scopeDescription = () => {
     const scope = props.scope;
     return scope
@@ -231,6 +290,60 @@ export function AssistantPanel(props: {
       : t(() => m.assistant_scope_global());
   };
   const latestMessage = () => thread.messages().at(-1);
+
+  const voiceLimits = () => transcriptionLimits(status.data);
+  const [announcement, setAnnouncement] = createSignal("");
+  const announceVoice = (event: DictationEvent) =>
+    setAnnouncement(
+      t(() => {
+        switch (event) {
+          case "started":
+            return m.assistant_voice_recording();
+          case "stopped":
+            return m.assistant_voice_transcribing();
+          case "limit":
+            return m.assistant_voice_limit();
+          case "inserted":
+            return m.assistant_voice_inserted();
+          case "cancelled":
+            return m.assistant_voice_cancelled();
+        }
+      }),
+    );
+  /** O ditado entra no cursor e não apaga nada, nem o trecho selecionado. */
+  const insertAtCursor = (text: string) => {
+    const field = composer();
+    const typed = field?.value ?? draft();
+    const at = field?.selectionEnd ?? typed.length;
+    const before = typed.slice(0, at);
+    const after = typed.slice(at);
+    const head = `${before}${before === "" || /\s$/.test(before) ? "" : " "}${text}`;
+    setDraft(`${head}${after === "" || /^\s/.test(after) ? "" : " "}${after}`);
+    placeCursor(head.length);
+  };
+  const placeCursor = (at: number) => {
+    // O valor novo chega ao campo no fim do tick.
+    queueMicrotask(() => composer()?.setSelectionRange(at, at));
+  };
+  const dictation = createDictation({
+    limits: voiceLimits,
+    onEvent: announceVoice,
+    onText: insertAtCursor,
+  });
+  // Fechar o painel solta o microfone. Uma transcrição já pedida continua: o
+  // texto espera no rascunho.
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open && (dictation.state() === "requesting" || dictation.state() === "recording")) {
+        dictation.cancel();
+      }
+    },
+  );
+  const clear = () => {
+    dictation.cancel();
+    thread.clear();
+  };
   const thinking = () =>
     thread.streaming() &&
     (thread.checking() ||
@@ -265,16 +378,28 @@ export function AssistantPanel(props: {
       if (document.activeElement !== document.body) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        close();
+        if (dictation.active()) dictation.cancel();
+        else close();
       } else if (event.key === "Tab") {
         event.preventDefault();
         aside?.focus();
       }
     };
+    // Na captura: o Esc cancela só o ditado, antes de a dica do botão focado
+    // ou a folha o usarem.
+    const onVoiceEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !dictation.active()) return;
+      if (!aside?.contains(event.target as Node)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dictation.cancel();
+    };
+    document.addEventListener("keydown", onVoiceEscape, true);
     document.addEventListener("focusin", touch);
     document.addEventListener("pointerdown", touch, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
+      document.removeEventListener("keydown", onVoiceEscape, true);
       document.removeEventListener("focusin", touch);
       document.removeEventListener("pointerdown", touch, true);
       document.removeEventListener("keydown", onKeyDown);
@@ -332,7 +457,6 @@ export function AssistantPanel(props: {
 
   // Leitor de tela: o Markdown é refeito a cada pedaço recebido, então a lista
   // não é região viva. A resposta é anunciada uma vez, quando termina.
-  const [announcement, setAnnouncement] = createSignal("");
   let replying = false;
   createEffect(
     () => ({
@@ -363,8 +487,17 @@ export function AssistantPanel(props: {
     setDraft("");
   };
 
+  /** A pergunta volta ao campo; o que já estava digitado fica embaixo dela. */
+  const edit = (text: string) => {
+    if (!canAct()) return;
+    const typed = draft();
+    setDraft(typed.trim() === "" ? text : `${text}\n\n${typed}`);
+    composer()?.focus();
+    placeCursor(text.length);
+  };
+
   const askQuestion = (text: string) => {
-    if (!canType()) return;
+    if (!canAct()) return;
     if (thread.send(text, props.scope ?? null)) {
       // O botão some com o estado vazio; o foco vai para o aside.
       aside?.focus();
@@ -444,9 +577,9 @@ export function AssistantPanel(props: {
                     <Button
                       {...part}
                       aria-label={t(() => m.assistant_clear())}
-                      disabled={thread.messages().length === 0 && !thread.streaming()}
+                      disabled={thread.messages().length === 0 && !thread.streaming() && !dictation.active()}
                       focusableWhenDisabled
-                      onClick={thread.clear}
+                      onClick={clear}
                       size="icon-sm"
                       type="button"
                       variant="ghost"
@@ -478,19 +611,19 @@ export function AssistantPanel(props: {
             </div>
           </div>
 
-          <div class="flex min-h-0 flex-1 flex-col gap-3 p-4">
+          <div class="flex min-h-0 flex-1 flex-col">
           <Show when={status.data !== undefined && !status.data.available}>
-            <p class="text-sm text-destructive" role="alert">
+            <p class="px-4 pt-3 text-sm text-destructive" role="alert">
               {t(() => m.assistant_unavailable())}
             </p>
           </Show>
           <Show when={status.error !== undefined && status.error !== null}>
-            <p class="text-sm text-destructive" role="alert">
+            <p class="px-4 pt-3 text-sm text-destructive" role="alert">
               {t(() => m.assistant_status_error())}
             </p>
           </Show>
           <Show when={thread.notice() !== null}>
-            <p class="text-sm text-destructive" role="alert">
+            <p class="px-4 pt-3 text-sm text-destructive" role="alert">
               {thread.notice() === "check_failed"
                 ? t(() => m.assistant_session_check_failed())
                 : t(() => m.assistant_session_changed())}
@@ -503,31 +636,31 @@ export function AssistantPanel(props: {
               aria-live="off"
               role="log"
             >
-              <MessageScrollerContent class="gap-3 py-1">
+              <MessageScrollerContent class="gap-3 p-4">
                 <Show when={thread.messages().length === 0}>
                   <div class="flex flex-col gap-3 py-2">
                     <p class="text-sm text-muted-foreground">{t(() => m.assistant_empty())}</p>
                     <div class="flex flex-wrap gap-2">
                       <Show when={props.scope}>
                         <ReadyQuestion
-                          disabled={!canType()}
+                          disabled={!canAct()}
                           onSelect={() => askQuestion(t(() => m.assistant_question_project()))}
                           text={t(() => m.assistant_question_project())}
                         />
                       </Show>
                       <ReadyQuestion
-                        disabled={!canType()}
+                        disabled={!canAct()}
                         onSelect={() => askQuestion(t(() => m.assistant_question_recent()))}
                         text={t(() => m.assistant_question_recent())}
                       />
                       <ReadyQuestion
-                        disabled={!canType()}
+                        disabled={!canAct()}
                         onSelect={() => askQuestion(t(() => m.assistant_question_decisions()))}
                         text={t(() => m.assistant_question_decisions())}
                       />
                       <Show when={props.scope}>
                         <ReadyQuestion
-                          disabled={!canType()}
+                          disabled={!canAct()}
                           onSelect={() => askQuestion(t(() => m.assistant_question_resume()))}
                           text={t(() => m.assistant_question_resume())}
                         />
@@ -541,6 +674,15 @@ export function AssistantPanel(props: {
                     const citations = () => message().citations ?? [];
                     const citationCount = () => citations().length;
                     const asked = () => message().scope ?? null;
+                    const own = () => message().role === "user";
+                    const fromEnd = () => {
+                      const all = thread.messages();
+                      return all.length - all.findIndex((item) => item.id === message().id);
+                    };
+                    // A última pergunta pode ter ou não resposta depois dela.
+                    const lastQuestion = () =>
+                      own() && (fromEnd() === 1 || (fromEnd() === 2 && latestMessage()?.role === "assistant"));
+                    const redoable = () => !own() && fromEnd() === 1 && canRedo(thread.messages());
                     return (
                       <Message
                         align={message().role === "user" ? "end" : "start"}
@@ -549,15 +691,16 @@ export function AssistantPanel(props: {
                         <MessageContent>
                           <AskedIn current={props.scope ?? null} scope={asked()} />
                           <Show when={message().role === "user"}>
-                            <Bubble align="end" variant="muted">
+                            <Bubble align="end" variant="default">
                               <BubbleContent class="whitespace-pre-wrap">
                                 {message().text}
                               </BubbleContent>
                             </Bubble>
                           </Show>
                           <Show when={message().role === "assistant"}>
-                            <Bubble class="w-full" variant="ghost">
-                              <BubbleContent class="flex w-full flex-col gap-2.5">
+                            {/* Só o texto vai no balão; consultas, cartões, fontes e erro
+                                usam a largura toda, e o balão também, com tabela ou código. */}
+                            <div class="flex w-full min-w-0 flex-col gap-2.5">
                                 <Show when={(message().steps ?? []).length > 0}>
                                   <div class="flex flex-col gap-0.5">
                                     <For each={message().steps ?? []}>
@@ -575,7 +718,11 @@ export function AssistantPanel(props: {
                                   )}
                                 </For>
                                 <Show when={message().text !== ""}>
-                                  <AssistantMarkdown scope={asked()} source={message().text} />
+                                  <Bubble class="has-[pre,table]:w-full has-[pre,table]:max-w-full" variant="muted">
+                                    <BubbleContent class="w-full [&_.prose_:not(pre)>code]:bg-background [&_pre.hljs]:my-1! [&_pre.hljs]:bg-background [&_table]:my-1!">
+                                      <AssistantMarkdown scope={asked()} source={message().text} />
+                                    </BubbleContent>
+                                  </Bubble>
                                 </Show>
                                 <Show when={citationCount() > 0}>
                                   <Collapsible>
@@ -616,8 +763,16 @@ export function AssistantPanel(props: {
                                     </p>
                                   )}
                                 </Show>
-                              </BubbleContent>
-                            </Bubble>
+                            </div>
+                          </Show>
+                          <Show when={fromEnd() > 1 || !thread.streaming() || thread.checking()}>
+                            <MessageActions
+                              align={own() ? "end" : "start"}
+                              latest={lastQuestion() || fromEnd() === 1}
+                              onEdit={lastQuestion() && canAct() ? () => edit(message().text) : undefined}
+                              onRedo={redoable() && canAct() ? () => void thread.redo() : undefined}
+                              text={message().text}
+                            />
                           </Show>
                         </MessageContent>
                       </Message>
@@ -632,6 +787,7 @@ export function AssistantPanel(props: {
                 </Show>
               </MessageScrollerContent>
             </MessageScrollerViewport>
+            <ScrollBar />
             <MessageScrollerButton aria-label={t(() => m.assistant_scroll_to_end())} />
           </MessageScroller>
 
@@ -639,63 +795,20 @@ export function AssistantPanel(props: {
             {announcement()}
           </p>
 
-          {/* O grupo do Solid UI esmaece quando QUALQUER controle dentro dele está
-              desabilitado; com o campo vazio só o botão está, e ele parecia travado. */}
-          <InputGroup class="h-auto flex-col items-stretch gap-2 p-2 not-has-[textarea:disabled]:bg-transparent! not-has-[textarea:disabled]:opacity-100! dark:not-has-[textarea:disabled]:bg-input/30!">
-            <InputGroupTextarea
-              aria-label={t(() => m.assistant_placeholder())}
-              class="max-h-40 min-h-24 overflow-y-auto"
-              disabled={!canType()}
-              placeholder={t(() => m.assistant_placeholder())}
-              ref={(element) => {
-                setComposer(element);
-              }}
-              value={draft()}
-              onInput={(event) => setDraft(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
-                if (
-                  event.key === "Enter" &&
-                  !event.shiftKey &&
-                  !event.isComposing &&
-                  event.keyCode !== 229
-                ) {
-                  event.preventDefault();
-                  submit();
-                }
-              }}
-            />
-            <div
-              class="flex items-center justify-end gap-2"
-              ref={(element) => {
-                setComposerActions(element);
-              }}
-            >
-              <InputGroupButton
-                disabled={!thread.streaming() && !canSubmit()}
-                onClick={() => {
-                  if (thread.streaming()) thread.stop();
-                  else submit();
-                }}
-                size="sm"
-                type="button"
-                variant={thread.streaming() ? "outline" : "default"}
-              >
-                <Show
-                  fallback={
-                    <>
-                      <CornerDownLeft size={13} />
-                      {t(() => m.assistant_send())}
-                    </>
-                  }
-                  when={thread.streaming()}
-                >
-                  <Ban size={13} />
-                  {t(() => m.assistant_stop())}
-                </Show>
-              </InputGroupButton>
-            </div>
-          </InputGroup>
+          <AssistantComposer
+            actionsRef={setComposerActions}
+            answering={thread.streaming()}
+            canSubmit={canSubmit()}
+            canType={canType()}
+            dictation={dictation}
+            draft={draft()}
+            fieldRef={setComposer}
+            ownsFocus={ownsFocus}
+            voiceSeconds={voiceLimits()?.max_seconds ?? null}
+            onDraft={setDraft}
+            onStop={thread.stop}
+            onSubmit={submit}
+          />
           </div>
         </aside>
       </>
