@@ -360,8 +360,10 @@ function AdminOverviewScreen() {
         </QueryBlock>
       </section>
 
-      <section class="flex flex-auto flex-col gap-1.5">
-        <h2 class="text-sm font-semibold">{t(() => m.overview_attention())}</h2>
+      {/* `contents`: a grade cresce direto na coluna do Shell, até a altura das
+          linhas; a sobra da tela fica depois da última seção, não no meio. */}
+      <section class="contents">
+        <h2 class="-mb-2.5 text-sm font-semibold">{t(() => m.overview_attention())}</h2>
         <QueryBlock
           empty={(attentionQ.data?.length ?? 0) === 0}
           emptyBody={t(() => m.overview_attention_empty())}

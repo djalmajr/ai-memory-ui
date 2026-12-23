@@ -294,6 +294,31 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     ]);
     expect(rowByText(section, "default/beta").querySelector("a")?.textContent).toBe("Revisar");
   });
+
+  it("ordena a coluna pelo número e busca pelo projeto", async () => {
+    switchLocale("pt-BR");
+    const queue = (size: number) => ({
+      pending: Array.from({ length: size }, (_, index) => ({ id: String(index) })),
+    });
+    h.writes.set("default/alpha", queue(3));
+    h.writes.set("default/beta", queue(200));
+    h.writes.set("default/gamma", queue(20));
+    await mount();
+    const section = attentionSection();
+    const counts = () => attentionRows(section).map((row) => row.cells[1].textContent);
+    const header = Array.from(section.querySelectorAll<HTMLElement>("thead th")).find((cell) =>
+      cell.textContent?.includes("Propostas pendentes"),
+    );
+    header!.querySelector("button")!.click();
+    for (let i = 0; i < 6; i += 1) await tick();
+    expect(counts()).toEqual(["3", "20", "200+"]);
+
+    const search = section.querySelector("input")!;
+    search.value = "gam";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    for (let i = 0; i < 6; i += 1) await tick();
+    expect(counts()).toEqual(["20"]);
+  });
 });
 
 describe("Visão geral · LLM + Embeddings diz o estado em palavras", () => {
