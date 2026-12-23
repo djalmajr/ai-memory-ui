@@ -83,7 +83,7 @@ toda a validação roda localmente, antes do PR.
     entradas versionadas sem chamar o modelo; um passo sem entrada completa
     (`no-entry`, `gap`, `truncated`) ainda roda o agente ao vivo e chama o
     modelo, então passo novo exige regravar e versionar a entrada antes.
-10. `npm run test:tear:short` (required quando a mudança toca `src/components/`
+10. `npm run test:tear:short` (required quando a mudança toca `src/components/`,
     `src/screens/` ou `src/lib/assistant-*.ts`) — as corridas Tear verdes (20
     rodadas por teste) sobre o build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
 11. `npm run test:e2e:cli:agent:replay` (required quando a mudança toca a

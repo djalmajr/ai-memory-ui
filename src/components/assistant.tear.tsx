@@ -52,7 +52,16 @@ interface Snap {
   dictation: string | null;
   draft: string;
   labels: string[];
-  lines: { role: string; text: string }[];
+  lines: {
+    /** Só o balão da resposta, sem etapas, cartões, fontes e erro. */
+    answer: string;
+    /** Sem o erro do turno: refazer e falhar põe o erro novo na resposta antiga. */
+    body: string;
+    role: string;
+    /** O número de cada botão de fontes ("2 sources"). */
+    sources: number[];
+    text: string;
+  }[];
   open: boolean;
   path: string;
   shown: string;
@@ -203,6 +212,21 @@ export const ui = browser<void, Ui, Snap>({
         draft: field?.value ?? "",
         labels,
         lines: [...(panel?.querySelectorAll("[data-role]") ?? [])].map((line) => ({
+          answer:
+            line.getAttribute("data-role") === "assistant"
+              ? (line.querySelector('[data-slot="bubble-content"]')?.textContent ?? "").trim()
+              : "",
+          body: (() => {
+            const copy = line.cloneNode(true) as HTMLElement;
+            for (const alert of copy.querySelectorAll('[role="alert"]')) {
+              if (!alert.closest("[data-proposal-id]")) alert.remove();
+            }
+            return copy.textContent ?? "";
+          })(),
+          sources: [...line.querySelectorAll("button")].flatMap((item) => {
+            const count = /^(\d+) sources?$/.exec((item.textContent ?? "").trim());
+            return count ? [Number(count[1])] : [];
+          }),
           role: line.getAttribute("data-role")!,
           // Da pergunta, só o balão: o resto são o projeto e os botões.
           text: (
@@ -236,7 +260,9 @@ export default test<Act, State, { ui: typeof ui }>({
   maxSteps: 30,
   hosts: { ui },
   services: ["engine"],
-  cover: { "answer-under-question": 40, "arrived-while-closed": 0, "proposal-ran": 5 },
+  // `arrived-while-closed` e `redone-with-sources` só aparecem no relatório: um
+  // `cover: 0` exige ao menos uma vez e reprova a semente que não chega lá.
+  cover: { "answer-under-question": 40, "proposal-ran": 5 },
   state: () => ({ arrived: null, gone: [], marks: 0, opened: [], ops: [], session: "ana", writesBefore: 0 }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.ui as Snap;
@@ -257,19 +283,20 @@ export default test<Act, State, { ui: typeof ui }>({
       }
       const press: [string, number][] = [
         ["Stop", 1],
-        ["Redo answer", 5],
+        ["Redo answer", 12],
         ["Edit question", 2],
         ["Clear conversation", 1],
         ["Dictate", 2],
         ["Stop and transcribe", 5],
         ["Cancel dictation", 1],
-        ["1 source", 1],
         ["Ask the assistant again", 8],
       ];
       for (const [label, weight] of press) {
         if (label === "Clear conversation" && snap.lines.length === 0) continue;
         if (snap.labels.includes(label)) act({ label, op: "press" }, weight);
       }
+      const sources = snap.labels.find((label) => /^\d+ sources?$/.test(label));
+      if (sources) act({ label: sources, op: "press" });
       for (const { buttons, id } of snap.cards) {
         const runs = buttons.includes("Confirm") || buttons.includes("Try again");
         if (runs) {
@@ -291,7 +318,7 @@ export default test<Act, State, { ui: typeof ui }>({
             ? { json: { error: "unauthorized" }, status: 401 }
             : { json: person(name), status: 200 };
         answer(call.id, me(session), 12);
-        answer(call.id, me(snap.shown === "ana" ? "bob" : "ana"));
+        answer(call.id, me(snap.shown === "ana" ? "bob" : "ana"), 2);
         answer(call.id, me("nobody"));
         answer(call.id, reply.cut());
       } else if (isWrite(call)) {
@@ -308,6 +335,9 @@ export default test<Act, State, { ui: typeof ui }>({
           answer(call.id, { json: { error: `t${turnOf(call.path)}.0` }, status: 503 });
           continue;
         }
+        // Refazer repete a pergunta: aí interessa a resposta inteira, com fontes.
+        const turn = turnOf(call.path);
+        const redone = snap.turns[turn - 2]?.question === snap.turns[turn - 1]?.question;
         const event = (pieces: Piece[], weight = 1) =>
           answer(
             call.id,
@@ -319,14 +349,15 @@ export default test<Act, State, { ui: typeof ui }>({
                   .join(""),
               ),
             },
-            weight,
+            // Fechado, a resposta segue chegando antes de a pessoa reabrir.
+            snap.open ? weight : weight * 2,
           );
         event(["step"]);
         event(["text"], 2);
         event(["blank"]);
         event(["proposal"], 4);
         event(["proposal", "answer", "done"], 4);
-        event(["answer", "done"], 3);
+        event(["answer", "done"], redone ? 16 : 5);
         event(["error", "done"]);
         answer(call.id, reply.end());
         answer(call.id, reply.cut());
@@ -403,12 +434,30 @@ export default test<Act, State, { ui: typeof ui }>({
 
     // 2. Cada texto, fonte e cartão é da pergunta acima dele, e nada é de outra pessoa.
     let question = "";
-    for (const line of lines) {
+    for (const [at, line] of lines.entries()) {
       if (line.role === "user") {
         question = line.text;
         continue;
       }
       const from = turnsIn(line.text);
+      const mixed = turnsIn(line.body);
+      assert(
+        mixed.length <= 1,
+        "panel-answer-under-its-question",
+        `one answer mixes turns ${mixed.join()}`,
+      );
+      // O engine manda uma fonte por resposta: duas são de dois turnos.
+      assert(
+        line.sources.every((count) => count === 1),
+        "panel-answer-under-its-question",
+        `one answer shows ${line.sources.join()} sources`,
+      );
+      // Refazendo, a resposta antiga sai quando a nova tem texto.
+      assert(
+        lines[at - 1]?.role !== "assistant" || line.answer === "",
+        "panel-answer-under-its-question",
+        "the replaced answer stayed above a new one with text",
+      );
       for (const id of from) {
         assert(
           question.endsWith(turns[id - 1]!.question),
@@ -417,6 +466,8 @@ export default test<Act, State, { ui: typeof ui }>({
         );
       }
       if (from.length > 0) w.collect("answer-under-question");
+      const redone = from.some((id) => turns[id - 2]?.question === turns[id - 1]!.question);
+      if (redone && line.sources.length > 0) w.collect("redone-with-sources");
     }
     const other = shown === "ana" ? "bob-" : "ana-";
     assert(
@@ -447,6 +498,13 @@ export default test<Act, State, { ui: typeof ui }>({
 });
 
 export function mount(root: HTMLElement, ctx: { urls: Readonly<Record<string, string>> }): void {
+  // Sem a folha de estilo a página cresce além da janela e rola quando o foco muda
+  // ou o painel fecha. O `scroll` sai num quadro do Chromium, que no macOS segue o
+  // relógio real: sob carga caía dentro do `observe` (`settle-did-work`). O app de
+  // verdade não rola o documento.
+  document.documentElement.style.overflow = "hidden";
+  document.body.style.cssText = "position: fixed; inset: 0; margin: 0; overflow: clip";
+
   const engine = ctx.urls.engine ?? "";
   const realFetch = window.fetch.bind(window);
   const turns: TurnRequest[] = [];

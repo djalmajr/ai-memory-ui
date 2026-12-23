@@ -24,11 +24,11 @@ type Piece = "step" | "text" | "blank" | "proposal" | "answer" | "error" | "done
 type Act =
   | { op: "ask" }
   | { op: "ask-while-busy" }
-  | { op: "ask-again" }
+  | { op: "ask-again"; late?: Piece }
   | { op: "edit" }
   | { op: "redo" }
-  | { op: "stop" }
-  | { op: "clear" }
+  | { op: "stop"; late?: Piece }
+  | { op: "clear"; late?: Piece }
   | { op: "confirm"; id: string }
   | { op: "discard"; id: string }
   | { op: "session"; person: Person | "nobody" }
@@ -64,6 +64,7 @@ interface Line {
   text: string;
   body: string;
   error: string;
+  sources: number;
   cards: { id: string; status: string; retry: boolean }[];
 }
 
@@ -85,6 +86,8 @@ interface Snap {
   askers: Record<string, string>;
 }
 
+/** O que pode chegar atrasado: um de cada formato que a tela mostra. */
+const LATE: Piece[] = ["step", "text", "proposal", "answer", "error"];
 const SCOPE = { project: "scratch", workspace: "default" };
 const encoder = new TextEncoder();
 const thread = useAssistantThread();
@@ -277,8 +280,14 @@ class Conversation {
     return thread.send(text, SCOPE);
   }
 
-  leaveTurns(): void {
-    for (const turn of this.turns) if (turn.phase !== "over") this.left.add(turn.id);
+  /** A pessoa sai do turno. `late` já estava em trânsito: chega ao leitor no mesmo
+   * tick do cancelamento, e o cancelamento não o alcança mais. */
+  leaveTurns(late?: Piece): void {
+    for (const turn of this.turns) {
+      if (turn.phase === "over") continue;
+      this.left.add(turn.id);
+      if (late && turn.phase === "streaming") this.push(turn.id, [late]);
+    }
   }
 
   find(id: string): AnyThreadProposal | undefined {
@@ -333,7 +342,7 @@ const conversation = host<Conversation, Act, boolean | null, Snap>({
         return app.ask(`q${++app.questions}`);
       case "ask-again": {
         // `askAgain` do painel: para e pergunta no mesmo tick.
-        app.leaveTurns();
+        app.leaveTurns(a.late);
         thread.stop();
         return app.ask(`q${++app.questions}`);
       }
@@ -344,11 +353,11 @@ const conversation = host<Conversation, Act, boolean | null, Snap>({
       case "redo":
         return thread.redo();
       case "stop":
-        app.leaveTurns();
+        app.leaveTurns(a.late);
         thread.stop();
         return null;
       case "clear":
-        app.leaveTurns();
+        app.leaveTurns(a.late);
         for (const message of thread.messages()) {
           for (const proposal of message.proposals ?? []) {
             app.cleared.add(proposal.id);
@@ -407,6 +416,7 @@ const conversation = host<Conversation, Act, boolean | null, Snap>({
       })),
       error: message.error ?? "",
       role: message.role,
+      sources: message.citations?.length ?? 0,
       text: message.text,
     })),
     redo: canRedo(thread.messages()),
@@ -442,9 +452,10 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
   hosts: { conversation },
   // Só o nome das ações do passo, para o relatório de alcance.
   state: () => ({ ops: [] }),
+  // `cleared-with-confirmation-pending`, `late-piece` e `redone-with-sources` só
+  // aparecem no relatório: um `cover: 0` exige ao menos uma vez.
   cover: {
     "answer-under-question": 40,
-    "cleared-with-confirmation-pending": 0,
     "proposal-ran": 10,
     "session-changed": 10,
   },
@@ -458,14 +469,22 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
     if (signedIn && !snap.streaming) {
       add({ op: "ask" }, 4);
       if (snap.lines.length > 0) add({ op: "edit" });
-      if (snap.redo) add({ op: "redo" }, 4);
+      if (snap.redo) add({ op: "redo" }, 8);
     }
     if (snap.streaming) {
       add({ op: "ask-while-busy" });
       add({ op: "stop" });
     }
-    if (cards.some((card) => card.status === "failed" && !card.retry)) add({ op: "ask-again" }, 3);
+    const refused = cards.some((card) => card.status === "failed" && !card.retry);
+    if (refused) add({ op: "ask-again" }, 3);
     if (snap.lines.length > 0 || snap.streaming) add({ op: "clear" });
+    if (snap.turns.some((turn) => turn.phase === "streaming" && !turn.closing)) {
+      for (const late of LATE) {
+        add({ late, op: "stop" });
+        if (refused) add({ late, op: "ask-again" });
+      }
+      add({ late: "text", op: "clear" });
+    }
     for (const card of cards) {
       const open = card.status === "pending" || card.status === "failed";
       if (card.status === "pending" || (card.status === "failed" && card.retry)) {
@@ -500,7 +519,9 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
         event(["text"], 2);
         event(["blank"], 2);
         event(["proposal"], 4);
-        event(["answer"], 2);
+        // Refazer repete a pergunta: aí interessa a resposta inteira, com fontes.
+        const redone = snap.turns[turn.id - 2]?.question === turn.question;
+        event(["answer"], redone ? 16 : 2);
         event(["error"]);
         event(["proposal", "answer", "done"], 2);
       }
@@ -520,7 +541,10 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
     return out;
   },
   act(w, a) {
-    w.state.ops = a.op === "event" ? a.pieces.map((piece) => `event ${piece}`) : [a.op];
+    w.state.ops =
+      a.op === "event"
+        ? a.pieces.map((piece) => `event ${piece}`)
+        : "late" in a && a.late ? [a.op, `late ${a.late}`] : [a.op];
     w.hosts.conversation.send(a);
   },
   reply(_w, sent, accepted) {
@@ -567,7 +591,7 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
 
     // 2. Cada texto, etapa, fonte e cartão é da pergunta acima dele, feita por quem está na tela.
     let question = "";
-    for (const line of lines) {
+    for (const [at, line] of lines.entries()) {
       if (line.role === "user") {
         question = line.text;
         assert(
@@ -579,6 +603,12 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
       }
       const from = turnsIn(line.body);
       assert(from.length <= 1, "answer-under-its-question", `one answer mixes turns ${from.join()}`);
+      // Refazendo, a resposta antiga sai quando a nova tem texto.
+      assert(
+        lines[at - 1]?.role !== "assistant" || line.text.trim() === "",
+        "answer-under-its-question",
+        "the replaced answer stayed above a new one with text",
+      );
       for (const id of [...from, ...turnsIn(line.error)]) {
         assert(
           turns[id - 1]!.question === question,
@@ -587,11 +617,15 @@ export default test<Act, { ops: string[] }, { conversation: typeof conversation 
         );
       }
       if (from.length > 0 && line.text !== "") w.collect("answer-under-question");
+      const redone = from.some((id) => turns[id - 2]?.question === turns[id - 1]!.question);
+      if (redone && line.sources > 0) w.collect("redone-with-sources");
     }
     const shownText = JSON.stringify(lines);
     for (const mark of late) {
-      assert(!shownText.includes(`${mark} `), "answer-under-its-question", `${mark} arrived after stop`);
+      // A marca inteira, em qualquer formato: `t1.2` não é `t1.23`.
+      assert(!new RegExp(`${mark}(?!\\d)`).test(shownText), "answer-under-its-question", `${mark} arrived after stop`);
     }
+    if (late.length > 0) w.collect("late-piece");
     if (arrived) {
       assert(shownText.includes(arrived), "answer-under-its-question", `${arrived} arrived and is missing`);
     }
