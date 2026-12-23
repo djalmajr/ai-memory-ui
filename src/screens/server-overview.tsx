@@ -312,7 +312,7 @@ function AdminOverviewScreen(props: OverviewProps) {
           <TabsTrigger value="summary">{t(() => m.overview_tab_summary())}</TabsTrigger>
           <TabsTrigger value="attention">
             {t(() => m.overview_attention())}
-            <Show when={attentionQ.data?.length}>
+            <Show when={attentionQ.data?.filter((row) => row.kind === "pending").length}>
               {(count) => (
                 <Badge class="rounded-sm px-1 font-normal tabular-nums" variant="secondary">
                   {count()}

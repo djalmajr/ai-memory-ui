@@ -59,6 +59,10 @@ toda a validação roda localmente, antes do PR.
   que roda sem browser (`src/components/assistant-tear.md`); runtime Bun +
   `chromium-headless-shell` do `test:tear:install`).
   A busca longa (`npm run test:tear`, 200 rodadas) é sob demanda, não gate.
+  Cada ação tem 60 s de prazo (`TEAR_CALL_TIMEOUT_MS`; o padrão é 10 s) e o
+  gate abre dois navegadores por vez (`--jobs 2`). Com a máquina carregada, o
+  padrão dava `host timed out after 10s` na main e na branch, sem defeito na
+  tela; com 60 s, uma tela travada ainda falha.
   Os scripts rodam com `TEAR_NO_BUILD_CACHE=1`: o cache de build do Tear 0.4.0
   corrompeu quatro vezes sob carga (`0 steps`, `finalizing build cache`).
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar

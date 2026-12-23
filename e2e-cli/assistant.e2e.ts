@@ -284,7 +284,7 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await chat.button("Refazer resposta").tap();
     await expect(chat.button("Parar")).toBeVisible();
     await expect(chat.panel.getByText("Primeira resposta.")).toHaveCount(0);
-    await expect(chat.panel.getByText("Pensando")).toBeVisible();
+    await expect(chat.panel.getByText("Pensando…")).toBeVisible();
     await release(hold);
     await expect(chat.answer).toContainText("Segunda resposta.");
     await expect(chat.answers).toHaveCount(1);

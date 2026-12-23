@@ -35,7 +35,7 @@ describe("admin-overview-tabs", { session: "root" }, () => {
     await expect(screen.getByText("LLM + Embeddings")).toBeVisible();
 
     await screen.getByRole("tab", /Requer atenção/).click();
-    await expect(screen.getByText("LLM + Embeddings")).toHaveCount(0);
+    await expect(screen.getByText("LLM + Embeddings")).toBeHidden();
 
     await screen.getByRole("tab", /Atividade por cliente/).click();
     await app.open("/?tab=attention");

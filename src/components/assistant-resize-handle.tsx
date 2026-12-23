@@ -46,7 +46,7 @@ export function AssistantResizeHandle(props: {
       aria-valuemin={props.min}
       aria-valuenow={props.value}
       class={cn(
-        "group/resize fixed top-13 bottom-0 z-30 flex w-px cursor-col-resize touch-none items-center justify-center bg-hairline outline-none select-none",
+        "group/resize fixed top-13 bottom-0 z-15 flex w-px cursor-col-resize touch-none items-center justify-center bg-hairline outline-none select-none",
         "after:absolute after:inset-y-0 after:left-1/2 after:w-3 after:-translate-x-1/2",
         "hover:bg-ring focus-visible:bg-ring focus-visible:ring-1 focus-visible:ring-ring",
         dragging() && "bg-ring",

@@ -204,6 +204,23 @@ describe("[D3] below 1024px: a modal sheet", () => {
 });
 
 describe("[D4] width", () => {
+  it("the screen gives up the panel's width only while it is a column", async () => {
+    const reserved = () => document.documentElement.style.getPropertyValue("--assistant-width");
+    await start(A);
+    await open();
+    await settle();
+    expect(reserved()).toBe("385px");
+    toggle()!.click();
+    await settle();
+    expect(reserved(), "closed").toBe("0px");
+    await open();
+    await settle();
+    expect(reserved(), "open again").toBe("385px");
+    setViewport(800);
+    await settle();
+    expect(reserved(), "sheet").toBe("0px");
+  });
+
   const value = () => Number(handle()!.getAttribute("aria-valuenow"));
 
   it("resizes by keyboard within 320 and 576 and stores the width", async () => {
