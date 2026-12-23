@@ -405,7 +405,11 @@ describe("redo after an action that may have run", () => {
       expect(card().dataset.status).toBe("failed");
     }
 
-    it.each([["a server error", () => json({}, 500)], ["a network error", offline]])(
+    it.each([
+      ["a server error", () => json({}, 500)],
+      ["a gateway timeout", () => json({}, 504)],
+      ["a network error", offline],
+    ])(
       "stays hidden when the card is discarded after %s",
       async (_name, answer) => {
         await run(answer);
@@ -524,6 +528,19 @@ describe("redo keeps the old answer until the new one has text", () => {
     expect(messages("assistant"), "the next question replaces nothing").toHaveLength(2);
   });
 
+  it("comes back when the new one is stopped with a card nobody answered", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const turn = await redo();
+    turn.push("proposal", writeInAlpha);
+    await settle();
+    press("Stop");
+    await settle();
+    expect(messages("assistant")).toHaveLength(1);
+    expect(conversation()).toContain("the long answer");
+  });
+
   it("a new answer made only of a card replaces it", async () => {
     await start(A);
     await open();
@@ -569,6 +586,28 @@ describe("redo keeps the old answer until the new one has text", () => {
     expect(card().dataset.status).toBe("done");
     expect(conversation()).toContain("the long answer");
     expect(action("Redo answer")).toBeNull();
+  });
+});
+
+describe("redo and a card the server refused", () => {
+  it("keeps the card and tells the model about it", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    press("Redo answer");
+    await settle();
+    net.turns.at(-1)!.push("proposal", writeInAlpha);
+    await settle();
+    net.writeStatus = 409;
+    button("Confirm", card())!.click();
+    await settle(30);
+    expect(card().dataset.status).toBe("failed");
+    press("Stop");
+    await settle();
+    expect(card().dataset.status).toBe("failed");
+    expect(messages("assistant")).toHaveLength(2);
+    const next = await ask("try again");
+    expect(JSON.stringify(next.body.messages)).toContain("confirmed by the user, but it failed");
   });
 });
 
@@ -925,6 +964,32 @@ describe("dictation and typing at the same time", () => {
     expect(document.activeElement).toBe(composer());
   });
 
+  it("a click that leaves the focus on the panel (Safari) still ends in the field", async () => {
+    await start(A);
+    await open();
+    panel()!.focus();
+    await record();
+    panel()!.focus();
+    const upload = await stopRecording();
+    expect(document.activeElement).toBe(action("Cancel dictation"));
+    panel()!.focus();
+    upload.answer({ text: "spoken" });
+    await settle();
+    expect(document.activeElement).toBe(composer());
+  });
+
+  it("stays on the page when the person clicked its plain text", async () => {
+    await start(A);
+    await open();
+    await record();
+    host.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    (document.activeElement as HTMLElement).blur();
+    FakeRecorder.all.at(-1)!.emit("x".repeat(400));
+    await settle();
+    expect(bar()!.dataset.state).toBe("transcribing");
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("a key still held from a button acts on nothing", async () => {
     await start(A);
     await open();
@@ -1008,7 +1073,9 @@ describe("the field without field-sizing", () => {
         resized.set(element, this.notify);
       }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        for (const [element, notify] of resized) if (notify === this.notify) resized.delete(element);
+      }
     });
     await start(A);
     await open();
@@ -1034,6 +1101,10 @@ describe("the field without field-sizing", () => {
     composer().style.height = "7px";
     layout({ content: 55 });
     expect(composer().style.height, "its own height is not a change").toBe("7px");
+    const watched = composer();
+    await signOut();
+    await settle();
+    expect(resized.has(watched), "a field that is gone is not watched").toBe(false);
   });
 });
 

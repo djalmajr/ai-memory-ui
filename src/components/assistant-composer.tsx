@@ -238,7 +238,9 @@ export function AssistantComposer(props: {
       if (state === "idle" || before === "idle") swappedAt = performance.now();
       queueMicrotask(() => {
         const active = document.activeElement;
-        const lost = active === null || active === document.body;
+        // O Safari não foca um botão clicado com o mouse: o foco vai para o painel.
+        const lost =
+          active === null || active === document.body || active === actions?.closest("#assistant-panel");
         if (lost ? !props.ownsFocus() : !actions?.contains(active)) return;
         if (state === "recording") stopButton?.focus();
         else if (state === "idle") field?.focus();

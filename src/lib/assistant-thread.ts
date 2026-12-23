@@ -291,8 +291,9 @@ function settleRedo(stopped = false): void {
   if (!stopped && !next.error && offered.length > 0) return dropReplaced();
   const old = replacedId;
   replacedId = null;
-  // Um cartão da nova já confirmado não pode sumir: as duas ficam.
-  if (offered.some(mayHaveRun)) return;
+  // Um cartão da nova que a pessoa já respondeu não some, nem o que o servidor
+  // recusou: o motivo está nele. As duas respostas ficam.
+  if (offered.some((proposal) => proposal.status !== "pending")) return;
   writeMessages(
     latestMessages
       .slice(0, -1)
