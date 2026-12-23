@@ -458,7 +458,7 @@
   "overview_provider_ok": "OK",
   "overview_provider_error": "Failing",
   "overview_provider_disabled": "Off",
-  "overview_provider_unused": "Not used yet",
+  "overview_provider_unused": "Unused",
   "overview_observations": "Observations",
   "overview_pages": "Pages",
   "overview_sessions": "Sessions",

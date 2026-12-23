@@ -280,9 +280,9 @@ describe("Visão geral · LLM + Embeddings diz o estado em palavras", () => {
   });
 
   it.each([
-    ["unknown", "ok", "Sem uso ainda · OK"],
+    ["unknown", "ok", "Sem uso · OK"],
     ["error", "disabled", "Com erro · Desligado"],
-    ["unknown", "unknown", "Sem uso ainda"],
+    ["unknown", "unknown", "Sem uso"],
   ])("%s e %s", async (llm, embedding, shown) => {
     switchLocale("pt-BR");
     h.status.providers.llm.status = llm;
