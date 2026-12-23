@@ -9,6 +9,8 @@ import { Tooltip } from "~/components/tooltip";
 import { Shell } from "~/components/shell";
 import { Skeleton } from "~/components/ui/skeleton";
 import { StatCell, StatStrip } from "~/components/stat-strip";
+import { Badge } from "~/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { EmptyState } from "~/components/ui-bits";
 import {
   adminActivityByClient,
@@ -30,8 +32,8 @@ import { UserOverviewScreen } from "~/screens/user-overview";
 import { formatBytes } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
-// Layout segue o protótipo Paper "Visão geral · Padrão" (J3B-0): stat strip,
-// "Requer atenção" e "Atividade por cliente". Páginas e observações vêm de
+// Uma aba por bloco: números (stat strip), "Requer atenção" e "Atividade por
+// cliente". Páginas e observações vêm de
 // `counts`. Disco, tamanho do banco e bytes recuperáveis vêm de `storage`
 // (`data_dir_free_bytes` pode ser null).
 
@@ -255,12 +257,20 @@ export function shouldLoadAdminOverview(current: Tier): boolean {
   return isAdminTier(current);
 }
 
-export function ServerOverviewScreen() {
+export const OVERVIEW_TABS = ["summary", "attention", "activity"] as const;
+export type OverviewTab = (typeof OVERVIEW_TABS)[number];
+
+type OverviewProps = {
+  onTabChange?: (tab: OverviewTab) => void;
+  tab?: OverviewTab;
+};
+
+export function ServerOverviewScreen(props: OverviewProps) {
   if (!shouldLoadAdminOverview(tier())) return <UserOverviewScreen />;
-  return <AdminOverviewScreen />;
+  return <AdminOverviewScreen onTabChange={props.onTabChange} tab={props.tab} />;
 }
 
-function AdminOverviewScreen() {
+function AdminOverviewScreen(props: OverviewProps) {
   const statusQ = useQuery<StatusReport>(() => ({
     queryFn: adminStatus,
     queryKey: ["admin", "status"],
@@ -290,150 +300,167 @@ function AdminOverviewScreen() {
       heading={<span>{t(() => m.nav_overview())}</span>}
       level="server"
     >
-      <section class="flex flex-col gap-1.5">
-        <QueryBlock
-          empty={statusQ.data === undefined}
-          emptyBody={t(() => m.overview_status_empty())}
-          error={statusQ.error}
-          isError={statusQ.isError}
-          isPending={statusQ.isPending}
-          onRetry={() => void statusQ.refetch()}
-          pending={
-            <div class="flex flex-col gap-1.5">
-              <StatStripSkeleton cells={4} />
-              <StatStripSkeleton cells={3} />
-            </div>
-          }
-        >
-          <Show when={statusQ.data}>
-            {(status) => (
-              <StatStrip>
-                <StatCell
-                  label={t(() => m.overview_backup())}
-                  mono
-                  sub={backup()?.short_oid ?? "—"}
-                  value={backup() ? formatRelative(fromUnixSeconds(backup()!.time)) : "—"}
-                />
-                <StatCell
-                  label={t(() => m.overview_pages())}
-                  sub={t(() => (status().counts.pages_all === 1 ? m.overview_sub_version({ count: formatFull(status().counts.pages_all) }) : m.overview_sub_versions({ count: formatFull(status().counts.pages_all) })))}
-                  value={formatCompact(status().counts.pages_latest)}
-                />
-                <StatCell
-                  label={t(() => m.overview_observations())}
-                  sub={t(() => (status().counts.sessions === 1 ? m.overview_sub_session({ count: formatFull(status().counts.sessions) }) : m.overview_sub_sessions({ count: formatFull(status().counts.sessions) })))}
-                  value={formatCompact(status().counts.observations)}
-                />
-                <StatCell
-                  label={t(() => m.overview_llm_embeddings())}
-                  sub={providersSummary(status().providers).sub}
-                  value={providersSummary(status().providers).value}
-                />
-              </StatStrip>
-            )}
-          </Show>
-          <Show when={statusQ.data?.storage}>
-            {(storage) => (
-              <StatStrip>
-                <StatCell
-                  label={t(() => m.overview_disk_free())}
-                  sub={
-                    storage().data_dir_free_bytes === null
-                      ? t(() => m.overview_disk_unknown())
-                      : t(() => m.overview_disk_sub())
-                  }
-                  value={formatBytes(storage().data_dir_free_bytes)}
-                />
-                <StatCell
-                  label={t(() => m.overview_database())}
-                  sub={t(() => m.overview_database_sub())}
-                  value={formatBytes(storage().database_bytes)}
-                />
-                <StatCell
-                  label={t(() => m.overview_reclaimable())}
-                  sub={t(() => m.overview_reclaimable_sub())}
-                  value={formatBytes(storage().reclaimable_bytes)}
-                />
-              </StatStrip>
-            )}
-          </Show>
-        </QueryBlock>
-      </section>
-
-      {/* `contents`: a grade cresce direto na coluna do Shell, até a altura das
-          linhas; a sobra da tela fica depois da última seção, não no meio. */}
-      <section class="contents">
-        <h2 class="-mb-2.5 text-sm font-semibold">{t(() => m.overview_attention())}</h2>
-        <QueryBlock
-          empty={(attentionQ.data?.length ?? 0) === 0}
-          emptyBody={t(() => m.overview_attention_empty())}
-          error={attentionQ.error}
-          isError={attentionQ.isError}
-          isPending={attentionQ.isPending}
-          onRetry={() => void attentionQ.refetch()}
-          pending={<AttentionSkeleton />}
-        >
-          <AttentionTable rows={attentionQ.data ?? []} />
-        </QueryBlock>
-      </section>
-
-      <section class="flex flex-col gap-1.5">
-        <h2 class="text-sm font-semibold">{t(() => m.overview_activity_title())}</h2>
-        <QueryBlock
-          empty={(activityQ.data?.length ?? 0) === 0}
-          emptyBody={t(() => m.overview_activity_empty())}
-          error={activityQ.error}
-          isError={activityQ.isError}
-          isPending={activityQ.isPending}
-          onRetry={() => void activityQ.refetch()}
-          pending={<ActivitySkeleton />}
-        >
-          <div class="flex flex-col rounded-lg border border-hairline">
-            <For each={activityQ.data}>
-              {(row) => (
-                <div class="flex items-center gap-3 border-hairline px-3.5 py-2.5 not-last:border-b">
-                  <Show
-                    fallback={
-                      <Tooltip class="block w-28 shrink-0" content={t(() => m.overview_client_unknown_hint())}>
-                        <span class="block truncate text-xs text-muted-foreground">
-                          {t(() => m.overview_client_unknown())}
-                        </span>
-                      </Tooltip>
-                    }
-                    when={row.client !== "unknown"}
-                  >
-                    <span class="w-28 shrink-0 truncate text-xs">{row.client}</span>
-                  </Show>
-                  <div class="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div
-                      class="flex h-1.5 overflow-hidden rounded-full"
-                      style={{
-                        width: `${activityTotal() <= 0 ? 0 : ((row.reads + row.writes) / activityTotal()) * 100}%`,
-                      }}
-                    >
-                      <div class="h-1.5 bg-primary" style={{ width: `${(row.reads / Math.max(1, row.reads + row.writes)) * 100}%` }} />
-                      <div class="h-1.5 min-w-0 flex-1 bg-primary/30" />
-                    </div>
-                  </div>
-                  <span class="w-10 shrink-0 text-right text-xs text-muted-foreground">
-                    {activityTotal() <= 0
-                      ? "—"
-                      : new Intl.NumberFormat(useLocale(), { maximumFractionDigits: 0, style: "percent" }).format(
-                          (row.reads + row.writes) / activityTotal(),
-                        )}
-                  </span>
-                  <span class="flex shrink-0 items-center gap-1.5 text-right text-xs text-muted-foreground">
-                    <span aria-hidden="true" class="size-1.5 rounded-full bg-primary" />
-                    {t(() => (row.reads === 1 ? m.overview_activity_read_one({ count: formatFull(row.reads) }) : m.overview_activity_reads({ count: formatFull(row.reads) })))}
-                    <span aria-hidden="true" class="ml-1 size-1.5 rounded-full bg-primary/30" />
-                    {t(() => (row.writes === 1 ? m.overview_activity_write_one({ count: formatFull(row.writes) }) : m.overview_activity_writes({ count: formatFull(row.writes) })))}
-                  </span>
-                </div>
+      {/* A aba vive na URL (`?tab=`), como em /config: voltar de "Revisar" cai
+          na mesma aba. "summary" não aparece no endereço. */}
+      <Tabs
+        class="flex-auto"
+        defaultValue="summary"
+        onValueChange={(value) => value && props.onTabChange?.(value as OverviewTab)}
+        value={props.tab ?? (props.onTabChange ? "summary" : undefined)}
+      >
+        <TabsList>
+          <TabsTrigger value="summary">{t(() => m.overview_tab_summary())}</TabsTrigger>
+          <TabsTrigger value="attention">
+            {t(() => m.overview_attention())}
+            <Show when={attentionQ.data?.length}>
+              {(count) => (
+                <Badge class="rounded-sm px-1 font-normal tabular-nums" variant="secondary">
+                  {count()}
+                </Badge>
               )}
-            </For>
-          </div>
-        </QueryBlock>
-      </section>
+            </Show>
+          </TabsTrigger>
+          <TabsTrigger value="activity">{t(() => m.overview_activity_title())}</TabsTrigger>
+        </TabsList>
+        <TabsContent keepMounted class="flex flex-col gap-1.5" value="summary">
+          <QueryBlock
+            empty={statusQ.data === undefined}
+            emptyBody={t(() => m.overview_status_empty())}
+            error={statusQ.error}
+            isError={statusQ.isError}
+            isPending={statusQ.isPending}
+            onRetry={() => void statusQ.refetch()}
+            pending={
+              <div class="flex flex-col gap-1.5">
+                <StatStripSkeleton cells={4} />
+                <StatStripSkeleton cells={3} />
+              </div>
+            }
+          >
+            <Show when={statusQ.data}>
+              {(status) => (
+                <StatStrip>
+                  <StatCell
+                    label={t(() => m.overview_backup())}
+                    mono
+                    sub={backup()?.short_oid ?? "—"}
+                    value={backup() ? formatRelative(fromUnixSeconds(backup()!.time)) : "—"}
+                  />
+                  <StatCell
+                    label={t(() => m.overview_pages())}
+                    sub={t(() => (status().counts.pages_all === 1 ? m.overview_sub_version({ count: formatFull(status().counts.pages_all) }) : m.overview_sub_versions({ count: formatFull(status().counts.pages_all) })))}
+                    value={formatCompact(status().counts.pages_latest)}
+                  />
+                  <StatCell
+                    label={t(() => m.overview_observations())}
+                    sub={t(() => (status().counts.sessions === 1 ? m.overview_sub_session({ count: formatFull(status().counts.sessions) }) : m.overview_sub_sessions({ count: formatFull(status().counts.sessions) })))}
+                    value={formatCompact(status().counts.observations)}
+                  />
+                  <StatCell
+                    label={t(() => m.overview_llm_embeddings())}
+                    sub={providersSummary(status().providers).sub}
+                    value={providersSummary(status().providers).value}
+                  />
+                </StatStrip>
+              )}
+            </Show>
+            <Show when={statusQ.data?.storage}>
+              {(storage) => (
+                <StatStrip>
+                  <StatCell
+                    label={t(() => m.overview_disk_free())}
+                    sub={
+                      storage().data_dir_free_bytes === null
+                        ? t(() => m.overview_disk_unknown())
+                        : t(() => m.overview_disk_sub())
+                    }
+                    value={formatBytes(storage().data_dir_free_bytes)}
+                  />
+                  <StatCell
+                    label={t(() => m.overview_database())}
+                    sub={t(() => m.overview_database_sub())}
+                    value={formatBytes(storage().database_bytes)}
+                  />
+                  <StatCell
+                    label={t(() => m.overview_reclaimable())}
+                    sub={t(() => m.overview_reclaimable_sub())}
+                    value={formatBytes(storage().reclaimable_bytes)}
+                  />
+                </StatStrip>
+              )}
+            </Show>
+          </QueryBlock>
+        </TabsContent>
+        <TabsContent keepMounted class="flex flex-col" value="attention">
+          <QueryBlock
+            empty={(attentionQ.data?.length ?? 0) === 0}
+            emptyBody={t(() => m.overview_attention_empty())}
+            error={attentionQ.error}
+            isError={attentionQ.isError}
+            isPending={attentionQ.isPending}
+            onRetry={() => void attentionQ.refetch()}
+            pending={<AttentionSkeleton />}
+          >
+            <AttentionTable rows={attentionQ.data ?? []} />
+          </QueryBlock>
+        </TabsContent>
+        <TabsContent keepMounted class="flex flex-col" value="activity">
+          <QueryBlock
+            empty={(activityQ.data?.length ?? 0) === 0}
+            emptyBody={t(() => m.overview_activity_empty())}
+            error={activityQ.error}
+            isError={activityQ.isError}
+            isPending={activityQ.isPending}
+            onRetry={() => void activityQ.refetch()}
+            pending={<ActivitySkeleton />}
+          >
+            <div class="flex flex-col rounded-lg border border-hairline">
+              <For each={activityQ.data}>
+                {(row) => (
+                  <div class="flex items-center gap-3 border-hairline px-3.5 py-2.5 not-last:border-b">
+                    <Show
+                      fallback={
+                        <Tooltip class="block w-28 shrink-0" content={t(() => m.overview_client_unknown_hint())}>
+                          <span class="block truncate text-xs text-muted-foreground">
+                            {t(() => m.overview_client_unknown())}
+                          </span>
+                        </Tooltip>
+                      }
+                      when={row.client !== "unknown"}
+                    >
+                      <span class="w-28 shrink-0 truncate text-xs">{row.client}</span>
+                    </Show>
+                    <div class="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                      <div
+                        class="flex h-1.5 overflow-hidden rounded-full"
+                        style={{
+                          width: `${activityTotal() <= 0 ? 0 : ((row.reads + row.writes) / activityTotal()) * 100}%`,
+                        }}
+                      >
+                        <div class="h-1.5 bg-primary" style={{ width: `${(row.reads / Math.max(1, row.reads + row.writes)) * 100}%` }} />
+                        <div class="h-1.5 min-w-0 flex-1 bg-primary/30" />
+                      </div>
+                    </div>
+                    <span class="w-10 shrink-0 text-right text-xs text-muted-foreground">
+                      {activityTotal() <= 0
+                        ? "—"
+                        : new Intl.NumberFormat(useLocale(), { maximumFractionDigits: 0, style: "percent" }).format(
+                            (row.reads + row.writes) / activityTotal(),
+                          )}
+                    </span>
+                    <span class="flex shrink-0 items-center gap-1.5 text-right text-xs text-muted-foreground">
+                      <span aria-hidden="true" class="size-1.5 rounded-full bg-primary" />
+                      {t(() => (row.reads === 1 ? m.overview_activity_read_one({ count: formatFull(row.reads) }) : m.overview_activity_reads({ count: formatFull(row.reads) })))}
+                      <span aria-hidden="true" class="ml-1 size-1.5 rounded-full bg-primary/30" />
+                      {t(() => (row.writes === 1 ? m.overview_activity_write_one({ count: formatFull(row.writes) }) : m.overview_activity_writes({ count: formatFull(row.writes) })))}
+                    </span>
+                  </div>
+                )}
+              </For>
+            </div>
+          </QueryBlock>
+        </TabsContent>
+      </Tabs>
     </Shell>
   );
 }

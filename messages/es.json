@@ -443,6 +443,7 @@
   "overview_activity_reads": "{count} lecturas",
   "overview_activity_title": "Actividad por cliente · 7 días",
   "overview_activity_writes": "{count} escrituras",
+  "overview_tab_summary": "Resumen",
   "overview_attention": "Requiere atención",
   "overview_attention_empty": "Ninguna propuesta pendiente.",
   "overview_attention_review": "Revisar",

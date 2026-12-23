@@ -118,9 +118,15 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
       const beside = await browser.evaluate(() => {
         const panel = document.querySelector("#assistant-panel")!.getBoundingClientRect();
         const header = document.querySelector("header")!.getBoundingClientRect();
-        return { apart: header.right <= panel.left, inside: panel.right <= window.innerWidth };
+        const content = document.querySelector("header + *")!.getBoundingClientRect();
+        return {
+          apart: content.right <= panel.left,
+          below: panel.top === header.bottom,
+          fullHeader: header.right === window.innerWidth,
+          inside: panel.right <= window.innerWidth && panel.bottom <= window.innerHeight,
+        };
       });
-      expect(beside).toEqual({ apart: true, inside: true });
+      expect(beside).toEqual({ apart: true, below: true, fullHeader: true, inside: true });
     });
   });
 });
@@ -260,7 +266,7 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await expect(chat.panel.getByText("Texto atrasado.")).toHaveCount(0);
   });
 
-  test("assistant-control-the-conversation: redo swaps the answer only when the new one has text", async ({
+  test("assistant-control-the-conversation: redo takes the old answer away and thinks, as in the first time", async ({
     app,
     screen,
     browser,
@@ -277,7 +283,8 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
 
     await chat.button("Refazer resposta").tap();
     await expect(chat.button("Parar")).toBeVisible();
-    await expect(chat.answers.first()).toContainText("Primeira resposta.");
+    await expect(chat.panel.getByText("Primeira resposta.")).toHaveCount(0);
+    await expect(chat.panel.getByText("Pensando")).toBeVisible();
     await release(hold);
     await expect(chat.answer).toContainText("Segunda resposta.");
     await expect(chat.answers).toHaveCount(1);

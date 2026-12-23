@@ -125,9 +125,9 @@ let generation = 0;
 /** Conta as conversas apagadas. Ao contrário de `generation`, o fim de um turno
  * não a muda: um cartão pode ser confirmado enquanto outra resposta chega. */
 let conversation = 0;
-/** Resposta que está sendo refeita: fica na conversa, acima da nova, até a nova
- * ter texto. */
-let replacedId: string | null = null;
+/** Resposta que está sendo refeita: sai da conversa no clique e só volta se a
+ * nova não chegar a ter texto. */
+let replaced: ThreadMessage | null = null;
 
 function endTurn(turn: AbortController | undefined): void {
   const current = turn ?? controller;
@@ -153,7 +153,7 @@ function writeMessages(next: ThreadMessage[]): void {
  * da conversa. */
 function resetConversation(): void {
   conversation += 1;
-  replacedId = null;
+  replaced = null;
   endTurn(controller);
   writeMessages([]);
   setStreaming(false);
@@ -245,9 +245,9 @@ function setProposalStatus(
   status: ProposalStatus,
   error: ProposalFailure | null = null,
 ): void {
-  // Confirmar um cartão da resposta que está sendo refeita desiste de refazê-la:
-  // ela não pode mais sair da conversa.
-  if (status === "running" && inReplaced(id)) stopAssistant();
+  // Refazer e confirmar no mesmo tick, com o cartão ainda na tela: a confirmação
+  // vale, e a resposta dele volta para a conversa.
+  if (status === "running" && replaced?.proposals?.some((proposal) => proposal.id === id)) stopAssistant();
   updateProposal(id, (proposal) => {
     if (status === "failed") {
       return { ...proposal, status, error, ...(isUncertain(error) && { uncertain: true }) };
@@ -268,41 +268,29 @@ function setProposalResult(id: string, result: OperationResult | null): void {
   });
 }
 
-function inReplaced(proposalId: string): boolean {
-  if (replacedId === null) return false;
-  const old = latestMessages.find((message) => message.id === replacedId);
-  return (old?.proposals ?? []).some((proposal) => proposal.id === proposalId);
-}
-
-/** Texto da resposta em curso. O primeiro que não é só espaço tira da conversa
- * a resposta que ele substitui. */
+/** Texto da resposta em curso. O primeiro que não é só espaço dispensa a
+ * resposta que ele substitui. */
 function writeAnswer(update: (message: ThreadMessage) => ThreadMessage): void {
   replaceLast(update);
-  if (replacedId !== null && latestMessages.at(-1)!.text.trim() !== "") dropReplaced();
+  if (latestMessages.at(-1)!.text.trim() !== "") replaced = null;
 }
 
-function dropReplaced(): void {
-  const old = replacedId;
-  replacedId = null;
-  writeMessages(latestMessages.filter((message) => message.id !== old));
-}
-
-/** Fim de um turno que refazia uma resposta e não chegou a ter texto. */
+/** Fim de um turno que refazia uma resposta e não chegou a ter texto: a antiga
+ * volta, com o erro da nova embaixo. */
 function settleRedo(stopped = false): void {
-  if (replacedId === null) return;
-  const next = latestMessages.at(-1)!;
-  const offered = next.proposals ?? [];
-  if (!stopped && !next.error && offered.length > 0) return dropReplaced();
-  const old = replacedId;
-  replacedId = null;
+  const old = replaced;
+  if (old === null) return;
+  replaced = null;
+  const last = latestMessages.at(-1)!;
+  // Ainda conferindo a sessão: a nova nem entrou na conversa.
+  if (last.role === "user") return writeMessages([...latestMessages, old]);
+  const offered = last.proposals ?? [];
+  if (!stopped && !last.error && offered.length > 0) return;
   // Um cartão da nova que a pessoa já respondeu não some, nem o que o servidor
   // recusou: o motivo está nele. As duas respostas ficam.
-  if (offered.some((proposal) => proposal.status !== "pending")) return;
-  writeMessages(
-    latestMessages
-      .slice(0, -1)
-      .map((message) => (message.id === old && next.error ? { ...message, error: next.error, errorCode: next.errorCode } : message)),
-  );
+  const answered = offered.some((proposal) => proposal.status !== "pending");
+  const failed = !answered && last.error ? { error: last.error, errorCode: last.errorCode } : {};
+  writeMessages([...latestMessages.slice(0, -1), { ...old, ...failed }, ...(answered ? [last] : [])]);
 }
 
 function applyEvent(event: AssistantEvent): void {
@@ -429,13 +417,15 @@ export function canRedo(history: readonly ThreadMessage[]): boolean {
 }
 
 /** Refaz a última resposta: a mesma pergunta, no projeto em que foi feita. A
- * atual só sai da conversa quando a nova tem texto. */
+ * atual sai na hora, e a conversa fica como na primeira vez. */
 export function redoAssistant(): boolean {
   if (turnActive || !canRedo(latestMessages)) return false;
   const question = latestMessages.at(-2)!;
   ensureIdentityHook();
   turnActive = true;
   setStreaming(true);
+  replaced = latestMessages.at(-1)!;
+  writeMessages(latestMessages.slice(0, -1));
   void checkIdentityAndSend(question.text, question.scope ?? null, generation, true);
   return true;
 }
@@ -520,27 +510,17 @@ async function checkIdentityAndSend(
   if (gen !== generation) return;
   if (session.state !== "confirmed") {
     if (session.state === "failed") setIdentityNotice("check_failed");
+    settleRedo();
     turnActive = false;
     setStreaming(false);
     return;
   }
   ownerKey = session.owner;
-  // Um cartão da resposta pode ter sido confirmado durante a conferência: aí ela
-  // fica, e nada é perguntado de novo.
-  if (redo && !canRedo(latestMessages)) {
-    turnActive = false;
-    setStreaming(false);
-    return;
-  }
   // `controller` e `turnActive` andam juntos: com a trava tomada por este
   // envio, não há turno anterior vivo a abortar aqui.
-  const history = redo
-    ? latestMessages.slice(0, -1)
-    : [...latestMessages, { role: "user" as const, scope, text }];
+  const history = redo ? latestMessages : [...latestMessages, { role: "user" as const, scope, text }];
   const payload = buildTurnMessages(history);
-  replacedId = redo ? latestMessages.at(-1)!.id! : null;
-  const kept = redo ? latestMessages : history;
-  writeMessages([...kept, { role: "assistant", scope, text: "", steps: [] }]);
+  writeMessages([...history, { role: "assistant", scope, text: "", steps: [] }]);
   setChecking(false);
   const turn = new AbortController();
   controller = turn;

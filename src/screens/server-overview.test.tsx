@@ -108,15 +108,19 @@ async function mount(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await tick();
 }
 
-/** A seção do quadro "Requer atenção" — o h2 nomeia o bloco (locator escopado). */
-function attentionSection(): HTMLElement {
-  const heading = Array.from(document.querySelectorAll("h2")).find(
-    (element) => element.textContent?.trim() === "Requer atenção",
+function tabNamed(name: string): HTMLElement {
+  const tab = Array.from(document.querySelectorAll<HTMLElement>('[role="tab"]')).find((element) =>
+    element.textContent?.startsWith(name),
   );
-  expect(heading, "h2 do quadro").toBeTruthy();
-  const section = heading!.closest("section") as HTMLElement | null;
-  expect(section, "seção do quadro").toBeTruthy();
-  return section!;
+  expect(tab, `aba ${name}`).toBeTruthy();
+  return tab!;
+}
+
+/** O painel da aba "Requer atenção", montado mesmo fora da frente. */
+function attentionSection(): HTMLElement {
+  const panel = document.getElementById(tabNamed("Requer atenção").getAttribute("aria-controls") ?? "");
+  expect(panel, "painel da aba").toBeTruthy();
+  return panel!;
 }
 
 /** Linhas da tabela, na ordem da tela. */
@@ -293,6 +297,21 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
       ["default/alpha", "3"],
     ]);
     expect(rowByText(section, "default/beta").querySelector("a")?.textContent).toBe("Revisar");
+  });
+
+  it("uma aba por bloco: abre no resumo, e a aba da fila mostra quantos projetos esperam", async () => {
+    switchLocale("pt-BR");
+    h.writes.set("default/alpha", { pending: [{ id: "1" }] });
+    h.writes.set("default/beta", { pending: [{ id: "1" }] });
+    await mount();
+    const selected = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    expect(selected()).toBe("Resumo");
+    expect(attentionSection().hidden).toBe(true);
+    expect(tabNamed("Requer atenção").textContent).toBe("Requer atenção2");
+    tabNamed("Requer atenção").click();
+    for (let i = 0; i < 6; i += 1) await tick();
+    expect(selected()).toBe("Requer atenção2");
+    expect(attentionSection().hidden).toBe(false);
   });
 
   it("ordena a coluna pelo número e busca pelo projeto", async () => {

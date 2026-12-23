@@ -368,7 +368,12 @@ function AskedIn(props: { current: TurnScope | null; scope: TurnScope | null }) 
 }
 
 /** Ação do rodapé da mensagem, no tamanho da biblioteca ("Message" do Solid UI). */
-function MessageAction(props: { children: JSX.Element; label: string; onClick: () => void }) {
+function MessageAction(props: {
+  children: JSX.Element;
+  disabled?: boolean;
+  label: string;
+  onClick: () => void;
+}) {
   return (
     <Tooltip>
       <TooltipTrigger
@@ -376,6 +381,8 @@ function MessageAction(props: { children: JSX.Element; label: string; onClick: (
           <Button
             {...part}
             aria-label={props.label}
+            disabled={props.disabled}
+            focusableWhenDisabled
             onClick={() => props.onClick()}
             size="icon-sm"
             type="button"
@@ -391,8 +398,10 @@ function MessageAction(props: { children: JSX.Element; label: string; onClick: (
 }
 
 /** Ações sob uma mensagem. As do último par ficam visíveis; as outras aparecem
- * com o ponteiro ou o foco, e sempre em tela de toque. */
+ * com o ponteiro ou o foco, e sempre em tela de toque. Com `busy` (resposta em
+ * curso, ditado), editar e refazer ficam no lugar, desabilitados. */
 function MessageActions(props: {
+  busy: boolean;
   latest: boolean;
   onEdit?: () => void;
   onRedo?: () => void;
@@ -420,12 +429,12 @@ function MessageActions(props: {
         </MessageAction>
       </Show>
       <Show when={props.onEdit}>
-        <MessageAction label={t(() => m.assistant_edit_question())} onClick={() => props.onEdit?.()}>
+        <MessageAction disabled={props.busy} label={t(() => m.assistant_edit_question())} onClick={() => props.onEdit?.()}>
           <Pencil />
         </MessageAction>
       </Show>
       <Show when={props.onRedo}>
-        <MessageAction label={t(() => m.assistant_redo_answer())} onClick={() => props.onRedo?.()}>
+        <MessageAction disabled={props.busy} label={t(() => m.assistant_redo_answer())} onClick={() => props.onRedo?.()}>
           <RotateCw />
         </MessageAction>
       </Show>
@@ -460,6 +469,15 @@ export function AssistantPanel(props: {
   });
   const maxWidth = () => maxPanelWidth(viewport(), props.sidebarWidth ?? 0);
   const width = () => Math.min(assistantWidth(), maxWidth());
+
+  // O `Shell` reserva esta largura abaixo do cabeçalho (mais 1px da divisória).
+  createEffect(
+    () => (props.open && !sheet() && !assistantRouteMissing(status.error) ? width() + 1 : 0),
+    (reserved) => {
+      document.documentElement.style.setProperty("--assistant-width", `${reserved}px`);
+    },
+  );
+  onCleanup(() => document.documentElement.style.removeProperty("--assistant-width"));
 
   let aside: HTMLElement | undefined;
   // Sinal (não `let`): o foco inicial precisa reagir à ordem ref/available.
@@ -723,7 +741,7 @@ export function AssistantPanel(props: {
             "@container/app flex min-h-0 flex-col bg-content-bg text-foreground outline-none",
             sheet()
               ? "fixed inset-y-0 right-0 z-50 w-[480px] max-w-full border-l border-hairline shadow-card"
-              : "h-screen shrink-0",
+              : "fixed top-13 right-0 bottom-0 z-10",
           )}
           hidden={!props.open}
           id={PANEL_ID}
@@ -754,7 +772,6 @@ export function AssistantPanel(props: {
         >
           <div class="flex shrink-0 items-center min-h-13 justify-between gap-2 border-b border-hairline px-4 py-2">
             <div class="flex min-w-0 items-center gap-2">
-              <Brain class="shrink-0 text-muted-foreground" size={16} />
               <div class="min-w-0">
                 <h2 class="truncate text-sm leading-tight font-medium" id="assistant-panel-title">
                   {t(() => m.assistant_title())}
@@ -963,9 +980,10 @@ export function AssistantPanel(props: {
                           </Show>
                           <Show when={fromEnd() > 1 || !thread.streaming() || thread.checking()}>
                             <MessageActions
+                              busy={!canAct()}
                               latest={lastQuestion() || fromEnd() === 1}
-                              onEdit={lastQuestion() && canAct() ? () => edit(message().text) : undefined}
-                              onRedo={redoable() && canAct() ? () => void thread.redo() : undefined}
+                              onEdit={lastQuestion() ? () => edit(message().text) : undefined}
+                              onRedo={redoable() ? () => void thread.redo() : undefined}
                               text={message().text}
                             />
                           </Show>

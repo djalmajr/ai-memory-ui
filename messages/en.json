@@ -443,6 +443,7 @@
   "overview_activity_reads": "{count} reads",
   "overview_activity_title": "Client activity · 7 days",
   "overview_activity_writes": "{count} writes",
+  "overview_tab_summary": "Summary",
   "overview_attention": "Needs attention",
   "overview_attention_empty": "No pending proposals.",
   "overview_attention_review": "Review",

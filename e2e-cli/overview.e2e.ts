@@ -24,3 +24,21 @@ describe("user-overview-no-admin", { session: "common" }, () => {
     await expect(screen.getByRole("alert")).toHaveCount(0);
   });
 });
+
+describe("admin-overview-tabs", { session: "root" }, () => {
+  test("admin-overview-tabs: one block per tab and the tab stays in the address", async ({
+    app,
+    screen,
+  }) => {
+    await app.open("/");
+    await expect(screen.getByRole("tab", "Resumo")).toBeVisible();
+    await expect(screen.getByText("LLM + Embeddings")).toBeVisible();
+
+    await screen.getByRole("tab", /Requer atenção/).click();
+    await expect(screen.getByText("LLM + Embeddings")).toHaveCount(0);
+
+    await screen.getByRole("tab", /Atividade por cliente/).click();
+    await app.open("/?tab=attention");
+    await expect(screen.getByRole("tab", /Requer atenção/, { selected: true })).toBeVisible();
+  });
+});

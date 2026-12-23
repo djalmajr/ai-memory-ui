@@ -716,7 +716,7 @@ export function Shell(props: ShellProps) {
       </Sidebar>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-content-bg">
-        <header class="relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 py-2">
+        <header class="relative z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-hairline px-4 py-2">
           <div class="flex min-w-0 items-center gap-2">
             <Button
               data-sidebar-mobile-trigger
@@ -786,21 +786,28 @@ export function Shell(props: ShellProps) {
         {/* `min-h-full` numa coluna flex: a tela que põe a tabela em
             `flex-auto` dá a ela a altura que sobra (`DataGrid`), e a página só
             rola quando os mínimos não cabem. */}
-        <ScrollArea fill class="min-h-0 flex-1">
-          <div
-            class={
-              props.fill
-                ? "flex h-full flex-col gap-4 p-4"
-                : "flex min-h-full flex-col gap-4 p-4"
-            }
-          >
-            <Show when={crumbItems(props).length > 0}>
-              <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
-            </Show>
-            <StaleNotice />
-            {props.children}
-          </div>
-        </ScrollArea>
+        {/* O cabeçalho vai de ponta a ponta; só o miolo cede o lugar do painel
+            do assistente, e é ele o contêiner `app` dos pontos de quebra. */}
+        <div
+          class="@container/app flex min-h-0 min-w-0 flex-1 flex-col"
+          style={{ "margin-right": "var(--assistant-width, 0px)" }}
+        >
+          <ScrollArea fill class="min-h-0 flex-1">
+            <div
+              class={
+                props.fill
+                  ? "flex h-full flex-col gap-4 p-4"
+                  : "flex min-h-full flex-col gap-4 p-4"
+              }
+            >
+              <Show when={crumbItems(props).length > 0}>
+                <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
+              </Show>
+              <StaleNotice />
+              {props.children}
+            </div>
+          </ScrollArea>
+        </div>
       </div>
 
       {search.palette()}
