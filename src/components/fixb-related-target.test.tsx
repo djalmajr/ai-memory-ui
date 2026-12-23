@@ -1,4 +1,5 @@
 import { render } from "@solidjs/web";
+import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Grupo 6 da fatia B1 (r7-F12, J5-F1, J11-F1): o botão de relação e o item
@@ -30,6 +31,7 @@ vi.mock("~/components/shell", () => ({
 
 import { PageReader } from "~/components/page-reader";
 import type { ApiPage, RelatedPage } from "~/lib/types";
+import * as m from "~/paraglide/messages";
 
 const CURRENT = { workspace: "e2e-ws", project: "e2e-proj" };
 
@@ -195,5 +197,22 @@ describe("scope-wiki-page-list: o link de relação usa o escopo do alvo e o pre
     });
     expect(h.softNavs).toHaveLength(0);
     dispose();
+  });
+});
+describe("linha de versão do leitor", () => {
+  it.each([
+    ["notes/e2e-link.md", false],
+    ["notes/old.md", true],
+  ])("a página que substitui %s mostra a linha: %s", (supersedes, shown) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(
+      () => <PageReader onNavigate={() => {}} page={{ ...page([], []), supersedes }} />,
+      host,
+    );
+    flush();
+    expect(host.textContent!.includes(`${m.reader_supersedes()} ${supersedes}`)).toBe(shown);
+    dispose();
+    host.remove();
   });
 });

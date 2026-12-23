@@ -992,6 +992,7 @@
   "assistant_proposal_edit_end": "At the end of the page",
   "assistant_proposal_edit_section": "In the section “{section}”",
   "assistant_proposal_edit_new_section": "New section “{section}”",
+  "assistant_proposal_edit_new_subsection": "New subsection “{section}”",
   "assistant_proposal_ask_again_prompt": "The page changed before I confirmed your proposal for {path}: “{summary}” Read the page again and propose that same change for how it is now.",
   "assistant_operation_commit": "Commit changes",
   "assistant_operation_reorg": "Reorganize sessions",

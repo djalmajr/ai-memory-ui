@@ -266,6 +266,8 @@ function ReportsBlock() {
   const [lintPending, setLintPending] = createSignal(false);
   const [lintError, setLintError] = createSignal<string | null>(null);
   const [lintReport, setLintReport] = createSignal<LintReport | null>(null);
+  // O relatório do lint não diz de que projeto é; o campo pode já ter mudado.
+  const [lintScope, setLintScope] = createSignal("");
 
   const [curatorPending, setCuratorPending] = createSignal(false);
   const [curatorError, setCuratorError] = createSignal<string | null>(null);
@@ -283,7 +285,10 @@ function ReportsBlock() {
     setLintPending(true);
     setLintError(null);
     try {
-      setLintReport(await adminLint(scope(), { dry_run: true }));
+      const asked = scope();
+      const report = await adminLint(asked, { dry_run: true });
+      setLintScope(`${asked.workspace}/${asked.project}`);
+      setLintReport(report);
     } catch (error) {
       setLintError(failMessage(error));
     } finally {
@@ -334,6 +339,7 @@ function ReportsBlock() {
         empty={lintReport() ? t(() => m.audit_empty_lint()) : t(() => m.audit_empty_reports())}
         persistKey="audit-reports"
         rows={lintRows()}
+        scrollKey={lintScope()}
       />
 
       <Show when={curatorError()}>
@@ -350,6 +356,7 @@ function ReportsBlock() {
             <FindingsTable
               empty={t(() => m.audit_empty_curator())}
               persistKey="audit-curator"
+              scrollKey={`${report().workspace}/${report().project}`}
               rows={report().findings.map((finding) => ({
                 kind: finding.kind,
                 severity: finding.severity,
@@ -528,6 +535,8 @@ export function FindingsTable(props: {
   beforeSort?: JSX.Element;
   empty: string;
   persistKey?: string;
+  /** Escopo do relatório recebido: o de outro projeto começa do topo. */
+  scrollKey?: string;
   rows: { kind: string; severity: string; message: string; pages: string[]; detail: string | null }[];
 }) {
   return (
@@ -537,6 +546,7 @@ export function FindingsTable(props: {
       emptyFiltered={t(() => m.table_no_results())}
       items={props.rows}
       persistKey={props.persistKey}
+      scrollKey={props.scrollKey}
       columns={[
         { id: "kind", label: t(() => m.audit_col_kind()), class: "w-[120px]", search: (row) => row.message, sortValue: (row) => row.kind, cell: (row) => row.kind },
         { id: "severity", label: t(() => m.audit_col_severity()), class: "w-[110px]", filter: { label: t(() => m.audit_col_severity()), value: (row) => row.severity }, sortValue: (row) => row.severity, cell: (row) => <Badge variant={severityVariant(row.severity)}>{row.severity}</Badge> },

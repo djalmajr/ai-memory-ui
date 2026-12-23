@@ -69,16 +69,23 @@ function describeEdit(edit: unknown): { where: string; text: string } {
   if (typeof edit === "object" && edit !== null) {
     const { anchor, content, op, target } = edit as Record<string, unknown>;
     if (typeof content === "string") {
-      const text = content.trim();
-      const section = typeof anchor === "string" ? anchor.replace(/^#+\s*/, "") : "";
-      if (op === "add_section") {
-        return { text, where: t(() => m.assistant_proposal_edit_new_section({ section })) };
-      }
-      if (op === "append" && section !== "") {
-        return { text, where: t(() => m.assistant_proposal_edit_section({ section })) };
+      // Só as linhas vazias das pontas saem: o recuo da primeira muda o que é gravado.
+      const text = content.replace(/^(?:[ \t]*\r?\n)+|\s+$/g, "");
+      const heading = typeof anchor === "string" ? anchor.trim() : "";
+      const section = heading.replace(/^#+\s*/, "").replace(/\s+#+$/, "");
+      if (op === "add_section" && section !== "") {
+        return {
+          text,
+          where: heading.startsWith("###")
+            ? t(() => m.assistant_proposal_edit_new_subsection({ section }))
+            : t(() => m.assistant_proposal_edit_new_section({ section })),
+        };
       }
       if (op === "append" && target === "end_of_page") {
         return { text, where: t(() => m.assistant_proposal_edit_end()) };
+      }
+      if (op === "append" && section !== "") {
+        return { text, where: t(() => m.assistant_proposal_edit_section({ section })) };
       }
     }
   }

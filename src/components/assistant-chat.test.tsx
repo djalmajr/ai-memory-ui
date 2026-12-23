@@ -203,6 +203,25 @@ describe("a stopped answer says so", () => {
     expect(notice()).toEqual([true, false]);
   });
 
+  it.each(["a new question", "a redo"])(
+    "%s stopped while the session is checked leaves the finished answer as it was",
+    async (what) => {
+      await start(A);
+      await open();
+      await answered("the long answer");
+      const sent = net.turns.length;
+      net.route = (url) =>
+        url.endsWith("/auth/me") ? (new Promise(() => {}) as never) : undefined;
+      if (what === "a redo") action("Redo answer")!.click();
+      else useAssistantThread().send("second", null);
+      await settle();
+      action("Stop")!.click();
+      await settle();
+      expect(net.turns).toHaveLength(sent);
+      expect(notice()).toEqual([false]);
+    },
+  );
+
   it("and an answer that came back from a redo was not the one stopped", async () => {
     await start(A);
     await open();
