@@ -1443,7 +1443,7 @@ export function GraphScreen() {
             }
             when={data().edges.length > 0}
           >
-            <Tabs class="min-h-0 flex-1" defaultValue="map">
+            <Tabs class="flex-1" defaultValue="map">
               <div class="flex items-center gap-2">
                 <TabsList>
                   <TabsTrigger value="map">{t(() => m.graph_map_title())}</TabsTrigger>
@@ -1461,7 +1461,7 @@ export function GraphScreen() {
               </p>
               </TabsContent>
 
-              <TabsContent keepMounted value="links" class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
+              <TabsContent keepMounted value="links" class="flex flex-1 flex-col gap-1.5">
                 <DataGrid
                   empty={t(() => m.graph_filter_no_match())}
                   persistKey="graph-links"

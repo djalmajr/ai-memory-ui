@@ -109,107 +109,108 @@ export function ScopeSessionsScreen(props: {
           projection) numa condição de `Show` montada na troca de chave prendia
           o commit do painel keyed numa transição que nunca soltava no Solid 2. */}
       <Show when={(heldForScope() !== undefined || list$.data !== undefined) && !list$.isError}>
-        <div class="flex flex-col gap-2">
-          <DataGrid
-            busy={list$.isPending}
-            defaultQuery={props.query}
-            empty={t(() => m.sessions_empty())}
-            emptyFiltered={t(() => m.table_no_results())}
-            filters={[
-              {
-                label: t(() => m.sessions_limit()),
-                onChange: (value) => {
-                  setLimit(Number(value));
+        <DataGrid
+          busy={list$.isPending}
+          defaultQuery={props.query}
+          empty={t(() => m.sessions_empty())}
+          emptyFiltered={t(() => m.table_no_results())}
+          filters={[
+            {
+              label: t(() => m.sessions_limit()),
+              onChange: (value) => {
+                setLimit(Number(value));
+                setOffset(0);
+              },
+              options: [
+                { label: "20", value: "20" },
+                { label: "50", value: "50" },
+                { label: "100", value: "100" },
+              ],
+              value: String(limit()),
+            },
+          ]}
+          items={rows()}
+          onQueryChange={props.onQueryChange}
+          leading={
+            <label class="flex h-8 items-center gap-2 text-sm">
+              <Checkbox
+                checked={includeOpen()}
+                onCheckedChange={(checked) => {
+                  setIncludeOpen(checked === true);
                   setOffset(0);
-                },
-                options: [
-                  { label: "20", value: "20" },
-                  { label: "50", value: "50" },
-                  { label: "100", value: "100" },
-                ],
-                value: String(limit()),
-              },
-            ]}
-            items={rows()}
-            onQueryChange={props.onQueryChange}
-            leading={
-              <label class="flex h-8 items-center gap-2 text-sm">
-                <Checkbox
-                  checked={includeOpen()}
-                  onCheckedChange={(checked) => {
-                    setIncludeOpen(checked === true);
-                    setOffset(0);
-                  }}
-                />
-                {t(() => m.sessions_include_open())}
-              </label>
-            }
-            pager={false}
-            persistKey={`scope-sessions:${props.workspace}/${props.project}`}
-            tableClass="table-fixed"
-            onRow={(row, element) => {
-              viewingOrigin = element;
-              setSelected(row);
-            }}
-            columns={[
-              {
-                id: "id",
-                label: t(() => m.sessions_col_id()),
-                class: "w-28 truncate text-xs",
-                search: (row) => row.session_id,
-                sortValue: (row) => row.session_id,
-                cell: (row) => row.session_id.slice(0, 8),
-              },
-              {
-                id: "agent",
-                label: t(() => m.sessions_col_agent()),
-                class: "w-32 truncate",
-                filter: { label: t(() => m.sessions_col_agent()), value: (row) => row.agent_kind },
-                // r3-F9: a busca alcança a coluna Agente (antes só o id casava).
-                search: (row) => row.agent_kind,
-                sortValue: (row) => row.agent_kind,
-                cell: (row) => row.agent_kind,
-              },
-              {
-                id: "started",
-                label: t(() => m.sessions_col_started()),
-                class: "w-40 tabular-nums",
-                sortValue: (row) => row.started_at,
-                cell: (row) => formatDateTime(fromRfc3339(row.started_at)),
-              },
-              {
-                id: "ended",
-                label: t(() => m.sessions_col_ended()),
-                class: "w-40 tabular-nums",
-                sortValue: (row) => row.ended_at ?? "",
-                cell: (row) => (row.ended_at ? formatDateTime(fromRfc3339(row.ended_at)) : t(() => m.sessions_open())),
-              },
-              {
-                id: "observations",
-                label: t(() => m.sessions_col_observations()),
-                class: "w-24 tabular-nums",
-                sortValue: (row) => row.observation_count,
-                cell: (row) => row.observation_count,
-              },
-              {
-                id: "owner",
-                label: t(() => m.sessions_col_owner()),
-                class: "w-32 truncate text-xs",
-                sortValue: (row) => row.actor_user ?? "",
-                cell: (row) => labelIdentityKey(row.actor_user),
-              },
-            ]}
-          />
-          <OffsetPager
-            canNext={rows().length >= limit()}
-            canPrev={offset() > 0}
-            nextLabel={t(() => m.sessions_next())}
-            page={page()}
-            prevLabel={t(() => m.sessions_prev())}
-            onNext={() => setOffset((value) => value + limit())}
-            onPrev={() => setOffset((value) => Math.max(0, value - limit()))}
-          />
-        </div>
+                }}
+              />
+              {t(() => m.sessions_include_open())}
+            </label>
+          }
+          footer={
+            <OffsetPager
+              canNext={rows().length >= limit()}
+              canPrev={offset() > 0}
+              nextLabel={t(() => m.sessions_next())}
+              page={page()}
+              prevLabel={t(() => m.sessions_prev())}
+              onNext={() => setOffset((value) => value + limit())}
+              onPrev={() => setOffset((value) => Math.max(0, value - limit()))}
+            />
+          }
+          pager={false}
+          scrollKey={`${offset()}:${includeOpen()}`}
+          persistKey={`scope-sessions:${props.workspace}/${props.project}`}
+          tableClass="table-fixed"
+          onRow={(row, element) => {
+            viewingOrigin = element;
+            setSelected(row);
+          }}
+          columns={[
+            {
+              id: "id",
+              label: t(() => m.sessions_col_id()),
+              class: "w-28 truncate text-xs",
+              search: (row) => row.session_id,
+              sortValue: (row) => row.session_id,
+              cell: (row) => row.session_id.slice(0, 8),
+            },
+            {
+              id: "agent",
+              label: t(() => m.sessions_col_agent()),
+              class: "w-32 truncate",
+              filter: { label: t(() => m.sessions_col_agent()), value: (row) => row.agent_kind },
+              // r3-F9: a busca alcança a coluna Agente (antes só o id casava).
+              search: (row) => row.agent_kind,
+              sortValue: (row) => row.agent_kind,
+              cell: (row) => row.agent_kind,
+            },
+            {
+              id: "started",
+              label: t(() => m.sessions_col_started()),
+              class: "w-40 tabular-nums",
+              sortValue: (row) => row.started_at,
+              cell: (row) => formatDateTime(fromRfc3339(row.started_at)),
+            },
+            {
+              id: "ended",
+              label: t(() => m.sessions_col_ended()),
+              class: "w-40 tabular-nums",
+              sortValue: (row) => row.ended_at ?? "",
+              cell: (row) => (row.ended_at ? formatDateTime(fromRfc3339(row.ended_at)) : t(() => m.sessions_open())),
+            },
+            {
+              id: "observations",
+              label: t(() => m.sessions_col_observations()),
+              class: "w-24 tabular-nums",
+              sortValue: (row) => row.observation_count,
+              cell: (row) => row.observation_count,
+            },
+            {
+              id: "owner",
+              label: t(() => m.sessions_col_owner()),
+              class: "w-32 truncate text-xs",
+              sortValue: (row) => row.actor_user ?? "",
+              cell: (row) => labelIdentityKey(row.actor_user),
+            },
+          ]}
+        />
       </Show>
     </>
   );

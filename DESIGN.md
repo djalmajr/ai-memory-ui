@@ -284,6 +284,16 @@ Faixa `breadcrumb-bar` com borda inferior. Link ancestral: cor `muted-foreground
 
 Números de overview, briefing e resultado de operação usam `StatStrip`: uma borda, células divididas por fio. `StatCell` tem o rótulo (`help`) em cima e o valor (`stat-value`) embaixo. Não recriar o `Metric` antigo (valor em cima, rótulo embaixo).
 
+### Tabela
+
+A tabela usa a altura que sobra na tela. A barra de ferramentas e a paginação ficam paradas; só as linhas rolam, com o cabeçalho das colunas preso no topo e a barra horizontal no pé da moldura.
+
+- Poucas linhas: a tabela tem a altura delas e a paginação vem logo abaixo.
+- Mínimo: cinco linhas, até 320px. Se nem isso couber (janela baixa, cartão ou formulário na mesma tela, duas tabelas), a página rola.
+- Trocar página, ordem, busca ou filtro volta ao topo das linhas. Filtro ou página que o servidor resolve entra em `scrollKey`.
+- Paginação do servidor (`OffsetPager`) vai no `footer` do `DataGrid`, não depois dele.
+- A altura vem do `DataGrid` e do `Shell`. A tela só não quebra a cadeia: todo contêiner entre os dois leva `flex flex-auto flex-col`. Em diálogo, use `shrink`.
+
 ### Cartão de operação
 
 `op-card`: título `body-md` medium, descrição `help`, botão `button-outline` à direita com o rótulo Executar / Run. Enquanto corre, o rótulo é o estado pendente. Checkbox é o primitivo `Checkbox`, não o input nativo com `accent`.
@@ -309,6 +319,7 @@ Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outlin
 - Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra de ferramentas de tela — nunca classe de botão escrita à mão (exceção: o par paleta/cascader).
 - Do abrir `ConfirmDialog` antes de ação irreversível, exceto no assistente: a confirmação fica no cartão.
 - Do quebrar o layout do miolo pelo contêiner `@…/app`, para ele responder ao painel do assistente.
+- Don't limitar a altura de uma tabela na tela (`max-h-…`, `calc(100vh - …)`): a regra está em Tabela.
 - Don't inventar hex, segunda fonte, ou `text-[…]` fora da escala.
 - Don't colocar caminho de página no título do header.
 - Don't usar mono fora do CodeMirror da fonte markdown.

@@ -159,7 +159,7 @@ function MyKeysBody() {
   });
 
   return (
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-auto flex-col gap-4">
       <Show when={credsQ.isPending}>
         <div class="flex flex-col gap-2">
           <Skeleton class="h-4 w-1/3 rounded-md" />
@@ -610,7 +610,7 @@ export function AccessBody() {
   };
 
   return (
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-auto flex-col gap-4">
 
       <Show when={rowError()}>
         {(message) => (

@@ -263,6 +263,7 @@ export function ScopeMessagesScreen(props: {
           emptyFiltered={t(() => m.table_no_results())}
           items={rows()}
           onQueryChange={props.onQueryChange}
+          scrollKey={box()}
           persistKey={`scope-messages:${props.workspace}/${props.project}`}
           columns={[
             {

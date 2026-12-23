@@ -124,19 +124,19 @@ export function AuditScreen() {
       screen={t(() => m.nav_audit())}
       description={<span>{t(() => m.audit_subtitle())}</span>}
     >
-      <Tabs defaultValue="contamination">
+      <Tabs class="flex-auto" defaultValue="contamination">
         <TabsList>
           <TabsTrigger value="contamination">{t(() => m.audit_contamination_title())}</TabsTrigger>
           <TabsTrigger value="reports">{t(() => m.audit_reports_title())}</TabsTrigger>
           <TabsTrigger value="log">{t(() => m.audit_log_title())}</TabsTrigger>
         </TabsList>
-        <TabsContent keepMounted value="contamination">
+        <TabsContent keepMounted class="flex flex-col" value="contamination">
           <ContaminationBlock />
         </TabsContent>
-        <TabsContent keepMounted value="reports">
+        <TabsContent keepMounted class="flex flex-col" value="reports">
           <ReportsBlock />
         </TabsContent>
-        <TabsContent keepMounted value="log">
+        <TabsContent keepMounted class="flex flex-col" value="log">
           <AuditLogBlock />
         </TabsContent>
       </Tabs>
@@ -209,7 +209,7 @@ function ContaminationBlock() {
   const findings = () => (q.data ?? heldForScope())?.findings ?? [];
 
   return (
-    <section class="flex flex-col gap-4">
+    <section class="flex flex-auto flex-col gap-4">
       <Show
         when={!(q.isPending && q.data === undefined && heldForScope() === undefined)}
         fallback={<LoadingBlock />}
@@ -241,6 +241,7 @@ function ContaminationBlock() {
             emptyFiltered={t(() => m.table_no_results())}
             items={findings()}
             persistKey="audit-contamination"
+            scrollKey={heldKey()}
             columns={[
               { id: "check", label: t(() => m.audit_col_check()), class: "w-[140px]", search: (row) => `${row.check} ${row.entity_id}`, sortValue: (row) => row.check, cell: (row) => row.check },
               { id: "confidence", label: t(() => m.audit_col_confidence()), class: "w-[110px]", filter: { label: t(() => m.audit_col_confidence()), value: (row) => row.confidence }, sortValue: (row) => row.confidence, cell: (row) => row.confidence },
@@ -313,7 +314,7 @@ function ReportsBlock() {
     }));
 
   return (
-    <section class="flex flex-col gap-4">
+    <section class="flex flex-auto flex-col gap-4">
       <Show when={lintError()}>
         {(message) => <ErrorBlock message={message()} onRetry={() => void runLint()} />}
       </Show>
@@ -340,7 +341,7 @@ function ReportsBlock() {
       </Show>
       <Show when={curatorReport()}>
         {(report) => (
-          <div class="flex flex-col gap-2">
+          <div class="flex flex-auto flex-col gap-2">
             <p class="text-sm">{report().summary}</p>
             <p class="text-xs text-muted-foreground">
               {formatDateTime(fromRfc3339(report().generated_at))} · {report().workspace}/
@@ -481,7 +482,7 @@ function AuditLogBlock() {
   }));
 
   return (
-    <section class="flex flex-col gap-4">
+    <section class="flex flex-auto flex-col gap-4">
       <Show when={!q.isPending} fallback={<LoadingBlock />}>
         <Show
           when={!(q.isError && q.data === undefined)}

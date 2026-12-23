@@ -4,12 +4,24 @@ import { omit } from "solid-js"
 import { ScrollArea } from "~/components/scroll-area"
 import { cn } from "~/lib/utils"
 
-type TableProps = ComponentProps<"table"> & { scrollClass?: string }
+type TableProps = ComponentProps<"table"> & {
+  /**
+   * The parent (a flex column) sets the height and the body scrolls inside it.
+   * The wheel moves on to the page once the table reaches its end.
+   */
+  fill?: boolean
+  viewportRef?: (el: HTMLDivElement | null) => void
+}
 
 const Table = (props: TableProps) => {
-  const others = omit(props, "class", "scrollClass")
+  const others = omit(props, "class", "fill", "viewportRef")
   return (
-    <ScrollArea class={cn("w-full", props.scrollClass)}>
+    <ScrollArea
+      class={cn("w-full", props.fill && "flex-1")}
+      fill={props.fill}
+      viewportClass={props.fill ? "scroll-pt-10 overscroll-x-contain overscroll-y-auto" : undefined}
+      viewportRef={props.viewportRef}
+    >
       <table
         data-slot="table"
         {...others}
