@@ -963,6 +963,8 @@
   "assistant_status_error": "Could not check the assistant on this server.",
   "assistant_session_changed": "The session changed; the conversation was cleared.",
   "assistant_session_check_failed": "Could not confirm the session; nothing was sent.",
+  "assistant_turn_error_provider": "The model could not finish this answer. Try again.",
+  "assistant_turn_error_timeout": "The answer took too long and was stopped. Try again or ask something narrower.",
   "assistant_proposal_create": "Create page",
   "assistant_proposal_replace": "Replace page",
   "assistant_proposal_patch": "Append to page",

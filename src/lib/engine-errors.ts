@@ -103,3 +103,10 @@ export function engineErrorText(error: unknown): string {
   }
   return mapped.original;
 }
+/** Por que o turno do assistente falhou, no idioma ativo. Código que a tela não
+ * conhece mantém o texto do engine, que ainda diz alguma coisa. */
+export function turnErrorText(code: string | undefined, original: string): string {
+  if (code === "provider_error") return t(() => m.assistant_turn_error_provider());
+  if (code === "turn_timeout") return t(() => m.assistant_turn_error_timeout());
+  return original;
+}

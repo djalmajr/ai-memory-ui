@@ -77,6 +77,8 @@ export interface ThreadMessage {
   proposals?: AnyThreadProposal[];
   /** Erro do turno (`error` do engine ou falha de rede), como texto. */
   error?: string | null;
+  /** O código que o engine mandou com o erro; a tela traduz os conhecidos. */
+  errorCode?: string;
 }
 
 const [messages, setMessages] = createSignal<ThreadMessage[]>([]);
@@ -297,7 +299,7 @@ function settleRedo(stopped = false): void {
   writeMessages(
     latestMessages
       .slice(0, -1)
-      .map((message) => (message.id === old && next.error ? { ...message, error: next.error } : message)),
+      .map((message) => (message.id === old && next.error ? { ...message, error: next.error, errorCode: next.errorCode } : message)),
   );
 }
 
@@ -319,7 +321,7 @@ function applyEvent(event: AssistantEvent): void {
       writeAnswer((message) => ({ ...message, text: event.text, citations: event.citations }));
       break;
     case "error":
-      replaceLast((message) => ({ ...message, error: event.message }));
+      replaceLast((message) => ({ ...message, error: event.message, errorCode: event.code }));
       break;
     case "proposal": {
       const { type: _type, ...proposal } = event;

@@ -963,6 +963,8 @@
   "assistant_status_error": "Não foi possível verificar o assistente neste servidor.",
   "assistant_session_changed": "A sessão mudou; a conversa foi limpa.",
   "assistant_session_check_failed": "Não foi possível confirmar a sessão; nada foi enviado.",
+  "assistant_turn_error_provider": "O modelo não conseguiu concluir esta resposta. Tente de novo.",
+  "assistant_turn_error_timeout": "A resposta demorou demais e foi interrompida. Tente de novo ou faça uma pergunta mais específica.",
   "assistant_proposal_create": "Criar página",
   "assistant_proposal_replace": "Substituir página",
   "assistant_proposal_patch": "Acrescentar à página",

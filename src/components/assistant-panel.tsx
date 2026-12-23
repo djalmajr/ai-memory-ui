@@ -927,7 +927,9 @@ export function AssistantPanel(props: {
                                         <TraceIcon class="mt-0.5">
                                           <AlertTriangle />
                                         </TraceIcon>
-                                        <TraceTitle class="text-clip wrap-anywhere">{text()}</TraceTitle>
+                                        <TraceTitle class="text-clip wrap-anywhere">
+                                          {turnErrorText(message().errorCode, text())}
+                                        </TraceTitle>
                                       </TraceLine>
                                     </Trace>
                                   )}
