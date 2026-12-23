@@ -398,9 +398,9 @@ describe("assistant proposal cards", () => {
     buttonByText(done.host, "Confirm")!.click();
     buttonByText(dismissed.host, "Discard")!.click();
     await settle();
-    for (const [host, action, outcome] of [
-      [done.host, "Create page", "done"],
-      [dismissed.host, "Append to page", "discarded"],
+    for (const [host, action, outcome, icon] of [
+      [done.host, "Create page", "done", "M20 6 9 17l-5-5"],
+      [dismissed.host, "Append to page", "discarded", "M18 6 6 18"],
     ] as const) {
       expect(host.querySelector("[data-status]")!.getAttribute("data-status")).toBe(
         outcome === "done" ? "done" : "dismissed",
@@ -409,6 +409,7 @@ describe("assistant proposal cards", () => {
       const line = host.querySelector('[data-slot="trace-line"]')!;
       expect(line.textContent).toContain(action);
       expect(line.textContent).toContain("default/scratch/notes/x.md");
+      expect(line.querySelector("svg path")!.getAttribute("d")).toBe(icon);
       expect(line.querySelector("a")!.textContent).toBe("notes/x.md");
       expect(line.querySelector("a")!.classList.contains("text-primary"), "contraste no escuro").toBe(false);
       expect(line.querySelector('[role="status"]')!.textContent).toBe(outcome);

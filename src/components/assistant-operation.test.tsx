@@ -513,6 +513,7 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     expect(card.querySelector("img")).toBeNull();
     expect(card.textContent).toContain('<img src=x onerror="globalThis.resultPwned=true">');
+    expect(card.querySelector("[data-operation-result] p")!.textContent).toBe("1 finding");
   });
 
   it("offers direct retry after a network failure", async () => {

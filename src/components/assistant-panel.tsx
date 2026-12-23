@@ -255,6 +255,27 @@ function plainText(source: string): string {
   return source.replace(/^\s*(#{1,6}|>)\s+/gm, "").replace(/\*\*|`/g, "");
 }
 
+/**
+ * A roda de um mouse comum só rola na vertical, e a fileira não tem barra: sem
+ * isto as últimas perguntas ficam fora do alcance dele. No fim da fileira a roda
+ * volta a ser da conversa.
+ */
+function scrollRowWithWheel(row: HTMLElement): void {
+  row.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const room = row.scrollWidth - row.clientWidth;
+      const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
+      const next = Math.min(room, Math.max(0, row.scrollLeft + step));
+      if (next === row.scrollLeft) return;
+      event.preventDefault();
+      row.scrollLeft = next;
+    },
+    { passive: false },
+  );
+}
+
 function ReadyQuestion(props: {
   text: string;
   disabled: boolean;
@@ -812,6 +833,7 @@ export function AssistantPanel(props: {
                       <div
                         class="flex max-w-full gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain p-1 scroll-px-10 scrollbar-none scroll-fade-x"
                         data-testid="assistant-suggestions"
+                        ref={scrollRowWithWheel}
                       >
                         <Show when={props.scope}>
                           <ReadyQuestion
