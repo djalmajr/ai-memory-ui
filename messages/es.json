@@ -956,6 +956,7 @@
   "assistant_voice_error_empty": "No se oyó nada. Inténtalo de nuevo.",
   "assistant_voice_error_too_large": "La grabación es demasiado larga. Dicta un fragmento más corto.",
   "assistant_voice_error_busy": "La transcripción está ocupada. Inténtalo en un momento.",
+  "assistant_voice_error_unavailable": "El dictado no está disponible en este servidor ahora. Puedes escribir.",
   "assistant_voice_error_timeout": "La transcripción tardó demasiado. Inténtalo de nuevo.",
   "assistant_voice_error_failed": "No fue posible transcribir. Inténtalo de nuevo o escribe.",
   "assistant_unavailable": "El asistente no está configurado en este servidor.",

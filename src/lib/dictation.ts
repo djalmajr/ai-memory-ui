@@ -3,7 +3,7 @@
 // tentativa: parar, cancelar, erro, fechar o painel, trocar de pessoa e sair da
 // página soltam o microfone.
 
-import { createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 
 import { ApiError } from "~/lib/api";
 import { transcribeAudio, type TranscriptionStatus } from "~/lib/assistant-api";
@@ -21,6 +21,7 @@ export type DictationError =
   | "no_microphone"
   | "timeout"
   | "too_large"
+  | "unavailable"
   | "unsupported";
 
 export type DictationEvent = "started" | "stopped" | "limit" | "inserted" | "cancelled";
@@ -167,10 +168,23 @@ export function createDictation(options: {
     options.onEvent("cancelled");
   };
 
+  /**
+   * O servidor deixou de oferecer o ditado no meio de uma tentativa. O microfone
+   * é solto já; o aviso só sai depois de conferir a sessão, porque uma sessão
+   * expirada também tira a oferta e tem o próprio caminho.
+   */
+  const lose = async () => {
+    end();
+    const id = attempt;
+    const session = await checkSession(() => id === attempt);
+    if (id !== attempt || session.state === "changed") return;
+    setError("unavailable");
+  };
+
   const transcribe = async (recording: Blob, owner: string, id: number) => {
     const limits = options.limits();
+    if (!limits) return void lose();
     if (recording.size === 0) return fail("empty");
-    if (!limits) return fail("busy");
     if (recording.size > limits.max_bytes) return fail("too_large");
     const controller = new AbortController();
     upload = controller;
@@ -218,9 +232,10 @@ export function createDictation(options: {
   };
 
   const record = (source: MediaStream, owner: string, id: number) => {
-    const limits = options.limits();
-    if (!limits) return fail("busy");
+    // Antes de qualquer saída: a faixa concedida precisa de quem a solte.
     stream = source;
+    const limits = options.limits();
+    if (!limits) return void lose();
     const mimeType = MIME_CANDIDATES.find((type) => MediaRecorder.isTypeSupported(type));
     const live = new MediaRecorder(source, mimeType ? { mimeType } : undefined);
     const chunks: Blob[] = [];
@@ -279,6 +294,16 @@ export function createDictation(options: {
       if (id === attempt) fail(microphoneError(caught));
     }
   };
+
+  // Sem oferta não há o que fazer com a gravação, e o painel inteiro pode sumir
+  // da tela (404): o microfone não espera a pessoa parar. Uma transcrição já
+  // pedida continua, porque quem responde por ela é o servidor.
+  createEffect(
+    () => options.limits() === null,
+    (gone) => {
+      if (gone && (current === "requesting" || current === "recording")) void lose();
+    },
+  );
 
   window.addEventListener("pagehide", cancel);
   onCleanup(() => {

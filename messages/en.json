@@ -956,6 +956,7 @@
   "assistant_voice_error_empty": "Nothing was heard. Try again.",
   "assistant_voice_error_too_large": "The recording is too long. Dictate a shorter part.",
   "assistant_voice_error_busy": "Transcription is busy. Try again in a moment.",
+  "assistant_voice_error_unavailable": "Dictation is not available on this server right now. You can type.",
   "assistant_voice_error_timeout": "Transcription took too long. Try again.",
   "assistant_voice_error_failed": "Could not transcribe. Try again or type.",
   "assistant_unavailable": "The assistant is not configured on this server.",

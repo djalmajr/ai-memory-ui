@@ -459,18 +459,20 @@ export function AssistantPanel(props: {
 
   // Leitor de tela: o Markdown é refeito a cada pedaço recebido, então a lista
   // não é região viva. A resposta é anunciada uma vez, quando termina.
-  let replying = false;
+  let replying: string | undefined;
   createEffect(
     () => ({
+      id: latestMessage()?.id,
       active: thread.streaming() && !thread.checking(),
       streaming: thread.streaming(),
       text: latestMessage()?.text ?? "",
     }),
-    ({ active, streaming, text }) => {
+    ({ active, id, streaming, text }) => {
       if (streaming) setAnnouncement("");
       // Conferência de sessão que falha não tem resposta nova a anunciar.
-      else if (replying) setAnnouncement(plainText(text));
-      replying = active;
+      // Refazer que não deu em nada traz de volta a resposta já anunciada.
+      else if (replying !== undefined && replying === id) setAnnouncement(plainText(text));
+      replying = active ? id : undefined;
     },
   );
 

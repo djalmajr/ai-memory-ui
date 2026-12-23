@@ -49,12 +49,12 @@ export interface ProposalFailure {
 interface ProposalState {
   status: ProposalStatus;
   error?: ProposalFailure | null;
+  /** Uma execução teve resultado incerto. Fica no cartão descartado e depois de
+   * uma nova tentativa recusada: nenhum dos dois desfaz o que pode ter havido. */
+  uncertain?: boolean;
 }
 
-export interface ThreadProposal extends AssistantProposal {
-  status: ProposalStatus;
-  error?: ProposalFailure | null;
-}
+export interface ThreadProposal extends AssistantProposal, ProposalState {}
 
 export type PageThreadProposal = ThreadProposal;
 export type OperationThreadProposal = AssistantOperationProposal &
@@ -121,6 +121,9 @@ let generation = 0;
 /** Conta as conversas apagadas. Ao contrário de `generation`, o fim de um turno
  * não a muda: um cartão pode ser confirmado enquanto outra resposta chega. */
 let conversation = 0;
+/** Resposta que está sendo refeita: fica na conversa, acima da nova, até a nova
+ * ter texto. */
+let replacedId: string | null = null;
 
 function endTurn(turn: AbortController | undefined): void {
   const current = turn ?? controller;
@@ -146,6 +149,7 @@ function writeMessages(next: ThreadMessage[]): void {
  * da conversa. */
 function resetConversation(): void {
   conversation += 1;
+  replacedId = null;
   endTurn(controller);
   writeMessages([]);
   setStreaming(false);
@@ -185,7 +189,12 @@ function proposalOutcomes(proposals: readonly AnyThreadProposal[]): string {
       proposal.action === "operation"
         ? [proposal.operation, Object.values(proposal.target)]
         : [proposal.action, [proposal.workspace, proposal.project, proposal.path]];
-    return `- ${name} ${JSON.stringify(parts.join("/"))}: ${OUTCOMES[proposal.status]}`;
+    const outcome =
+      proposal.uncertain && proposal.status === "dismissed"
+        ? "discarded by the user after a failure"
+        : OUTCOMES[proposal.status];
+    const doubt = proposal.uncertain && proposal.status !== "done" ? "; it may have been applied" : "";
+    return `- ${name} ${JSON.stringify(parts.join("/"))}: ${outcome}${doubt}`;
   });
   return `[State of your earlier proposals in the panel]\n${lines.join("\n")}`;
 }
@@ -232,8 +241,13 @@ function setProposalStatus(
   status: ProposalStatus,
   error: ProposalFailure | null = null,
 ): void {
+  // Confirmar um cartão da resposta que está sendo refeita desiste de refazê-la:
+  // ela não pode mais sair da conversa.
+  if (status === "running" && inReplaced(id)) stopAssistant();
   updateProposal(id, (proposal) => {
-    if (status === "failed") return { ...proposal, status, error };
+    if (status === "failed") {
+      return { ...proposal, status, error, ...(isUncertain(error) && { uncertain: true }) };
+    }
     const { error: _error, ...withoutError } = proposal;
     return { ...withoutError, status };
   });
@@ -250,6 +264,42 @@ function setProposalResult(id: string, result: OperationResult | null): void {
   });
 }
 
+function inReplaced(proposalId: string): boolean {
+  if (replacedId === null) return false;
+  const old = latestMessages.find((message) => message.id === replacedId);
+  return (old?.proposals ?? []).some((proposal) => proposal.id === proposalId);
+}
+
+/** Texto da resposta em curso. O primeiro que não é só espaço tira da conversa
+ * a resposta que ele substitui. */
+function writeAnswer(update: (message: ThreadMessage) => ThreadMessage): void {
+  replaceLast(update);
+  if (replacedId !== null && latestMessages.at(-1)!.text.trim() !== "") dropReplaced();
+}
+
+function dropReplaced(): void {
+  const old = replacedId;
+  replacedId = null;
+  writeMessages(latestMessages.filter((message) => message.id !== old));
+}
+
+/** Fim de um turno que refazia uma resposta e não chegou a ter texto. */
+function settleRedo(stopped = false): void {
+  if (replacedId === null) return;
+  const next = latestMessages.at(-1)!;
+  const offered = next.proposals ?? [];
+  if (!stopped && !next.error && offered.length > 0) return dropReplaced();
+  const old = replacedId;
+  replacedId = null;
+  // Um cartão da nova já confirmado não pode sumir: as duas ficam.
+  if (offered.some(mayHaveRun)) return;
+  writeMessages(
+    latestMessages
+      .slice(0, -1)
+      .map((message) => (message.id === old && next.error ? { ...message, error: next.error } : message)),
+  );
+}
+
 function applyEvent(event: AssistantEvent): void {
   switch (event.type) {
     case "step":
@@ -260,12 +310,12 @@ function applyEvent(event: AssistantEvent): void {
       break;
     case "delta":
       // A última mensagem do assistente cresce a cada pedaço.
-      replaceLast((message) => ({ ...message, text: message.text + event.text }));
+      writeAnswer((message) => ({ ...message, text: message.text + event.text }));
       break;
     case "answer":
       // O `answer` fecha o turno: substitui o texto pelo completo e grava as
       // citações (os deltas são o mesmo texto chegando antes).
-      replaceLast((message) => ({ ...message, text: event.text, citations: event.citations }));
+      writeAnswer((message) => ({ ...message, text: event.text, citations: event.citations }));
       break;
     case "error":
       replaceLast((message) => ({ ...message, error: event.message }));
@@ -285,6 +335,7 @@ function applyEvent(event: AssistantEvent): void {
       // O engine fecha o stream logo depois, mas o turno morre AQUI: aborta o
       // leitor (stream que não fecha não vaza nem contamina o próximo turno)
       // e libera o composer (F6).
+      settleRedo();
       endTurn(controller);
       setStreaming(false);
       break;
@@ -328,6 +379,7 @@ async function runTurn(
     replaceLast((message) => ({ ...message, error: errorText(error) }));
   } finally {
     if (controller === turn) {
+      settleRedo();
       controller = undefined;
       turnActive = false;
       setStreaming(false);
@@ -355,9 +407,12 @@ export function sendAssistant(text: string, scope: TurnScope | null): boolean {
 
 /** A ação do cartão aconteceu, está acontecendo, ou pode ter acontecido (a
  * rede caiu ou o engine falhou no meio). */
-function mayHaveRun({ error, status }: AnyThreadProposal): boolean {
-  if (status === "running" || status === "done") return true;
-  return status === "failed" && (error == null || error.status === 0 || error.status >= 500);
+function mayHaveRun({ status, uncertain }: AnyThreadProposal): boolean {
+  return status === "running" || status === "done" || uncertain === true;
+}
+
+function isUncertain(error: ProposalFailure | null): boolean {
+  return error === null || error.status === 0 || error.status >= 500;
 }
 
 /** A última resposta pode ser refeita: tem a pergunta antes dela e nenhuma ação
@@ -368,7 +423,8 @@ export function canRedo(history: readonly ThreadMessage[]): boolean {
   return !(answer.proposals ?? []).some(mayHaveRun);
 }
 
-/** Troca a última resposta: a mesma pergunta, no projeto em que foi feita. */
+/** Refaz a última resposta: a mesma pergunta, no projeto em que foi feita. A
+ * atual só sai da conversa quando a nova tem texto. */
 export function redoAssistant(): boolean {
   if (turnActive || !canRedo(latestMessages)) return false;
   const question = latestMessages.at(-2)!;
@@ -477,15 +533,19 @@ async function checkIdentityAndSend(
     ? latestMessages.slice(0, -1)
     : [...latestMessages, { role: "user" as const, scope, text }];
   const payload = buildTurnMessages(history);
-  writeMessages([...history, { role: "assistant", scope, text: "", steps: [] }]);
+  replacedId = redo ? latestMessages.at(-1)!.id! : null;
+  const kept = redo ? latestMessages : history;
+  writeMessages([...kept, { role: "assistant", scope, text: "", steps: [] }]);
   setChecking(false);
   const turn = new AbortController();
   controller = turn;
   void runTurn(payload, scope, turn, gen);
 }
 
-/** "Parar": aborta a leitura (a resposta parcial fica na tela). */
+/** "Parar": aborta a leitura (a resposta parcial fica na tela). Sem texto ainda,
+ * a resposta que estava sendo refeita volta. */
 export function stopAssistant(): void {
+  settleRedo(true);
   endTurn(controller);
   setStreaming(false);
 }

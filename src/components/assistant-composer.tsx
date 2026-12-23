@@ -66,6 +66,8 @@ function errorText(error: DictationError): string {
         return m.assistant_voice_error_timeout();
       case "too_large":
         return m.assistant_voice_error_too_large();
+      case "unavailable":
+        return m.assistant_voice_error_unavailable();
       case "unsupported":
         return m.assistant_voice_error_unsupported();
       default:
@@ -101,6 +103,10 @@ function DictationBar(props: {
       class="flex w-full min-w-0 items-center gap-2"
       data-state={state()}
       data-testid="assistant-dictation"
+      onKeyDown={(event) => {
+        // A tecla que iniciou o ditado, ainda presa, não aciona a barra.
+        if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+      }}
       role="group"
     >
       <IconAction
@@ -149,9 +155,14 @@ function DictationBar(props: {
   );
 }
 
+/** Tempo em que um clique de ponteiro ainda é o segundo de um clique duplo. */
+const DOUBLE_CLICK_MS = 500;
+
+const sizesItself = () => globalThis.CSS?.supports?.("field-sizing", "content") === true;
+
 /** Navegador sem `field-sizing`: a altura acompanha o texto por medida. */
 function growField(field: HTMLTextAreaElement): void {
-  if (globalThis.CSS?.supports?.("field-sizing", "content")) return;
+  if (sizesItself()) return;
   field.style.height = "0px";
   field.style.height = `${field.scrollHeight}px`;
 }
@@ -175,6 +186,7 @@ export function AssistantComposer(props: {
   let field: HTMLTextAreaElement | undefined;
   let stopButton: HTMLButtonElement | undefined;
   let cancelButton: HTMLButtonElement | undefined;
+  let actions: HTMLDivElement | undefined;
 
   createEffect(
     () => props.draft,
@@ -183,16 +195,51 @@ export function AssistantComposer(props: {
     },
   );
 
+  // Com o painel escondido a medida é zero, e outra largura quebra o texto em
+  // outras linhas. Abrir também muda a largura: de zero para a do painel.
+  onSettled(() => {
+    if (!field || sizesItself()) return;
+    const measured = field;
+    let width = measured.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (measured.clientWidth === width) return;
+      width = measured.clientWidth;
+      if (width > 0) growField(measured);
+    });
+    observer.observe(measured);
+    return () => observer.disconnect();
+  });
+
+  // A barra e os botões ocupam o mesmo lugar: o segundo clique de um clique
+  // duplo cairia no controle que acabou de aparecer (Ditar vira Cancelar, Parar
+  // vira Enviar). Um clique de teclado ou de leitor de tela tem `detail` 0.
+  let swappedAt = Number.NEGATIVE_INFINITY;
+  const swallowSecondClick = (event: MouseEvent) => {
+    if (event.detail === 0 || performance.now() - swappedAt >= DOUBLE_CLICK_MS) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  onSettled(() => {
+    const row = actions;
+    row?.addEventListener("click", swallowSecondClick, true);
+    return () => row?.removeEventListener("click", swallowSecondClick, true);
+  });
+
   // Gravando, o foco fica em Parar; transcrevendo, em Cancelar; no fim, no
-  // campo, com o texto para revisar.
+  // campo, com o texto para revisar. Só se move o foco que estava na barra ou
+  // num controle que sumiu: quem está digitando continua onde está.
   let previous = "idle";
   createEffect(
     () => props.dictation.state(),
     (state) => {
       const before = previous;
       previous = state;
-      if (state === before || !props.ownsFocus()) return;
+      if (state === before) return;
+      if (state === "idle" || before === "idle") swappedAt = performance.now();
       queueMicrotask(() => {
+        const active = document.activeElement;
+        const lost = active === null || active === document.body;
+        if (lost ? !props.ownsFocus() : !actions?.contains(active)) return;
         if (state === "recording") stopButton?.focus();
         else if (state === "idle") field?.focus();
         else cancelButton?.focus();
@@ -235,11 +282,19 @@ export function AssistantComposer(props: {
               event.keyCode !== 229
             ) {
               event.preventDefault();
-              props.onSubmit();
+              // Enter preso num botão da barra chega aqui repetido, com o texto
+              // ditado ainda sem revisão.
+              if (!event.repeat) props.onSubmit();
             }
           }}
         />
-        <div class="flex items-center gap-2 p-1.5" ref={props.actionsRef}>
+        <div
+          class="flex items-center gap-2 p-1.5"
+          ref={(element) => {
+            actions = element;
+            props.actionsRef(element);
+          }}
+        >
           <Show
             fallback={
               <DictationBar

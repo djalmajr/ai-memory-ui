@@ -1,13 +1,14 @@
-import { flush } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, ask, bob, button, card, composer, draft, go, host, json, key, net, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha } from "~/components/assistant-app.testkit";
+import { A, B, ask, bob, button, card, commit, composer, draft, go, host, json, key, net, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha } from "~/components/assistant-app.testkit";
 import { voiceClock } from "~/components/assistant-composer";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
 import { applyServerIdentity, signOut } from "~/lib/auth";
 import { useAssistantThread } from "~/lib/assistant-thread";
-import { voiceLevel } from "~/lib/dictation";
+import { createDictation, voiceLevel, type DictationLimits } from "~/lib/dictation";
 import { switchLocale } from "~/lib/i18n";
+import { queryClient } from "~/lib/query-client";
 
 // Conversa, composer e ditado no app real, com microfone, gravador e serviço
 // falsos.
@@ -63,8 +64,32 @@ const announced = () => panel()!.querySelector('[data-testid="assistant-announce
 const messages = (role: string) => [...panel()!.querySelectorAll<HTMLElement>(`[data-role="${role}"]`)];
 const isDisabled = (element: Element | null) => element?.getAttribute("aria-disabled") === "true";
 
+/** Como no navegador: o clique também leva o foco ao botão. */
+function press(label: string): void {
+  action(label)!.focus();
+  action(label)!.click();
+}
+
+/** Clique de ponteiro: ao contrário de `click()`, conta em `detail`. */
+function pointerClick(target: Element): void {
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+}
+
+/** O servidor mudou de resposta e a aba voltou a perguntar. */
+async function refetchStatus(): Promise<void> {
+  void queryClient.invalidateQueries({ queryKey: ["assistant", "status"] });
+  await settle(30);
+}
+
+const statusAnswers = (status: number) => {
+  net.route = (url) => {
+    if (url.endsWith("/assistant/status")) return json({}, status);
+    return status === 401 && url.endsWith("/auth/me") ? json({}, 401) : undefined;
+  };
+};
+
 async function record(): Promise<void> {
-  action("Dictate")!.click();
+  press("Dictate");
   await settle();
   expect(bar()?.dataset.state).toBe("recording");
   expect(live()).toBe(1);
@@ -353,6 +378,200 @@ describe("[C3] actions under a message", () => {
   });
 });
 
+describe("redo after an action that may have run", () => {
+  const cards = {
+    operation: { discard: "Discard", execute: "Execute", proposal: commit, retry: "Try again" },
+    page: { discard: "Discard", execute: "Confirm", proposal: writeInAlpha, retry: "Try again" },
+  };
+  const writesAnswer = (answer: () => Response) => {
+    net.route = (url) => (/\/admin\/commit$|\/management\/v1\/pages\//.test(url) ? answer() : undefined);
+  };
+  const offline = () => {
+    throw new TypeError("offline");
+  };
+
+  describe.each(["page", "operation"] as const)("%s", (kind) => {
+    const { discard, execute, proposal, retry } = cards[kind];
+    async function run(answer: () => Response): Promise<void> {
+      await start(A);
+      await open();
+      const turn = await ask("do it");
+      turn.push("proposal", proposal);
+      turn.push("done");
+      await settle();
+      writesAnswer(answer);
+      button(execute, card())!.click();
+      await settle(30);
+      expect(card().dataset.status).toBe("failed");
+    }
+
+    it.each([["a server error", () => json({}, 500)], ["a network error", offline]])(
+      "stays hidden when the card is discarded after %s",
+      async (_name, answer) => {
+        await run(answer);
+        expect(action("Redo answer")).toBeNull();
+        button(discard, card())!.click();
+        await settle();
+        expect(card().dataset.status).toBe("dismissed");
+        expect(action("Redo answer")).toBeNull();
+        expect(useAssistantThread().redo()).toBe(false);
+        const next = await ask("and now?");
+        expect(JSON.stringify(next.body.messages)).toContain("it may have been applied");
+        expect(JSON.stringify(next.body.messages)).not.toContain("nothing changed");
+      },
+    );
+
+    it("stays hidden when a new try answers 409", async () => {
+      await run(() => json({}, 500));
+      writesAnswer(() => json({ error: "conflict" }, 409));
+      button(retry, card())!.click();
+      await settle(30);
+      expect(card().dataset.status).toBe("failed");
+      expect(action("Redo answer")).toBeNull();
+    });
+
+    it("comes back when a refused card is discarded: nothing changed", async () => {
+      await run(() => json({ error: "conflict" }, 409));
+      button(discard, card())!.click();
+      await settle();
+      expect(action("Redo answer")).not.toBeNull();
+    });
+  });
+});
+
+describe("redo keeps the old answer until the new one has text", () => {
+  const conversation = () => panel()!.querySelector('[role="log"]')!.textContent!;
+  async function redo(): Promise<(typeof net.turns)[number]> {
+    const before = net.turns.length;
+    press("Redo answer");
+    await settle();
+    expect(net.turns).toHaveLength(before + 1);
+    return net.turns.at(-1)!;
+  }
+
+  it("shows it through the steps and an empty piece, then replaces it", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const turn = await redo();
+    turn.push("step", { summary: "looked", tool: "search" });
+    turn.push("delta", { text: "\n" });
+    await settle();
+    expect(conversation()).toContain("the long answer");
+    expect(conversation()).toContain("Memory search");
+    turn.push("delta", { text: "new" });
+    await settle();
+    expect(conversation()).not.toContain("the long answer");
+    expect(messages("assistant")).toHaveLength(1);
+    turn.push("error", { code: "provider", message: "broke" });
+    turn.push("done");
+    await settle();
+    expect(conversation(), "it had text: the new one stays").toContain("new");
+    expect(conversation()).not.toContain("the long answer");
+  });
+
+  it.each([
+    ["the request is refused", 503],
+    ["the network fails", 0],
+    ["the turn reports an error", 200],
+  ])("comes back with the error under it when %s", async (_name, status) => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    if (status !== 200) {
+      net.route = (url) => {
+        if (!url.endsWith("/assistant/turn")) return undefined;
+        if (status === 0) throw new TypeError("it broke");
+        return json({ error: "it broke" }, status);
+      };
+      press("Redo answer");
+    } else {
+      const turn = await redo();
+      turn.push("error", { code: "provider", message: "it broke" });
+      turn.push("done");
+    }
+    await settle(30);
+    expect(messages("assistant")).toHaveLength(1);
+    const answer = messages("assistant")[0]!;
+    expect(answer.textContent).toContain("the long answer");
+    expect(answer.querySelector('[role="alert"]')!.textContent).toContain("it broke");
+    expect(announced(), "an old answer is not read again").not.toContain("the long answer");
+    expect(action("Redo answer"), "can try again").not.toBeNull();
+    net.route = undefined;
+    const again = await redo();
+    again.push("answer", { citations: [], text: "finally" });
+    again.push("done");
+    await settle();
+    expect(messages("assistant")).toHaveLength(1);
+    expect(conversation()).toContain("finally");
+    expect(conversation()).not.toContain("it broke");
+  });
+
+  it.each([
+    ["stopped", async () => press("Stop")],
+    ["ended with nothing", async (turn: (typeof net.turns)[number]) => turn.push("done")],
+  ])("comes back, without an error, when the new one is %s", async (_name, end) => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    await end(await redo());
+    await settle();
+    expect(messages("assistant")).toHaveLength(1);
+    expect(conversation()).toContain("the long answer");
+    expect(messages("assistant")[0]!.querySelector('[role="alert"]')).toBeNull();
+    expect(composer().disabled).toBe(false);
+    await answered("next", "another");
+    expect(messages("assistant"), "the next question replaces nothing").toHaveLength(2);
+  });
+
+  it("a new answer made only of a card replaces it", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const turn = await redo();
+    turn.push("proposal", writeInAlpha);
+    turn.push("done");
+    await settle();
+    expect(conversation()).not.toContain("the long answer");
+    expect(card().dataset.status).toBe("pending");
+  });
+
+  it("confirming a card of the old answer gives up redoing it", async () => {
+    await start(A);
+    await open();
+    const first = await ask("write");
+    first.push("proposal", writeInAlpha);
+    first.push("answer", { citations: [], text: "the long answer" });
+    first.push("done");
+    await settle();
+    await redo();
+    button("Confirm", card())!.click();
+    await settle(30);
+    expect(card().dataset.status).toBe("done");
+    expect(conversation()).toContain("the long answer");
+    expect(messages("assistant")).toHaveLength(1);
+    expect(composer().disabled).toBe(false);
+    expect(action("Redo answer")).toBeNull();
+  });
+
+  it("a card of the new answer that was confirmed never disappears", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const turn = await redo();
+    turn.push("proposal", writeInAlpha);
+    await settle();
+    button("Confirm", card())!.click();
+    await settle(30);
+    turn.push("error", { code: "provider", message: "it broke" });
+    turn.push("done");
+    await settle();
+    expect(card().dataset.status).toBe("done");
+    expect(conversation()).toContain("the long answer");
+    expect(action("Redo answer")).toBeNull();
+  });
+});
+
 describe("[C4] scroll", () => {
   it("the conversation has the app's scrollbar and the go-to-end button", async () => {
     await start(A);
@@ -482,6 +701,339 @@ describe("[C5][C6] dictation", () => {
     action("Dictate")!.click();
     await settle();
     expect(mic.tracks).toHaveLength(0);
+  });
+});
+
+describe("ready-made questions around a dictation", () => {
+  const questions = () =>
+    [...panel()!.querySelectorAll<HTMLButtonElement>('[role="log"] button')].filter((item) => item.textContent?.endsWith("?"));
+  const usable = () => questions().map((item) => !item.disabled && item.getAttribute("aria-disabled") !== "true" && !item.hasAttribute("data-disabled"));
+
+  const all = (value: boolean) => [value, value, value, value];
+
+  it("they are off while it runs, and back once its text waits for review", async () => {
+    await start(A);
+    await open();
+    expect(usable()).toEqual(all(true));
+    await record();
+    expect(usable()).toEqual(all(false));
+    const upload = await stopRecording();
+    expect(usable()).toEqual(all(false));
+    upload.answer({ text: "spoken" });
+    await settle();
+    expect(composer().value).toBe("spoken");
+    expect(usable()).toEqual(all(true));
+    questions()[1]!.click();
+    await settle();
+    expect(net.turns).toHaveLength(1);
+    expect(composer().value, "the dictated text still waits").toBe("spoken");
+  });
+
+  it.each([
+    ["cancelled", async () => press("Cancel dictation")],
+    ["refused by the service", async () => (await stopRecording()).answer({}, 503)],
+    ["no longer offered", async () => {
+      net.status.transcription!.available = false;
+      await refetchStatus();
+    }],
+    ["finished with the panel closed", async () => {
+      const upload = await stopRecording();
+      toggle()!.click();
+      await settle();
+      upload.answer({ text: "spoken" });
+      await settle();
+      toggle()!.click();
+    }],
+  ])("they are back after a dictation %s", async (_name, end) => {
+    await start(A);
+    await open();
+    await record();
+    await end();
+    await settle();
+    expect(usable()).toEqual(all(true));
+  });
+});
+
+describe("the microphone always has someone to turn it off", () => {
+  async function prompt(): Promise<() => void> {
+    let allow!: () => void;
+    mic.gate = new Promise((resolve) => (allow = resolve));
+    await start(A);
+    await open();
+    press("Dictate");
+    await settle();
+    expect(bar()!.dataset.state).toBe("requesting");
+    return allow;
+  }
+
+  it("transcription turned off while the permission prompt is open", async () => {
+    const allow = await prompt();
+    net.status.transcription!.available = false;
+    await refetchStatus();
+    allow();
+    await settle();
+    expect(mic.tracks).toHaveLength(1);
+    expect(live()).toBe(0);
+    expect(voiceError()).toContain("not available on this server");
+    expect(voiceError()).not.toContain("busy");
+  });
+
+  it("a session that expired while the prompt is open goes to the login", async () => {
+    const allow = await prompt();
+    statusAnswers(401);
+    await refetchStatus();
+    allow();
+    await settle(30);
+    expect(mic.tracks).toHaveLength(1);
+    expect(live()).toBe(0);
+    expect(router.latestLocation.pathname).toBe("/login");
+  });
+
+  it("a status that only failed keeps the recording, with its controls", async () => {
+    const allow = await prompt();
+    statusAnswers(500);
+    await refetchStatus();
+    allow();
+    await settle();
+    expect(live()).toBe(1);
+    expect(action("Cancel dictation")).not.toBeNull();
+    press("Cancel dictation");
+    await settle();
+    expect(live()).toBe(0);
+  });
+
+  it("the panel that disappears (404) during a recording turns it off", async () => {
+    await start(A);
+    await open();
+    await record();
+    statusAnswers(404);
+    await refetchStatus();
+    expect(panel()).toBeNull();
+    expect(live()).toBe(0);
+    expect(net.uploads).toHaveLength(0);
+  });
+
+  it("transcription turned off during a recording says so, and is not called busy", async () => {
+    await start(A);
+    await open();
+    draft("typed");
+    await record();
+    net.status.transcription!.available = false;
+    await refetchStatus();
+    expect(live()).toBe(0);
+    expect(bar()).toBeNull();
+    expect(voiceError()).toContain("not available on this server");
+    expect(composer().value).toBe("typed");
+    expect(action("Dictate")).toBeNull();
+  });
+
+  it("a session that expires during a recording follows the session path", async () => {
+    await start(A);
+    await open();
+    await record();
+    statusAnswers(401);
+    await refetchStatus();
+    expect(live()).toBe(0);
+    expect(net.uploads).toHaveLength(0);
+    expect(router.latestLocation.pathname).toBe("/login");
+  });
+
+  it.each(["permission", "stop"] as const)("limits that are gone at the %s, before any notice", async (moment) => {
+    // `limits` sem reatividade: só a leitura feita na hora percebe a mudança.
+    let limits: DictationLimits | null = { max_bytes: 1_000, max_seconds: 120 };
+    let allow!: () => void;
+    mic.gate = new Promise((resolve) => (allow = resolve));
+    await start(A);
+    const { dictation, dispose } = createRoot((end) => ({
+      dictation: createDictation({ limits: () => limits, onEvent: () => undefined, onText: () => undefined }),
+      dispose: end,
+    }));
+    try {
+      dictation.start();
+      await settle();
+      if (moment === "permission") limits = null;
+      allow();
+      await settle();
+      if (moment === "stop") {
+        expect(dictation.state()).toBe("recording");
+        limits = null;
+        dictation.stop();
+        await settle();
+      }
+      expect(mic.tracks).toHaveLength(1);
+      expect(live()).toBe(0);
+      expect(dictation.state()).toBe("idle");
+      expect(dictation.error()).toBe("unavailable");
+      expect(net.uploads).toHaveLength(0);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("dictation and typing at the same time", () => {
+  it("no change of state takes the focus out of the text field", async () => {
+    let allow!: () => void;
+    mic.gate = new Promise((resolve) => (allow = resolve));
+    await start(A);
+    await open();
+    press("Dictate");
+    await settle();
+    expect(document.activeElement, "the button is gone").toBe(action("Cancel dictation"));
+    composer().focus();
+    allow();
+    await settle();
+    expect(bar()!.dataset.state).toBe("recording");
+    expect(document.activeElement).toBe(composer());
+    FakeRecorder.all.at(-1)!.emit("x".repeat(400));
+    await settle();
+    expect(bar()!.dataset.state, "the limit stopped it").toBe("transcribing");
+    expect(document.activeElement).toBe(composer());
+    net.uploads[0]!.answer({ text: "spoken" });
+    await settle();
+    expect(document.activeElement).toBe(composer());
+    expect(composer().value).toBe("spoken");
+  });
+
+  it("nor out of a field of a card", async () => {
+    await start(A);
+    await open();
+    const turn = await ask("delete it");
+    turn.push("proposal", { action: "delete_page", body: {}, id: "del", path: "notes/old.md", project: "alpha", summary: "", workspace: "default" });
+    turn.push("done");
+    await settle();
+    await record();
+    const confirm = card().querySelector("input")!;
+    confirm.focus();
+    FakeRecorder.all.at(-1)!.emit("x".repeat(400));
+    await settle();
+    expect(document.activeElement).toBe(confirm);
+    net.uploads[0]!.answer({ text: "spoken" });
+    await settle();
+    expect(document.activeElement).toBe(confirm);
+  });
+
+  it("the focus of the bar follows the recording: stop, cancel, then the field", async () => {
+    await start(A);
+    await open();
+    await record();
+    expect(document.activeElement).toBe(action("Stop and transcribe"));
+    const upload = await stopRecording();
+    expect(document.activeElement).toBe(action("Cancel dictation"));
+    upload.answer({ text: "spoken" });
+    await settle();
+    expect(document.activeElement).toBe(composer());
+  });
+
+  it("a key still held from a button acts on nothing", async () => {
+    await start(A);
+    await open();
+    await record();
+    const held = (target: Element, name: string) => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: name, repeat: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(held(action("Cancel dictation")!, "Enter")).toBe(true);
+    expect(key(action("Cancel dictation")!, "Enter").defaultPrevented, "a new press works").toBe(false);
+    (await stopRecording()).answer({ text: "spoken" });
+    await settle();
+    held(composer(), "Enter");
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    expect(composer().value).toBe("spoken");
+  });
+});
+
+describe("a double click on the dictation controls", () => {
+  const now = vi.spyOn(performance, "now");
+  let clock = 0;
+  beforeEach(() => {
+    clock = 10_000;
+    now.mockImplementation(() => clock);
+  });
+  afterEach(() => void now.mockReset());
+
+  it("starts one recording; Cancel works right after it", async () => {
+    await start(A);
+    await open();
+    pointerClick(action("Dictate")!);
+    await settle();
+    clock += 200;
+    pointerClick(action("Cancel dictation")!);
+    await settle();
+    expect(bar()?.dataset.state).toBe("recording");
+    expect(live()).toBe(1);
+    clock += 400;
+    pointerClick(action("Cancel dictation")!);
+    await settle();
+    expect(bar()).toBeNull();
+    clock += 200;
+    pointerClick(action("Dictate")!);
+    await settle();
+    expect(mic.tracks, "the second click of Cancel does not record again").toHaveLength(1);
+  });
+
+  it("on Stop never sends a text that arrived at once", async () => {
+    await start(A);
+    await open();
+    await record();
+    clock += 5_000;
+    pointerClick(action("Stop and transcribe")!);
+    await settle();
+    net.uploads[0]!.answer({ text: "spoken" });
+    await settle();
+    clock += 200;
+    pointerClick(action("Send")!);
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    expect(composer().value).toBe("spoken");
+    clock += 400;
+    pointerClick(action("Send")!);
+    await settle();
+    expect(net.turns).toHaveLength(1);
+  });
+});
+
+describe("the field without field-sizing", () => {
+  it("is measured again when the panel opens and when its width changes", async () => {
+    vi.stubGlobal("CSS", { supports: () => false });
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal("ResizeObserver", class {
+      notify: () => void;
+      constructor(notify: () => void) {
+        this.notify = notify;
+      }
+      observe(element: Element) {
+        resized.set(element, this.notify);
+      }
+      unobserve() {}
+      disconnect() {}
+    });
+    await start(A);
+    await open();
+    const size = { content: 40, width: 300 };
+    Object.defineProperty(composer(), "clientWidth", { configurable: true, get: () => size.width });
+    Object.defineProperty(composer(), "scrollHeight", { configurable: true, get: () => size.content });
+    const layout = (next: Partial<typeof size>) => {
+      Object.assign(size, next);
+      resized.get(composer())!();
+    };
+    layout({});
+    draft("typed");
+    await settle(2);
+    expect(composer().style.height).toBe("40px");
+    layout({ content: 0, width: 0 });
+    draft("a long text that arrived while the panel was closed");
+    await settle(2);
+    expect(composer().style.height).toBe("0px");
+    layout({ content: 134, width: 300 });
+    expect(composer().style.height, "opened").toBe("134px");
+    layout({ content: 90, width: 500 });
+    expect(composer().style.height, "wider").toBe("90px");
+    composer().style.height = "7px";
+    layout({ content: 55 });
+    expect(composer().style.height, "its own height is not a change").toBe("7px");
   });
 });
 
