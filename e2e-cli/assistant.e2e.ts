@@ -366,18 +366,24 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await expect(chat.answer).toContainText("Regra da estante.");
     await chat.settled();
 
-    // No fim da conversa, com a pergunta à vista: a versão antiga é bem maior.
+    // Presa ao fim, com a pergunta à vista: a versão antiga é bem maior, e
+    // seguir até o novo fim levaria embora a pergunta e o seletor.
+    const place = (toEnd: boolean) =>
+      browser.evaluate(async (end) => {
+        const log = document.querySelector('#assistant-panel [role="log"]')!;
+        if (end) log.scrollTop = log.scrollHeight;
+        await new Promise((done) => setTimeout(done, 400));
+        const view = log.getBoundingClientRect();
+        const picker = document.querySelector("[data-version-step]")!.getBoundingClientRect();
+        return {
+          atEnd: log.scrollHeight - log.scrollTop - log.clientHeight < 2,
+          pickerInSight: picker.top >= view.top && picker.bottom <= view.bottom,
+        };
+      }, toEnd);
+    expect(await place(true)).toEqual({ atEnd: true, pickerInSight: true });
     await chat.button("Versão anterior").tap();
     await expect(chat.answer).toContainText("Regra da gaveta.");
-    const inSight = () =>
-      browser.evaluate(() => {
-        const picker = document.querySelector("[data-version-step]")!.getBoundingClientRect();
-        const view = document.querySelector('#assistant-panel [role="log"]')!.getBoundingClientRect();
-        return picker.top >= view.top && picker.bottom <= view.bottom;
-      });
-    // A rolagem até o fim levaria alguns quadros.
-    await browser.evaluate(() => new Promise((done) => setTimeout(done, 400)));
-    expect(await inSight()).toBe(true);
+    expect(await place(false)).toEqual({ atEnd: false, pickerInSight: true });
   });
 
   test("assistant-control-the-conversation: clear empties the conversation and the next question starts from zero", async ({
