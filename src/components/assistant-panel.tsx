@@ -533,6 +533,7 @@ export function AssistantPanel(props: {
   );
   const clear = () => {
     dictation.cancel();
+    dictation.clearError();
     thread.clear();
   };
   const thinking = () =>

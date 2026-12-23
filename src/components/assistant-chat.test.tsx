@@ -1358,6 +1358,20 @@ describe("[C7] recording lifecycle", () => {
     }
   });
 
+  it("clearing the conversation takes the dictation error with it", async () => {
+    await start(A);
+    await open();
+    await answered("done");
+    await record();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, 500) : undefined);
+    action("Stop and transcribe")!.click();
+    await settle(30);
+    expect(voiceError()).toContain("Could not transcribe");
+    action("Clear conversation")!.click();
+    await settle();
+    expect(voiceError()).toBeUndefined();
+  });
+
   it("a session lost during the upload discards the recording", async () => {
     await start(A);
     await open();
