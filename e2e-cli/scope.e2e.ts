@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { createHookSession, expectAfterFilterReturn, seededCredentials } from "./helpers.js";
+import { createHookSession, seededCredentials } from "./helpers.js";
 
 // Jornadas de escopo: telas do projeto `e2e-ws/e2e-proj`. Telas
 // administrativas do escopo usam a sessão root; as sessões do escopo usam a
@@ -107,7 +107,8 @@ describe("scope-handoffs-empty-filter", { session: "root" }, () => {
     await screen.getByRole("checkbox", "todos os donos (Root)").check();
     await expect(others).toBeVisible();
     await screen.getByRole("checkbox", "todos os donos (Root)").uncheck();
-    await expectAfterFilterReturn(empty, others);
+    await expect(empty).toBeVisible();
+    await expect(others).not.toBeVisible();
   });
 });
 

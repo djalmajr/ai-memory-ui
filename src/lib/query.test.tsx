@@ -1,12 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "@solidjs/web";
-import { createSignal, flush } from "solid-js";
+import { For, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useQuery } from "~/lib/query";
 
 interface List {
-  scope: string;
   items: { id: string; name: string }[];
 }
 
@@ -25,6 +24,8 @@ const settle = async () => {
 };
 
 describe("useQuery", () => {
+  // solidjs/solid#5374: the list of "a" is the same object in the cache each
+  // time, and the projection took it for the value it was already showing.
   it("shows the data of the current key when the key goes back to the first one", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
     const [scope, setScope] = createSignal("a");
@@ -35,14 +36,10 @@ describe("useQuery", () => {
         queryKey: ["list", scope()],
         queryFn: async (): Promise<List> => {
           fetches += 1;
-          return { scope: scope(), items: [{ id: `${scope()}1`, name: `item of ${scope()}` }] };
+          return { items: [{ id: `${scope()}1`, name: `item of ${scope()}` }] };
         },
       }));
-      return (
-        <p>
-          {query.data?.scope}: {query.data?.items.map((item) => item.name).join(",")}
-        </p>
-      );
+      return <p>{query.data?.items.map((item) => item.name).join(",")}</p>;
     }
     dispose = render(
       () => (
@@ -53,14 +50,42 @@ describe("useQuery", () => {
       host,
     );
     await settle();
-    expect(host.textContent).toBe("a: item of a");
+    expect(host.textContent).toBe("item of a");
     for (const next of ["b", "a", "c", "b", "a"]) {
       setScope(next);
       await settle();
-      expect(host.textContent, `after going to ${next}`).toBe(`${next}: item of ${next}`);
-      expect(client.getQueryData<List>(["list", next])?.scope, `cache of ${next}`).toBe(next);
-      expect(client.getQueryData<List>(["list", "a"])?.scope, "cache of a").toBe("a");
+      expect(host.textContent, `after going to ${next}`).toBe(`item of ${next}`);
     }
     expect(fetches, "each key is fetched once").toBe(3);
+  });
+
+  it("keeps the row of an item that a refetch brings again", async () => {
+    const client = new QueryClient();
+    let name = "before";
+    const host = document.body.appendChild(document.createElement("div"));
+    function Screen() {
+      const query = useQuery(() => ({
+        queryKey: ["rows"],
+        queryFn: async (): Promise<List> => ({ items: [{ id: "1", name }, { id: "2", name: "same" }] }),
+      }));
+      return <For each={query.data?.items}>{(item) => <button>{item.name}</button>}</For>;
+    }
+    dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <Screen />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    const [first, second] = host.querySelectorAll("button");
+    name = "after";
+    await client.invalidateQueries({ queryKey: ["rows"] });
+    await settle();
+    const [firstNow, secondNow] = host.querySelectorAll("button");
+    expect(firstNow!.textContent).toBe("after");
+    expect(firstNow, "a focused row stays").toBe(first);
+    expect(secondNow).toBe(second);
   });
 });

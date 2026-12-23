@@ -531,11 +531,7 @@ describe("assistant-unavailable-or-failing", { session: "common" }, () => {
     await chat.ask(question);
     const alert = chat.answer.getByRole("alert");
     await expect(alert).toBeVisible();
-    // Só o defeito conhecido conta como falha esperada; outra falha reprova.
-    test.fail(
-      (await alert.textContent())?.includes(technical) ?? false,
-      "defeito do produto: a mensagem técnica do engine aparece em inglês numa tela em pt-BR",
-    );
+    await expect(alert).toContainText("O modelo não conseguiu concluir esta resposta.");
     await expect(alert).not.toContainText(technical);
   });
 });

@@ -475,10 +475,10 @@ describe("redo keeps the old answer until the new one has text", () => {
   });
 
   it.each([
-    ["the request is refused", 503],
-    ["the network fails", 0],
-    ["the turn reports an error", 200],
-  ])("comes back with the error under it when %s", async (_name, status) => {
+    ["the request is refused", 503, "it broke"],
+    ["the network fails", 0, "it broke"],
+    ["the turn reports an error", 200, "The model could not finish"],
+  ])("comes back with the error under it when %s", async (_name, status, shown) => {
     await start(A);
     await open();
     await answered("the long answer");
@@ -491,14 +491,14 @@ describe("redo keeps the old answer until the new one has text", () => {
       press("Redo answer");
     } else {
       const turn = await redo();
-      turn.push("error", { code: "provider", message: "it broke" });
+      turn.push("error", { code: "provider_error", message: "it broke" });
       turn.push("done");
     }
     await settle(30);
     expect(messages("assistant")).toHaveLength(1);
     const answer = messages("assistant")[0]!;
     expect(answer.textContent).toContain("the long answer");
-    expect(answer.querySelector('[role="alert"]')!.textContent).toContain("it broke");
+    expect(answer.querySelector('[role="alert"]')!.textContent).toContain(shown);
     expect(announced(), "an old answer is not read again").not.toContain("the long answer");
     expect(action("Redo answer"), "can try again").not.toBeNull();
     net.route = undefined;

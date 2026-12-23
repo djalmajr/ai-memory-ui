@@ -685,6 +685,25 @@ describe("assistant-panel: streaming da resposta", () => {
     expect(composerButton(m.host, "Stop"), "Parar some quando o turno acaba").toBeUndefined();
   });
 
+  it.each([
+    ["provider_error", "the language model could not complete the turn", "The model could not finish"],
+    ["turn_timeout", "the turn exceeded its time budget", "The answer took too long"],
+  ])("diz no idioma da tela por que o turno falhou: %s", async (code, technical, shown) => {
+    const m = mountPanel();
+    await settle();
+    const textarea = m.host.querySelector("textarea")!;
+    typeInto(textarea, "oi");
+    flush();
+    press(textarea, { key: "Enter" });
+    await settle();
+    push(`event: error\ndata: ${JSON.stringify({ code, message: technical })}`);
+    push("event: done");
+    await settle();
+    const alert = m.host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(shown);
+    expect(alert?.textContent).not.toContain(technical);
+  });
+
   it("Parar aborta a requisição e mantém a resposta parcial", async () => {
     const m = mountPanel();
     await settle();

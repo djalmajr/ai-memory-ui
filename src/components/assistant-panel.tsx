@@ -67,6 +67,7 @@ import {
   maxPanelWidth,
   resizeAssistant,
 } from "~/lib/assistant-panel-state";
+import { turnErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { useQuery } from "~/lib/query";

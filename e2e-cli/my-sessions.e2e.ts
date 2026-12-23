@@ -1,7 +1,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { expectAfterFilterReturn, seededCredentials } from "./helpers.js";
+import { seededCredentials } from "./helpers.js";
 
 describe("my-sessions-filter-and-delete", { session: "common" }, () => {
   test("my-sessions-filter-and-delete: project filter lists the seeded sessions and observations open", async ({
@@ -86,7 +86,8 @@ describe("my-sessions-filter-and-delete", { session: "common" }, () => {
     const awayRow = rows.filter({ hasText: awayCwd }).first();
     await expect(awayRow).toBeVisible();
     await choose(opened);
-    await expectAfterFilterReturn(cwd ? rows.filter({ hasText: cwd }).first() : empty, awayRow);
+    await expect(cwd ? rows.filter({ hasText: cwd }).first() : empty).toBeVisible();
+    await expect(awayRow).not.toBeVisible();
   });
 
   // F7: com o painel de observações aberto, a sessão que sai da grade pelo

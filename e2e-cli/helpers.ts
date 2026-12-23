@@ -581,20 +581,3 @@ export async function purgeTestProject(api: RootApi, project: string): Promise<v
     if (!/\b404\b/.test(String(error))) throw error;
   }
 }
-
-/**
- * Depois de voltar ao filtro com que a tela abriu: `wanted` é o que ele mostra e
- * `previous`, uma linha do outro filtro. Defeito aberto do produto: a grade
- * continua com as linhas do outro. Só esse estado, visto na tela, conta como
- * falha esperada; qualquer outra falha reprova o teste.
- */
-export async function expectAfterFilterReturn(wanted: Locator, previous: Locator): Promise<void> {
-  await expect(wanted.or(previous).first()).toBeVisible();
-  const deadline = Date.now() + 4_000;
-  while (!(await wanted.isVisible()) && Date.now() < deadline) await sleep(100);
-  test.fail(
-    !(await wanted.isVisible()) && (await previous.isVisible()),
-    "defeito do produto: voltar ao filtro com que a tela abriu mantém as linhas do outro filtro",
-  );
-  await expect(wanted).toBeVisible({ timeout: 1_000 });
-}
