@@ -47,7 +47,9 @@ toda a validação roda localmente, antes do PR.
 - e2e-fixtures: `npm run test:e2e:fixtures` (CLI e2e na SPA de fixtures, `e2e-fixtures/`, sem engine; roda as duas configs — `e2e.fixtures.config.ts` (fixtures, porta 5201) e `e2e.graph.config.ts` (spec do `/graph` sem fixtures, API mockada por rota, porta 5202) — e sai com o pior código)
 - tear: `npm run test:tear:short` (corridas de raça e modelos em
   `src/**/*.tear.tsx` + `src/components/data-grid.system.ts` sobre o build de
-  fixtures; runtime Bun + `chromium-headless-shell` do `test:tear:install`).
+  fixtures, mais a conversa do assistente em `src/lib/assistant-thread.tear.ts`,
+  que roda sem browser (`src/components/assistant-tear.md`); runtime Bun +
+  `chromium-headless-shell` do `test:tear:install`).
   A busca longa (`npm run test:tear`, 200 rodadas) é sob demanda, não gate.
   Os scripts rodam com `TEAR_NO_BUILD_CACHE=1`: o cache de build do Tear 0.4.0
   corrompeu quatro vezes sob carga (`0 steps`, `finalizing build cache`).
@@ -81,9 +83,9 @@ toda a validação roda localmente, antes do PR.
     entradas versionadas sem chamar o modelo; um passo sem entrada completa
     (`no-entry`, `gap`, `truncated`) ainda roda o agente ao vivo e chama o
     modelo, então passo novo exige regravar e versionar a entrada antes.
-10. `npm run test:tear:short` (required quando a mudança toca `src/components/`
-    ou `src/screens/`) — as corridas Tear verdes (20 rodadas por teste) sobre o
-    build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
+10. `npm run test:tear:short` (required quando a mudança toca `src/components/`,
+    `src/screens/` ou `src/lib/assistant-*.ts`) — as corridas Tear verdes (20
+    rodadas por teste) sobre o build de fixtures; a busca longa (`npm run test:tear`) é sob demanda.
 11. `npm run test:e2e:cli:agent:replay` (required quando a mudança toca a
     `/access` ou o cache do agente) — o replay estrito passa repetindo as
     entradas versionadas (o relatório mostra `Cache  N replayed`, sem `missed`). Se a tela mudou de propósito, regrave com

@@ -17,8 +17,8 @@
     "test:e2e:cli:browsers": "for t in chromium firefox webkit; do sh scripts/e2e-engine.sh seed >/dev/null && e2e run --target $t || exit 1; done",
     "test:e2e:cli:agent": "AIMUI_E2E_AGENT=1 e2e run --target chromium",
     "test:e2e:cli:agent:replay": "AIMUI_E2E_AGENT=1 e2e run --target chromium --strict-cache",
-    "test:tear:short": "TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 tear test src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/data-grid.system.ts --runs 20",
-    "test:tear": "TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 tear test src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/data-grid.system.ts --runs 200 --schedule pct",
+    "test:tear:short": "TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 tear test src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/assistant.tear.tsx src/components/data-grid.system.ts --runs 20 && tear test src/lib/assistant-thread.tear.ts --conditions browser --runs 20",
+    "test:tear": "TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 vite build --mode development --outDir .tmp/tear/spa-dist --emptyOutDir && TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 tear test src/screens/compact-job.tear.tsx src/screens/access.tear.tsx src/screens/my-sessions.tear.tsx src/components/assistant.tear.tsx src/components/data-grid.system.ts --runs 200 --schedule pct && tear test src/lib/assistant-thread.tear.ts --conditions browser --runs 200",
     "test:tear:install": "npx playwright-core@1.62.1 install chromium-headless-shell"
   },
   "dependencies": {
