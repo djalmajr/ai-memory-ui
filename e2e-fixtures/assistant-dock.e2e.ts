@@ -163,6 +163,8 @@ test("assistant-dock: ditar, revisar e enviar; cancelar solta o microfone", asyn
   await expect(browser.locator(PANEL)).toBeVisible();
   expect(await liveTracks(browser)).toBe(0);
 
+  // Logo depois da troca de botões, um clique conta como o segundo de um duplo.
+  await browser.evaluate(() => new Promise((resolve) => setTimeout(resolve, 600)));
   await screen.getByRole("button", "Dictate").click();
   await expect(browser.locator('[data-testid="assistant-voice-clock"]')).toContainText(/0:01/);
   await screen.getByRole("button", "Stop and transcribe").click();
