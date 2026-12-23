@@ -10,7 +10,7 @@
 import { Link } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, onCleanup, onSettled } from "solid-js";
 
-import { Brain, Check, ChevronDown, Copy, Pencil, RotateCw, Trash2, X } from "~/components/icons";
+import { ArrowUpRight, Brain, Check, Copy, Globe, Pencil, RotateCw, Trash2, X } from "~/components/icons";
 import { AssistantComposer, IconAction } from "~/components/assistant-composer";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
@@ -19,7 +19,6 @@ import { useCopyFeedback } from "~/components/copy-button";
 import { ScrollBar } from "~/components/ui/scroll-area";
 import { Bubble, BubbleContent } from "~/components/ui/bubble";
 import { Button } from "~/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "~/components/ui/collapsible";
 import { Message, MessageContent } from "~/components/ui/message";
 import {
   MessageScroller,
@@ -32,6 +31,7 @@ import {
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
+  TraceIcon,
   TraceLine,
   TraceTitle,
 } from "~/components/ui/trace";
@@ -39,7 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip
 import { useIsMobile } from "~/hooks/use-mobile";
 import { ApiError } from "~/lib/api";
 import { assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
-import type { AssistantStep, TurnScope } from "~/lib/assistant-api";
+import type { AssistantCitation, AssistantStep, TurnScope } from "~/lib/assistant-api";
 import {
   PANEL_MIN_WIDTH,
   assistantWidth,
@@ -107,6 +107,50 @@ function StepTrace(props: { step: AssistantStep }) {
           </TraceLine>
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent>{props.step.summary}</TraceCollapsibleContent>
+      </TraceCollapsible>
+    </Trace>
+  );
+}
+
+/**
+ * Fontes da resposta, no padrão "Sources" do Solid UI. Os links abrem a página
+ * no próprio sistema, ao lado do painel, e não em outra aba.
+ */
+function SourcesTrace(props: { citations: AssistantCitation[] }) {
+  return (
+    <Trace>
+      <TraceCollapsible>
+        <TraceCollapsibleTrigger>
+          <TraceLine>
+            <TraceIcon>
+              <Globe />
+            </TraceIcon>
+            <TraceTitle>{sourcesLabel(props.citations.length)}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <Trace>
+            <For each={props.citations}>
+              {(citation) => (
+                <Link
+                  params={{
+                    _splat: citation.path,
+                    project: citation.project,
+                    workspace: citation.workspace,
+                  }}
+                  to="/s/$workspace/$project/pages/$"
+                >
+                  <TraceLine>
+                    <TraceTitle>{citation.title || citation.path}</TraceTitle>
+                    <TraceIcon>
+                      <ArrowUpRight />
+                    </TraceIcon>
+                  </TraceLine>
+                </Link>
+              )}
+            </For>
+          </Trace>
+        </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
   );
@@ -729,36 +773,7 @@ export function AssistantPanel(props: {
                                   </Bubble>
                                 </Show>
                                 <Show when={citationCount() > 0}>
-                                  <Collapsible>
-                                    <CollapsibleTrigger
-                                      class="group/sources flex items-center gap-1 rounded-md py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                                    >
-                                      <span>{sourcesLabel(citationCount())}</span>
-                                      <ChevronDown
-                                        class="transition-transform group-aria-expanded/sources:rotate-180"
-                                        size={14}
-                                      />
-                                    </CollapsibleTrigger>
-                                    <CollapsibleContent>
-                                      <div class="flex flex-col gap-0.5 py-1">
-                                        <For each={citations()}>
-                                          {(citation) => (
-                                            <Link
-                                              class="truncate text-xs text-primary hover:underline"
-                                              params={{
-                                                _splat: citation.path,
-                                                project: citation.project,
-                                                workspace: citation.workspace,
-                                              }}
-                                              to="/s/$workspace/$project/pages/$"
-                                            >
-                                              {citation.title || citation.path}
-                                            </Link>
-                                          )}
-                                        </For>
-                                      </div>
-                                    </CollapsibleContent>
-                                  </Collapsible>
+                                  <SourcesTrace citations={citations()} />
                                 </Show>
                                 <Show when={message().error}>
                                   {(text) => (

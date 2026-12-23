@@ -1350,7 +1350,14 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     expect(trigger.textContent).toContain("3 sources");
     trigger.click();
     await settle();
-    expect(assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')).toHaveLength(3);
+    const links = [...assistant.querySelectorAll('a[data-to="/s/$workspace/$project/pages/$"]')];
+    expect(links.map((link) => link.textContent)).toEqual(["A", "B", "C"]);
+    for (const link of links) {
+      expect(link.closest('[data-slot="trace-collapsible-content"]')).not.toBeNull();
+      expect(link.querySelector('[data-slot="trace-icon"] svg[aria-hidden="true"]')).not.toBeNull();
+      expect(link.getAttribute("target"), "abre no próprio sistema").toBeNull();
+    }
+    expect(trigger.querySelector('[data-slot="trace-line"] > [data-slot="trace-icon"]')).not.toBeNull();
   });
 
   it("anuncia a resposta uma vez, no fim, sem repetir cada pedaço", async () => {
