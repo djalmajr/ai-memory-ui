@@ -35,7 +35,16 @@ import { carryRefusal, isRefusal } from "~/lib/query-state";
  * other one. A copy is always a new object; rows still keep their identity,
  * since the projection pairs them by `id`. Remove it once the fix is released.
  */
-const freshCopy = <T>(data: T): T => structuredClone(data);
+function freshCopy<T>(data: T): T {
+  if (Array.isArray(data)) return data.map(freshCopy) as T;
+  if (typeof data !== "object" || data === null) return data;
+  // A class instance (an `ApiError` kept beside the rows) is what it is: the
+  // projection does not look inside it.
+  if (Object.getPrototypeOf(data) !== Object.prototype) return data;
+  return Object.fromEntries(
+    Object.entries(data).map(([key, value]) => [key, freshCopy(value)]),
+  ) as T;
+}
 
 /** What a kept value changes in the result; `data` is handled apart. */
 const KEPT = { error: null, isError: false, isSuccess: true, status: "success" } as const;

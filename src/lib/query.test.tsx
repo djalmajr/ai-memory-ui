@@ -3,6 +3,7 @@ import { render } from "@solidjs/web";
 import { For, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { ApiError } from "~/lib/api";
 import { useQuery } from "~/lib/query";
 
 interface List {
@@ -57,6 +58,29 @@ describe("useQuery", () => {
       expect(host.textContent, `after going to ${next}`).toBe(`item of ${next}`);
     }
     expect(fetches, "each key is fetched once").toBe(3);
+  });
+
+  it("hands over an error kept in the data as the error it is", async () => {
+    const failure = new ApiError(503, "down");
+    const client = new QueryClient();
+    const host = document.body.appendChild(document.createElement("div"));
+    function Screen() {
+      const query = useQuery(() => ({
+        queryKey: ["failures"],
+        queryFn: async () => ({ failures: [{ id: "1", error: failure }] }),
+      }));
+      return <p>{String(query.data?.failures[0]?.error instanceof ApiError)}</p>;
+    }
+    dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <Screen />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    expect(host.textContent).toBe("true");
   });
 
   it("keeps the row of an item that a refetch brings again", async () => {
