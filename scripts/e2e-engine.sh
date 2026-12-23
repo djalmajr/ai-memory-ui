@@ -16,6 +16,8 @@
 # respondidos pelo serviço determinístico scripts/e2e-engine/stub.py (sem
 # modelo e sem rede), e um segundo engine sem provedor, para a jornada do
 # assistente indisponível. Portas: a do engine, +1 (stub) e +2 (sem provedor).
+# Com AIMUI_E2E_LLM_BASE_URL, AIMUI_E2E_LLM_MODEL e AIMUI_E2E_LLM_API_KEY_FILE,
+# quem responde é esse modelo, para a exploração (scripts/e2e-explore.mjs).
 # `seed`, `down` e `reset` seguem o modo do último `up`. Os dados ficam em
 # $STATE_DIR/bin/data-*; `down -v` apaga só essas pastas.
 #
@@ -119,6 +121,14 @@ serve_local() (
     AI_MEMORY_TRANSCRIPTION_MODEL=stub
     AI_MEMORY_TRANSCRIPTION_API_KEY=stub
     AI_MEMORY_TRANSCRIPTION_LANGUAGE=pt
+    # Exploração com um modelo de verdade no lugar do stub.
+    if [ -n "${AIMUI_E2E_LLM_BASE_URL:-}" ]; then
+      unset AI_MEMORY_LLM_API_KEY
+      AI_MEMORY_LLM_BASE_URL="$AIMUI_E2E_LLM_BASE_URL"
+      AI_MEMORY_LLM_MODEL="$AIMUI_E2E_LLM_MODEL"
+      AI_MEMORY_LLM_API_KEY_FILE="$AIMUI_E2E_LLM_API_KEY_FILE"
+      AI_MEMORY_LLM_INTERACTIVE_MAX_IN_FLIGHT=1
+    fi
   fi
   set +a
   mkdir -p "$AI_MEMORY_DATA_DIR"
