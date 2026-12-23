@@ -32,8 +32,8 @@ import { carryRefusal, isRefusal } from "~/lib/query-state";
  * Solid 2.0.6 keeps the previous value when a projection receives an object it
  * already showed (solidjs/solid#5374). The cache hands out the same object each
  * time, so a filter that went back to its first value kept the rows of the
- * other one. A copy is always a new object; rows still keep their identity,
- * since the projection pairs them by `id`. Remove it once the fix is released.
+ * other one. A copy is always a new object, at every level; rows with an `id`
+ * still keep their identity, since the projection pairs them by it. Remove it once the fix is released.
  */
 function freshCopy<T>(data: T): T {
   if (Array.isArray(data)) return data.map(freshCopy) as T;

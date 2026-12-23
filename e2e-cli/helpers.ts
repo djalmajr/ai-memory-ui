@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { credentials, expect, test } from "e2e";
-import type { App, Locator, Screen } from "e2e";
+import { credentials, expect } from "e2e";
+import type { App, Screen } from "e2e";
 
 // Credenciais semeadas pelo harness (arquivo ignorado, modo 600). Os testes
 // leem usuário/senha só para montar o login e a chave de hook da fixture; os

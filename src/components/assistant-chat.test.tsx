@@ -511,6 +511,25 @@ describe("redo keeps the old answer until the new one has text", () => {
     expect(conversation()).not.toContain("it broke");
   });
 
+  it("names the last failure, not the one before it, when redone twice", async () => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const turn = await redo();
+    turn.push("error", { code: "provider_error", message: "it broke" });
+    turn.push("done");
+    await settle(30);
+    net.route = (url) => {
+      if (url.endsWith("/assistant/turn")) throw new TypeError("the network is down");
+      return undefined;
+    };
+    press("Redo answer");
+    await settle(30);
+    const alert = messages("assistant")[0]!.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toContain("the network is down");
+    expect(alert.textContent).not.toContain("The model could not finish");
+  });
+
   it.each([
     ["stopped", async () => press("Stop")],
     ["ended with nothing", async (turn: (typeof net.turns)[number]) => turn.push("done")],

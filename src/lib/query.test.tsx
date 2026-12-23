@@ -37,7 +37,9 @@ describe("useQuery", () => {
         queryKey: ["list", scope()],
         queryFn: async (): Promise<List> => {
           fetches += 1;
-          return { items: [{ id: `${scope()}1`, name: `item of ${scope()}` }] };
+          // The same id under every key: a copy of the first level only would
+          // still hand out the rows the projection has already written over.
+          return { items: [{ id: "1", name: `item of ${scope()}` }] };
         },
       }));
       return <p>{query.data?.items.map((item) => item.name).join(",")}</p>;

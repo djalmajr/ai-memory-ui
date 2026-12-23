@@ -48,9 +48,10 @@ if [ -z "${AIMUI_E2E_ENGINE_BIN:-}" ] && [ "${1:-}" != up ] && [ -f "$BIN_DIR/en
 fi
 export AIMUI_E2E_ENGINE_BIN="${AIMUI_E2E_ENGINE_BIN:-}"
 
-# Identidade de um processo: o PID pode ser reusado por outro programa.
+# Identidade de um processo: o PID pode ser reusado por outro programa. Idioma e
+# fuso fixos: a data que o `ps` escreve muda com os do terminal.
 identity() {
-  ps -p "$1" -o lstart=,comm= 2>/dev/null || true
+  LC_ALL=C TZ=UTC ps -p "$1" -o lstart=,comm= 2>/dev/null || true
 }
 
 # start_local <nome> <comando...>: sobe em segundo plano e grava PID e identidade.
@@ -81,6 +82,8 @@ stop_local() {
         echo "e2e-engine: $name ($pid) não parou" >&2
         exit 1
       fi
+    elif [ -n "$(identity "$pid")" ]; then
+      echo "e2e-engine: o PID $pid de $name agora é de outro processo; não encerrado" >&2
     fi
     rm -f "$file"
   done
