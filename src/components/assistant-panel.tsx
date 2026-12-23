@@ -438,10 +438,13 @@ function MessageActions(props: {
           onSelect={props.onVersion}
         />
       </Show>
-      <Show when={!props.editing}>
+      {/* Ao editar, os ícones guardam o lugar: sem eles, o seletor deslizaria para
+          baixo do ponteiro e o segundo clique no lápis trocaria a versão. */}
+      <Show when={!props.editing || props.versions > 1}>
         <div
           class={cn(
             "flex items-center gap-0.5",
+            props.editing && "invisible",
             !props.latest &&
               "opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100",
           )}

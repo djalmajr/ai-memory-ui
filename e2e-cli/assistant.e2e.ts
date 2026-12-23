@@ -70,6 +70,7 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
 
       const steps = chat.answer.getByTestId("assistant-steps");
       await expect(steps).toContainText("Leitura de página");
+      await expect(steps).toBeVisible();
       await expect(chat.button("Parar")).toBeVisible();
       await expect(chat.field).toBeDisabled();
 
@@ -359,6 +360,17 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     expect(sent).not.toContain(next);
     await expect(chat.button("Versão anterior")).toBeVisible();
     expect(await pencilRight()).toBe(alone);
+    // Ao editar, o seletor não desliza para baixo do ponteiro que clicou no lápis.
+    const nextRight = () =>
+      browser.evaluate(() =>
+        Math.round(document.querySelector('[data-version-step="next"]')!.getBoundingClientRect().right),
+      );
+    const reading = await nextRight();
+    await chat.questions.first().getByRole("button", "Editar pergunta").tap();
+    await expect(chat.editor).toBeFocused();
+    expect(await nextRight()).toBe(reading);
+    await chat.editor.press("Escape");
+    await expect(chat.questions.first().getByRole("button", "Editar pergunta")).toBeFocused();
 
     await chat.button("Versão anterior").tap();
     await expect(chat.questions).toHaveCount(2);
