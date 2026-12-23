@@ -314,6 +314,15 @@ describe("Visão geral · Requer atenção: falha de um projeto não derruba o q
     expect(attentionSection().hidden).toBe(false);
   });
 
+  it("o número da aba não conta projeto cuja consulta falhou", async () => {
+    switchLocale("pt-BR");
+    h.writes.set("default/alpha", { pending: [{ id: "1" }] });
+    h.writes.set("default/beta", { error: new ApiError(500, "internal error") });
+    await mount();
+    expect(attentionRows(attentionSection())).toHaveLength(2);
+    expect(tabNamed("Requer atenção").textContent).toBe("Requer atenção1");
+  });
+
   it("ordena a coluna pelo número e busca pelo projeto", async () => {
     switchLocale("pt-BR");
     const queue = (size: number) => ({
