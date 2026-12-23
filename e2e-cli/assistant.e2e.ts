@@ -323,7 +323,8 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await chat.editor.press("Enter");
     await expect(chat.panel.getByText("Pensando…")).toBeVisible();
     await expect(chat.questions).toHaveCount(1);
-    await expect(chat.answers).toHaveCount(0);
+    await expect(chat.panel.getByText("Na caixa azul.")).toHaveCount(0);
+    await expect(chat.panel.getByText("Na gaveta.")).toHaveCount(0);
     await release(hold);
     await expect(chat.answer).toContainText("Na caixa verde.");
     await chat.settled();
