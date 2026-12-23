@@ -22,6 +22,7 @@ import { exclusive } from "~/lib/exclusive";
 import { t } from "~/lib/i18n";
 import { runOperation, type OperationResult } from "~/lib/operation-actions";
 import {
+  confirmSession,
   useAssistantThread,
   type OperationThreadProposal,
   type ProposalFailure,
@@ -376,16 +377,23 @@ export function AssistantOperation(props: AssistantOperationProps) {
     const controller = new AbortController();
     activeController = controller;
     setPreviewFailure(null);
+    const before = { error: failure(), status: status() };
     if (mode === "preview") {
       setPreviewing(true);
       setPreviewResult(null);
       focusCard();
     } else {
       changeStatus("running");
-      changeResult(null);
       focusCard();
     }
     try {
+      // A prévia também roda no servidor, com a sessão de quem estiver nela.
+      if (!(await confirmSession())) {
+        if (mode === "execute") changeStatus(before.status, before.error);
+        return;
+      }
+      if (disposed) return;
+      if (mode === "execute") changeResult(null);
       const outcome = await runOperation(props.proposal, mode === "preview", controller.signal);
       if (disposed) return;
       if (mode === "preview") {
@@ -395,7 +403,10 @@ export function AssistantOperation(props: AssistantOperationProps) {
         changeResult(outcome);
         changeStatus("done");
         const target = props.proposal.target;
-        refresh("workspace" in target ? (target as RefreshTarget) : undefined);
+        refresh({
+          operation: props.proposal.operation,
+          target: "workspace" in target ? (target as RefreshTarget) : undefined,
+        });
       }
     } catch (caught) {
       if (disposed) return;

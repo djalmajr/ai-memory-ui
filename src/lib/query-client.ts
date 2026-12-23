@@ -5,6 +5,7 @@ import {
 } from "@tanstack/solid-query";
 
 import { onIdentityChange } from "~/lib/auth";
+import { dropHeldRows } from "~/lib/query-state";
 
 class IdentityQueryCache extends QueryCache {
   private silent = false;
@@ -39,6 +40,7 @@ export const queryClient = new QueryClient({
 });
 
 const unregisterIdentityHook = onIdentityChange((next) => {
+  dropHeldRows();
   if (next === null) {
     queryCache.clearSilently();
   } else {

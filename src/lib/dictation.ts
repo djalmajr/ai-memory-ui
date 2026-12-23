@@ -7,7 +7,7 @@ import { createSignal, onCleanup } from "solid-js";
 
 import { ApiError } from "~/lib/api";
 import { transcribeAudio, type TranscriptionStatus } from "~/lib/assistant-api";
-import { confirmSession } from "~/lib/assistant-thread";
+import { checkSession } from "~/lib/assistant-thread";
 import { authMe, identityKey } from "~/lib/auth";
 
 /** `requesting`: o navegador ainda pergunta pela permissão. */
@@ -184,10 +184,11 @@ export function createDictation(options: {
     );
     try {
       // Outra aba pode ter trocado a pessoa do cookie: a gravação só sobe para
-      // quem a fez. `confirmSession` já reflete a troca no app.
-      const same = await confirmSession(owner, () => id === attempt);
+      // quem a fez. `checkSession` já reflete a troca no app.
+      const session = await checkSession(() => id === attempt);
       if (id !== attempt) return;
-      if (!same) return end();
+      if (session.state === "failed") return fail(timedOut ? "timeout" : "failed");
+      if (session.state !== "confirmed" || session.owner !== owner) return end();
       const text = (await transcribeAudio(recording, controller.signal)).trim();
       if (id !== attempt) return;
       if (text === "") return fail("empty");
@@ -197,7 +198,7 @@ export function createDictation(options: {
     } catch (caught) {
       if (id !== attempt) return;
       if (caught instanceof ApiError && caught.status === 401) {
-        await confirmSession(owner, () => id === attempt).catch(() => false);
+        await checkSession(() => id === attempt);
         if (id !== attempt) return;
       }
       fail(timedOut ? "timeout" : serviceError(caught));

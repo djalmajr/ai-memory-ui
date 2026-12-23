@@ -1,10 +1,11 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, ask, bob, button, card, composer, draft, go, host, key, net, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha } from "~/components/assistant-app.testkit";
+import { A, B, ask, bob, button, card, composer, draft, go, host, json, key, net, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha } from "~/components/assistant-app.testkit";
 import { voiceClock } from "~/components/assistant-composer";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
 import { applyServerIdentity, signOut } from "~/lib/auth";
+import { useAssistantThread } from "~/lib/assistant-thread";
 import { voiceLevel } from "~/lib/dictation";
 import { switchLocale } from "~/lib/i18n";
 
@@ -284,12 +285,59 @@ describe("[C3] actions under a message", () => {
     await settle();
     button("Confirm", card())!.click();
     await settle();
-    expect(card().dataset.status).toBe("done");
+    expect(card().dataset.status, "its own check is still running").toBe("running");
     release();
-    await settle();
+    await settle(30);
     expect(net.turns).toHaveLength(1);
     expect(card().dataset.status).toBe("done");
     expect(composer().disabled).toBe(false);
+  });
+
+  it.each(["page", "operation"] as const)(
+    "%s: a card whose session check is still running counts as running",
+    async (kind) => {
+      await start(A);
+      await open();
+      const turn = await ask("write");
+      turn.push(
+        "proposal",
+        kind === "page"
+          ? writeInAlpha
+          : { action: "operation", body: { message: "save" }, id: "op", operation: "commit", preview: false, summary: "save", target: {} },
+      );
+      turn.push("done");
+      await settle();
+      const redo = action("Redo answer")!;
+      let release!: () => void;
+      net.authGate = new Promise((resolve) => (release = resolve));
+      button(kind === "page" ? "Confirm" : "Execute", card())!.click();
+      // No mesmo tick, com o botão ainda na tela, e depois sem ele.
+      redo.click();
+      expect(useAssistantThread().redo()).toBe(false);
+      await settle();
+      expect(card().dataset.status).toBe("running");
+      expect(action("Redo answer")).toBeNull();
+      release();
+      await settle(30);
+      expect(card().dataset.status).toBe("done");
+      expect(net.turns, "nothing was asked again").toHaveLength(1);
+      expect(net.calls.filter((call) => /\/admin\/commit$|\/management\/v1\/pages\//.test(call.url))).toHaveLength(1);
+      expect(action("Redo answer")).toBeNull();
+    },
+  );
+
+  it("a card whose check failed never ran: redo comes back", async () => {
+    await start(A);
+    await open();
+    const turn = await ask("write");
+    turn.push("proposal", writeInAlpha);
+    turn.push("done");
+    await settle();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, 500) : undefined);
+    button("Confirm", card())!.click();
+    await settle();
+    expect(card().dataset.status).toBe("pending");
+    expect(action("Redo answer")).not.toBeNull();
   });
 
   it("a session check that fails keeps the old answer", async () => {
@@ -562,6 +610,43 @@ describe("[C7] recording lifecycle", () => {
     expect(panel()).toBeNull();
   });
 
+  it.each([
+    ["is lost", 401],
+    ["cannot be checked", 500],
+  ])("nothing is uploaded when the session %s", async (_name, status) => {
+    await start(A);
+    await open();
+    draft("typed");
+    await record();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, status) : undefined);
+    action("Stop and transcribe")!.click();
+    await settle(30);
+    expect(net.uploads).toHaveLength(0);
+    expect(live()).toBe(0);
+    if (status === 401) {
+      expect(router.latestLocation.pathname).toBe("/login");
+      expect(host.querySelector("#assistant-panel")).toBeNull();
+    } else {
+      // O erro é do ditado; o aviso de pergunta não enviada não cabe aqui.
+      expect(voiceError()).toContain("Could not transcribe");
+      expect(panel()!.textContent).not.toContain("nothing was sent");
+      expect(composer().value).toBe("typed");
+      expect(bar()).toBeNull();
+    }
+  });
+
+  it("a session lost during the upload discards the recording", async () => {
+    await start(A);
+    await open();
+    await record();
+    const upload = await stopRecording();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, 401) : undefined);
+    upload.answer({ error: "unauthorized" }, 401);
+    await settle(30);
+    expect(router.latestLocation.pathname).toBe("/login");
+    expect(host.querySelector("#assistant-panel")).toBeNull();
+  });
+
   it("permission granted after cancelling turns the microphone off at once", async () => {
     let allow!: () => void;
     mic.gate = new Promise((resolve) => (allow = resolve));
@@ -632,16 +717,17 @@ describe("[C7] recording lifecycle", () => {
     expect(bar()).toBeNull();
   });
 
-  it.each([[{ text: "  " }, "Nothing was heard"], [{ words: "x" }, "Could not transcribe"]])(
+  it.each([[{ text: "" }, "Nothing was heard"], [{ text: "  " }, "Nothing was heard"], [{ words: "x" }, "Could not transcribe"]])(
     "an answer without text is not inserted: %o",
     async (body, text) => {
       await start(A);
       await open();
+      draft("typed");
       await record();
       (await stopRecording()).answer(body);
       await settle();
       expect(voiceError()).toContain(text);
-      expect(composer().value).toBe("");
+      expect(composer().value).toBe("typed");
     },
   );
 

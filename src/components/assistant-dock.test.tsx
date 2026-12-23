@@ -1,9 +1,9 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, ask, askedIn, bob, button, card, commit, composer, draft, go, handle, host, key, net, nextScope, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
+import { A, B, ask, askedIn, bob, button, card, commit, composer, draft, go, handle, host, json, key, net, nextScope, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
 import { resizeAssistant } from "~/lib/assistant-panel-state";
-import { useAssistantThread } from "~/lib/assistant-thread";
+import { clearAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { installViewport, setViewport } from "~/lib/assistant-viewport.testkit";
 import { applyServerIdentity, signOut } from "~/lib/auth";
 
@@ -128,6 +128,29 @@ describe("[D3] below 1024px: a modal sheet", () => {
     expect(document.activeElement).toBe(toggle());
   });
 
+  it.each(["metaKey", "ctrlKey", "shiftKey", "altKey"] as const)(
+    "[F5] a click with %s opens the link elsewhere and keeps the sheet open",
+    async (modifier) => {
+      installViewport(390);
+      await start(A);
+      await open();
+      const turn = await ask("where?");
+      turn.push("answer", {
+        citations: [{ path: "notes/old.md", project: "beta", title: "Old", workspace: "default" }],
+        text: "there",
+      });
+      turn.push("done");
+      await settle();
+      button("1 source")!.click();
+      await settle();
+      const link = [...panel()!.querySelectorAll("a")].find((item) => item.textContent === "Old")!;
+      link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, [modifier]: true }));
+      await settle();
+      expect(shown()).toBe(true);
+      expect(router.latestLocation.pathname).toBe(A);
+    },
+  );
+
   it("on desktop, following a link keeps the panel open", async () => {
     await start(A);
     await open();
@@ -227,6 +250,60 @@ describe("[D4] width", () => {
     pointer("pointermove", 800);
     await settle(2);
     expect(value(), "released").toBe(484);
+  });
+
+  // 1024px mostra 483 dos 576 guardados: só uma largura escolhida os troca.
+  describe("[F4] a gesture that changes nothing keeps the stored width", () => {
+    const stored = () => localStorage.getItem("ai-memory-ui.assistant-width");
+    const pointer = (type: string, clientX: number) =>
+      handle()!.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, cancelable: true, clientX }));
+
+    async function narrow(): Promise<void> {
+      installViewport(1024);
+      resizeAssistant(576, { save: true });
+      await start(A);
+      await open();
+      expect(value()).toBe(483);
+    }
+    async function expectKept(): Promise<void> {
+      await settle(2);
+      expect(stored()).toBe("576");
+      setViewport(1440);
+      await settle();
+      expect(value()).toBe(576);
+    }
+
+    it("a click without a drag", async () => {
+      await narrow();
+      pointer("pointerdown", 500);
+      pointer("pointerup", 500);
+      await expectKept();
+    });
+
+    it("a drag past the limit", async () => {
+      await narrow();
+      pointer("pointerdown", 500);
+      pointer("pointermove", 400);
+      pointer("pointerup", 400);
+      await expectKept();
+    });
+
+    it("a key at the limit", async () => {
+      await narrow();
+      key(handle()!, "End");
+      key(handle()!, "ArrowLeft");
+      await expectKept();
+    });
+
+    it("a drag back to the start is a choice", async () => {
+      await narrow();
+      pointer("pointerdown", 500);
+      pointer("pointermove", 540);
+      await settle(2);
+      pointer("pointerup", 500);
+      await settle(2);
+      expect(stored()).toBe("483");
+    });
   });
 
   it("the content keeps 320px beside the sidebar, and the stored width comes back", async () => {
@@ -435,6 +512,19 @@ describe("[D7] the project is fixed when the question is asked", () => {
   });
 });
 
+describe("[F5] two workspaces with a project of the same name", () => {
+  it("a message asked in the other one says so", async () => {
+    await start(A);
+    await open();
+    (await ask("one")).push("done");
+    await settle();
+    expect(askedIn()).toEqual([]);
+    await go("/s/other/alpha");
+    expect(nextScope()).toContain("other");
+    expect(askedIn()).toEqual(["Asked in default/alpha", "Asked in default/alpha"]);
+  });
+});
+
 describe("[D8] state that survives navigation and closing", () => {
   it("keeps the draft and an executing card, and records its result", async () => {
     await start(A);
@@ -528,6 +618,20 @@ describe("[D12] the editor beside the panel", () => {
     }, { timeout: 4000 });
     expect(host.querySelector('[data-testid="page-editor"]')).toBe(editor);
   });
+
+  it("[F2] does not keep the body read by another person", async () => {
+    await start(A);
+    await router.navigate({ search: { mode: "edit" }, to: "/s/default/alpha/pages/notes/old.md" } as never);
+    await vi.waitFor(() => {
+      flush();
+      expect(host.querySelector('[data-testid="page-editor"]')).not.toBeNull();
+    }, { timeout: 5000 });
+    net.me = bob;
+    net.route = (url) => (url.includes("/pages/notes/") ? new Promise(() => undefined) : undefined);
+    applyServerIdentity(bob);
+    await settle(30);
+    expect(host.querySelector('[data-testid="page-editor"]')).toBeNull();
+  });
 });
 
 describe("[D10] identity", () => {
@@ -605,5 +709,472 @@ describe("UI lifecycle: unavailable model and failed answer", () => {
     await settle();
     expect(panel()!.querySelector('[role="alert"]')!.textContent).toContain("the model failed");
     expect(composer().disabled).toBe(false);
+  });
+});
+
+/** Proposta de operação, confirmada no painel. */
+let proposals = 0;
+async function propose(operation: string, body: object, target: object, preview = false): Promise<HTMLElement> {
+  proposals += 1;
+  const id = `op-${proposals}`;
+  const turn = await ask(operation);
+  turn.push("proposal", { action: "operation", body, id, operation, preview, summary: operation, target });
+  turn.push("done");
+  await settle();
+  return panel()!.querySelector<HTMLElement>(`[data-proposal-id="${id}"]`)!;
+}
+const proposeCommit = () => propose("commit", { message: "save" }, {});
+const proposeDecision = (operation: "approve_pending" | "reject_pending", project: string) =>
+  propose(
+    operation,
+    { id: "w1", project, workspace: "default", ...(operation === "reject_pending" ? { reason: "no" } : {}) },
+    { path: "notes/x.md", project, workspace: "default" },
+  );
+const execute = (element: HTMLElement) => button("Execute", element)!.click();
+const screenText = () => host.querySelector(".\\@container\\/app")!.textContent!;
+const notice = () => host.querySelector<HTMLElement>('[data-testid="stale-notice"]');
+
+const PROJECTS = 238;
+const NAMES = Array.from({ length: PROJECTS }, (_, index) => `p${index}`);
+
+/** Servidor com 238 projetos: conta as idas por projeto, as simultâneas e as abortadas. */
+function manyProjects() {
+  const server = {
+    aborted: 0,
+    active: 0,
+    /** Segura a resposta de uma ida por projeto. */
+    hold: undefined as ((project: string) => Promise<void> | undefined) | undefined,
+    peak: 0,
+    pending: { p3: 2, p200: 1 } as Record<string, number>,
+    status: {} as Record<string, number>,
+    fanOut: (kind = "/admin/pending-writes?") => net.calls.filter((call) => call.url.includes(kind)),
+  };
+  const slow = async (url: string, init: RequestInit | undefined, body: (project: string) => unknown) => {
+    const project = new URL(url, "http://x").searchParams.get("project")!;
+    server.active += 1;
+    server.peak = Math.max(server.peak, server.active);
+    try {
+      const value = body(project);
+      const held = server.hold?.(project);
+      if (held) {
+        await Promise.race([
+          held,
+          new Promise((_, reject) =>
+            init?.signal?.addEventListener("abort", () => {
+              server.aborted += 1;
+              reject(new DOMException("aborted", "AbortError"));
+            }),
+          ),
+        ]);
+      }
+      return json(value, server.status[project] ?? 200);
+    } finally {
+      server.active -= 1;
+    }
+  };
+  net.route = (url, init) => {
+    if (url.endsWith("/admin/projects")) {
+      return json({
+        projects: NAMES.map((name) => ({
+          last_updated: null,
+          page_count: 1,
+          project_name: name,
+          workspace_name: "default",
+        })),
+      });
+    }
+    if (url.includes("/admin/pending-writes?")) {
+      return slow(url, init, (project) => Array.from({ length: server.pending[project] ?? 0 }, () => ({})));
+    }
+    if (url.includes("/admin/sessions/by-agent?")) {
+      return slow(url, init, () => ({ by_agent: [{ agent: "codex", sessions: 1 }] }));
+    }
+    if (/\/pending-writes\/w1\/(approve|reject)/.test(url)) {
+      const project = new URL(url, "http://x").searchParams.get("project")!;
+      server.pending[project] = Math.max(0, (server.pending[project] ?? 0) - 1);
+      return json({ status: "approved" });
+    }
+    if (url.endsWith("/admin/status")) {
+      const provider = { dim: null, model: null, provider: null, status: "ok" };
+      return json({
+        counts: { observations: 0, pages_all: 0, pages_latest: 0, sessions: 0 },
+        providers: { embedding: provider, llm: provider },
+      });
+    }
+    if (url.includes("/admin/activity/by-client")) return json({ by_client: [] });
+    if (url.endsWith("/admin/lint")) return json({ findings: [] });
+    if (url.endsWith("/admin/reorg")) return json({ dry_run: false, summary: { sessions_moved: 1 } });
+    return undefined;
+  };
+  return server;
+}
+
+async function loaded(server: ReturnType<typeof manyProjects>, kind?: string): Promise<void> {
+  await vi.waitFor(() => {
+    flush();
+    expect(server.fanOut(kind)).toHaveLength(PROJECTS);
+    expect(server.active).toBe(0);
+  }, { timeout: 10_000 });
+  await settle();
+}
+
+describe("[F1] an action does not repeat the request per project", () => {
+  it("two quick commits on the home screen make none, and the rest is refreshed", async () => {
+    const server = manyProjects();
+    await start("/");
+    await open();
+    await loaded(server);
+    expect(server.peak).toBeLessThanOrEqual(6);
+    const first = await proposeCommit();
+    const second = await proposeCommit();
+    net.calls = [];
+    execute(first);
+    execute(second);
+    await settle(40);
+    expect(first.getAttribute("data-status")).toBe("done");
+    expect(second.getAttribute("data-status")).toBe("done");
+    expect(server.fanOut()).toHaveLength(0);
+    expect(net.calls.filter((call) => call.url.endsWith("/admin/projects"))).toHaveLength(0);
+    expect(net.calls.some((call) => call.url.includes("/admin/checkpoints"))).toBe(true);
+  }, 30_000);
+
+  it("approving and rejecting refetch only the row of that project", async () => {
+    const server = manyProjects();
+    await start("/");
+    await open();
+    await loaded(server);
+    expect(screenText()).toContain("2 pending writes awaiting review");
+    expect(screenText()).toContain("default/p200");
+    const approve = await proposeDecision("approve_pending", "p3");
+    const reject = await proposeDecision("reject_pending", "p200");
+    net.calls = [];
+    execute(approve);
+    execute(reject);
+    await settle(40);
+    expect(server.fanOut().map((call) => new URL(call.url, "http://x").searchParams.get("project")).sort()).toEqual([
+      "p200",
+      "p3",
+    ]);
+    expect(screenText()).toContain("1 pending write awaiting review");
+    expect(screenText()).not.toContain("2 pending writes");
+    expect(screenText()).toContain("default/p3");
+    expect(screenText()).not.toContain("default/p200");
+  }, 30_000);
+
+  it("a load that read the project before the decision does not bring the old count back", async () => {
+    const server = manyProjects();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    // p3 já respondeu "2" quando a decisão sai; o último projeto segura a carga.
+    server.hold = (project) => (project === "p237" ? gate : undefined);
+    await start("/");
+    await open();
+    await vi.waitFor(() => expect(server.fanOut()).toHaveLength(PROJECTS), { timeout: 10_000 });
+    const approve = await proposeDecision("approve_pending", "p3");
+    execute(approve);
+    await settle();
+    expect(approve.getAttribute("data-status")).toBe("done");
+    release();
+    await settle(40);
+    expect(screenText()).toContain("default/p3");
+    expect(screenText()).not.toContain("2 pending writes");
+    expect(server.fanOut()).toHaveLength(PROJECTS + 1);
+  }, 30_000);
+
+  it("a session lost while the row is refetched hides the old counts", async () => {
+    const server = manyProjects();
+    await start("/");
+    await open();
+    await loaded(server);
+    const approve = await proposeDecision("approve_pending", "p3");
+    net.calls = [];
+    const normal = net.route!;
+    net.route = (url, init) =>
+      /\/admin\/(projects|pending-writes\?)/.test(url) ? json({ error: "forbidden" }, 403) : normal(url, init);
+    execute(approve);
+    await vi.waitFor(() => {
+      flush();
+      expect(screenText()).not.toContain("pending writes awaiting review");
+    }, { timeout: 5000 });
+    expect(screenText()).toContain("Could not load");
+    expect(server.fanOut()).toHaveLength(1);
+  }, 30_000);
+
+  it("lint refreshes nothing on the home screen", async () => {
+    const server = manyProjects();
+    await start("/");
+    await open();
+    await loaded(server);
+    const scope = { project: "p3", workspace: "default" };
+    const lint = await propose("lint", { ...scope, dry_run: false, no_llm: true }, scope, true);
+    net.calls = [];
+    execute(lint);
+    await settle(40);
+    expect(lint.getAttribute("data-status")).toBe("done");
+    expect(net.calls.map((call) => call.url).filter((url) => url.includes("/admin/"))).toEqual([
+      expect.stringMatching(/\/admin\/lint$/),
+    ]);
+  }, 30_000);
+
+  it("on /sessions a commit refetches nothing per project; a second reorg cancels the first refresh", async () => {
+    const kind = "/admin/sessions/by-agent?";
+    const server = manyProjects();
+    await start("/sessions");
+    await open();
+    await loaded(server, kind);
+    const commitCard = await proposeCommit();
+    const first = await propose("reorg", { dry_run: false }, {}, true);
+    const second = await propose("reorg", { dry_run: false }, {}, true);
+    net.calls = [];
+    execute(commitCard);
+    await settle(30);
+    expect(server.fanOut(kind)).toHaveLength(0);
+
+    server.peak = 0;
+    const never = new Promise<void>(() => undefined);
+    server.hold = () => never;
+    execute(first);
+    await settle(30);
+    expect(server.fanOut(kind)).toHaveLength(6);
+    server.hold = undefined;
+    execute(second);
+    await vi.waitFor(() => {
+      flush();
+      expect(server.fanOut(kind)).toHaveLength(6 + PROJECTS);
+      expect(server.active).toBe(0);
+    }, { timeout: 10_000 });
+    expect(server.aborted).toBe(6);
+    expect(server.peak).toBe(6);
+  }, 30_000);
+
+  it("a reorg during the first load reads every project again", async () => {
+    const kind = "/admin/sessions/by-agent?";
+    const server = manyProjects();
+    const never = new Promise<void>(() => undefined);
+    server.hold = () => never;
+    await start("/sessions");
+    await open();
+    expect(server.fanOut(kind)).toHaveLength(6);
+    const reorg = await propose("reorg", { dry_run: false }, {}, true);
+    server.hold = undefined;
+    execute(reorg);
+    await vi.waitFor(() => {
+      flush();
+      expect(server.fanOut(kind)).toHaveLength(6 + PROJECTS);
+      expect(screenText()).toContain("codex");
+    }, { timeout: 10_000 });
+    expect(server.aborted).toBe(6);
+  }, 30_000);
+
+  it("leaving the screen stops the requests that were still to come", async () => {
+    const server = manyProjects();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    server.hold = () => gate;
+    await start("/");
+    expect(server.fanOut()).toHaveLength(6);
+    await go("/workspaces");
+    release();
+    await settle(30);
+    expect(server.aborted).toBe(6);
+    expect(server.fanOut()).toHaveLength(6);
+  }, 30_000);
+});
+
+describe("[F2] a refresh that fails", () => {
+  const list = /\/projects\/alpha\/pages$/;
+  const failList = (status: number) => {
+    net.route = (url) => (list.test(url) ? json({ error: "boom" }, status) : undefined);
+  };
+  const listCalls = () => net.calls.filter((call) => list.test(call.url)).length;
+
+  const untilAnswered = (check: () => void) =>
+    vi.waitFor(() => {
+      flush();
+      check();
+    }, { timeout: 8000 });
+
+  it("keeps the rows and offers one retry, which clears the notice", async () => {
+    await start(A);
+    await open();
+    expect(notice()).toBeNull();
+    failList(500);
+    execute(await proposeCommit());
+    await untilAnswered(() => expect(notice()).not.toBeNull());
+    expect(notice()!.textContent).toContain("Could not refresh");
+    expect(screenText()).toContain("notes/old.md");
+    expect(screenText()).not.toContain("Could not load");
+    net.route = undefined;
+    net.pages = ["notes/old.md", "fresh/page.md"];
+    button("Try again", notice()!)!.click();
+    await untilAnswered(() => expect(notice()).toBeNull());
+    expect(screenText()).toContain("fresh");
+  }, 20_000);
+
+  it.each([401, 403])("a %i hides the rows, and a later 500 does not bring them back", async (status) => {
+    await start(A);
+    await open();
+    expect(screenText()).toContain("notes/old.md");
+    failList(status);
+    execute(await proposeCommit());
+    await untilAnswered(() => expect(screenText()).toContain("Could not load"));
+    expect(screenText()).not.toContain("notes/old.md");
+    expect(notice()).toBeNull();
+    failList(500);
+    const before = listCalls();
+    execute(await proposeCommit());
+    await untilAnswered(() => expect(listCalls()).toBe(before + 2));
+    await settle(30);
+    expect(screenText()).not.toContain("notes/old.md");
+    expect(screenText()).toContain("Could not load");
+  }, 20_000);
+
+  it("the card is done when the action ends, not when the slow refresh does", async () => {
+    await start(A);
+    await open();
+    const element = await proposeCommit();
+    const before = listCalls();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    net.route = (url) => (list.test(url) ? gate.then(() => json([])) : undefined);
+    execute(element);
+    await settle(30);
+    expect(listCalls()).toBe(before + 1);
+    expect(element.getAttribute("data-status")).toBe("done");
+    release();
+    await settle();
+  });
+
+  it("a first load that fails shows the error of the screen, not the notice", async () => {
+    failList(500);
+    await start(A);
+    await untilAnswered(() => expect(screenText()).toContain("Could not load"));
+    expect(notice()).toBeNull();
+  }, 20_000);
+
+  it("the rows of one person never wait for the next person's answer", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const agents = (agent: string) => json({ by_agent: [{ agent, sessions: 1 }] });
+    net.route = (url) => {
+      if (url.endsWith("/admin/projects")) {
+        return json({ projects: [{ last_updated: null, page_count: 1, project_name: "alpha", workspace_name: "default" }] });
+      }
+      if (!url.includes("/admin/sessions/by-agent?")) return undefined;
+      return net.me === bob ? gate.then(() => agents("bob-agent")) : agents("root-agent");
+    };
+    await start("/sessions");
+    expect(screenText()).toContain("root-agent");
+    net.me = bob;
+    applyServerIdentity(bob);
+    await settle(30);
+    expect(screenText()).not.toContain("root-agent");
+    release();
+    await untilAnswered(() => expect(screenText()).toContain("bob-agent"));
+  }, 20_000);
+});
+
+describe("[Identity] a card checks the session before it executes", () => {
+  const executed = () => net.calls.filter((call) => /\/admin\/(commit|reorg)$|\/management\/v1\/pages\//.test(call.url));
+  const cards = {
+    operation: { label: "Execute", make: proposeCommit },
+    page: {
+      label: "Confirm",
+      make: async () => {
+        const turn = await ask("create a page");
+        turn.push("proposal", writeInAlpha);
+        turn.push("done");
+        await settle();
+        return card();
+      },
+    },
+    preview: { label: "Preview", make: () => propose("reorg", { dry_run: false }, {}, true) },
+  };
+  const kinds = Object.keys(cards) as Array<keyof typeof cards>;
+
+  it.each(kinds)("%s: another person executes nothing and the conversation is cleared", async (kind) => {
+    await start(A);
+    await open();
+    const element = await cards[kind].make();
+    net.me = bob;
+    button(cards[kind].label, element)!.click();
+    await settle(30);
+    expect(executed()).toEqual([]);
+    expect(useAssistantThread().messages()).toHaveLength(0);
+    expect(useAssistantThread().notice()).toBe("session_changed");
+    expect(panel()).toBeNull();
+  });
+
+  it.each(kinds)("%s: without a session nothing executes", async (kind) => {
+    await start(A);
+    await open();
+    const element = await cards[kind].make();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, 401) : undefined);
+    button(cards[kind].label, element)!.click();
+    await settle(30);
+    expect(executed()).toEqual([]);
+    expect(useAssistantThread().messages()).toHaveLength(0);
+    expect(router.latestLocation.pathname).toBe("/login");
+  });
+
+  it.each(kinds)("%s: a check that fails executes nothing, warns and leaves the card ready", async (kind) => {
+    await start(A);
+    await open();
+    const element = await cards[kind].make();
+    net.route = (url) => (url.endsWith("/auth/me") ? json({}, 500) : undefined);
+    button(cards[kind].label, element)!.click();
+    await settle(30);
+    expect(executed()).toEqual([]);
+    expect(element.getAttribute("data-status")).toBe("pending");
+    expect(panel()!.textContent).toContain("nothing was sent");
+    net.route = undefined;
+    button(cards[kind].label, element)!.click();
+    await settle(30);
+    expect(executed()).toHaveLength(1);
+    expect(panel()!.textContent).not.toContain("nothing was sent");
+  });
+
+  it.each(kinds)("%s: clearing the conversation during the check executes nothing", async (kind) => {
+    await start(A);
+    await open();
+    const element = await cards[kind].make();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    net.route = (url) => (url.endsWith("/auth/me") ? gate.then(() => json(net.me)) : undefined);
+    button(cards[kind].label, element)!.click();
+    await settle();
+    clearAssistant();
+    release();
+    await settle(30);
+    expect(executed()).toEqual([]);
+  });
+
+  it("an answer that ends during the check does not stop the execution", async () => {
+    await start(A);
+    await open();
+    const element = await proposeCommit();
+    const turn = await ask("another question");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    net.route = (url) => (url.endsWith("/auth/me") ? gate.then(() => json(net.me)) : undefined);
+    execute(element);
+    await settle();
+    turn.push("done");
+    await settle();
+    release();
+    await settle(30);
+    expect(executed()).toHaveLength(1);
+    expect(element.getAttribute("data-status")).toBe("done");
+  });
+});
+
+describe("[Tabs] the strip scrolls sideways only", () => {
+  // O jsdom não mede; a rolagem em si é medida no Chrome (relatório da fatia).
+  it("closes the vertical overflow wherever it opens the horizontal one", async () => {
+    await start("/audit");
+    const strip = host.querySelector('[role="tablist"]')!;
+    expect([...strip.classList]).toEqual(
+      expect.arrayContaining(["lg:overflow-x-auto", "lg:overflow-y-hidden"]),
+    );
   });
 });

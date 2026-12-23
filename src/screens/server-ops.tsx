@@ -158,7 +158,7 @@ export function ServerOpsScreen() {
   const [exportWs, setExportWs] = createSignal("");
   const [exportProject, setExportProject] = createSignal("");
   const projects$ = useQuery(() => ({
-    queryFn: adminProjects,
+    queryFn: () => adminProjects(),
     queryKey: ["admin", "projects"],
   }));
   const exportKey = () => (exportProject() ? `${exportWs()}\t${exportProject()}` : "");

@@ -1,6 +1,8 @@
 import { useQuery as useSolidQuery, useQueryClient } from "@tanstack/solid-query";
 import { untrack } from "solid-js";
 
+import { carryRefusal, isRefusal } from "~/lib/query-state";
+
 // `@tanstack/solid-query@6` (Solid 2) projects `result.data` through an async
 // node: reading it before the first result SUSPENDS to the nearest `<Loading>`
 // boundary, and reading it in an error state with no data THROWS. The screens
@@ -12,6 +14,12 @@ import { untrack } from "solid-js";
 // underlying result once the query settled successfully. Refetches keep the
 // held value (status stays "success"), so `isFetching` still shows activity.
 //
+// A refetch that FAILS keeps that value too: the result still reads as
+// `success`, only `isRefetchError` says otherwise, and the `Shell` shows one
+// notice with a retry (`stale-notice.tsx`). A refusal (401/403) or a missing
+// resource (404/410) is an answer, not a failed fetch: the value goes away, and
+// stays away until a fetch succeeds. A failed first load is an error as before.
+//
 // `queryFn` runs from query-core's fetch, outside any tracking scope; every
 // screen reads props/signals inside it (`queryFn: () => list(props.workspace)`).
 // Solid 2 dev flags each such read as STRICT_READ_UNTRACKED. The reads are a
@@ -20,6 +28,9 @@ import { untrack } from "solid-js";
 //
 // Adopt `<Loading>`/`<Errored>` per screen by importing `useQuery` straight
 // from `@tanstack/solid-query` there.
+/** What a kept value changes in the result; `data` is handled apart. */
+const KEPT = { error: null, isError: false, isSuccess: true, status: "success" } as const;
+
 export const useQuery: typeof useSolidQuery = ((
   options: Parameters<typeof useSolidQuery>[0],
   queryClient?: Parameters<typeof useSolidQuery>[1],
@@ -28,12 +39,27 @@ export const useQuery: typeof useSolidQuery = ((
     const resolved = options();
     const { queryFn } = resolved;
     if (typeof queryFn !== "function") return resolved;
-    return { ...resolved, queryFn: (context) => untrack(() => queryFn(context)) };
+    return {
+      ...resolved,
+      queryFn: async (context) => {
+        try {
+          return await untrack(() => queryFn(context));
+        } catch (error) {
+          // `error` is the previous fetch; `fetchFailureReason`, the previous try.
+          const before = context.client.getQueryState(context.queryKey);
+          carryRefusal(error, [before?.error, before?.fetchFailureReason]);
+          throw error;
+        }
+      },
+    };
   }, queryClient);
   return new Proxy(query, {
     get(target, key, receiver) {
-      if (key === "data") return target.status === "success" ? target.data : undefined;
-      return Reflect.get(target, key, receiver);
+      if (key !== "data" && !(key in KEPT)) return Reflect.get(target, key, receiver);
+      const kept =
+        target.status === "error" && target.dataUpdatedAt > 0 && !isRefusal(target.error);
+      if (key === "data") return kept || target.status === "success" ? target.data : undefined;
+      return kept ? KEPT[key as keyof typeof KEPT] : Reflect.get(target, key, receiver);
     },
   });
 }) as typeof useSolidQuery;

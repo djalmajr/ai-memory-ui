@@ -53,9 +53,13 @@ export const net = {
   turns: [] as Array<{ body: { messages: unknown[]; scope: unknown }; push: (event: string, data?: unknown) => void }>,
   writeStatus: 200,
   pageStatus: 200,
+  /** Rotas de um teste; `undefined` cai nas respostas comuns abaixo. */
+  route: undefined as
+    | ((url: string, init?: RequestInit) => Promise<Response> | Response | undefined)
+    | undefined,
 };
 
-function json(value: unknown, status = 200): Response {
+export function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" }, status });
 }
 
@@ -64,6 +68,8 @@ const summary = (path: string) => ({ kind: "note", path, tier: "core", title: pa
 async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   net.calls.push({ body: String(init?.body ?? ""), url });
+  const routed = net.route?.(url, init);
+  if (routed) return routed;
   if (url.endsWith("/auth/me")) {
     await net.authGate;
     return net.me ? json(net.me) : json({ error: "unauthorized" }, 401);
@@ -240,6 +246,7 @@ export function setUpApp(): void {
     turns: [],
     writeStatus: 200,
     pageStatus: 200,
+    route: undefined,
   });
   vi.stubGlobal("fetch", vi.fn(network));
   localStorage.clear();

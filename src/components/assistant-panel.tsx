@@ -75,6 +75,8 @@ function stepLabel(tool: string): string {
         return m.assistant_step_read_page();
       case "briefing":
         return m.assistant_step_briefing();
+      case "recent":
+        return m.assistant_step_recent();
       case "sessions":
         return m.assistant_step_sessions();
       case "propose_write_page":

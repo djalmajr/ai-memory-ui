@@ -38,6 +38,7 @@ import { Button } from "~/components/ui/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
 import { useCopyFeedback } from "~/components/copy-button";
+import { StaleNotice } from "~/components/stale-notice";
 import { PasswordChangeDialog } from "~/components/password-change-dialog";
 import { ParentLink } from "~/components/parent-link";
 import { Modal } from "~/components/modal";
@@ -794,6 +795,7 @@ export function Shell(props: ShellProps) {
             <Show when={crumbItems(props).length > 0}>
               <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
             </Show>
+            <StaleNotice />
             {props.children}
           </div>
         </ScrollArea>

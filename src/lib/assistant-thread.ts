@@ -118,6 +118,9 @@ let turnActive = false;
  * de um turno anterior (stream atrasado após `done`) falham na mesma conferência.
  */
 let generation = 0;
+/** Conta as conversas apagadas. Ao contrário de `generation`, o fim de um turno
+ * não a muda: um cartão pode ser confirmado enquanto outra resposta chega. */
+let conversation = 0;
 
 function endTurn(turn: AbortController | undefined): void {
   const current = turn ?? controller;
@@ -142,6 +145,7 @@ function writeMessages(next: ThreadMessage[]): void {
  * solta a trava, zera espelho+sinal, libera o composer e devolve a propriedade
  * da conversa. */
 function resetConversation(): void {
+  conversation += 1;
   endTurn(controller);
   writeMessages([]);
   setStreaming(false);
@@ -375,43 +379,30 @@ export function redoAssistant(): boolean {
   return true;
 }
 
-/**
- * Confere no servidor se a sessão ainda é de `owner` antes de enviar algo que
- * essa pessoa gravou. Troca ou perda de sessão é refletida no app, que limpa a
- * conversa. `isCurrent` falso: quem pediu já desistiu, nada é aplicado.
- */
-export async function confirmSession(owner: string, isCurrent: () => boolean): Promise<boolean> {
-  ensureIdentityHook();
-  const me = await fetchAuthMe();
-  if (!isCurrent()) return false;
-  if (me !== null && identityKey(me) === owner) return true;
-  applyServerIdentity(me);
-  resetConversation();
-  if (me !== null) setIdentityNotice("session_changed");
-  return false;
-}
+/** `changed`: outra pessoa, sessão perdida ou troca de senha; a conversa já foi
+ * apagada. `abandoned`: quem pediu desistiu; nada foi escrito. */
+export type SessionCheck =
+  | { state: "confirmed"; owner: string }
+  | { state: "abandoned" | "changed" | "failed" };
 
-async function checkIdentityAndSend(
-  text: string,
-  scope: TurnScope | null,
-  gen: number,
-  redo = false,
-): Promise<void> {
+/**
+ * A única conferência de sessão do assistente: pergunta ao servidor se ela ainda
+ * é da pessoa desta conversa. Só `confirmed` deixa algo sair. Uma conferência que
+ * falha (`failed`) não escreve nada: cada chamador avisa do seu jeito.
+ */
+export async function checkSession(isCurrent: () => boolean): Promise<SessionCheck> {
+  ensureIdentityHook();
   // Defesa contra "login em outra aba": esta aba não recebe notificação
   // alguma; descobre a troca no `/auth/me` do envio seguinte.
   let me: Awaited<ReturnType<typeof fetchAuthMe>>;
   try {
     me = await fetchAuthMe();
   } catch {
-    // Limpar/troca de identidade durante a checagem: não escreve nada.
-    if (gen !== generation) return;
-    // Sem confirmar a sessão, não sai nada (fail-closed); o painel avisa.
-    turnActive = false;
-    setStreaming(false);
-    setIdentityNotice("check_failed");
-    return;
+    // Sem confirmar a sessão, não sai nada (fail-closed).
+    return { state: isCurrent() ? "failed" : "abandoned" };
   }
-  if (gen !== generation) return;
+  // Limpar/troca de identidade durante a checagem: não escreve nada.
+  if (!isCurrent()) return { state: "abandoned" };
   if (me === null) {
     // Sem sessão: `authMe` e `tier` refletem o servidor NA HORA (síncrono, sem
     // segundo `/auth/me`), a conversa morre e o envio não sai (o brief não pede
@@ -419,13 +410,13 @@ async function checkIdentityAndSend(
     // trava e o composer.
     applyServerIdentity(null);
     resetConversation();
-    return;
+    return { state: "changed" };
   }
   if (me.must_change_password) {
     applyServerIdentity(me); // tier `must-change-password`: o app vai à troca de senha.
     resetConversation();
     setIdentityNotice("session_changed");
-    return;
+    return { state: "changed" };
   }
   const key = identityKey(me);
   // Troca de identidade: ou a conversa tem dona e é outra, ou o app mostra uma
@@ -444,10 +435,35 @@ async function checkIdentityAndSend(
     applyServerIdentity(me);
     resetConversation();
     setIdentityNotice("session_changed");
+    return { state: "changed" };
+  }
+  setIdentityNotice(null);
+  return { state: "confirmed", owner: key };
+}
+
+/** Antes de executar uma proposta: `false` = não execute nada. */
+export async function confirmSession(): Promise<boolean> {
+  const asked = conversation;
+  const session = await checkSession(() => asked === conversation);
+  if (session.state === "failed") setIdentityNotice("check_failed");
+  return session.state === "confirmed";
+}
+
+async function checkIdentityAndSend(
+  text: string,
+  scope: TurnScope | null,
+  gen: number,
+  redo = false,
+): Promise<void> {
+  const session = await checkSession(() => gen === generation);
+  if (gen !== generation) return;
+  if (session.state !== "confirmed") {
+    if (session.state === "failed") setIdentityNotice("check_failed");
+    turnActive = false;
+    setStreaming(false);
     return;
   }
-  ownerKey = key;
-  setIdentityNotice(null);
+  ownerKey = session.owner;
   // Um cartão da resposta pode ter sido confirmado durante a conferência: aí ela
   // fica, e nada é perguntado de novo.
   if (redo && !canRedo(latestMessages)) {

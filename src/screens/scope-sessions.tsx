@@ -1,4 +1,5 @@
 import { useQuery } from "~/lib/query";
+import { createHeldRows } from "~/lib/query-state";
 import { exclusive } from "~/lib/exclusive";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
@@ -87,22 +88,7 @@ export function ScopeSessionsScreen(props: {
   // do projeto anterior enquanto a nova carga não chega (o painel de
   // observações oferece Purgar/Mover nessas linhas).
   const scopeKey = () => `${props.workspace}/${props.project}`;
-  const [heldSessions, setHeldSessions] = createSignal<
-    { key: string; rows: readonly SessionSummary[] } | undefined
-  >(undefined);
-  // F4 (rodada 2): a chave é lida no `compute` (escopo reativo rastreado);
-  // o `apply` só grava — ler `scopeKey()` no apply disparava
-  // `[STRICT_READ_UNTRACKED]` do Solid 2 dev a cada chegada de dado.
-  createEffect(
-    () => ({ key: scopeKey(), rows: list$.data?.sessions }),
-    (held) => {
-      if (held.rows !== undefined) setHeldSessions(held);
-    },
-  );
-  const heldForScope = () => {
-    const held = heldSessions();
-    return held !== undefined && held.key === scopeKey() ? held.rows : undefined;
-  };
+  const heldForScope = createHeldRows<readonly SessionSummary[]>(scopeKey, list$, () => list$.data?.sessions);
 
   const rows = () => list$.data?.sessions ?? heldForScope() ?? [];
   const page = () => Math.floor(offset() / limit()) + 1;
