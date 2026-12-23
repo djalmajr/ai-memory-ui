@@ -67,7 +67,7 @@ describe("scope-page-edit-delete-restore", { session: "root" }, () => {
       // invalida a lista da Wiki (correção do defeito 3): a navegação
       // pós-apagar recarrega a consulta — sem guard de staleTime.
       await screen.getByRole("button", "Ações").tap();
-      await screen.getByRole("button", "Apagar página").tap();
+      await screen.getByRole("menuitem", "Apagar página").tap();
       // O diálogo só habilita o Apagar com o caminho digitado.
       const deleteDialog = screen.getByRole("dialog");
       await expect(deleteDialog.getByRole("button", "Apagar")).toBeDisabled();
@@ -322,7 +322,7 @@ describe("scope-sessions-purge-move", { session: "root" }, () => {
         ),
       ).toBeVisible();
       await drawer.getByText("Detalhes técnicos").tap();
-      await expect(browser.locator("aside section pre")).toContainText("dry_run");
+      await expect(browser.locator('[role="dialog"] section pre')).toContainText("dry_run");
       await drawer.getByRole("button", "Mover").tap();
       // O painel e o diálogo de confirmação são ambos dialogs: o diálogo
       // (portal) é o último do DOM.
@@ -407,13 +407,20 @@ describe("scope-ops-actions", { session: "root" }, () => {
       const improve = browser.locator('section:has(h2:text-is("Melhoria automática"))');
       // O gatilho do seletor anuncia o rótulo e o valor (correção do defeito
       // 4): o nome acessível completo é “sessão <valor>”.
-      await improve.getByRole("button", /sessão.*Escolha uma sessão/).tap();
+      await improve.getByRole("combobox", /sessão.*Escolha uma sessão/).tap();
       // O rótulo da opção leva o prefixo do id (8 chars) + agente + data.
       await screen.getByRole("option", new RegExp(session.id.slice(0, 8))).tap();
       await expect(
-        improve.getByRole("button", new RegExp(`sessão.*${session.id.slice(0, 8)}`)),
+        improve.getByRole("combobox", new RegExp(`sessão.*${session.id.slice(0, 8)}`)),
       ).toBeVisible();
       await improve.getByRole("button", "Executar").tap();
+      if (seeded.assistant) {
+        // O harness com o binário local tem provedor (o stub): em vez da
+        // recusa, a tela mostra o resumo de uma sessão curta demais para lição.
+        await expect(improve).toContainText("session skipped by preflight filters");
+        await expect(screen.getByRole("alert")).toHaveCount(1);
+        return;
+      }
       await expect(improve.getByRole("alert")).toContainText("O servidor recusou a operação.");
       await improve.getByRole("alert").getByText("Mensagem original do servidor").tap();
       await expect(improve.getByRole("alert")).toContainText(

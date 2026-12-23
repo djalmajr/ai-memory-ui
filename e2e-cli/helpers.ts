@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { credentials, expect } from "e2e";
-import type { App, Screen } from "e2e";
+import { credentials, expect, test } from "e2e";
+import type { App, Locator, Screen } from "e2e";
 
 // Credenciais semeadas pelo harness (arquivo ignorado, modo 600). Os testes
 // leem usuário/senha só para montar o login e a chave de hook da fixture; os
@@ -16,6 +16,10 @@ export interface SeededFile {
   otherSession?: { id: string; cwd: string; prompt: string };
   /** Sessão exclusiva do fixture de handoffs (`scope-handoffs-empty-filter`). */
   handoffSession?: { id: string; cwd: string; prompt: string };
+  /** Projeto restrito que o membro somente leitura (`reader`) lê. */
+  readonlyProject?: string;
+  /** Só com `AIMUI_E2E_ENGINE_BIN`: o stub do modelo e o engine sem provedor. */
+  assistant?: { stubUrl: string; plainUrl: string };
   users: Record<string, { username: string; password: string; apiKey?: string }>;
 }
 
@@ -76,7 +80,7 @@ export function seededCredentials(): SeededFile {
   return JSON.parse(readFileSync(path, "utf8")) as SeededFile;
 }
 
-type CredentialName = "common" | "pwchange" | "firstlogin" | "root";
+type CredentialName = "common" | "pwchange" | "firstlogin" | "root" | "reader";
 
 /** Login manual pela tela (usado onde não há sessão salva utilizável). */
 export async function signIn(
@@ -97,12 +101,12 @@ export async function signIn(
 // Abre o menu do avatar (o botão leva o nome de exibição = usuário semeado).
 export async function openAvatarMenu(screen: Screen, username: RegExp): Promise<void> {
   await screen.getByRole("button", username).tap();
-  await screen.getByRole("button", "Sair").waitFor();
+  await screen.getByRole("menuitem", "Sair").waitFor();
 }
 
 export async function signOutViaAvatar(screen: Screen, username: RegExp): Promise<void> {
   await openAvatarMenu(screen, username);
-  await screen.getByRole("button", "Sair").tap();
+  await screen.getByRole("menuitem", "Sair").tap();
   await expect(screen.getByTestId("login-username")).toBeVisible();
 }
 
@@ -576,4 +580,21 @@ export async function purgeTestProject(api: RootApi, project: string): Promise<v
   } catch (error) {
     if (!/\b404\b/.test(String(error))) throw error;
   }
+}
+
+/**
+ * Depois de voltar ao filtro com que a tela abriu: `wanted` é o que ele mostra e
+ * `previous`, uma linha do outro filtro. Defeito aberto do produto: a grade
+ * continua com as linhas do outro. Só esse estado, visto na tela, conta como
+ * falha esperada; qualquer outra falha reprova o teste.
+ */
+export async function expectAfterFilterReturn(wanted: Locator, previous: Locator): Promise<void> {
+  await expect(wanted.or(previous).first()).toBeVisible();
+  const deadline = Date.now() + 4_000;
+  while (!(await wanted.isVisible()) && Date.now() < deadline) await sleep(100);
+  test.fail(
+    !(await wanted.isVisible()) && (await previous.isVisible()),
+    "defeito do produto: voltar ao filtro com que a tela abriu mantém as linhas do outro filtro",
+  );
+  await expect(wanted).toBeVisible({ timeout: 1_000 });
 }

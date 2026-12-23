@@ -1,7 +1,7 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-import { seededCredentials } from "./helpers.js";
+import { expectAfterFilterReturn, seededCredentials } from "./helpers.js";
 
 describe("my-sessions-filter-and-delete", { session: "common" }, () => {
   test("my-sessions-filter-and-delete: project filter lists the seeded sessions and observations open", async ({
@@ -50,26 +50,53 @@ describe("my-sessions-filter-and-delete", { session: "common" }, () => {
       screen.getByRole("row").filter({ hasText: other.cwd }),
     ).toBeVisible();
 
-    // Critério do fluxo: no projeto semeado, só as sessões dele aparecem.
-    await screen.getByRole("button", /Projeto/).tap();
-    await screen
-      .getByRole("option", `${seeded.workspace} / ${seeded.project}`)
-      .tap();
     await expect(
       screen.getByRole("row").filter({ hasText: seeded.sessions?.[0]?.cwd ?? "" }),
-    ).toBeVisible();
-    await expect(
-      screen.getByRole("row").filter({ hasText: other.cwd }),
     ).toHaveCount(0);
+  });
+
+  test("my-sessions-filter-and-delete: going back to the project the screen opened with brings its sessions back", async ({
+    app,
+    screen,
+  }) => {
+    const seeded = seededCredentials();
+    const trigger = screen.getByRole("button", /Projeto/);
+    const rows = screen.getByRole("row").filter({ hasText: "/tmp/" });
+    const empty = screen.getByText("Nenhuma sessão neste escopo.");
+    const choose = async (label: string) => {
+      await trigger.tap();
+      await screen.getByRole("option", label).tap();
+    };
+    await app.open("/my-sessions");
+    // O projeto inicial é o primeiro da lista, que não é contrato e pode estar
+    // vazio: lê da tela qual é e o que mostra.
+    await expect(rows.or(empty).first()).toBeVisible();
+    const opened = /[\w-]+ \/ [\w-]+/.exec((await trigger.textContent()) ?? "")?.[0] ?? "";
+    expect(opened).not.toBe("");
+    const cwd = (await empty.isVisible())
+      ? undefined
+      : /\/tmp\/[\w-]+/.exec((await rows.first().textContent()) ?? "")?.[0];
+    const other = `${seeded.workspace} / ${seeded.otherProject}`;
+    const [away, awayCwd] =
+      opened === other
+        ? [`${seeded.workspace} / ${seeded.project}`, seeded.handoffSession?.cwd ?? ""]
+        : [other, seeded.otherSession?.cwd ?? ""];
+
+    await choose(away);
+    const awayRow = rows.filter({ hasText: awayCwd }).first();
+    await expect(awayRow).toBeVisible();
+    await choose(opened);
+    await expectAfterFilterReturn(cwd ? rows.filter({ hasText: cwd }).first() : empty, awayRow);
   });
 
   // F7: com o painel de observações aberto, a sessão que sai da grade pelo
   // filtro fecha o painel em vez de ficar órfão sobre o estado vazio. A busca
-  // da grade é alcançada por `fill` (o overlay do painel não bloqueia
-  // foco/entrada em programas — só o ponteiro, que fecharia o painel).
+  // da grade é alcançada por script: com o painel modal aberto, o resto da tela
+  // fica inerte para a pessoa.
   test("my-sessions-filter-and-delete: observations panel closes when its session leaves the grid", async ({
     app,
     screen,
+    browser,
   }) => {
     const seeded = seededCredentials();
     const [first] = seeded.sessions ?? [];
@@ -87,12 +114,17 @@ describe("my-sessions-filter-and-delete", { session: "common" }, () => {
     await firstRow.getByRole("button", "Ver observações").tap();
 
     // Controle: o painel (dialog modal) está aberto sobre a grade.
-    const panel = screen.getByRole("dialog");
+    const panel = screen.getByRole("dialog", "Observações");
     await expect(panel).toBeVisible();
 
     // Busca que não casa nenhuma sessão: a sessão observada sai do conjunto
     // visível da grade e o painel fecha (F7).
-    await screen.getByPlaceholder("Buscar…").fill("zzz-nao-existe");
+    await browser.evaluate(() => {
+      const search = document.querySelector<HTMLInputElement>('input[placeholder="Buscar…"]')!;
+      search.value = "zzz-nao-existe";
+      search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return null;
+    });
     await expect(panel).toHaveCount(0);
   });
 

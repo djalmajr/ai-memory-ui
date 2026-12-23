@@ -31,6 +31,14 @@ toda a validação roda localmente, antes do PR.
   `index.html` são mais novos que o dist. Reset total da árvore:
   `npm run e2e:engine -- down -v` (ou `reset`) — derruba o container e
   remove o volume do projeto desta árvore; `down` sem `-v` só derruba.
+- As jornadas do assistente (`assistant-*`) exigem o binário local:
+  `AIMUI_E2E_ENGINE_BIN=<caminho do ai-memory> npm run e2e:engine -- up` e
+  depois `seed`. O `up` sobe o engine com o assistente e o ditado ligados, um
+  stub determinístico do modelo e da transcrição (`scripts/e2e-engine/stub.py`)
+  e um segundo engine sem provedor, nas portas `AIMUI_E2E_PORT`, +1 e +2. Sem
+  modelo e sem rede. `seed`, `down` e `reset` seguem o modo do último `up`.
+  A imagem publicada não tem o assistente atual: no container essas jornadas
+  aparecem como puladas, com o motivo, e a camada e2e delas é NOT RUN.
 - Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`), rode
   `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as
   senhas do seed nos textos de `.e2e/`/`test-results/`, remove capturas de
@@ -67,6 +75,8 @@ toda a validação roda localmente, antes do PR.
 5. `npm run test:e2e:cli` (required) — suíte determinística da CLI e2e verde
    contra o engine real do harness, após `up` + `seed` frescos, rodada
    localmente antes do PR.
+   Mudança no assistente exige a rodada com `AIMUI_E2E_ENGINE_BIN`; jornada
+   `assistant-*` pulada não conta como verde.
 6. `npm run test:e2e:fixtures` (required) — suíte da CLI e2e em modo fixtures
    (`e2e-fixtures/`) verde, sem engine; roda as duas configs —
    `e2e.fixtures.config.ts` (porta 5201, `localhost`, `VITE_FIXTURES=1`) e
@@ -104,6 +114,11 @@ arquivo ignorado do seed e não são impressas.
 - BLOCKED: pré-condição faltando (item nomeia qual).
 
 ## What this does not prove
+
+As jornadas do assistente usam um modelo roteirizado: provam a tela, o engine e
+os dados gravados, não a qualidade da resposta, a escolha das ferramentas nem as
+citações de um modelo real. O microfone é um oscilador, então a permissão do
+navegador e a transcrição de fala também ficam de fora.
 
 Exploração com modelo (`e2e explore`) e corridas longas de mutação não são
 gate: ficam fora desta fatia e rodam sob demanda. O engine local de

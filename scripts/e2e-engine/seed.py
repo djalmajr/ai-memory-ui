@@ -13,6 +13,8 @@ anteriores da usuária comum (`cwd` `/tmp/e2e-sess-*`,
 `/tmp/e2e-scope-sess-*` e `/tmp/e2e-handoff-sess-*`, via
 `/management/v1/sessions` + purge) e revoga as chaves de hook antigas,
 então cada suíte pode partir de um seed fresco sem acumular sessões.
+Com `AIMUI_E2E_ENGINE_BIN` (binário local) usa a CLI desse binário e cria também
+o membro somente leitura e a conta comum do engine sem provedor.
 Nenhuma credencial é impressa; só contagens e nomes de usuário.
 """
 
@@ -36,6 +38,8 @@ COMPOSE_FILE = os.path.join(ROOT_DIR, "scripts/e2e-engine/compose.yml")
 WORKSPACE = "e2e-ws"
 PROJECT = "e2e-proj"
 OTHER_PROJECT = "e2e-other"
+READONLY_PROJECT = "e2e-readonly"
+READER = "e2e-reader"
 
 
 def compose_project() -> str:
@@ -61,11 +65,24 @@ def load_root_token() -> str:
 ROOT_TOKEN = load_root_token()
 
 
-def docker_cli(args, stdin_text=None):
-    """Roda a CLI dentro do container do engine, contra o próprio engine."""
+# Binário local do engine (AIMUI_E2E_ENGINE_BIN); vazio = container Docker.
+ENGINE_BIN = os.environ.get("AIMUI_E2E_ENGINE_BIN", "")
+
+
+def engine_cli(args, stdin_text=None, base=BASE):
+    """Roda a CLI do engine contra o próprio engine: a do container, ou a do
+    binário local quando AIMUI_E2E_ENGINE_BIN está definido."""
     env = dict(os.environ)
-    env["AI_MEMORY_SERVER_URL"] = "http://127.0.0.1:49374"
     env["AI_MEMORY_AUTH_TOKEN"] = ROOT_TOKEN
+    if ENGINE_BIN:
+        env["AI_MEMORY_SERVER_URL"] = base
+        env["AI_MEMORY_DATA_DIR"] = os.path.join(STATE_DIR, "cli")
+        # cwd fora da árvore do projeto: o `.ai-memory.toml` dela aponta outro escopo.
+        return subprocess.run(
+            [ENGINE_BIN, *args], input=stdin_text, capture_output=True, text=True,
+            env=env, timeout=120, cwd=STATE_DIR,
+        )
+    env["AI_MEMORY_SERVER_URL"] = "http://127.0.0.1:49374"
     cmd = [
         "docker", "compose", "-p", compose_project(), "-f", COMPOSE_FILE,
         "exec", "-T", "engine", "ai-memory", *args,
@@ -87,21 +104,23 @@ def extract_temp_password(stdout: str) -> str:
     return pw
 
 
-def ensure_user(username: str, role: str) -> str:
+def ensure_user(username: str, role: str, base: str = BASE) -> str:
     """Cria o usuário (ou reseta a senha temporária se já existir)."""
-    created = docker_cli(
-        ["user", "add-human", "--username", username, "--role", role, "--json"]
+    created = engine_cli(
+        ["user", "add-human", "--username", username, "--role", role, "--json"],
+        base=base,
     )
     if created.returncode == 0:
         return extract_temp_password(created.stdout)
-    reset = docker_cli(
-        ["user", "reset-password", username, "--yes", "--json"]
+    reset = engine_cli(
+        ["user", "reset-password", username, "--yes", "--json"],
+        base=base,
     )
     if reset.returncode == 0:
         return extract_temp_password(reset.stdout)
     # Último recurso: mesmo endpoint que a CLI usa, com o bearer de root.
     req = urllib.request.Request(
-        f"{BASE}/admin/human-users",
+        f"{base}/admin/human-users",
         data=json.dumps({"username": username, "role": role}).encode(),
         headers={
             "Content-Type": "application/json",
@@ -120,7 +139,8 @@ def ensure_user(username: str, role: str) -> str:
 
 
 class Session:
-    def __init__(self):
+    def __init__(self, base=BASE):
+        self.base = base
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(self.jar)
@@ -135,7 +155,7 @@ class Session:
         if extra_headers:
             headers.update(extra_headers)
         req = urllib.request.Request(
-            f"{BASE}{path}",
+            f"{self.base}{path}",
             data=json.dumps(body).encode() if body is not None else None,
             headers=headers,
             method=method,
@@ -151,8 +171,8 @@ class Session:
         return None
 
 
-def login(username: str, password: str) -> Session:
-    s = Session()
+def login(username: str, password: str, base: str = BASE) -> Session:
+    s = Session(base)
     s.request("POST", "/auth/login", {"username": username, "password": password})
     return s
 
@@ -373,7 +393,7 @@ def wait_seeded_handoff(run_id: str, timeout: float = 60.0, interval: float = 2.
 def write_page(workspace: str, project: str, path: str, body: str) -> None:
     """Escreve (ou sobrescreve) uma página via CLI do container; cai para o
     POST /admin/write-page com o bearer de root. Idempotente."""
-    written = docker_cli(
+    written = engine_cli(
         [
             "write-page", "--workspace", workspace, "--project", project,
             "--path", path, "--body", "-",
@@ -403,6 +423,40 @@ def write_page(workspace: str, project: str, path: str, body: str) -> None:
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         resp.read()
+
+
+def seed_reader() -> str:
+    """Membro somente leitura: `e2e-reader` lê o projeto restrito
+    READONLY_PROJECT e não escreve nele (`project access` + `user grant` da CLI
+    do engine)."""
+    write_page(
+        WORKSPACE,
+        READONLY_PROJECT,
+        "decisions/limite-de-desconto.md",
+        "# Limite de desconto\n\nO desconto máximo sem aprovação é de 7%.\n",
+    )
+    temp = ensure_user(READER, "user")
+    final = new_password()
+    change_password(login(READER, temp), temp, final)
+    scope = ["--workspace", WORKSPACE, "--project", READONLY_PROJECT]
+    for args in (
+        ["project", "access", *scope, "--mode", "restricted"],
+        ["user", "grant", *scope, "--user", READER, "--level", "read"],
+    ):
+        done = engine_cli(args)
+        if done.returncode != 0:
+            raise SystemExit(f"seed: `{' '.join(args[:2])}` falhou: {done.stderr[-300:]}")
+    return final
+
+
+def seed_plain(common_password: str) -> str:
+    """A usuária comum, com a mesma senha, no engine sem provedor de modelo."""
+    base = f"http://127.0.0.1:{os.environ['AIMUI_E2E_PLAIN_PORT']}"
+    # Com contas e sem root, o engine se recusa a subir de novo.
+    ensure_user("e2e-root", "root", base)
+    temp = ensure_user("e2e-common", "user", base)
+    change_password(login("e2e-common", temp, base), temp, common_password)
+    return f"{base}/web"
 
 
 def main() -> None:
@@ -498,7 +552,7 @@ def main() -> None:
         "# Página semeada do E2E\n\n"
         "Página criada pelo seed da suíte determinística.\n"
     )
-    written = docker_cli(
+    written = engine_cli(
         [
             "write-page", "--workspace", WORKSPACE, "--project", PROJECT,
             "--path", "notes/e2e-seed.md", "--body", "-",
@@ -546,6 +600,17 @@ def main() -> None:
         f"Página de ligação do seed: [[{OTHER_PROJECT}:notes/e2e-link-target.md]].\n",
     )
     print("seed: páginas de ligação entre projetos prontas (grafo)")
+
+    # Só com o binário local: a imagem publicada não tem o assistente atual nem
+    # as concessões por projeto, e o seed do container fica como era.
+    if ENGINE_BIN:
+        creds["readonlyProject"] = READONLY_PROJECT
+        creds["users"]["reader"] = {"username": READER, "password": seed_reader()}
+        creds["assistant"] = {
+            "stubUrl": f"http://127.0.0.1:{os.environ['AIMUI_E2E_STUB_PORT']}",
+            "plainUrl": seed_plain(finals["common"]),
+        }
+        print("seed: membro somente leitura e engine sem provedor prontos")
 
     out = os.path.join(STATE_DIR, "credentials.json")
     os.makedirs(STATE_DIR, exist_ok=True)

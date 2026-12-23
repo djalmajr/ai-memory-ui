@@ -166,5 +166,7 @@ export default {
     pwchange: userCredentials("pwchange"),
     firstlogin: userCredentials("firstlogin"),
     root: userCredentials("root"),
+    // Membro somente leitura: só no harness com o binário local (o assistente).
+    ...(seeded().users.reader ? { reader: userCredentials("reader") } : {}),
   },
 } satisfies E2EConfig;
