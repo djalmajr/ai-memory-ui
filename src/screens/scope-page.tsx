@@ -578,7 +578,7 @@ function RestoreDialog(props: {
       title={t(() => m.page_restore_title())}
       titleId="page-restore-title"
       titleClass="pr-8 leading-7"
-      class="max-h-[85vh] w-full max-w-[calc(100%-2rem)] overflow-hidden sm:max-w-5xl"
+      class="max-h-[85vh] w-full max-w-[calc(100%-2rem)] overflow-y-auto sm:max-w-5xl"
       onClose={props.onClose}
     >
       <Button
@@ -613,7 +613,7 @@ function RestoreDialog(props: {
             // resumo longo alarga a tabela e abre scroll horizontal no diálogo.
             tableClass="table-fixed"
             items={checkpoints$.data ?? []}
-            scrollClass="max-h-[calc(85vh-16rem)]"
+            shrink
             columns={[
               {
                 id: "commit",

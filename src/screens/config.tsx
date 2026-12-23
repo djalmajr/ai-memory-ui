@@ -146,6 +146,7 @@ export function ConfigBody(props: {
     // controlado; sem a prop (uso direto) segue não controlado como antes.
     // `general` não aparece na URL: sem `?tab=`, a aba controlada é ela.
     <Tabs
+      class="flex-auto"
       defaultValue="general"
       onValueChange={(value) => value && props.onTabChange?.(value)}
       value={props.tab ?? (props.onTabChange ? "general" : undefined)}

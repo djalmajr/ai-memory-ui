@@ -280,7 +280,7 @@ export function WorkspaceDetailScreen(props: {
       heading={<span>{props.workspace}</span>}
       level="server"
     >
-      <Tabs onValueChange={(value) => value && changeTab(value)} value={effectiveTab()}>
+      <Tabs class="flex-auto" onValueChange={(value) => value && changeTab(value)} value={effectiveTab()}>
       <TabsList>
         <TabsTrigger value="projects">{t(() => m.home_projects())}</TabsTrigger>
         <TabsTrigger value="overview">{t(() => m.ws_metrics())}</TabsTrigger>

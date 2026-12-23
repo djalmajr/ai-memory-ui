@@ -348,7 +348,7 @@ export function UsersBody(props: {
   });
 
   return (
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-auto flex-col gap-4">
       <Show when={rowError()}>
         {(message) => (
           <p class="text-xs text-destructive" role="alert">

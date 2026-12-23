@@ -1,6 +1,6 @@
 import { render } from "@solidjs/web";
 import { createSignal } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DataGrid } from "~/components/data-grid";
 
@@ -87,7 +87,7 @@ const columns = [
   },
 ];
 
-function mountGrid(props: { busy?: boolean; persistKey?: string; scrollClass?: string } = {}) {
+function mountGrid(props: { busy?: boolean; persistKey?: string } = {}) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const dispose = render(
@@ -98,7 +98,6 @@ function mountGrid(props: { busy?: boolean; persistKey?: string; scrollClass?: s
         empty="EMPTY"
         items={items}
         persistKey={props.persistKey}
-        scrollClass={props.scrollClass}
       />
     ),
     host,
@@ -322,13 +321,125 @@ describe("DataGrid: a visão persiste sob persistKey (sessionStorage)", () => {
   });
 });
 
-describe("DataGrid: scrollClass alcanza o viewport", () => {
-  it("a classe de altura chega ao elemento que rola", async () => {
-    const { dispose, host } = mountGrid({ scrollClass: "max-h-40" });
+describe("DataGrid: altura das linhas", () => {
+  // jsdom não faz layout: as alturas vêm daqui (cabeçalho 40, linha 45, barras 32).
+  const ROW = 45;
+  const HEADER = 40;
+  const BAR = 32;
+  let restore: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    restore = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        const rows = this.querySelectorAll("tbody tr").length;
+        if (this.tagName === "TABLE") return HEADER + rows * ROW;
+        if (this.tagName === "THEAD") return HEADER;
+        if (this.tagName === "TR") return ROW;
+        return this.dataset.slot === "data-grid-frame" ? 0 : BAR;
+      },
+    });
+  });
+  afterEach(() => {
+    if (restore) Object.defineProperty(HTMLElement.prototype, "offsetHeight", restore);
+  });
+
+  function mountRows(count: number) {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const rows = Array.from({ length: count }, (_, i) => ({ name: `row-${i}`, score: i }));
+    const dispose = render(
+      () => <DataGrid<Row> columns={columns} empty="EMPTY" items={rows} />,
+      host,
+    );
+    const grid = host.querySelector<HTMLElement>('[data-slot="data-grid"]')!;
+    const height = (name: string) => Number.parseFloat(grid.style.getPropertyValue(name));
+    return { dispose, height };
+  }
+
+  it("com muitas linhas o mínimo são cinco linhas e o máximo é a altura de todas", async () => {
+    const { dispose, height } = mountRows(12);
     await flush();
-    const viewport = host.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-    expect(viewport.className).toContain("max-h-40");
+    expect(height("--grid-rows-min")).toBe(40 + 5 * 45);
+    expect(height("--grid-rows")).toBe(40 + 12 * 45);
+    // A grade inteira soma a barra de ferramentas e a paginação.
+    expect(height("--grid-height") - height("--grid-rows")).toBeGreaterThanOrEqual(2 * 32);
     dispose();
+  });
+
+  it("com poucas linhas o mínimo é a altura delas", async () => {
+    const { dispose, height } = mountRows(2);
+    await flush();
+    expect(height("--grid-rows-min")).toBe(40 + 2 * 45);
+    expect(height("--grid-rows")).toBe(40 + 2 * 45);
+    dispose();
+  });
+});
+
+describe("DataGrid: outro conjunto de linhas começa do topo", () => {
+  function mountLong() {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const make = (tag: string) =>
+      Array.from({ length: 40 }, (_, i) => ({ name: `${tag}-${i}`, score: i }));
+    const [rows, setRows] = createSignal<Row[]>(make("a"));
+    const [limit, setLimit] = createSignal("50");
+    const [scrollKey, setScrollKey] = createSignal("0");
+    const dispose = render(
+      () => (
+        <DataGrid<Row>
+          columns={columns}
+          empty="EMPTY"
+          filters={[
+            { label: "Limit", onChange: setLimit, options: [{ label: "50", value: "50" }], value: limit() },
+          ]}
+          items={rows()}
+          scrollKey={scrollKey()}
+        />
+      ),
+      host,
+    );
+    const viewport = () =>
+      host.querySelector<HTMLElement>('[data-slot="data-grid-frame"] [data-slot="scroll-area-viewport"]')!;
+    return { dispose, host, make, setLimit, setRows, setScrollKey, viewport };
+  }
+
+  const actions: [string, (grid: ReturnType<typeof mountLong>) => void | Promise<void>][] = [
+    ["trocar de página", ({ host }) => host.querySelector<HTMLButtonElement>('button[aria-label="Next page"]')!.click()],
+    ["ordenar", ({ host }) => clickHeader(host, "Name")],
+    [
+      "buscar",
+      ({ host }) => {
+        const input = host.querySelector("input")!;
+        input.value = "1";
+        input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      },
+    ],
+    ["trocar um filtro da tela", ({ setLimit }) => void setLimit("100")],
+    ["trocar a página do servidor (scrollKey)", ({ setScrollKey }) => void setScrollKey("50")],
+  ];
+  for (const [name, act] of actions) {
+    it(`${name} leva a rolagem ao topo`, async () => {
+      const grid = mountLong();
+      await flush();
+      grid.viewport().scrollTop = 120;
+      expect(grid.viewport().scrollTop, "a rolagem do teste vale").toBe(120);
+      await act(grid);
+      await flush();
+      expect(grid.viewport().scrollTop).toBe(0);
+      grid.dispose();
+    });
+  }
+
+  it("recarregar as linhas não mexe na rolagem", async () => {
+    const grid = mountLong();
+    await flush();
+    grid.viewport().scrollTop = 120;
+    grid.setRows(grid.make("b"));
+    await flush();
+    expect(grid.host.textContent).toContain("b-0");
+    expect(grid.viewport().scrollTop).toBe(120);
+    grid.dispose();
   });
 });
 

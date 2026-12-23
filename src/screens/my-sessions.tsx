@@ -459,7 +459,7 @@ export function MySessionsScreen(props: {
       screen={t(() => m.nav_my_sessions())}
       level="server"
     >
-      <div class="flex flex-col gap-4">
+      <div class="flex flex-auto flex-col gap-4">
         <Show when={rowError()}>
           {(message) => (
             <p class="text-xs text-destructive" role="alert">
@@ -568,7 +568,7 @@ export function MySessionsScreen(props: {
               !sessionsQ.isError
             }
           >
-            <div class="flex flex-col gap-2">
+            <div class="flex flex-auto flex-col gap-2">
               <DataGrid
                 busy={sessionsQ.isPending}
                 defaultQuery={props.query}
@@ -576,7 +576,22 @@ export function MySessionsScreen(props: {
                 emptyFiltered={t(() => m.table_no_results())}
                 onQueryChange={props.onQueryChange}
                 trailing={<ProjectChip />}
+                // Único paginador desta tela: o do servidor (offset de 50).
+                // O da grade fatiaria uma página já paginada e mostraria
+                // "Página 1 de 1" — por isso `pager={false}`.
+                footer={
+                  <OffsetPager
+                    canNext={rows().length >= PAGE_SIZE}
+                    canPrev={offset() > 0}
+                    nextLabel={t(() => m.sessions_next())}
+                    page={page()}
+                    prevLabel={t(() => m.sessions_prev())}
+                    onNext={() => setOffset((v) => v + PAGE_SIZE)}
+                    onPrev={() => setOffset((v) => Math.max(0, v - PAGE_SIZE))}
+                  />
+                }
                 pager={false}
+                scrollKey={`${scope()?.workspace}/${scope()?.project}:${offset()}`}
                 persistKey="my-sessions"
                 tableClass="table-fixed min-w-[820px]"
                 items={rows()}
@@ -662,18 +677,6 @@ export function MySessionsScreen(props: {
                     ),
                   },
                 ]}
-              />
-              {/* Único paginador desta tela: o do servidor (offset de 50).
-                  O da grade fatiaria uma página já paginada e mostraria
-                  "Página 1 de 1" — por isso `pager={false}` acima. */}
-              <OffsetPager
-                canNext={rows().length >= PAGE_SIZE}
-                canPrev={offset() > 0}
-                nextLabel={t(() => m.sessions_next())}
-                page={page()}
-                prevLabel={t(() => m.sessions_prev())}
-                onNext={() => setOffset((v) => v + PAGE_SIZE)}
-                onPrev={() => setOffset((v) => Math.max(0, v - PAGE_SIZE))}
               />
             </div>
           </Show>

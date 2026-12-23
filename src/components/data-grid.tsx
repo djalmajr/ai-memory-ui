@@ -259,6 +259,54 @@ function ChoiceFilter(props: GridFilter) {
   );
 }
 
+/** A cramped table still shows this many rows before the page starts to scroll… */
+const MIN_ROWS = 5;
+/** …unless the rows are so tall that they would take the whole screen (20rem). */
+const MIN_TABLE_HEIGHT = 320;
+
+/**
+ * Publishes the heights the layout classes of the grid need: the rows
+ * (`--grid-rows`), the least the table shrinks to (`--grid-rows-min`) and the
+ * same two for the whole grid. CSS alone cannot say "as tall as the content, at
+ * least five rows, at most what is left of the screen".
+ */
+function trackGridHeight(
+  root: HTMLElement,
+  parts: { bars: HTMLElement[]; frame: HTMLElement; table: HTMLTableElement },
+): { measure: () => void; stop: () => void } {
+  const measure = () => {
+    const content = parts.table.offsetHeight;
+    // Hidden (inactive tab): keep the last heights.
+    if (content === 0) return;
+    const rows = parts.table.tBodies[0]?.rows;
+    const header = parts.table.tHead?.offsetHeight ?? 0;
+    let least = header;
+    for (let index = 0; rows && index < Math.min(MIN_ROWS, rows.length); index += 1) {
+      least += rows[index].offsetHeight;
+    }
+    const border = parts.frame.offsetHeight - parts.frame.clientHeight;
+    const full = content + border;
+    const min = Math.min(full, least + border, MIN_TABLE_HEIGHT);
+    const gap = Number.parseFloat(getComputedStyle(root).rowGap) || 0;
+    const around = parts.bars.reduce((sum, bar) => sum + bar.offsetHeight + gap, 0);
+    root.style.setProperty("--grid-rows", `${full}px`);
+    root.style.setProperty("--grid-rows-min", `${min}px`);
+    root.style.setProperty("--grid-height", `${around + full}px`);
+    root.style.setProperty("--grid-height-min", `${around + min}px`);
+  };
+  measure();
+  if (typeof ResizeObserver === "undefined") return { measure, stop: () => {} };
+  const observer = new ResizeObserver(measure);
+  for (const element of [...parts.bars, parts.table]) observer.observe(element);
+  return { measure, stop: () => observer.disconnect() };
+}
+
+/**
+ * Toolbar and pager stay put and the rows scroll between them. In a flex column
+ * with a height (the `Shell` body, or a wrapper with `flex flex-auto flex-col`)
+ * the grid grows up to the height of its rows; with no room to grow it keeps
+ * about five rows and the page scrolls.
+ */
 export function DataGrid<T>(props: {
   action?: JSX.Element;
   /** Indicador discreto de carregamento: a grade permanece montada com os
@@ -292,8 +340,12 @@ export function DataGrid<T>(props: {
   /** Notifica a busca ativa (digitação e “Limpar”) para a tela espelhar na URL com `replace`. A sincronização vinda de `defaultQuery` (voltar/avançar) não notifica — evita o laço de volta ao roteador. */
   onQueryChange?: (value: string) => void;
   searchPlaceholder?: string;
-  /** Caps the table. It grows with the rows, then the ScrollArea scrolls the body. */
-  scrollClass?: string;
+  /** Pager of a list paged on the server, in place of the grid's own (`pager={false}`), or a note under the table. */
+  footer?: JSX.Element;
+  /** Another value scrolls the table back to the top: page or scope of a list the server filters. Search, filters, sort and page of the grid itself already do. */
+  scrollKey?: string;
+  /** Inside a container that takes the height of its content (a dialog): starts at the height of the rows and shrinks to fit. */
+  shrink?: boolean;
   tableClass?: string;
 }) {
   const [query, setQuery] = createSignal(props.defaultQuery ?? "");
@@ -415,6 +467,8 @@ export function DataGrid<T>(props: {
   };
 
   const paged = () => props.pager !== false;
+  // Pela chave: ler a prop aqui montaria o rodapé duas vezes.
+  const hasFooter = () => "footer" in props;
   const visible = () => (paged() ? pageSlice(sorted(), page(), pageSize()) : sorted());
   const filtering = () => query().trim().length > 0 || Object.values(filters()).some((selected) => selected.length > 0);
 
@@ -432,6 +486,51 @@ export function DataGrid<T>(props: {
     () => ({ filters: filters(), query: query(), sort: sort() }),
     () => {
       setPage(1);
+    },
+  );
+
+  let root: HTMLDivElement | undefined;
+  let toolbar: HTMLDivElement | undefined;
+  let frame: HTMLDivElement | undefined;
+  let footer: HTMLDivElement | undefined;
+  let viewport: HTMLDivElement | null = null;
+  let measureHeight: (() => void) | undefined;
+  onSettled(() => {
+    const table = frame?.querySelector("table");
+    if (!root || !toolbar || !frame || !table) return;
+    const height = trackGridHeight(root, {
+      bars: footer ? [toolbar, footer] : [toolbar],
+      frame,
+      table,
+    });
+    measureHeight = height.measure;
+    return () => {
+      measureHeight = undefined;
+      height.stop();
+    };
+  });
+  // Linhas e colunas novas: mede já, sem esperar o observador (que também cobre
+  // largura, quebra de linha e aba reaberta).
+  createEffect(
+    () => [visible(), shown()],
+    () => measureHeight?.(),
+  );
+
+  // Outro conjunto de linhas começa do topo; recarregar as mesmas linhas não.
+  createEffect(
+    () =>
+      JSON.stringify([
+        page(),
+        pageSize(),
+        sort(),
+        query(),
+        filters(),
+        (props.filters ?? []).map((filter) => filter.value),
+        props.persistKey,
+        props.scrollKey,
+      ]),
+    () => {
+      if (viewport) viewport.scrollTop = 0;
     },
   );
 
@@ -649,8 +748,25 @@ export function DataGrid<T>(props: {
   });
 
   return (
-    <div class="flex w-full flex-col gap-2.5">
-      <div class="flex w-full flex-wrap items-start justify-between gap-2 p-1" role="toolbar">
+    <div
+      class={cn(
+        "flex w-full flex-col gap-2.5",
+        props.shrink
+          ? "min-h-(--grid-height-min) shrink"
+          : "max-h-(--grid-height) flex-auto",
+      )}
+      data-slot="data-grid"
+      ref={(element) => {
+        root = element;
+      }}
+    >
+      <div
+        class="flex w-full shrink-0 flex-wrap items-start justify-between gap-2 p-1"
+        ref={(element) => {
+          toolbar = element;
+        }}
+        role="toolbar"
+      >
         <div class="flex flex-1 flex-wrap items-center gap-2">
           <Show when={searchable()}>
             <Input
@@ -690,7 +806,7 @@ export function DataGrid<T>(props: {
         </div>
         {/* `lg:`: a coluna só fica mais estreita que a janela com o painel do
             assistente ao lado, e ele só existe a partir daí. */}
-        <div class="flex items-center gap-2 lg:flex-wrap">
+        <div class="flex flex-wrap items-center gap-2">
           <Show when={props.busy}>
             <span aria-hidden="true" class="inline-flex items-center text-muted-foreground">
               <Loader2 class="animate-spin" size={14} />
@@ -855,9 +971,26 @@ export function DataGrid<T>(props: {
           {props.action}
         </div>
       </div>
-      <div aria-busy={props.busy ? "true" : undefined} class="overflow-hidden rounded-md border border-hairline">
-        <Table class={props.tableClass} scrollClass={props.scrollClass}>
-          <TableHeader class={props.scrollClass ? "sticky top-0 z-10 bg-content-bg [&_th]:bg-content-bg" : undefined}>
+      <div
+        aria-busy={props.busy ? "true" : undefined}
+        class={cn(
+          "flex min-h-(--grid-rows-min) flex-col overflow-hidden rounded-md border border-hairline",
+          props.shrink ? "shrink basis-(--grid-rows)" : "grow basis-(--grid-rows-min)",
+        )}
+        data-slot="data-grid-frame"
+        ref={(element) => {
+          frame = element;
+        }}
+      >
+        <Table
+          class={props.tableClass}
+          fill
+          viewportRef={(element) => {
+            viewport = element;
+          }}
+        >
+          {/* O fio vai no `th`: a borda colapsada da linha não acompanha o cabeçalho preso. */}
+          <TableHeader class="sticky top-0 z-10 bg-content-bg [&_th]:bg-content-bg [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-b-0">
             <TableRow>
               <For each={shown()}>
                 {(column) => {
@@ -964,18 +1097,28 @@ export function DataGrid<T>(props: {
           </TableBody>
         </Table>
       </div>
-      <Show when={paged()}>
-        <TablePager
-          leading={props.countLabel?.(sorted().length)}
-          page={page()}
-          pageSize={pageSize()}
-          total={sorted().length}
-          onPage={setPage}
-          onPageSize={(size) => {
-            setPageSize(size);
-            setPage(1);
+      <Show when={paged() || hasFooter()}>
+        <div
+          class="flex shrink-0 flex-col gap-2"
+          ref={(element) => {
+            footer = element;
           }}
-        />
+        >
+          <Show when={paged()}>
+            <TablePager
+              leading={props.countLabel?.(sorted().length)}
+              page={page()}
+              pageSize={pageSize()}
+              total={sorted().length}
+              onPage={setPage}
+              onPageSize={(size) => {
+                setPageSize(size);
+                setPage(1);
+              }}
+            />
+          </Show>
+          {props.footer}
+        </div>
       </Show>
     </div>
   );
