@@ -242,6 +242,7 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 
 - A partir de 1024px ele é uma coluna fixa à direita, com a altura toda, e a tela encolhe. Sem fundo escurecido, sem `aria-modal`, sem prender o foco. Largura: 384px por padrão, de 320px a 576px, e o miolo da tela fica com pelo menos 320px. A divisória é o fio `border` com uma alça de 4px × 24px; ela responde ao ponteiro e ao teclado.
 - Abaixo de 1024px ele é uma folha modal de 480px, no máximo a janela.
+- Botão no cabeçalho da página: ícone na cor dos vizinhos (idioma e tema), aberto ou fechado; só o fundo diz que o painel está aberto.
 - Cabeçalho: ícone, título e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Mensagem perguntada em outro projeto mostra o projeto dela numa linha `help`.
 - Depois de abrir, o painel não tira o foco da tela.

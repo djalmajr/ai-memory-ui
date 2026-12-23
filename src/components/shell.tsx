@@ -764,7 +764,6 @@ export function Shell(props: ShellProps) {
                 <Button
                   aria-expanded={assistantOpen() ? "true" : "false"}
                   aria-label={t(() => m.assistant_toggle())}
-                  class="text-muted-foreground"
                   ref={(element) => {
                     assistantButton = element;
                   }}
