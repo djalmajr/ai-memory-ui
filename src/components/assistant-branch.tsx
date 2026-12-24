@@ -1,11 +1,18 @@
 // Editar uma pergunta no lugar dela e trocar entre as versões que ela já teve.
 
-import { Show, onSettled } from "solid-js";
+import { Show, createSignal, onSettled } from "solid-js";
 
 import { useGrowingField } from "~/components/assistant-growing-field";
+import {
+  MentionLimit,
+  MentionMenu,
+  createMentionController,
+  type MentionSource,
+} from "~/components/assistant-mentions";
 import { ChevronLeft, ChevronRight } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 import { Textarea } from "~/components/ui/textarea";
+import type { Mention, MentionDraft } from "~/lib/assistant-mentions";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
 
@@ -17,15 +24,20 @@ export function QuestionEditor(props: {
   /** Uma resposta, um ditado ou uma ação está em curso: dá para digitar, não enviar. */
   busy: boolean;
   onCancel: () => void;
-  onInput: (text: string) => void;
+  draft: MentionDraft;
+  /** `null`: o servidor não aceita menções. */
+  mentions: MentionSource | null;
+  onInput: (text: string, caret: number) => void;
+  onMention: (mention: Mention, start: number) => string | undefined;
   onSubmit: () => void;
-  text: string;
 }) {
   let field: HTMLTextAreaElement | undefined;
   let form: HTMLDivElement | undefined;
-  const canSubmit = () => !props.busy && props.text.trim() !== "";
+  const [area, setArea] = createSignal<HTMLTextAreaElement | undefined>(undefined);
+  const menu = createMentionController();
+  const canSubmit = () => !props.busy && props.draft.text.trim() !== "";
 
-  useGrowingField(() => field, () => props.text);
+  useGrowingField(() => field, () => props.draft.text);
 
   // Os botões entram perto de onde estava "Editar": o segundo clique de um
   // clique duplo enviaria. Clique de teclado tem `detail` 0.
@@ -57,11 +69,32 @@ export function QuestionEditor(props: {
         form = element;
       }}
     >
+      <Show when={props.mentions}>
+        {(source) => (
+          <Show when={area()}>
+            {(element) => (
+              <MentionMenu
+                anchor={element()}
+                controller={menu}
+                field={element()}
+                known={props.draft.known}
+                onPick={props.onMention}
+                source={source()}
+              />
+            )}
+          </Show>
+        )}
+      </Show>
       <Textarea
         aria-label={t(() => m.assistant_edit_question())}
         class="max-h-40 min-h-10 resize-none"
-        onInput={(event) => props.onInput(event.currentTarget.value)}
+        onInput={(event) => props.onInput(event.currentTarget.value, event.currentTarget.selectionEnd)}
         onKeyDown={(event) => {
+          // O menu de menções já usou a tecla.
+          if (event.defaultPrevented) {
+            event.stopPropagation();
+            return;
+          }
           // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
           if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
           event.preventDefault();
@@ -70,9 +103,11 @@ export function QuestionEditor(props: {
         }}
         ref={(element: HTMLTextAreaElement) => {
           field = element;
+          setArea(element);
         }}
-        value={props.text}
+        value={props.draft.text}
       />
+      <MentionLimit full={props.draft.full} />
       <div class="flex justify-end gap-2">
         <Button onClick={() => props.onCancel()} size="sm" type="button" variant="outline">
           {t(() => m.assistant_edit_cancel())}

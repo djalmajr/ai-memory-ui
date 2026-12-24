@@ -1,11 +1,19 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createEffect, onSettled } from "solid-js";
+import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
-import { ArrowUp, Mic, Square, X } from "~/components/icons";
+import { ArrowUp, AtSign, Mic, Square, X } from "~/components/icons";
 import { useGrowingField } from "~/components/assistant-growing-field";
+import {
+  MentionLimit,
+  MentionMenu,
+  createMentionController,
+  openMentions,
+  type MentionSource,
+} from "~/components/assistant-mentions";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupTextarea } from "~/components/ui/input-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
+import type { Mention, MentionDraft } from "~/lib/assistant-mentions";
 import type { Dictation, DictationError } from "~/lib/dictation";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -21,11 +29,13 @@ export function IconAction(props: {
   label: string;
   onClick: () => void;
   primary?: boolean;
+  /** Sem dica: aberta sobre o menu de menções, ela ficaria com o Esc dele. */
+  quiet?: boolean;
   ref?: (element: HTMLButtonElement) => void;
   size?: "icon" | "icon-xs";
 }) {
   return (
-    <Tooltip>
+    <Tooltip disabled={props.quiet}>
       <TooltipTrigger
         render={(part) => (
           <Button
@@ -165,22 +175,27 @@ export function AssistantComposer(props: {
   canSubmit: boolean;
   canType: boolean;
   dictation: Dictation;
-  draft: string;
+  draft: MentionDraft;
   fieldRef: (element: HTMLTextAreaElement) => void;
+  /** `null`: o servidor não aceita menções e não há "@". */
+  mentions: MentionSource | null;
   /** O foco está no painel: só então o ditado pode movê-lo. */
   ownsFocus: () => boolean;
-  onDraft: (text: string) => void;
+  onDraft: (text: string, caret: number) => void;
+  onMention: (mention: Mention, start: number) => string | undefined;
   onStop: () => void;
   onSubmit: () => void;
   /** `null`: o servidor não transcreve e não há microfone. */
   voiceSeconds: number | null;
 }) {
   let field: HTMLTextAreaElement | undefined;
+  const [parts, setParts] = createSignal<{ box?: HTMLElement; field?: HTMLTextAreaElement }>({});
+  const menu = createMentionController();
   let stopButton: HTMLButtonElement | undefined;
   let cancelButton: HTMLButtonElement | undefined;
   let actions: HTMLDivElement | undefined;
 
-  useGrowingField(() => field, () => props.draft);
+  useGrowingField(() => field, () => props.draft.text);
 
   // A barra e os botões ocupam o mesmo lugar: o segundo clique de um clique
   // duplo cairia no controle que acabou de aparecer (Ditar vira Cancelar, Parar
@@ -208,6 +223,8 @@ export function AssistantComposer(props: {
       previous = state;
       if (state === before) return;
       if (state === "idle" || before === "idle") swappedAt = performance.now();
+      // O texto ditado entra sem o menu saber: a posição do "@" dele não vale mais.
+      if (state === "idle") menu.close();
       queueMicrotask(() => {
         const active = document.activeElement;
         // O Safari não foca um botão clicado com o mouse: o foco vai para o painel.
@@ -230,9 +247,31 @@ export function AssistantComposer(props: {
           </p>
         )}
       </Show>
+      <MentionLimit full={props.draft.full} />
+      <Show when={props.mentions}>
+        {(source) => (
+          <Show when={parts().field}>
+            {(element) => (
+              <MentionMenu
+                anchor={parts().box!}
+                controller={menu}
+                field={element()}
+                known={props.draft.known}
+                onPick={props.onMention}
+                source={source()}
+              />
+            )}
+          </Show>
+        )}
+      </Show>
       {/* O grupo do Solid UI esmaece quando QUALQUER controle dentro dele está
           desabilitado; aqui só o campo travado esmaece, e por conta própria. */}
-      <InputGroup class="h-auto flex-col items-stretch rounded-xl bg-muted has-disabled:bg-muted has-disabled:opacity-100 dark:bg-muted dark:has-disabled:bg-muted">
+      <InputGroup
+        class="h-auto flex-col items-stretch rounded-xl bg-muted has-disabled:bg-muted has-disabled:opacity-100 dark:bg-muted dark:has-disabled:bg-muted"
+        ref={(box: HTMLDivElement) => {
+          setParts((all) => ({ ...all, box }));
+        }}
+      >
         <InputGroupTextarea
           aria-label={t(() => m.assistant_placeholder())}
           class="max-h-40 min-h-10 flex-none overflow-y-auto px-3 pt-2.5 pb-1 [scrollbar-width:none] placeholder:text-foreground/60 md:max-h-34"
@@ -240,14 +279,20 @@ export function AssistantComposer(props: {
           placeholder={t(() => m.assistant_placeholder())}
           ref={(element) => {
             field = element;
+            setParts((all) => ({ ...all, field: element }));
             props.fieldRef(element);
           }}
-          value={props.draft}
+          value={props.draft.text}
           onInput={(event) => {
             props.dictation.clearError();
-            props.onDraft(event.currentTarget.value);
+            props.onDraft(event.currentTarget.value, event.currentTarget.selectionEnd);
           }}
           onKeyDown={(event) => {
+            // O menu de menções já usou a tecla: Enter não envia, Esc não fecha mais nada.
+            if (event.defaultPrevented) {
+              event.stopPropagation();
+              return;
+            }
             // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
             if (
               event.key === "Enter" &&
@@ -290,8 +335,20 @@ export function AssistantComposer(props: {
                 disabled={!props.canType}
                 label={t(() => m.assistant_voice_start())}
                 onClick={props.dictation.start}
+                quiet={props.mentions?.open}
               >
                 <Mic size={16} />
+              </IconAction>
+            </Show>
+            <Show when={props.mentions}>
+              <IconAction
+                class="rounded-full text-muted-foreground"
+                disabled={!props.canType}
+                label={t(() => m.assistant_mention_add())}
+                onClick={() => field && openMentions(field, menu)}
+                quiet={props.mentions?.open}
+              >
+                <AtSign size={16} />
               </IconAction>
             </Show>
             <IconAction
@@ -300,6 +357,7 @@ export function AssistantComposer(props: {
               label={props.answering ? t(() => m.assistant_stop()) : t(() => m.assistant_send())}
               onClick={() => (props.answering ? props.onStop() : props.onSubmit())}
               primary
+              quiet={props.mentions?.open}
             >
               <Show fallback={<ArrowUp size={16} />} when={props.answering}>
                 <Square size={16} />
