@@ -228,7 +228,7 @@ O header é uma faixa compacta (`px-4 py-2`), título e controles na mesma linha
 - Descrição: a linha de baixo, `help` + `muted-foreground`. Não é caminho de página.
 - Idioma, tema e usuário ficam à direita, centrados no bloco.
 
-O breadcrumb fica **abaixo** do header, numa faixa própria (`breadcrumb-bar`): encostada no header, largura do miolo, `border-b` de 1px (`divider`). Ancestrais são links. O último segmento é a página atual e não é link. Workspace abre a lista de projetos. Projeto abre a listagem da wiki. Pasta intermediária abre a wiki filtrada por aquele prefixo.
+O breadcrumb fica **abaixo** do header, numa faixa própria (`breadcrumb-bar`): encostada no header, largura do miolo, altura mínima de 36px, parada enquanto o conteúdo rola, `border-b` de 1px (`divider`). Ancestrais são links. O último segmento é a página atual e não é link. Workspace abre a lista de projetos. Projeto abre a listagem da wiki. Pasta intermediária abre a wiki filtrada por aquele prefixo.
 
 O miolo usa padding `content` (16px). Cada `gap` tem um dono, o pai (`flex` ou `grid`). O filho não soma margem própria.
 
@@ -243,10 +243,10 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 - A partir de 1024px ele é uma coluna fixa à direita, abaixo do cabeçalho do sistema, que não muda de largura; só o miolo da tela encolhe. Sem fundo escurecido, sem `aria-modal`, sem prender o foco. Largura: 384px por padrão, de 320px a 576px, e o miolo da tela fica com pelo menos 320px. A divisória é o fio `border` com uma alça de 4px × 24px; ela responde ao ponteiro e ao teclado.
 - Abaixo de 1024px ele é uma folha modal de 480px, no máximo a janela.
 - Botão no cabeçalho da página: ícone na cor dos vizinhos (idioma e tema), aberto ou fechado; só o fundo diz que o painel está aberto.
-- Cabeçalho: título, sem ícone, e a linha `help` com o projeto da próxima pergunta; fio embaixo; mensagens; campo de texto no pé. As ações são limpar e fechar.
+- Cabeçalho: só o título, sem ícone, na mesma altura da faixa de breadcrumb (`PAGE_BAR`), para os fios se encontrarem; botões de 32px, como as ações da página; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Mensagem perguntada em outro projeto mostra o projeto dela numa linha `help`.
 - Depois de abrir, o painel não tira o foco da tela.
-- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda em `muted`. Só o texto vai no balão. Consulta, cartão, fontes e erro usam a largura toda; com tabela ou código, o balão também.
+- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda no fundo da página, com borda, para o código ficar igual ao da página. Só o texto vai no balão. Consulta, cartão, fontes e erro usam a largura toda; com tabela ou código, o balão também.
 - Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Cartão de proposta é um `Item` com descartar e depois confirmar; feito ou descartado, encolhe para uma linha com a ação, a página e o desfecho.
 - Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar em toda pergunta; refazer na última resposta. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Durante uma resposta ou um ditado, editar e refazer ficam no lugar, desabilitados; copiar continua valendo. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com o cartão descartado depois. A resposta antiga sai no clique e aparece "Pensando…", como na primeira vez; se a nova falhar ou for parada antes de ter texto, a antiga volta, com o erro embaixo.
 - Editar troca o balão por um campo no próprio lugar, com Cancelar e Enviar e as teclas do composer; enviar tira da tela o que vinha abaixo e guarda como versão anterior. Com mais de uma versão, o seletor "‹ 1/2 ›" fica sempre visível sob a pergunta e troca a pergunta e tudo abaixo dela; ele e editar também esperam a ação de um cartão em curso.

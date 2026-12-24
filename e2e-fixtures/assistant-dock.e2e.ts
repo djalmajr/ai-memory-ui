@@ -12,7 +12,7 @@ const HANDLE = '[role="separator"][aria-controls="assistant-panel"]';
 const TOGGLE = 'button[aria-label="Open the assistant"]';
 
 const ANSWER = [
-  'event: answer\ndata: {"text":"The latest decision is about OAuth.","citations":[{"workspace":"centralit","project":"front-manager","path":"README.md","title":"Front manager"}]}',
+  'event: answer\ndata: {"text":"The latest decision is about OAuth, in `mcp-auth`.","citations":[{"workspace":"centralit","project":"front-manager","path":"README.md","title":"Front manager"}]}',
   "event: done",
   "",
 ].join("\n\n");
@@ -99,6 +99,68 @@ test("assistant-dock: a conversa e a largura sobrevivem à navegação, e a tela
   await expect(browser.locator(PANEL)).toHaveCount(0);
   await browser.locator(TOGGLE).click();
   await expect.poll(async () => (await layout(browser)).panel).toBe(576);
+});
+
+test("assistant-dock: a faixa do caminho fica parada e na altura do cabeçalho do assistente", async ({
+  app,
+  browser,
+}) => {
+  await browser.setViewport({ width: 1280, height: 240 });
+  await app.open("/s/centralit/smart-city/pages/_rules/api-contract.md");
+  await browser.locator(TOGGLE).click();
+  await expect(browser.locator(PANEL)).toBeVisible();
+  const bars = () =>
+    browser.evaluate(() => {
+      const box = (element: Element | null | undefined) => {
+        const rect = element?.getBoundingClientRect();
+        return rect ? [Math.round(rect.top), Math.round(rect.height)] : null;
+      };
+      const viewport = document.querySelector("header + * .overflow-auto");
+      viewport?.scrollTo(0, 40);
+      return {
+        assistant: box(document.querySelector("#assistant-panel > *")),
+        path: box(document.querySelector("header + * > :first-child")),
+        scrolled: viewport?.scrollTop,
+      };
+    });
+  await expect(browser.locator('[data-testid="page-reader"] table')).toHaveCount(1);
+  const result = await bars();
+  expect(result.scrolled).toBe(40);
+  expect(result.path).toEqual(result.assistant);
+  expect(result.path?.[1]).toBe(36);
+});
+
+test("assistant-dock: o código da resposta é igual ao da página, nos dois temas", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await browser.setViewport({ width: 1280, height: 900 });
+  await app.open("/s/centralit/smart-city/pages/_rules/api-contract.md");
+  await browser.locator(TOGGLE).click();
+  await screen.getByRole("textbox", "Ask about the memory…").fill("What was decided?");
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(`${PANEL} [data-role="assistant"] code`)).toHaveCount(1);
+  await expect(browser.locator('[data-testid="page-reader"] p > code').first()).toBeVisible();
+  for (const dark of [false, true]) {
+    const looks = await browser.evaluate((isDark) => {
+      document.documentElement.classList.toggle("dark", isDark);
+      // A cor de trás é a do primeiro ancestral pintado: é ela que dá o contraste.
+      const look = (selector: string) => {
+        const code = document.querySelector(selector)!;
+        const style = getComputedStyle(code);
+        let behind = code.parentElement!;
+        while (getComputedStyle(behind).backgroundColor === "rgba(0, 0, 0, 0)") behind = behind.parentElement!;
+        return [style.backgroundColor, style.color, style.fontSize, getComputedStyle(behind).backgroundColor];
+      };
+      return {
+        answer: look('#assistant-panel [data-role="assistant"] code'),
+        page: look('[data-testid="page-reader"] p > code'),
+      };
+    }, dark);
+    expect(looks.answer).toEqual(looks.page);
+    expect(looks.answer[0]).not.toBe(looks.answer[3]);
+  }
 });
 
 test("assistant-dock: a coluna da tela nunca fica com menos de 320px", async ({ app, browser }) => {

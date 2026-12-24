@@ -65,7 +65,6 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
       const chat = assistantPanel(screen, browser);
       await app.open(`/s/${workspace()}/${project}`);
       await chat.open();
-      await expect(chat.panel).toContainText(`Neste projeto: ${workspace()}/${project}`);
       await chat.ask(question);
 
       const steps = chat.answer.getByTestId("assistant-steps");

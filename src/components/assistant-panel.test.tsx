@@ -1312,7 +1312,7 @@ describe("AI Elements: conversa, consultas e perguntas prontas", () => {
     expect(user.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe("default");
     const assistant = assistantHosts(m.host)[0]!;
     expect(assistant.querySelector('[data-slot="bubble"]')?.getAttribute("data-variant")).toBe(
-      "muted",
+      "outline",
     );
     const log = m.host.querySelector('[role="log"]')!;
     expect(log.getAttribute("aria-label")).toBe("Conversation");

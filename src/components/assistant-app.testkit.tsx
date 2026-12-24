@@ -177,7 +177,6 @@ export const panel = () => host.querySelector<HTMLElement>("#assistant-panel");
 export const shown = () => panel() !== null && !panel()!.hidden;
 export const composer = () => panel()!.querySelector("textarea")!;
 export const handle = () => host.querySelector<HTMLElement>('[role="separator"][aria-controls="assistant-panel"]');
-export const nextScope = () => panel()!.querySelector('[data-testid="assistant-next-scope"]')!.textContent;
 export const askedIn = () =>
   [...panel()!.querySelectorAll('[data-testid="assistant-asked-in"]')].map((line) => line.textContent);
 export const button = (label: string, scope: ParentNode = panel()!) =>

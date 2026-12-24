@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, ask, askedIn, bob, button, card, commit, composer, draft, go, handle, host, json, key, net, nextScope, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
+import { A, B, ask, askedIn, bob, button, card, commit, composer, draft, go, handle, host, json, key, net, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
 import { resizeAssistant } from "~/lib/assistant-panel-state";
 import { clearAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { installViewport, setViewport } from "~/lib/assistant-viewport.testkit";
@@ -460,7 +460,6 @@ describe("[D7] the project is fixed when the question is asked", () => {
   it("ask in A, navigate to B during the answer: it continues and the proposal executes in A", async () => {
     await start(A);
     await open();
-    expect(nextScope()).toBe("In this project: default/alpha");
     const turn = await ask("create a page");
     expect(turn.body.scope).toEqual({ project: "alpha", workspace: "default" });
     turn.push("delta", { text: "before " });
@@ -468,7 +467,6 @@ describe("[D7] the project is fixed when the question is asked", () => {
     expect(askedIn(), "same project: no extra line").toEqual([]);
 
     await go(B);
-    expect(nextScope()).toBe("In this project: default/beta");
     expect(askedIn()).toEqual(["Asked in default/alpha", "Asked in default/alpha"]);
     turn.push("proposal", writeInAlpha);
     turn.push("answer", { citations: [], text: "before after, see [[notes/old]]" });
@@ -520,7 +518,6 @@ describe("[D7] the project is fixed when the question is asked", () => {
     (await ask("one")).push("done");
     await settle();
     await go("/workspaces");
-    expect(nextScope()).toBe("Across everything you can read");
     expect(askedIn()).toHaveLength(2);
     const turn = await ask("two");
     expect(turn.body.scope).toBeNull();
@@ -537,7 +534,6 @@ describe("[F5] two workspaces with a project of the same name", () => {
     await settle();
     expect(askedIn()).toEqual([]);
     await go("/s/other/alpha");
-    expect(nextScope()).toContain("other");
     expect(askedIn()).toEqual(["Asked in default/alpha", "Asked in default/alpha"]);
   });
 });

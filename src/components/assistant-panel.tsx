@@ -41,6 +41,7 @@ import {
 import { AssistantComposer } from "~/components/assistant-composer";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
+import { PAGE_BAR } from "~/components/page-bar";
 import { trapTabFocus } from "~/components/confirm-dialog";
 import { useCopyFeedback } from "~/components/copy-button";
 import { ScrollBar } from "~/components/ui/scroll-area";
@@ -531,14 +532,6 @@ export function AssistantPanel(props: {
   const canAct = () => canType() && !dictation.active();
   // Editar e trocar de versão também esperam a ação de um cartão.
   const canMove = () => canAct() && canBranch(thread.messages());
-  const scopeDescription = () => {
-    const scope = props.scope;
-    return scope
-      ? t(() =>
-          m.assistant_scope_project({ project: scope.project, workspace: scope.workspace }),
-        )
-      : t(() => m.assistant_scope_global());
-  };
   const latestMessage = () => thread.messages().at(-1);
 
   const voiceLimits = () => transcriptionLimits(status.data);
@@ -861,21 +854,11 @@ export function AssistantPanel(props: {
           style={{ width: sheet() ? undefined : `${width()}px` }}
           tabindex="-1"
         >
-          <div class="flex shrink-0 items-center min-h-13 justify-between gap-2 border-b border-hairline px-4 py-2">
-            <div class="flex min-w-0 items-center gap-2">
-              <div class="min-w-0">
-                <h2 class="truncate text-sm leading-tight font-medium" id="assistant-panel-title">
-                  {t(() => m.assistant_title())}
-                </h2>
-                <p
-                  class="truncate text-xs leading-tight text-muted-foreground"
-                  data-testid="assistant-next-scope"
-                >
-                  {scopeDescription()}
-                </p>
-              </div>
-            </div>
-            <div class="flex shrink-0 items-center gap-1">
+          <div class={cn(PAGE_BAR, "justify-between gap-2")}>
+            <h2 class="truncate text-sm leading-tight font-medium" id="assistant-panel-title">
+              {t(() => m.assistant_title())}
+            </h2>
+            <div class="flex shrink-0 items-center gap-0.5">
               <Tooltip>
                 <TooltipTrigger
                   render={(part) => (
@@ -885,7 +868,7 @@ export function AssistantPanel(props: {
                       disabled={thread.messages().length === 0 && !thread.streaming() && !dictation.active()}
                       focusableWhenDisabled
                       onClick={clear}
-                      size="icon-sm"
+                      size="icon"
                       type="button"
                       variant="ghost"
                     >
@@ -903,7 +886,7 @@ export function AssistantPanel(props: {
                       {...part}
                       aria-label={t(() => m.assistant_close())}
                       onClick={() => close()}
-                      size="icon-sm"
+                      size="icon"
                       type="button"
                       variant="ghost"
                     >
@@ -1053,8 +1036,9 @@ export function AssistantPanel(props: {
                                   )}
                                 </For>
                                 <Show when={message().text !== ""}>
-                                  <Bubble class="has-[pre,table]:w-full has-[pre,table]:max-w-full" variant="muted">
-                                    <BubbleContent class="w-full [&_.prose_:not(pre)>code]:bg-background [&_pre.hljs]:my-1! [&_pre.hljs]:bg-background [&_table]:my-1!">
+                                  {/* No fundo da página, o markdown sai igual ao da página, código incluído. */}
+                                  <Bubble class="has-[pre,table]:w-full has-[pre,table]:max-w-full" variant="outline">
+                                    <BubbleContent class="w-full bg-content-bg! [&_pre.hljs]:my-1! [&_table]:my-1!">
                                       <AssistantMarkdown scope={asked()} source={message().text} />
                                     </BubbleContent>
                                   </Bubble>

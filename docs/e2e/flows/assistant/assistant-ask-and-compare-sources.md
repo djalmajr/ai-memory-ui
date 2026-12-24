@@ -14,7 +14,7 @@ Descobrir uma informação que está espalhada na memória do projeto e conferir
 página original, se a resposta é fiel.
 
 ## Steps (each step is a UI ACTION + the expected result)
-1. No projeto, **clica em "Abrir o assistente"** no cabeçalho → o painel abre à direita, diz "Neste projeto: <workspace>/<projeto>" e o cursor já está no campo.
+1. No projeto, **clica em "Abrir o assistente"** no cabeçalho → o painel abre à direita e o cursor já está no campo.
 2. (painel) **digita "Onde fica o contrato e quem tem a chave?" e aperta Enter** → a pergunta aparece na conversa, uma linha diz a etapa em curso ("Leitura de página"), o campo trava e "Enviar" vira "Parar".
 3. (painel) **espera a resposta** → o texto aparece, a linha vira o resumo "Concluiu N etapas" e o campo volta.
 4. (resposta) **clica em "Concluiu N etapas" e depois numa etapa** → a lista abre; a etapa mostra o que foi consultado e em qual projeto.
