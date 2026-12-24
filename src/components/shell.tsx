@@ -34,6 +34,7 @@ import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
 import { assistantOpen, registerAssistantScreen, toggleAssistant } from "~/lib/assistant-panel-state";
 import { assistantRouteMissing } from "~/components/assistant-panel";
+import { PAGE_BAR } from "~/components/page-bar";
 import { Button } from "~/components/ui/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
@@ -132,6 +133,8 @@ interface ShellProps {
   screen?: string;
   /** Substitui o trilho padrão. O último item não é link. */
   crumb?: { label: string; params?: Record<string, string>; to?: string }[];
+  /** Faixa da própria tela, no lugar do trilho; como ele, não rola com o conteúdo. */
+  bar?: JSX.Element;
   children: JSX.Element;
 }
 
@@ -792,6 +795,11 @@ export function Shell(props: ShellProps) {
           class="@container/app flex min-h-0 min-w-0 flex-1 flex-col"
           style={{ "margin-right": "var(--assistant-width, 0px)" }}
         >
+          {/* Fora da rolagem: o caminho fica à vista em qualquer ponto da página. */}
+          <Show when={crumbItems(props).length > 0}>
+            <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
+          </Show>
+          {props.bar}
           <ScrollArea fill class="min-h-0 flex-1">
             <div
               class={
@@ -800,9 +808,6 @@ export function Shell(props: ShellProps) {
                   : "flex min-h-full flex-col gap-4 p-4"
               }
             >
-              <Show when={crumbItems(props).length > 0}>
-                <CrumbBar items={crumbItems(props)} scope={props.level === "scope" ? props.scope : undefined} />
-              </Show>
               <StaleNotice />
               {props.children}
             </div>
@@ -867,7 +872,7 @@ function CrumbBar(props: {
   return (
     <Breadcrumb
       aria-label={t(() => m.nav_breadcrumb_aria())}
-      class="-mx-4 -mt-4 border-b border-hairline px-4 py-2"
+      class={cn(PAGE_BAR, "py-1")}
     >
       <BreadcrumbList class="min-w-0 gap-1 text-xs text-muted-foreground">
         <For each={props.items}>

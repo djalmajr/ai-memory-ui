@@ -65,7 +65,6 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
       const chat = assistantPanel(screen, browser);
       await app.open(`/s/${workspace()}/${project}`);
       await chat.open();
-      await expect(chat.panel).toContainText(`Neste projeto: ${workspace()}/${project}`);
       await chat.ask(question);
 
       const steps = chat.answer.getByTestId("assistant-steps");
@@ -135,7 +134,7 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
 describe("assistant-navigate-while-answering", { session: "common" }, () => {
   test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
 
-  test("assistant-navigate-while-answering: the answer goes on arriving on another screen and keeps the project it was asked in", async ({
+  test("assistant-navigate-while-answering: the answer goes on arriving on another screen", async ({
     app,
     screen,
     browser,
@@ -167,10 +166,6 @@ describe("assistant-navigate-while-answering", { session: "common" }, () => {
       await release(`${project}-meio`);
       await expect(chat.answer.getByText("Fim da história.")).toBeVisible();
       await chat.settled();
-      await expect(chat.panel.getByTestId("assistant-next-scope")).toHaveText("Em tudo que você pode ler");
-      await expect(chat.answer.getByTestId("assistant-asked-in")).toHaveText(
-        `Perguntado em ${workspace()}/${project}`,
-      );
     });
   });
 

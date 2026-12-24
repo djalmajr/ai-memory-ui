@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, ask, askedIn, bob, button, card, commit, composer, draft, go, handle, host, json, key, net, nextScope, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
+import { A, B, ask, bob, button, card, commit, composer, draft, go, handle, host, json, key, net, open, panel, root, router, settle, setUpApp, shown, start, tearDownApp, toggle, writeInAlpha, writes } from "~/components/assistant-app.testkit";
 import { resizeAssistant } from "~/lib/assistant-panel-state";
 import { clearAssistant, useAssistantThread } from "~/lib/assistant-thread";
 import { installViewport, setViewport } from "~/lib/assistant-viewport.testkit";
@@ -460,16 +460,12 @@ describe("[D7] the project is fixed when the question is asked", () => {
   it("ask in A, navigate to B during the answer: it continues and the proposal executes in A", async () => {
     await start(A);
     await open();
-    expect(nextScope()).toBe("In this project: default/alpha");
     const turn = await ask("create a page");
     expect(turn.body.scope).toEqual({ project: "alpha", workspace: "default" });
     turn.push("delta", { text: "before " });
     await settle();
-    expect(askedIn(), "same project: no extra line").toEqual([]);
 
     await go(B);
-    expect(nextScope()).toBe("In this project: default/beta");
-    expect(askedIn()).toEqual(["Asked in default/alpha", "Asked in default/alpha"]);
     turn.push("proposal", writeInAlpha);
     turn.push("answer", { citations: [], text: "before after, see [[notes/old]]" });
     turn.push("done");
@@ -490,9 +486,6 @@ describe("[D7] the project is fixed when the question is asked", () => {
 
     const next = await ask("and here?");
     expect(next.body.scope).toEqual({ project: "beta", workspace: "default" });
-    expect(askedIn()).toHaveLength(2);
-    await go(A);
-    expect(askedIn()).toEqual(["Asked in default/beta", "Asked in default/beta"]);
   });
 
   it("ask again keeps the project of the question after navigating", async () => {
@@ -511,34 +504,28 @@ describe("[D7] the project is fixed when the question is asked", () => {
     await settle();
     expect(net.turns).toHaveLength(2);
     expect(net.turns[1]!.body.scope).toEqual({ project: "alpha", workspace: "default" });
-    expect(askedIn()).toHaveLength(4);
   });
 
-  it("outside a project the scope is null and a project message shows where it was asked", async () => {
+  it("outside a project the scope is null", async () => {
     await start(A);
     await open();
     (await ask("one")).push("done");
     await settle();
     await go("/workspaces");
-    expect(nextScope()).toBe("Across everything you can read");
-    expect(askedIn()).toHaveLength(2);
     const turn = await ask("two");
     expect(turn.body.scope).toBeNull();
-    await go(A);
-    expect(askedIn()).toEqual(["Asked outside a project", "Asked outside a project"]);
   });
 });
 
 describe("[F5] two workspaces with a project of the same name", () => {
-  it("a message asked in the other one says so", async () => {
+  it("the question goes with the workspace of the current page", async () => {
     await start(A);
     await open();
     (await ask("one")).push("done");
     await settle();
-    expect(askedIn()).toEqual([]);
     await go("/s/other/alpha");
-    expect(nextScope()).toContain("other");
-    expect(askedIn()).toEqual(["Asked in default/alpha", "Asked in default/alpha"]);
+    const turn = await ask("two");
+    expect(turn.body.scope).toEqual({ project: "alpha", workspace: "other" });
   });
 });
 

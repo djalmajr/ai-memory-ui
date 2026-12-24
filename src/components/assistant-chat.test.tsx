@@ -298,7 +298,7 @@ describe("[C2] messages", () => {
     await settle();
     expect(messages("user")[0]!.querySelector('[data-slot="bubble"]')!.getAttribute("data-variant")).toBe("default");
     const bubble = messages("assistant")[0]!.querySelector('[data-slot="bubble"]')!;
-    expect(bubble.getAttribute("data-variant")).toBe("muted");
+    expect(bubble.getAttribute("data-variant")).toBe("outline");
     expect(bubble.textContent).toContain("done");
     expect(bubble.contains(card())).toBe(false);
   });

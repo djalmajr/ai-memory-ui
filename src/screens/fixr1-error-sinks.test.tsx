@@ -108,7 +108,7 @@ vi.mock("~/lib/auth", () => ({
 
 vi.mock("~/components/shell", () => ({
   ScopeBreadcrumb: () => <div />,
-  Shell: (props: { children?: unknown }) => <div>{props.children as never}</div>,
+  Shell: (props: { bar?: unknown; children?: unknown }) => <div>{props.bar as never}{props.children as never}</div>,
 }));
 
 vi.mock("~/components/page-reader", () => ({

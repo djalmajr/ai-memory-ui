@@ -17,7 +17,7 @@ perder a resposta.
 ## Steps (each step is a UI ACTION + the expected result)
 1. No projeto, **abre o assistente e pergunta "Conte a história da caixa azul."** → o começo da resposta aparece e o botão é "Parar".
 2. (navegação) **clica em "Handoffs"** com a resposta no meio → a tela troca, o painel fica, o texto já recebido continua lá e "Parar" também.
-3. (navegação) **clica em "Grafo"**, fora do projeto → o painel passa a dizer "Em tudo que você pode ler" para a próxima pergunta; a conversa marca a pergunta anterior com "Perguntado em <workspace>/<projeto>".
+3. (navegação) **clica em "Grafo"**, fora do projeto → a resposta continua chegando na mesma conversa.
 4. (painel) **espera o fim** → a resposta se completa na tela nova.
 5. **Faz outra pergunta e clica em "Fechar"** no meio da resposta → o painel some.
 6. (cabeçalho) **clica em "Abrir o assistente"** → a resposta está completa. Um texto digitado e não enviado também sobrevive a fechar e abrir.

@@ -13,6 +13,7 @@ import { DataGrid } from "~/components/data-grid";
 import { Input } from "~/components/ui/input";
 import { MarkdownEditor } from "~/components/markdown-editor";
 import { stripFrontmatter } from "~/components/markdown";
+import { PAGE_BAR } from "~/components/page-bar";
 import { PagePathBreadcrumb, PageReader, type RelatedTarget } from "~/components/page-reader";
 import {
   DropdownMenu,
@@ -166,6 +167,73 @@ export function ScopePageScreen(props: {
 
   return (
     <Shell
+      bar={
+        <Show when={(props.path && page$.data) || (props.editing && canAdminWrite(tier()))}>
+          <div class={PAGE_BAR}>
+            <div class="flex min-w-0 flex-1 items-center gap-2">
+              <Show when={props.path}>
+                <div class="min-w-0 py-1">
+                  <PagePathBreadcrumb path={props.path} project={props.project} workspace={props.workspace} />
+                </div>
+              </Show>
+              <div class="ml-auto flex shrink-0 items-center gap-0.5" id="page-body-actions">
+                {/* Editar e o menu usam `/admin/*` (write-page, restore-page,
+                    checkpoints, delete-page) — só perfis admin no modo
+                    multiusuário (r12-F13); o engine recusa o perfil `user`. */}
+                <Show when={!props.editing && props.path && canAdminWrite(tier())}>
+                  <Tooltip content={t(() => m.page_edit())}>
+                    <Button
+                      aria-label={t(() => m.page_edit())}
+                      size="icon"
+                      type="button"
+                      variant="ghost"
+                      onClick={openEdit}
+                    >
+                      <Pencil class="size-3.5" size={14} />
+                    </Button>
+                  </Tooltip>
+                  <DropdownMenu
+                    open={menuOpen()}
+                    onOpenChange={setMenuOpen}
+                    onAction={(value) => {
+                      setMenuOpen(false);
+                      menuTrigger?.focus();
+                      if (value === "restore") openRestore();
+                      if (value === "delete") openDelete();
+                    }}
+                  >
+                    <DropdownMenuTrigger
+                      ref={(element) => {
+                        menuTrigger = element;
+                      }}
+                      aria-label={t(() => m.users_actions())}
+                      class="inline-flex size-8 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
+                    >
+                      <Ellipsis class="size-3.5" size={14} />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      side="bottom"
+                      align="end"
+                      sideOffset={4}
+                      finalFocus={restoreOpen() || deleteOpen() ? "none" : menuTrigger}
+                      class="flex w-44 flex-col gap-0.5 p-1"
+                    >
+                      <DropdownMenuItem class="px-2 py-1.5" value="restore">
+                        <History size={16} />
+                        {t(() => m.page_restore_menu())}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem class="px-2 py-1.5" value="delete" destructive variant="destructive">
+                        <Trash2 size={16} />
+                        {t(() => m.page_delete())}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </Show>
+              </div>
+            </div>
+          </div>
+        </Show>
+      }
       description={<span>{props.path ? t(() => m.page_subtitle()) : t(() => m.page_new_subtitle())}</span>}
       fill={props.editing}
       heading={
@@ -179,72 +247,6 @@ export function ScopePageScreen(props: {
       pendingCount={pending$.data?.length}
       scope={scope()}
     >
-      <Show when={(props.path && page$.data) || (props.editing && canAdminWrite(tier()))}>
-        <div class="-mx-4 -mt-4 border-b border-hairline px-4 py-2">
-          <div class="flex min-w-0 items-center gap-2">
-            <Show when={props.path}>
-              <div class="min-w-0">
-                <PagePathBreadcrumb path={props.path} project={props.project} workspace={props.workspace} />
-              </div>
-            </Show>
-            <div class="-my-2 ml-auto flex shrink-0 items-center gap-0.5" id="page-body-actions">
-              {/* Editar e o menu usam `/admin/*` (write-page, restore-page,
-                  checkpoints, delete-page) — só perfis admin no modo
-                  multiusuário (r12-F13); o engine recusa o perfil `user`. */}
-              <Show when={!props.editing && props.path && canAdminWrite(tier())}>
-                <Tooltip content={t(() => m.page_edit())}>
-                  <Button
-                    aria-label={t(() => m.page_edit())}
-                    size="icon"
-                    type="button"
-                    variant="ghost"
-                    onClick={openEdit}
-                  >
-                    <Pencil class="size-3.5" size={14} />
-                  </Button>
-                </Tooltip>
-                <DropdownMenu
-                  open={menuOpen()}
-                  onOpenChange={setMenuOpen}
-                  onAction={(value) => {
-                    setMenuOpen(false);
-                    menuTrigger?.focus();
-                    if (value === "restore") openRestore();
-                    if (value === "delete") openDelete();
-                  }}
-                >
-                  <DropdownMenuTrigger
-                    ref={(element) => {
-                      menuTrigger = element;
-                    }}
-                    aria-label={t(() => m.users_actions())}
-                    class="inline-flex size-8 items-center justify-center rounded-lg outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
-                  >
-                    <Ellipsis class="size-3.5" size={14} />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    side="bottom"
-                    align="end"
-                    sideOffset={4}
-                    finalFocus={restoreOpen() || deleteOpen() ? "none" : menuTrigger}
-                    class="flex w-44 flex-col gap-0.5 p-1"
-                  >
-                    <DropdownMenuItem class="px-2 py-1.5" value="restore">
-                      <History size={16} />
-                      {t(() => m.page_restore_menu())}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem class="px-2 py-1.5" value="delete" destructive variant="destructive">
-                      <Trash2 size={16} />
-                      {t(() => m.page_delete())}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </Show>
-            </div>
-          </div>
-        </div>
-      </Show>
-
       <Show when={!props.path && !props.editing}>
         <EmptyState body={t(() => m.reader_empty_body())} title={t(() => m.reader_empty_title())} />
         <Show when={canAdminWrite(tier())}>
