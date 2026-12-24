@@ -39,6 +39,7 @@ import {
   type VersionStep,
 } from "~/components/assistant-branch";
 import { AssistantComposer } from "~/components/assistant-composer";
+import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { PAGE_BAR } from "~/components/page-bar";
@@ -70,6 +71,15 @@ import { ApiError } from "~/lib/api";
 import { assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
 import type { AssistantCitation, AssistantStep, TurnScope } from "~/lib/assistant-api";
 import {
+  EMPTY_DRAFT,
+  draftOf,
+  pickMention,
+  typeDraft,
+  type Mention,
+  type MentionDraft,
+  type PlacedMention,
+} from "~/lib/assistant-mentions";
+import {
   PANEL_MIN_WIDTH,
   assistantWidth,
   maxPanelWidth,
@@ -79,7 +89,7 @@ import { turnErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { useQuery } from "~/lib/query";
-import { canBranch, canRedo, useAssistantThread } from "~/lib/assistant-thread";
+import { acceptMentions, canBranch, canRedo, useAssistantThread } from "~/lib/assistant-thread";
 import { createDictation, type DictationEvent } from "~/lib/dictation";
 import type { Markdown } from "~/components/markdown";
 import * as m from "~/paraglide/messages";
@@ -449,7 +459,7 @@ export function AssistantPanel(props: {
     queryKey: STATUS_QUERY_KEY,
     retry: false,
   }));
-  const [draft, setDraft] = createSignal("");
+  const [draft, setDraft] = createSignal<MentionDraft>(EMPTY_DRAFT);
   const isMobile = useIsMobile();
   const sheet = () => isMobile();
   const [viewport, setViewport] = createSignal(window.innerWidth);
@@ -478,12 +488,18 @@ export function AssistantPanel(props: {
 
   const available = () => status.data?.available === true;
   const canType = () => available() && !thread.streaming();
-  const canSubmit = () => canType() && !dictation.active() && draft().trim() !== "";
+  const canSubmit = () => canType() && !dictation.active() && draft().text.trim() !== "";
   // Uma ação que envia ou troca o texto não compete com a resposta nem com o ditado.
   const canAct = () => canType() && !dictation.active();
   // Editar e trocar de versão também esperam a ação de um cartão.
   const canMove = () => canAct() && canBranch(thread.messages());
   const latestMessage = () => thread.messages().at(-1);
+
+  const takesMentions = () => status.data?.mentions === true;
+  createEffect(takesMentions, acceptMentions);
+  const [choosing, setChoosing] = createSignal(false, { ownedWrite: true });
+  const mentions = (): MentionSource | null =>
+    takesMentions() ? { onOpenChange: setChoosing, open: choosing(), scope: props.scope ?? null } : null;
 
   const voiceLimits = () => transcriptionLimits(status.data);
   const [announcement, setAnnouncement] = createSignal("");
@@ -507,12 +523,13 @@ export function AssistantPanel(props: {
   /** O ditado entra no cursor e não apaga nada, nem o trecho selecionado. */
   const insertAtCursor = (text: string) => {
     const field = composer();
-    const typed = field?.value ?? draft();
+    const typed = field?.value ?? draft().text;
     const at = field?.selectionEnd ?? typed.length;
     const before = typed.slice(0, at);
     const after = typed.slice(at);
     const head = `${before}${before === "" || /\s$/.test(before) ? "" : " "}${text}`;
-    setDraft(`${head}${after === "" || /^\s/.test(after) ? "" : " "}${after}`);
+    const next = `${head}${after === "" || /^\s/.test(after) ? "" : " "}${after}`;
+    setDraft((now) => typeDraft(now, next, next.length - after.length));
     placeCursor(head.length);
   };
   const placeCursor = (at: number) => {
@@ -584,6 +601,8 @@ export function AssistantPanel(props: {
     // ou a folha o usarem.
     const onVoiceEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !dictation.active()) return;
+      // Com o menu de menções aberto, o Esc é dele.
+      if (event.defaultPrevented || choosing()) return;
       if (!aside?.contains(event.target as Node)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -680,21 +699,34 @@ export function AssistantPanel(props: {
   };
 
   const submit = () => {
-    const text = draft();
+    const { placed, text } = draft();
     if (!canSubmit()) return;
     // Recusado (trava ocupada): o rascunho fica no composer.
-    if (!thread.send(text, props.scope ?? null)) return;
-    setDraft("");
+    if (!thread.send(text, props.scope ?? null, placed)) return;
+    setDraft(EMPTY_DRAFT);
   };
 
   // Texto em edição por pergunta. Fica no painel, que não desmonta ao navegar ou
   // fechar, e espera a pergunta voltar quando a versão dela sai da vista.
-  const [edits, setEdits] = createSignal<Record<string, string>>({});
-  const setEdit = (id: string, text: string | undefined) =>
+  const [edits, setEdits] = createSignal<Record<string, MentionDraft>>({});
+  const setEdit = (id: string, edit: MentionDraft | undefined) =>
     setEdits((all) => {
       const { [id]: _old, ...others } = all;
-      return text === undefined ? others : { ...others, [id]: text };
+      return edit === undefined ? others : { ...others, [id]: edit };
     });
+  // Pelo valor pendente: escolher no menu e escrever o texto são do mesmo tick.
+  const typeEdit = (id: string, text: string, caret: number) =>
+    setEdits((all) => ({ ...all, [id]: typeDraft(all[id] ?? EMPTY_DRAFT, text, caret) }));
+  const mentionInDraft = (mention: Mention): boolean => {
+    const next = pickMention(draft(), mention);
+    setDraft(next);
+    return !next.full;
+  };
+  const mentionInEdit = (id: string, mention: Mention): boolean => {
+    const next = pickMention(edits()[id] ?? EMPTY_DRAFT, mention);
+    setEdit(id, next);
+    return !next.full;
+  };
   /** Edição enviada, com a sessão ainda em conferência: se nada sair, a pergunta
    * volta com o campo aberto e o texto nele. */
   let sentEdit: string | undefined;
@@ -718,9 +750,9 @@ export function AssistantPanel(props: {
       }
     });
   const placeOf = (id: string) => thread.messages().findIndex((message) => message.id === id);
-  const startEdit = (id: string, text: string) => {
+  const startEdit = (id: string, text: string, placed?: readonly PlacedMention[]) => {
     if (!canMove()) return;
-    setEdit(id, text);
+    setEdit(id, draftOf(text, placed));
     focusInMessage(placeOf(id), "textarea");
   };
   const cancelEdit = (id: string) => {
@@ -728,7 +760,8 @@ export function AssistantPanel(props: {
     focusInMessage(placeOf(id), '[data-action="edit"]');
   };
   const sendEdit = (id: string) => {
-    if (!canMove() || !thread.edit(id, edits()[id] ?? "")) return;
+    const { placed, text } = edits()[id] ?? EMPTY_DRAFT;
+    if (!canMove() || !thread.edit(id, text, placed)) return;
     sentEdit = id;
   };
   // Trocar de versão muda o tamanho do que vem abaixo: sem soltar o fim, a
@@ -955,15 +988,17 @@ export function AssistantPanel(props: {
                             <QuestionEditor
                               busy={!canMove()}
                               onCancel={() => cancelEdit(message().id!)}
-                              onInput={(text) => setEdit(message().id!, text)}
+                              draft={edited() ?? EMPTY_DRAFT}
+                              mentions={mentions()}
+                              onInput={(text, caret) => typeEdit(message().id!, text, caret)}
+                              onMention={(mention) => mentionInEdit(message().id!, mention)}
                               onSubmit={() => sendEdit(message().id!)}
-                              text={edited() ?? ""}
                             />
                           </Show>
                           <Show when={own() && edited() === undefined}>
                             <Bubble align="end" class="max-w-full" variant="default">
                               <BubbleContent class="whitespace-pre-wrap">
-                                {message().text}
+                                <MentionedText mentions={message().mentions} text={message().text} />
                               </BubbleContent>
                             </Bubble>
                           </Show>
@@ -1026,7 +1061,7 @@ export function AssistantPanel(props: {
                               editing={own() && edited() !== undefined}
                               locked={!canMove()}
                               latest={lastQuestion() || fromEnd() === 1}
-                              onEdit={own() ? () => startEdit(message().id!, message().text) : undefined}
+                              onEdit={own() ? () => startEdit(message().id!, message().text, message().mentions) : undefined}
                               onRedo={redoable() ? () => void thread.redo() : undefined}
                               onVersion={(version, step) => showVersion(message().id!, version, step)}
                               text={message().text}
@@ -1068,9 +1103,11 @@ export function AssistantPanel(props: {
             dictation={dictation}
             draft={draft()}
             fieldRef={setComposer}
+            mentions={mentions()}
             ownsFocus={ownsFocus}
             voiceSeconds={voiceLimits()?.max_seconds ?? null}
-            onDraft={setDraft}
+            onDraft={(text, caret) => setDraft((now) => typeDraft(now, text, caret))}
+            onMention={mentionInDraft}
             onStop={thread.stop}
             onSubmit={submit}
           />

@@ -1,0 +1,444 @@
+import { flush } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { A, bob, composer, json, key, net, open, panel, root, settle, setUpApp, start, tearDownApp } from "~/components/assistant-app.testkit";
+import { applyServerIdentity } from "~/lib/auth";
+import { queryClient } from "~/lib/query-client";
+
+// O "@" no app real: menu, texto, pedido e bolha; só a rede é falsa. O que o
+// navegador decide (abrir ao digitar, medidas) está em
+// `e2e-fixtures/assistant-dock.e2e.ts`: evento sintético não é digitação.
+
+const project = (name: string, workspace = "default", day = "01") => ({
+  last_updated: `2026-12-${day}T00:00:00Z`,
+  page_count: 1,
+  project_name: name,
+  workspace_name: workspace,
+});
+const hit = (title: string, inProject: string, path = "notes/a.md") => ({
+  kind: "note", path, project: inProject, rank: 1, snippet: "", title, workspace: "default",
+});
+
+const api = {
+  projects: [] as ReturnType<typeof project>[],
+  recent: {} as Record<string, unknown[]>,
+  /** Cada busca espera a resposta do teste, ou usa a de `found`. */
+  held: new Map<string, (response: Response) => void>(),
+  hold: new Set<string>(),
+  found: {} as Record<string, Response | ReturnType<typeof hit>[]>,
+};
+
+function route(url: string): Promise<Response> | Response | undefined {
+  const at = new URL(url, "http://localhost");
+  if (at.pathname.endsWith("/api/v1/projects")) return json(api.projects);
+  const recent = /\/projects\/([^/]+)\/recent$/.exec(at.pathname);
+  if (recent) return json(api.recent[recent[1]!] ?? []);
+  if (at.pathname.endsWith("/api/v1/search")) {
+    const query = at.searchParams.get("q")!;
+    if (api.hold.has(query)) return new Promise((resolve) => api.held.set(query, resolve));
+    const found = api.found[query] ?? [];
+    return Array.isArray(found) ? json(found) : found;
+  }
+  return undefined;
+}
+
+const menu = () => panel()!.querySelector<HTMLElement>('[data-testid="assistant-mentions"]');
+const options = () =>
+  [...(menu()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])].map((option) =>
+    [...option.querySelectorAll("span > span")].map((line) => line.textContent).join(" | "),
+  );
+const highlighted = () => menu()?.querySelector("[data-highlighted]")?.querySelector("span > span")?.textContent;
+const at = (scope: ParentNode = panel()!) =>
+  scope.querySelector<HTMLButtonElement>('button[aria-label="Mention a project or page"]');
+const limit = () => panel()!.querySelector('[data-testid="assistant-mention-limit"]')?.textContent;
+const questions = () => [...panel()!.querySelectorAll<HTMLElement>('[data-role="user"]')];
+
+async function until(check: () => void): Promise<void> {
+  await vi.waitFor(() => {
+    flush();
+    check();
+  }, { timeout: 4000 });
+}
+
+/** Enter e Tab esperam a busca do texto que está no campo. */
+const loaded = () => until(() => expect(menu()!.querySelector("[aria-busy]")).toBeNull());
+
+async function openMenu(): Promise<void> {
+  at()!.click();
+  flush();
+  await until(() => expect(options().length).toBeGreaterThan(0));
+}
+
+/** Escreve no fim do campo, como a digitação faz: valor, cursor e `input`. */
+function type(text: string, field: HTMLTextAreaElement = composer()): void {
+  field.focus();
+  const end = field.value.length;
+  field.setSelectionRange(end, end);
+  field.dispatchEvent(new InputEvent("beforeinput", { bubbles: true }));
+  field.setRangeText(text, end, end, "end");
+  field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  flush();
+}
+
+async function mention(name: string): Promise<void> {
+  await openMenu();
+  type(name);
+  await until(() => expect(highlighted()).toBe(name));
+  await loaded();
+  key(composer(), "Enter");
+  await settle(2);
+  expect(menu()).toBeNull();
+}
+
+async function send(): Promise<Record<string, unknown>[]> {
+  const before = net.turns.length;
+  key(composer(), "Enter");
+  await settle();
+  expect(net.turns).toHaveLength(before + 1);
+  return net.turns.at(-1)!.body.messages as Record<string, unknown>[];
+}
+
+async function answer(text = "ok"): Promise<void> {
+  const turn = net.turns.at(-1)!;
+  turn.push("answer", { citations: [], text });
+  turn.push("done");
+  await settle();
+}
+
+beforeEach(() => {
+  setUpApp();
+  net.status = { available: true, mentions: true, reason: "ok" };
+  net.route = route;
+  api.projects = [project("alpha", "default", "03"), project("beta", "default", "02"), project("gamma", "other", "01")];
+  api.recent = {
+    alpha: [{ kind: "note", path: "a.md", tier: "core", title: "Alpha notes", updated_at: "2026-12-01T00:00:00Z" }],
+    beta: [{ kind: "note", path: "b.md", tier: "core", title: "Beta plan", updated_at: "2026-12-05T00:00:00Z" }],
+  };
+  api.found = {};
+  api.held.clear();
+  api.hold.clear();
+});
+afterEach(tearDownApp);
+
+describe("o menu de menções", () => {
+  it("vazio, mostra projetos e páginas recentes em dois grupos, com o lugar na segunda linha", async () => {
+    await start(A);
+    await open();
+    await openMenu();
+    expect(composer().value).toBe("@");
+    expect([...menu()!.querySelectorAll('[role="group"]')].map((group) => {
+      const label = document.getElementById(group.getAttribute("aria-labelledby")!);
+      return label?.textContent;
+    })).toEqual(["Projects", "Pages"]);
+    expect(options()).toEqual([
+      "alpha | default/alpha",
+      "beta | default/beta",
+      "gamma | other/gamma",
+      "Beta plan | default/beta",
+      "Alpha notes | default/alpha",
+    ]);
+  });
+
+  it("setas, Enter e Tab escolhem; Enter com o menu aberto não envia", async () => {
+    await start(A);
+    await open();
+    await openMenu();
+    expect(highlighted()).toBe("alpha");
+    key(composer(), "ArrowDown");
+    flush();
+    expect(highlighted()).toBe("beta");
+    expect(composer().getAttribute("aria-activedescendant")).toBe(
+      menu()!.querySelector("[data-highlighted]")!.id,
+    );
+    key(composer(), "Enter");
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    expect(composer().value).toBe("@beta ");
+    expect(menu()).toBeNull();
+
+    await openMenu();
+    key(composer(), "Tab");
+    await settle(2);
+    expect(composer().value).toBe("@beta @alpha ");
+    type("differ?");
+
+    const [message] = await send();
+    expect(message).toEqual({
+      mentions: [
+        { project: "beta", workspace: "default" },
+        { project: "alpha", workspace: "default" },
+      ],
+      role: "user",
+      text: "@beta @alpha differ?",
+    });
+    expect(net.turns[0]!.body.scope).toEqual({ project: "alpha", workspace: "default" });
+  });
+
+  it("sem resultado, Enter não envia e o texto próprio aparece", async () => {
+    await start(A);
+    await open();
+    await openMenu();
+    type("zzz");
+    await until(() => expect(menu()!.textContent).toContain("No project or page found"));
+    key(composer(), "Enter");
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    expect(composer().value).toBe("@zzz");
+  });
+
+  it("Esc fecha só o menu; o seguinte é do painel", async () => {
+    const { installViewport } = await import("~/lib/assistant-viewport.testkit");
+    installViewport(390);
+    await start(A);
+    await open();
+    await openMenu();
+    key(composer(), "Escape");
+    await settle(2);
+    expect(menu()).toBeNull();
+    expect(panel()!.hidden).toBe(false);
+    expect(composer().value).toBe("@");
+    key(composer(), "Escape");
+    await settle(2);
+    expect(panel()!.hidden).toBe(true);
+  });
+
+  it("uma busca atrasada não sobrescreve a mais nova, nem com falha", async () => {
+    api.hold = new Set(["be", "bet", "beta"]);
+    await start(A);
+    await open();
+    await openMenu();
+    type("be");
+    await until(() => expect(api.held.has("be")).toBe(true));
+    // A lista ainda é a de antes: Enter e Tab esperam, sem enviar nem escolher.
+    key(composer(), "Enter");
+    key(composer(), "Tab");
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    expect(composer().value).toBe("@be");
+    type("t");
+    await until(() => expect(api.held.has("bet")).toBe(true));
+    type("a");
+    await until(() => expect(api.held.has("beta")).toBe(true));
+
+    api.held.get("beta")!(json([hit("Newest", "beta")]));
+    await until(() => expect(options()).toContain("Newest | default/beta"));
+    api.held.get("be")!(json([hit("Old", "beta")]));
+    api.held.get("bet")!(json({ error: "boom" }, 500));
+    await settle();
+    expect(options()).toEqual(["beta | default/beta", "Newest | default/beta"]);
+    expect(menu()!.textContent).not.toContain("Could not search");
+  });
+
+  it("carregando e falha têm texto próprio, e digitar de novo refaz a busca", async () => {
+    api.hold = new Set(["x"]);
+    await start(A);
+    await open();
+    net.route = (url) => (/\/recent/.test(url) ? new Promise(() => undefined) : route(url));
+    at()!.click();
+    await until(() => expect(menu()?.textContent).toContain("Searching…"));
+    type("x");
+    await until(() => expect(api.held.has("x")).toBe(true));
+    api.held.get("x")!(json({ error: "boom" }, 500));
+    await until(() => expect(menu()!.textContent).toContain("Could not search"));
+    expect(menu()!.textContent).not.toContain("No project or page found");
+    expect(options()).toEqual([]);
+    api.found = { xy: [hit("Found", "beta")] };
+    type("y");
+    await until(() => expect(options()).toEqual(["Found | default/beta"]));
+    expect(menu()!.textContent).not.toContain("Could not search");
+  });
+
+  it("projeto de nome repetido vira workspace/projeto; página repetida mostra o projeto dela", async () => {
+    api.projects.push(project("alpha", "other"));
+    api.found = { o: [hit("Overview", "alpha"), hit("Overview", "beta")] };
+    await start(A);
+    await open();
+    await openMenu();
+    type("o");
+    await until(() => expect(options()).toContain("Overview | default/beta"));
+    expect(options()).toEqual([
+      "gamma | other/gamma",
+      "other/alpha | other/alpha",
+      "Overview | default/alpha",
+      "Overview | default/beta",
+    ]);
+    menu()!.querySelectorAll<HTMLElement>('[role="option"]')[3]!.click();
+    await settle(2);
+    expect(composer().value).toBe("@Overview ");
+    const [message] = await send();
+    expect(message!.mentions).toEqual([{ path: "notes/a.md", project: "beta", workspace: "default" }]);
+  });
+
+  it("o botão no meio de uma palavra separa o @ dela", async () => {
+    await start(A);
+    await open();
+    type("compare");
+    await openMenu();
+    expect(composer().value).toBe("compare @");
+  });
+
+  it("apagar o texto retira a menção do pedido", async () => {
+    await start(A);
+    await open();
+    await mention("beta");
+    composer().value = "@bet what?";
+    composer().setSelectionRange(4, 4);
+    composer().dispatchEvent(new InputEvent("input", { bubbles: true }));
+    flush();
+    const [message] = await send();
+    expect(message).toEqual({ role: "user", text: "@bet what?" });
+  });
+
+  it("o 11º é recusado com aviso, e o texto digitado fica", async () => {
+    api.projects = Array.from({ length: 11 }, (_, index) => project(`proj-${String.fromCharCode(97 + index)}`));
+    await start(A);
+    await open();
+    for (const one of api.projects.slice(0, 10)) await mention(one.project_name);
+    expect(limit()).toBeUndefined();
+    const before = composer().value;
+    await openMenu();
+    type("proj-k");
+    await until(() => expect(highlighted()).toBe("proj-k"));
+    await loaded();
+    key(composer(), "Enter");
+    await settle(2);
+    expect(limit()).toContain("up to 10");
+    expect(composer().value).toBe(`${before}@proj-k`);
+    type(" ok");
+    expect(limit()).toBeUndefined();
+    const [message] = await send();
+    expect(message!.mentions).toHaveLength(10);
+    expect(message!.text).toBe(`${before}@proj-k ok`);
+  }, 20_000);
+});
+
+describe("a pergunta com menções", () => {
+  async function askAbout(name: string): Promise<void> {
+    await mention(name);
+    type("status?");
+    await send();
+    await answer();
+  }
+
+  it("a menção enviada é um link para o projeto ou a página", async () => {
+    api.found = { plan: [hit("Beta plan", "beta", "b.md")] };
+    await start(A);
+    await open();
+    await mention("beta");
+    await openMenu();
+    type("plan");
+    await until(() => expect(options()).toEqual(["Beta plan | default/beta"]));
+    await loaded();
+    key(composer(), "Enter");
+    await settle(2);
+    await send();
+    const links = [...questions()[0]!.querySelectorAll("a")];
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["@beta", "/s/default/beta"],
+      ["@Beta plan", "/s/default/beta/pages/b.md"],
+    ]);
+    expect(questions()[0]!.querySelector('[data-slot="bubble-content"]')!.textContent).toBe("@beta @Beta plan ");
+  });
+
+  it("refazer, editar e voltar à versão anterior preservam as menções", async () => {
+    await start(A);
+    await open();
+    await askAbout("beta");
+    const beta = { project: "beta", workspace: "default" };
+    const press = async (label: string) => {
+      panel()!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+      await settle();
+    };
+    const lastTurn = () => net.turns.at(-1)!.body.messages as Record<string, unknown>[];
+
+    await press("Redo answer");
+    expect(lastTurn()).toEqual([{ mentions: [beta], role: "user", text: "@beta status?" }]);
+    await answer();
+
+    await press("Edit question");
+    const field = panel()!.querySelector<HTMLTextAreaElement>('[data-testid="assistant-edit"] textarea')!;
+    type(" @", field);
+    const menus = () => panel()!.querySelectorAll('[data-testid="assistant-mentions"]');
+    // Evento sintético não abre o menu ao digitar; o atalho da biblioteca abre.
+    field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Space", ctrlKey: true, key: " " }));
+    await until(() => expect(options().length).toBeGreaterThan(0));
+    expect(menus()).toHaveLength(1);
+    key(field, "Escape");
+    await settle(2);
+    expect(menus()).toHaveLength(0);
+    expect(field.isConnected, "Esc fechou só o menu").toBe(true);
+    field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Space", ctrlKey: true, key: " " }));
+    await until(() => expect(highlighted()).toBe("alpha"));
+    await loaded();
+    const turns = net.turns.length;
+    key(field, "Enter");
+    await settle(2);
+    expect(net.turns).toHaveLength(turns);
+    expect(field.value).toBe("@beta status? @alpha ");
+    key(field, "Enter");
+    await settle();
+    expect(lastTurn()).toEqual([
+      { mentions: [beta, { project: "alpha", workspace: "default" }], role: "user", text: "@beta status? @alpha " },
+    ]);
+    await answer();
+
+    await press("Previous version");
+    expect([...questions()[0]!.querySelectorAll("a")].map((link) => link.textContent)).toEqual(["@beta"]);
+    type("and now?");
+    const messages = await send();
+    expect(messages[0]).toEqual({ mentions: [beta], role: "user", text: "@beta status?" });
+    expect(messages.at(-1)).toEqual({ role: "user", text: "and now?" });
+  });
+
+  it("sem `mentions: true` no status, não há botão nem menu, e o pedido é o de antes", async () => {
+    net.status = { available: true, reason: "ok" };
+    await start(A);
+    await open();
+    expect(at()).toBeNull();
+    expect(composer().hasAttribute("aria-haspopup")).toBe(false);
+    type("@");
+    composer().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Space", ctrlKey: true, key: " " }));
+    await settle();
+    expect(menu()).toBeNull();
+    type("beta status?");
+    await send();
+    expect(net.turns[0]!.body).toEqual({
+      messages: [{ role: "user", text: "@beta status?" }],
+      scope: { project: "alpha", workspace: "default" },
+    });
+    expect(net.calls.some((call) => /\/search|\/recent/.test(call.url) && !call.url.includes("limit=1"))).toBe(false);
+  });
+
+  it("se o servidor deixa de aceitar menções, as perguntas anteriores também vão sem elas", async () => {
+    await start(A);
+    await open();
+    await askAbout("beta");
+    net.status = { available: true, reason: "ok" };
+    await queryClient.refetchQueries({ queryKey: ["assistant", "status"] });
+    await settle();
+    expect(at()).toBeNull();
+    type("and now?");
+    expect(await send()).toEqual([
+      { role: "user", text: "@beta status?" },
+      { role: "assistant", text: "ok" },
+      { role: "user", text: "and now?" },
+    ]);
+  });
+
+  it("trocar de identidade apaga as menções e as opções guardadas", async () => {
+    await start(A);
+    await open();
+    await mention("beta");
+    api.projects = [project("only-bob")];
+    api.recent = {};
+    net.me = bob;
+    applyServerIdentity(bob);
+    await settle();
+    expect(panel()).toBeNull();
+    await open();
+    expect(composer().value).toBe("");
+    await openMenu();
+    expect(options()).toEqual(["only-bob | default/only-bob"]);
+    net.me = root;
+  });
+});

@@ -29,6 +29,8 @@ export interface AssistantStatus {
   reason: string;
   /** Ausente num engine sem o ditado. */
   transcription?: TranscriptionStatus;
+  /** Ausente num engine que não aceita `mentions` na pergunta. */
+  mentions?: boolean;
 }
 
 /** Escopo da conversa: o projeto da tela atual, ou `null` fora de um projeto. */
@@ -37,9 +39,16 @@ export interface TurnScope {
   project: string;
 }
 
+/** Um projeto ou, com `path`, uma página citada na pergunta. */
+export interface TurnMention extends TurnScope {
+  path?: string;
+}
+
 export interface TurnMessage {
   role: "user" | "assistant";
   text: string;
+  /** Só em pergunta, e só quando o status traz `mentions: true`. */
+  mentions?: TurnMention[];
 }
 
 /** Uma fonte que o turno leu de verdade (campo `citations` do `answer`). */

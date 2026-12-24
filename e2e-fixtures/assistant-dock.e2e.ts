@@ -282,3 +282,229 @@ test("assistant-dock: ditar, revisar e enviar; cancelar solta o microfone", asyn
   await browser.keyboard.press("Enter");
   await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
 });
+
+const MENU = '[data-testid="assistant-mentions"]';
+const FIELD = `${PANEL} textarea`;
+
+async function offerMentions(browser: Browser, extra: Record<string, unknown> = {}): Promise<unknown[]> {
+  const asked: unknown[] = [];
+  await browser.route("**/assistant/status", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ available: true, mentions: true, reason: "ok", ...extra }),
+    }),
+  );
+  await browser.route("**/assistant/turn", (route) => {
+    asked.push(JSON.parse(route.request.postData ?? "null"));
+    return route.fulfill({ status: 200, contentType: "text/event-stream", body: ANSWER });
+  });
+  return asked;
+}
+
+/** O menu inteiro dentro da caixa que o contém e da janela, legível e no topo. */
+function menuFit(browser: Browser): Promise<Record<string, boolean>> {
+  return browser.evaluate(() => {
+    const menu = document.querySelector('[data-testid="assistant-mentions"]')!;
+    const panel = document.querySelector("#assistant-panel")!;
+    const box = menu.getBoundingClientRect();
+    const outer = panel.getBoundingClientRect();
+    const field = panel.querySelector("textarea")!.getBoundingClientRect();
+    // Pelo canvas: os tokens são `oklch`, e a razão de contraste pede RGB.
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const luminance = (...colors: string[]) => {
+      for (const color of colors) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((value) => {
+        const part = value / 255;
+        return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const contrast = (text: Element, behind: Element) => {
+      const back = getComputedStyle(behind).backgroundColor;
+      const pair = [luminance(back), luminance(back, getComputedStyle(text).color)];
+      return (Math.max(...pair) + 0.05) / (Math.min(...pair) + 0.05);
+    };
+    const option = menu.querySelector('[role="option"][data-highlighted]')!;
+    const other = menu.querySelector('[role="option"]:not([data-highlighted])')!;
+    const middle = option.getBoundingClientRect();
+    return {
+      aboveField: box.bottom <= field.top + 1,
+      inPanel: box.left >= outer.left && box.right <= outer.right,
+      inWindow: box.top >= 0 && box.bottom <= window.innerHeight,
+      insidePanelTree: panel.contains(menu),
+      noSideScroll: menu.scrollWidth <= menu.clientWidth,
+      onTop: option.contains(document.elementFromPoint(middle.left + 20, middle.top + middle.height / 2)),
+      readable:
+        contrast(option.querySelector("span > span")!, option) >= 4.5 &&
+        contrast(option.querySelector("span > span + span")!, option) >= 4.5 &&
+        contrast(other.querySelector("span > span")!, menu) >= 4.5 &&
+        contrast(other.querySelector("span > span + span")!, menu) >= 4.5 &&
+        contrast(menu.querySelector('[role="group"] > :first-child')!, menu) >= 4.5,
+    };
+  });
+}
+
+const FITS = {
+  aboveField: true, inPanel: true, inWindow: true, insidePanelTree: true, noSideScroll: true, onTop: true, readable: true,
+};
+
+test("assistant-mention-projects-and-pages: escolher pelo teclado, enviar e seguir o link", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  const asked = await offerMentions(browser);
+  await browser.setViewport({ width: 1280, height: 900 });
+  await app.open("/s/centralit/smart-city");
+  await browser.locator(TOGGLE).click();
+  const field = screen.getByRole("textbox", "Ask about the memory…");
+  await field.click();
+
+  // Digitado de verdade: colado a uma palavra, "@" é e-mail.
+  await browser.keyboard.type("ana@fro");
+  await expect(field).toHaveValue("ana@fro");
+  await browser.evaluate(() => new Promise((resolve) => setTimeout(resolve, 400)));
+  await expect(browser.locator(MENU)).toHaveCount(0);
+
+  await browser.keyboard.type(" is @OAuth");
+  await expect(browser.locator(`${MENU} [role="option"]`)).toContainText(/ADR-0012/);
+  await expect(browser.locator(`${MENU} [aria-busy]`)).toHaveCount(0);
+  await browser.keyboard.press("Tab");
+  await expect(field).toHaveValue("ana@fro is @ADR-0012 — Auth OAuth PKCE ");
+
+  await browser.keyboard.type("used in @");
+  await expect(screen.getByRole("listbox", "Mention a project or page")).toBeVisible();
+  await expect(screen.getByRole("group", "Projects")).toBeVisible();
+  await expect(screen.getByRole("group", "Pages")).toBeVisible();
+  await browser.keyboard.type("front-m");
+  await expect(browser.locator(`${MENU} [role="option"]`)).toHaveCount(1);
+  await expect(browser.locator(`${MENU} [aria-busy]`)).toHaveCount(0);
+  await browser.keyboard.press("Enter");
+  const text = "ana@fro is @ADR-0012 — Auth OAuth PKCE used in @front-manager ";
+  await expect(field).toHaveValue(text);
+  expect(asked).toEqual([]);
+  // Pontuação colada a uma menção inteira não reabre o menu, e Enter envia.
+  await browser.keyboard.press("Backspace");
+  await browser.keyboard.type(".");
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
+  expect(asked).toEqual([
+    {
+      messages: [
+        {
+          mentions: [
+            { path: "decisions/ADR-0012-auth-oauth.md", project: "smart-city", workspace: "centralit" },
+            { project: "front-manager", workspace: "centralit" },
+          ],
+          role: "user",
+          text: `${text.trimEnd()}.`,
+        },
+      ],
+      scope: { project: "smart-city", workspace: "centralit" },
+    },
+  ]);
+  await screen.getByRole("link", "@ADR-0012 — Auth OAuth PKCE").click();
+  await expect(browser).toHaveURL(/\/smart-city\/pages\/decisions\/ADR-0012-auth-oauth\.md$/);
+  await expect(browser.locator(PANEL)).toBeVisible();
+});
+
+test("assistant-mention-projects-and-pages: o menu cabe no painel de 320px, nos dois temas", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await offerMentions(browser);
+  await browser.setViewport({ width: 1024, height: 900 });
+  await app.open("/s/centralit/smart-city");
+  await browser.locator(TOGGLE).click();
+  await browser.locator(HANDLE).press("Home");
+  await expect.poll(async () => (await layout(browser)).panel).toBe(320);
+  for (const dark of [false, true]) {
+    await browser.evaluate((isDark) => {
+      document.documentElement.classList.toggle("dark", isDark);
+    }, dark);
+    await screen.getByRole("button", "Mention a project or page").click();
+    await expect(browser.locator(`${MENU} [role="option"]`).first()).toBeVisible();
+    await expect.poll(() => menuFit(browser)).toEqual(FITS);
+    // O ponteiro segue no botão, e a dica dele não pode ficar com o Esc.
+    await browser.locator(`${PANEL} button[aria-label="Mention a project or page"]`).hover();
+    await browser.evaluate(() => new Promise((resolve) => setTimeout(resolve, 900)));
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator(MENU)).toHaveCount(0);
+    await browser.locator(FIELD).fill("");
+  }
+});
+
+test("assistant-mention-projects-and-pages: na folha, Esc fecha só o menu e o toque escolhe", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await offerMentions(browser);
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open("/s/centralit/smart-city");
+  await browser.locator(TOGGLE).click();
+  await screen.getByRole("button", "Mention a project or page").click();
+  await expect(browser.locator(`${MENU} [role="option"]`).first()).toBeVisible();
+  await expect.poll(() => menuFit(browser)).toEqual(FITS);
+  await browser.keyboard.press("Escape");
+  await expect(browser.locator(MENU)).toHaveCount(0);
+  await expect(screen.getByRole("dialog", "Assistant")).toBeVisible();
+  await screen.getByRole("button", "Mention a project or page").click();
+  await browser.locator(`${MENU} [role="option"]`).first().click();
+  await expect(browser.locator(FIELD)).toHaveValue("@smart-city ");
+  await expect(browser.locator(FIELD)).toBeFocused();
+  await browser.keyboard.press("Escape");
+  await expect(browser.locator(PANEL)).toBeHidden();
+});
+
+test("assistant-mention-projects-and-pages: respondendo, o @ espera; ditando, Esc fecha primeiro o menu", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await offerMentions(browser, { transcription: { available: true, max_bytes: 8_388_608, max_seconds: 120 } });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await browser.route("**/assistant/turn", async (route) => {
+    await held;
+    await route.fulfill({ status: 200, contentType: "text/event-stream", body: ANSWER });
+  });
+  await browser.setViewport({ width: 1280, height: 900 });
+  await app.open("/s/centralit/smart-city");
+  await fakeMicrophone(browser);
+  await browser.locator(TOGGLE).click();
+  await browser.locator(FIELD).fill("What was decided?");
+  await browser.keyboard.press("Enter");
+  try {
+    await expect(browser.locator('[data-testid="assistant-thinking"]')).toBeVisible();
+    await expect(browser.locator(FIELD)).toBeDisabled();
+    await expect(screen.getByRole("button", "Mention a project or page")).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
+  await screen.getByRole("button", "Mention a project or page").click();
+  await expect(browser.locator(`${MENU} [role="option"]`).first()).toBeVisible();
+  await browser.keyboard.press("Escape");
+  await expect(browser.locator(MENU)).toHaveCount(0);
+  await browser.locator(FIELD).fill("");
+
+  await screen.getByRole("button", "Dictate").click();
+  await expect(browser.locator('[data-testid="assistant-voice-clock"]')).toContainText(/0:0[1-9]/);
+  await browser.locator(FIELD).click();
+  await browser.keyboard.type("@");
+  await expect(browser.locator(`${MENU} [role="option"]`).first()).toBeVisible();
+  await browser.keyboard.press("Escape");
+  await expect(browser.locator(MENU)).toHaveCount(0);
+  expect(await liveTracks(browser)).toBe(1);
+  await browser.keyboard.press("Escape");
+  await expect(screen.getByRole("button", "Dictate")).toBeVisible();
+  expect(await liveTracks(browser)).toBe(0);
+});

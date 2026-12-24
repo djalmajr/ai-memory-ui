@@ -25,6 +25,7 @@ import {
   type TurnMessage,
   type TurnScope,
 } from "~/lib/assistant-api";
+import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { OperationResult } from "~/lib/operation-actions";
 
 /** Teto do engine (`MAX_TURN_MESSAGES` em `assistant.rs`): mais que isso o
@@ -69,6 +70,8 @@ export interface ThreadMessage {
   /** Projeto da tela em que a pergunta foi feita; `null` fora de um projeto.
    * Links, propostas e "pedir de novo" usam este valor, nunca o da tela atual. */
   scope?: TurnScope | null;
+  /** Projetos e páginas citados na pergunta, na ordem do texto. */
+  mentions?: readonly PlacedMention[];
   /** Passos (`step`) vistos enquanto a resposta do assistente é montada. */
   steps?: AssistantStep[];
   /** Citações do evento `answer` (fonte real da resposta). */
@@ -111,6 +114,12 @@ const [identityNotice, setIdentityNotice] = createSignal<"session_changed" | "ch
  * válido; morre com a conversa). */
 let ownerKey: string | null = null;
 let controller: AbortController | undefined;
+/** O engine aceita `mentions`. Sem isso o pedido é o de um engine antigo, também
+ * para as perguntas que já estão na conversa. */
+let mentionsAccepted = false;
+export function acceptMentions(accepted: boolean): void {
+  mentionsAccepted = accepted;
+}
 /**
  * Trava SÍNCRONA do turno (F6): lida e escrita no mesmo tick, sem depender do
  * flush do Solid 2 — dois `sendAssistant` no mesmo tick produzem um POST só.
@@ -171,18 +180,22 @@ function resetConversation(): void {
 /**
  * Monta as mensagens do turno: as últimas 40 de TEXTO da conversa (o teto do
  * engine — mais que isso volta 400), desconsiderando passos/citações/erro:
- * vão só `role`/`text`. Puro e exportado para os testes do teto.
+ * vão só `role`/`text` e as menções da pergunta. Puro e exportado para os testes do teto.
  */
 export function buildTurnMessages(history: readonly ThreadMessage[]): TurnMessage[] {
   return history
-    .map(({ role, text }, index) => {
+    .map(({ mentions = [], role, text }, index) => {
       if (role === "assistant") return { role, text: clip(text, TURN_MAX_TEXT_CHARS) };
       const proposals = history[index - 1]?.proposals ?? [];
       // Na última, que nunca sai no corte: o que já rodou nas versões guardadas.
       const elsewhere = index === history.length - 1 ? keptProposals(history).filter(mayHaveRun) : [];
       const note = proposalOutcomes([...proposals, ...elsewhere]);
       const room = TURN_MAX_TEXT_CHARS - Array.from(text).length - 2;
-      return { role, text: note !== "" && room > 0 ? `${clip(note, room)}\n\n${text}` : text };
+      return {
+        role,
+        text: note !== "" && room > 0 ? `${clip(note, room)}\n\n${text}` : text,
+        ...(mentionsAccepted && mentions.length > 0 && { mentions: turnMentions(mentions) }),
+      };
     })
     .slice(-TURN_MAX_MESSAGES);
 }
@@ -415,15 +428,27 @@ async function runTurn(
  * rascunho. `streaming` vale desde já (checagem + stream): o composer fica
  * desabilitado desde o início do envio. Antes de qualquer POST, a identidade é
  * conferida no servidor (`fetchAuthMe`, sem cache) — correção 2, F1. */
-export function sendAssistant(text: string, scope: TurnScope | null): boolean {
+export function sendAssistant(
+  text: string,
+  scope: TurnScope | null,
+  mentions: readonly PlacedMention[] = [],
+): boolean {
   if (turnActive) return false;
   ensureIdentityHook();
   turnActive = true;
   setStreaming(true);
   // Cópia: quem chama pode passar um objeto que acompanha a navegação.
   const asked = scope && { workspace: scope.workspace, project: scope.project };
-  void checkIdentityAndSend(text, asked, generation);
+  void checkIdentityAndSend(asking(text, asked, mentions), generation);
   return true;
+}
+
+function asking(
+  text: string,
+  scope: TurnScope | null,
+  mentions: readonly PlacedMention[],
+): ThreadMessage {
+  return { role: "user", scope, text, ...(mentions.length > 0 && { mentions }) };
 }
 
 /** A ação do cartão aconteceu, está acontecendo, ou pode ter acontecido (a
@@ -454,7 +479,7 @@ export function redoAssistant(): boolean {
   setStreaming(true);
   replaced = latestMessages.at(-1)!;
   writeMessages(latestMessages.slice(0, -1));
-  void checkIdentityAndSend(question.text, question.scope ?? null, generation, true);
+  void checkIdentityAndSend(question, generation, true);
   return true;
 }
 
@@ -487,7 +512,11 @@ function questionAt(id: string): number {
 
 /** Pergunta de novo a partir de `id`, no projeto dela. A versão anterior, com o
  * que vinha abaixo, fica guardada na pergunta. */
-export function editAssistant(id: string, text: string): boolean {
+export function editAssistant(
+  id: string,
+  text: string,
+  mentions: readonly PlacedMention[] = [],
+): boolean {
   const at = questionAt(id);
   if (turnActive || at < 0 || text.trim() === "" || !canBranch(latestMessages)) return false;
   const { scope = null, version = 0 } = latestMessages[at];
@@ -495,9 +524,10 @@ export function editAssistant(id: string, text: string): boolean {
   turnActive = true;
   setStreaming(true);
   const versions = versionsAt(at);
-  showVersion(at, [...versions, [{ role: "user", scope, text }]], versions.length);
+  const question = asking(text, scope, mentions);
+  showVersion(at, [...versions, [question]], versions.length);
   editing = { back: version, id: latestMessages[at].id! };
-  void checkIdentityAndSend(text, scope, generation, true);
+  void checkIdentityAndSend(question, generation, true);
   return true;
 }
 
@@ -590,8 +620,7 @@ export async function confirmSession(): Promise<boolean> {
 }
 
 async function checkIdentityAndSend(
-  text: string,
-  scope: TurnScope | null,
+  question: ThreadMessage,
   gen: number,
   /** Refazer e editar: a pergunta já está na conversa. */
   placed = false,
@@ -610,7 +639,8 @@ async function checkIdentityAndSend(
   editing = null;
   // `controller` e `turnActive` andam juntos: com a trava tomada por este
   // envio, não há turno anterior vivo a abortar aqui.
-  const history = placed ? latestMessages : [...latestMessages, { role: "user" as const, scope, text }];
+  const history = placed ? latestMessages : [...latestMessages, question];
+  const scope = question.scope ?? null;
   const payload = buildTurnMessages(history);
   writeMessages([...history, { role: "assistant", scope, text: "", steps: [] }]);
   setChecking(false);
@@ -668,10 +698,10 @@ export interface AssistantThread {
   /** Aviso do painel após envio bloqueado por identidade/checagem. */
   notice: () => "session_changed" | "check_failed" | null;
   /** `false` quando o envio foi recusado (trava ocupada): o rascunho fica. */
-  send: (text: string, scope: TurnScope | null) => boolean;
+  send: (text: string, scope: TurnScope | null, mentions?: readonly PlacedMention[]) => boolean;
   redo: () => boolean;
   /** `false` quando nada mudou: outra resposta ou uma ação está em curso. */
-  edit: (id: string, text: string) => boolean;
+  edit: (id: string, text: string, mentions?: readonly PlacedMention[]) => boolean;
   selectVersion: (id: string, version: number) => boolean;
   stop: () => void;
   clear: () => void;
