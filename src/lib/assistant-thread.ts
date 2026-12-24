@@ -25,6 +25,7 @@ import {
   type TurnMessage,
   type TurnScope,
 } from "~/lib/assistant-api";
+import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-images";
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { OperationResult } from "~/lib/operation-actions";
 
@@ -72,6 +73,8 @@ export interface ThreadMessage {
   scope?: TurnScope | null;
   /** Projetos e páginas citados na pergunta, na ordem do texto. */
   mentions?: readonly PlacedMention[];
+  /** Imagens da pergunta. Ficam na tela mesmo quando não cabem mais no pedido. */
+  images?: readonly QuestionImage[];
   /** Passos (`step`) vistos enquanto a resposta do assistente é montada. */
   steps?: AssistantStep[];
   /** Citações do evento `answer` (fonte real da resposta). */
@@ -121,6 +124,11 @@ let controller: AbortController | undefined;
 let mentionsAccepted = false;
 export function acceptMentions(accepted: boolean): void {
   mentionsAccepted = accepted;
+}
+/** Quantas imagens o engine aceita num pedido; zero quando não aceita nenhuma. */
+let imagesAccepted = 0;
+export function acceptImages(count: number): void {
+  imagesAccepted = count;
 }
 /**
  * Trava SÍNCRONA do turno (F6): lida e escrita no mesmo tick, sem depender do
@@ -175,28 +183,52 @@ function resetConversation(): void {
   editing = null;
   endTurn(controller);
   writeMessages([]);
+  dropAllImages();
   setStreaming(false);
   ownerKey = null;
+}
+
+/** Fecha as imagens que nenhuma pergunta da conversa mostra, em versão nenhuma. */
+export function releaseImages(images: readonly QuestionImage[]): void {
+  if (images.length === 0) return;
+  const kept = new Set<string>();
+  const keep = (history: readonly ThreadMessage[]): void => {
+    for (const message of history) {
+      for (const { url } of message.images ?? []) kept.add(url);
+      message.versions?.forEach(keep);
+    }
+  };
+  keep(latestMessages);
+  for (const image of images) if (!kept.has(image.url)) closeImage(image);
+}
+
+/** As imagens que cabem no pedido, da mais nova para a mais antiga. */
+function imagesToSend(history: readonly ThreadMessage[]): Set<QuestionImage> {
+  const all = history.flatMap((message) => message.images ?? []);
+  return new Set(imagesAccepted > 0 ? all.slice(-imagesAccepted) : []);
 }
 
 /**
  * Monta as mensagens do turno: as últimas 40 de TEXTO da conversa (o teto do
  * engine — mais que isso volta 400), desconsiderando passos/citações/erro:
- * vão só `role`/`text` e as menções da pergunta. Puro e exportado para os testes do teto.
+ * vão só `role`/`text` e as menções e imagens da pergunta. Puro e exportado para os testes do teto.
  */
 export function buildTurnMessages(history: readonly ThreadMessage[]): TurnMessage[] {
+  const sent = imagesToSend(history.slice(-TURN_MAX_MESSAGES));
   return history
-    .map(({ mentions = [], role, text }, index) => {
+    .map(({ images = [], mentions = [], role, text }, index) => {
       if (role === "assistant") return { role, text: clip(text, TURN_MAX_TEXT_CHARS) };
       const proposals = history[index - 1]?.proposals ?? [];
       // Na última, que nunca sai no corte: o que já rodou nas versões guardadas.
       const elsewhere = index === history.length - 1 ? keptProposals(history).filter(mayHaveRun) : [];
       const note = proposalOutcomes([...proposals, ...elsewhere]);
+      const attached = images.filter((image) => sent.has(image));
       const room = TURN_MAX_TEXT_CHARS - Array.from(text).length - 2;
       return {
         role,
         text: note !== "" && room > 0 ? `${clip(note, room)}\n\n${text}` : text,
         ...(mentionsAccepted && mentions.length > 0 && { mentions: turnMentions(mentions) }),
+        ...(attached.length > 0 && { images: attached.map((image) => image.sent) }),
       };
     })
     .slice(-TURN_MAX_MESSAGES);
@@ -434,6 +466,7 @@ export function sendAssistant(
   text: string,
   scope: TurnScope | null,
   mentions: readonly PlacedMention[] = [],
+  images: readonly QuestionImage[] = [],
 ): boolean {
   if (turnActive) return false;
   ensureIdentityHook();
@@ -441,7 +474,7 @@ export function sendAssistant(
   setStreaming(true);
   // Cópia: quem chama pode passar um objeto que acompanha a navegação.
   const asked = scope && { workspace: scope.workspace, project: scope.project };
-  void checkIdentityAndSend(asking(text, asked, mentions), generation);
+  void checkIdentityAndSend(asking(text, asked, mentions, images), generation);
   return true;
 }
 
@@ -449,8 +482,15 @@ function asking(
   text: string,
   scope: TurnScope | null,
   mentions: readonly PlacedMention[],
+  images: readonly QuestionImage[],
 ): ThreadMessage {
-  return { role: "user", scope, text, ...(mentions.length > 0 && { mentions }) };
+  return {
+    role: "user",
+    scope,
+    text,
+    ...(mentions.length > 0 && { mentions }),
+    ...(images.length > 0 && { images }),
+  };
 }
 
 /** A ação do cartão aconteceu, está acontecendo, ou pode ter acontecido (a
@@ -518,6 +558,7 @@ export function editAssistant(
   id: string,
   text: string,
   mentions: readonly PlacedMention[] = [],
+  images: readonly QuestionImage[] = [],
 ): boolean {
   const at = questionAt(id);
   if (turnActive || at < 0 || text.trim() === "" || !canBranch(latestMessages)) return false;
@@ -526,7 +567,7 @@ export function editAssistant(
   turnActive = true;
   setStreaming(true);
   const versions = versionsAt(at);
-  const question = asking(text, scope, mentions);
+  const question = asking(text, scope, mentions, images);
   showVersion(at, [...versions, [question]], versions.length);
   editing = { back: version, id: latestMessages[at].id! };
   void checkIdentityAndSend(question, generation, true);
@@ -628,6 +669,8 @@ async function checkIdentityAndSend(
   placed = false,
 ): Promise<void> {
   const session = await checkSession(() => gen === generation);
+  // A pergunta não chegou a entrar na conversa: ninguém mais mostra as imagens.
+  if (!placed && (gen !== generation || session.state !== "confirmed")) releaseImages(question.images ?? []);
   if (gen !== generation) return;
   if (session.state !== "confirmed") {
     if (session.state === "failed") setIdentityNotice("check_failed");
@@ -700,10 +743,20 @@ export interface AssistantThread {
   /** Aviso do painel após envio bloqueado por identidade/checagem. */
   notice: () => "session_changed" | "check_failed" | null;
   /** `false` quando o envio foi recusado (trava ocupada): o rascunho fica. */
-  send: (text: string, scope: TurnScope | null, mentions?: readonly PlacedMention[]) => boolean;
+  send: (
+    text: string,
+    scope: TurnScope | null,
+    mentions?: readonly PlacedMention[],
+    images?: readonly QuestionImage[],
+  ) => boolean;
   redo: () => boolean;
   /** `false` quando nada mudou: outra resposta ou uma ação está em curso. */
-  edit: (id: string, text: string, mentions?: readonly PlacedMention[]) => boolean;
+  edit: (
+    id: string,
+    text: string,
+    mentions?: readonly PlacedMention[],
+    images?: readonly QuestionImage[],
+  ) => boolean;
   selectVersion: (id: string, version: number) => boolean;
   stop: () => void;
   clear: () => void;

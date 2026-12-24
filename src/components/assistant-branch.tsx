@@ -2,6 +2,14 @@
 
 import { Show, createSignal, onSettled } from "solid-js";
 
+import {
+  DraftImages,
+  ImageNotices,
+  ImagePicker,
+  createImageDrop,
+  pasteImages,
+  type ImageSource,
+} from "~/components/assistant-images";
 import { useGrowingField } from "~/components/assistant-growing-field";
 import {
   MentionLimit,
@@ -11,9 +19,11 @@ import {
 } from "~/components/assistant-mentions";
 import { ChevronLeft, ChevronRight } from "~/components/icons";
 import { Button } from "~/components/ui/button";
+import { InputGroup } from "~/components/ui/input-group";
 import { Textarea } from "~/components/ui/textarea";
 import type { Mention, MentionDraft } from "~/lib/assistant-mentions";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 /** Tempo em que um clique de ponteiro ainda é o segundo de um clique duplo. */
@@ -25,6 +35,8 @@ export function QuestionEditor(props: {
   busy: boolean;
   onCancel: () => void;
   draft: MentionDraft;
+  /** `null`: o servidor não aceita imagens. */
+  images: ImageSource | null;
   /** `null`: o servidor não aceita menções. */
   mentions: MentionSource | null;
   onInput: (text: string, caret: number) => void;
@@ -35,7 +47,11 @@ export function QuestionEditor(props: {
   let form: HTMLDivElement | undefined;
   const [area, setArea] = createSignal<HTMLTextAreaElement | undefined>(undefined);
   const menu = createMentionController();
-  const canSubmit = () => !props.busy && props.draft.text.trim() !== "";
+  const drop = createImageDrop(() => props.images);
+  const canSubmit = () =>
+    !props.busy &&
+    !props.images?.preparing &&
+    (props.draft.text.trim() !== "" || (props.images?.items.length ?? 0) > 0);
 
   useGrowingField(() => field, () => props.draft.text);
 
@@ -85,30 +101,49 @@ export function QuestionEditor(props: {
           </Show>
         )}
       </Show>
-      <Textarea
-        aria-label={t(() => m.assistant_edit_question())}
-        class="max-h-40 min-h-10 resize-none"
-        onInput={(event) => props.onInput(event.currentTarget.value, event.currentTarget.selectionEnd)}
-        onKeyDown={(event) => {
-          // O menu de menções já usou a tecla.
-          if (event.defaultPrevented) {
-            event.stopPropagation();
-            return;
-          }
-          // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
-          if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-          event.preventDefault();
-          // O Enter que abriu o campo, ainda preso, não envia.
-          if (!event.repeat && canSubmit()) props.onSubmit();
-        }}
-        ref={(element: HTMLTextAreaElement) => {
-          field = element;
-          setArea(element);
-        }}
-        value={props.draft.text}
-      />
+      {/* Sem imagens o grupo não existe para o layout: o campo é o de sempre. */}
+      <InputGroup
+        class={cn(
+          props.images ? "h-auto flex-col items-stretch" : "contents",
+          drop.over() && "border-ring ring-3 ring-ring/50",
+        )}
+        role={props.images ? "group" : "presentation"}
+        {...drop.handlers}
+      >
+        <DraftImages class="px-2.5 pt-2.5" field={() => field} source={props.images} />
+        <Textarea
+          aria-label={t(() => m.assistant_edit_question())}
+          class={cn(
+            "max-h-40 min-h-10 resize-none",
+            // A moldura é a do grupo, que também cerca as miniaturas.
+            props.images && "rounded-none border-0 bg-transparent focus-visible:ring-0 dark:bg-transparent",
+          )}
+          data-ui={props.images ? "input-group-control" : undefined}
+          onInput={(event) => props.onInput(event.currentTarget.value, event.currentTarget.selectionEnd)}
+          onPaste={(event) => pasteImages(event, props.images)}
+          onKeyDown={(event) => {
+            // O menu de menções já usou a tecla.
+            if (event.defaultPrevented) {
+              event.stopPropagation();
+              return;
+            }
+            // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+            event.preventDefault();
+            // O Enter que abriu o campo, ainda preso, não envia.
+            if (!event.repeat && canSubmit()) props.onSubmit();
+          }}
+          ref={(element: HTMLTextAreaElement) => {
+            field = element;
+            setArea(element);
+          }}
+          value={props.draft.text}
+        />
+      </InputGroup>
       <MentionLimit full={props.draft.full} />
+      <ImageNotices source={props.images} />
       <div class="flex justify-end gap-2">
+        <Show when={props.images}>{(source) => <ImagePicker class="mr-auto" source={source()} />}</Show>
         <Button onClick={() => props.onCancel()} size="sm" type="button" variant="outline">
           {t(() => m.assistant_edit_cancel())}
         </Button>
