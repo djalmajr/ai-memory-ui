@@ -441,7 +441,7 @@ function MessageActions(props: {
               <time
                 class="ps-1.5 text-xs text-muted-foreground"
                 data-testid="assistant-message-time"
-                dateTime={new Date(at()).toISOString()}
+                datetime={new Date(at()).toISOString()}
                 title={formatDateTime(new Date(at()))}
               >
                 {ago(at())}
