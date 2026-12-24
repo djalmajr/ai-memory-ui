@@ -466,6 +466,7 @@ describe("assistant-thread: estado da conversa", () => {
     expect(thread.streaming()).toBe(false);
     expect(thread.messages()[1]!.text).toBe("parcial");
     expect(thread.messages()[1]!.error).toBeFalsy();
+    expect(thread.messages()[1]!.at, "a hora em que parou").toEqual(expect.any(Number));
   });
 
   it("Limpar aborta o turno em curso e zera a conversa", async () => {
@@ -1330,7 +1331,11 @@ describe("editar uma pergunta: versões da conversa", () => {
     await settle();
     expect(h.turnCount).toBe(1);
     expect(texts()).toEqual(["q1b", ""]);
-    expect(thread.messages().at(-1)).toMatchObject({ role: "assistant", stopped: true });
+    expect(thread.messages().at(-1)).toMatchObject({
+      at: expect.any(Number),
+      role: "assistant",
+      stopped: true,
+    });
     expect(thread.streaming()).toBe(false);
     version("q1b", 0);
     expect(texts()).toEqual(["q1", "a1"]);

@@ -290,3 +290,35 @@ test("assistant-dock: ditar, revisar e enviar; cancelar solta o microfone", asyn
   await browser.keyboard.press("Enter");
   await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
 });
+
+test("assistant-dock: o botão de voltar ao fim tapa o texto que está atrás, nos dois temas", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await browser.setViewport({ width: 1280, height: 420 });
+  await app.open("/s/centralit/smart-city");
+  await browser.locator(TOGGLE).click();
+  await screen.getByRole("textbox", "Ask about the memory…").fill("Why was this decided? ".repeat(60).trim());
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
+  await browser.evaluate(() => {
+    document.querySelector('#assistant-panel [role="log"]')!.scrollTo(0, 0);
+  });
+  const button = browser.locator(`${PANEL} button[aria-label="Scroll to end"]`);
+  await expect(button).toHaveAttribute("data-visible", "");
+  // Opaco é não ter canal alfa: "oklch(L C H)" ou "rgb(...)", nunca "/ 0.3".
+  const background = () =>
+    browser.evaluate(() => {
+      const element = document.querySelector('#assistant-panel [role="log"] ~ button')!;
+      element.getAnimations().forEach((animation) => animation.finish());
+      return getComputedStyle(element).backgroundColor;
+    });
+  for (const dark of [false, true]) {
+    await browser.evaluate((isDark) => document.documentElement.classList.toggle("dark", isDark), dark);
+    await browser.locator(`${PANEL} h2`).hover();
+    expect(await background()).not.toMatch(/\/|rgba|transparent/);
+    await button.hover();
+    expect(await background()).not.toMatch(/\/|rgba|transparent/);
+  }
+});
