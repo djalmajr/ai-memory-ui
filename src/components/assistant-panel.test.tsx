@@ -1720,6 +1720,29 @@ describe("Solid UI AI Elements no painel", () => {
     expect(names("assistant")).toEqual(["Copy message", "Redo answer"]);
   });
 
+  it("[6] a resposta diz há quanto tempo chegou, com a data na dica; a pergunta não", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-24T03:00:00Z"), toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const m = mountPanel();
+      await settle();
+      await askInPanel(m.host);
+      const times = () => Array.from(m.host.querySelectorAll<HTMLTimeElement>("time"));
+      expect(times(), "sem resposta não há horário").toHaveLength(0);
+      push('event: answer\ndata: {"text":"Resposta","citations":[]}');
+      push("event: done");
+      await settle();
+      expect(times().map((time) => time.textContent)).toEqual(["now"]);
+      expect(times()[0]!.closest("[data-role]")!.getAttribute("data-role")).toBe("assistant");
+      expect(times()[0]!.dateTime).toBe("2026-12-24T03:00:00.000Z");
+      expect(times()[0]!.title).toContain("2026");
+      vi.advanceTimersByTime(5 * 60_000);
+      await settle();
+      expect(times()[0]!.textContent).toBe("5 minutes ago");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("[7] o erro da resposta é uma linha de erro anunciada e inteira", async () => {
     const m = mountPanel();
     await settle();

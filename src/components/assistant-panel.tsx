@@ -75,6 +75,7 @@ import {
   maxPanelWidth,
   resizeAssistant,
 } from "~/lib/assistant-panel-state";
+import { formatDateTime, formatRelative } from "~/lib/datetime";
 import { turnErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
@@ -365,10 +366,14 @@ function MessageAction(props: {
  * aparece sempre. Com `busy` (resposta em curso, ditado) ou, para editar e trocar
  * de versão, `locked` (também com uma ação em curso), ficam no lugar, desabilitados. */
 function MessageActions(props: {
+  /** Quando a resposta chegou; a pergunta não mostra horário. */
+  at?: number;
   busy: boolean;
   editing: boolean;
   locked: boolean;
   latest: boolean;
+  /** Relógio do painel: faz o "há 5 minutos" andar. */
+  now: number;
   onEdit?: () => void;
   onRedo?: () => void;
   onVersion: (version: number, step: VersionStep) => void;
@@ -377,6 +382,10 @@ function MessageActions(props: {
   versions: number;
 }) {
   const feedback = useCopyFeedback();
+  const ago = (at: number) => {
+    void props.now;
+    return formatRelative(at);
+  };
   const copyLabel = () =>
     t(() => {
       if (feedback.state() === "copied") return m.help_copied();
@@ -427,6 +436,18 @@ function MessageActions(props: {
               <RotateCw />
             </MessageAction>
           </Show>
+          <Show when={props.at}>
+            {(at) => (
+              <time
+                class="ps-1.5 text-xs text-muted-foreground"
+                data-testid="assistant-message-time"
+                dateTime={new Date(at()).toISOString()}
+                title={formatDateTime(new Date(at()))}
+              >
+                {ago(at())}
+              </time>
+            )}
+          </Show>
         </div>
       </Show>
     </MessageFooter>
@@ -450,6 +471,11 @@ export function AssistantPanel(props: {
     retry: false,
   }));
   const [draft, setDraft] = createSignal("");
+  const [now, setNow] = createSignal(Date.now());
+  onSettled(() => {
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(clock);
+  });
   const isMobile = useIsMobile();
   const sheet = () => isMobile();
   const [viewport, setViewport] = createSignal(window.innerWidth);
@@ -1022,10 +1048,12 @@ export function AssistantPanel(props: {
                           </Show>
                           <Show when={fromEnd() > 1 || !thread.streaming() || thread.checking()}>
                             <MessageActions
+                              at={own() ? undefined : message().at}
                               busy={!canAct()}
                               editing={own() && edited() !== undefined}
                               locked={!canMove()}
                               latest={lastQuestion() || fromEnd() === 1}
+                              now={now()}
                               onEdit={own() ? () => startEdit(message().id!, message().text) : undefined}
                               onRedo={redoable() ? () => void thread.redo() : undefined}
                               onVersion={(version, step) => showVersion(message().id!, version, step)}

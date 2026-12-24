@@ -81,6 +81,8 @@ export interface ThreadMessage {
   errorCode?: string;
   /** A pessoa parou esta resposta: o que está aqui pode estar pela metade. */
   stopped?: boolean;
+  /** Quando a resposta terminou ou foi parada (epoch em ms). */
+  at?: number;
   /** Só na pergunta editada: cada versão dela com tudo o que vem abaixo. O lugar
    * da que está à vista (`version`) fica vazio: ela é a própria conversa. */
   versions?: ThreadMessage[][];
@@ -336,7 +338,7 @@ function applyEvent(event: AssistantEvent): void {
     case "answer":
       // O `answer` fecha o turno: substitui o texto pelo completo e grava as
       // citações (os deltas são o mesmo texto chegando antes).
-      writeAnswer((message) => ({ ...message, text: event.text, citations: event.citations }));
+      writeAnswer((message) => ({ ...message, at: Date.now(), text: event.text, citations: event.citations }));
       break;
     case "error":
       replaceLast((message) => ({ ...message, error: event.message, errorCode: event.code }));
@@ -627,13 +629,13 @@ export function stopAssistant(): void {
   // `citations` o texto final já chegou: não há o que interromper.
   const last = latestMessages.at(-1);
   if (controller !== undefined && last?.role === "assistant" && last.citations === undefined) {
-    replaceLast((message) => ({ ...message, stopped: true }));
+    replaceLast((message) => ({ ...message, at: Date.now(), stopped: true }));
   }
   // A pergunta editada já está na tela, com "Pensando…": parar vale como parar a
   // resposta dela.
   if (editing !== null) {
     editing = null;
-    writeMessages([...latestMessages, { role: "assistant", scope: last?.scope, text: "", stopped: true }]);
+    writeMessages([...latestMessages, { role: "assistant", at: Date.now(), scope: last?.scope, text: "", stopped: true }]);
   }
   settleRedo(true);
   endTurn(controller);

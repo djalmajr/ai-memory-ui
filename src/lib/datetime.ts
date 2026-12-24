@@ -80,7 +80,8 @@ export function formatRelative(value: Date | string | number | null | undefined)
   const MIN = 60_000;
   const HOUR = 3_600_000;
   const DAY = 86_400_000;
-  if (abs < MIN) return rtf.format(0, "minute");
+  // "agora", não "este minuto", que é o que o Intl diz de zero minutos.
+  if (abs < MIN) return rtf.format(0, "second");
   if (abs < HOUR) return rtf.format(Math.round(diff / MIN), "minute");
   if (abs < DAY) return rtf.format(Math.round(diff / HOUR), "hour");
   return rtf.format(Math.round(diff / DAY), "day");
