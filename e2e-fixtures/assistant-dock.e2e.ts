@@ -1321,6 +1321,24 @@ async function checkErasing(page: Page, area: string): Promise<void> {
     }
     expect("see ".startsWith(left)).toBe(true);
   }
+  // A quebra automática da linha também conta: varre onde ela cai, ao lado de um campo
+  // igual, sem código nenhum.
+  await page.locator(area).evaluate((field) => {
+    const plain = field.cloneNode() as HTMLTextAreaElement;
+    plain.id = "plain";
+    plain.style.cssText = `position:fixed;top:0;left:0;z-index:99;width:${field.getBoundingClientRect().width}px`;
+    field.closest("#assistant-panel")!.append(plain);
+  });
+  for (let wide = 0; wide < 16; wide += 1) {
+    const text = `${"word ".repeat(4)}${"i".repeat(wide)} ${name} (`;
+    await page.locator("#plain").fill(text);
+    await putCaret(page, "#plain", text.length);
+    await tap(page, `${BY_WORD}+Backspace`);
+    const kept = (await page.inputValue("#plain")).includes(name);
+    const left = await erase(text, text.length, `${BY_WORD}+Backspace`);
+    expect([wide, left.includes(name)]).toEqual([wide, kept]);
+  }
+  await page.locator("#plain").evaluate((plain) => plain.remove());
   // Colada à palavra que sai: ou fica inteira, ou vai junto.
   for (const [before, at] of [["see:", 0], ["see(", 0], ["a see:", 1], ["(see):", 0], ["see👍:", 0]] as const) {
     const plain = await erase(`${before}@nobody ok`, at, `${BY_WORD}+Delete`);

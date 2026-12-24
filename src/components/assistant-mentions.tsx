@@ -129,8 +129,8 @@ function textChange(before: string, after: string) {
 }
 
 /** Até onde o navegador apagaria a partir do cursor. `undefined`: não é apagar uma letra
- * ou uma palavra. */
-function eraseReach(field: HTMLTextAreaElement, inputType: string): number | undefined {
+ * ou uma palavra. `words` é o texto da camada do destaque, igual ao do campo. */
+function eraseReach(field: HTMLTextAreaElement, inputType: string, words: Text): number | undefined {
   const caret = field.selectionEnd;
   switch (inputType) {
     case "deleteContentBackward":
@@ -156,26 +156,30 @@ function eraseReach(field: HTMLTextAreaElement, inputType: string): number | und
     field.setSelectionRange(caret, caret);
     return reach;
   }
-  // No Firefox a seleção da página não é a do campo: pergunta numa cópia do texto. Fica
-  // ao lado do campo, porque fora de uma folha aberta nada pode ser selecionado.
-  const copy = document.createElement("pre");
-  copy.ariaHidden = "true";
-  copy.style.cssText = "position:fixed;top:0;left:0;margin:0;opacity:0;pointer-events:none;user-select:text";
-  const text = document.createTextNode(field.value);
-  copy.append(text);
-  field.after(copy);
-  selection.collapse(text, caret);
-  extend();
-  const reach = selection.focusNode === text ? selection.focusOffset : back ? 0 : field.value.length;
-  copy.remove();
-  return reach;
+  // No Firefox a seleção da página não é a do campo: pergunta no texto da camada, que
+  // quebra as linhas nos mesmos lugares.
+  const { style } = words.parentElement!;
+  style.userSelect = "text";
+  try {
+    selection.collapse(words, caret);
+    extend();
+    return selection.focusNode === words ? selection.focusOffset : back ? 0 : words.length;
+  } finally {
+    selection.removeAllRanges();
+    style.userSelect = "";
+  }
 }
 
 /** Apagar encostado numa menção a tira inteira, num passo só do desfazer. */
-function eraseMention(event: InputEvent, field: HTMLTextAreaElement, placed: readonly PlacedMention[]): void {
+function eraseMention(
+  event: InputEvent,
+  field: HTMLTextAreaElement,
+  placed: readonly PlacedMention[],
+  words: Text,
+): void {
   const caret = field.selectionEnd;
   if (placed.length === 0 || field.selectionStart !== caret || event.isComposing || !event.cancelable) return;
-  const reach = eraseReach(field, event.inputType);
+  const reach = eraseReach(field, event.inputType, words);
   const cut = reach === undefined ? undefined : mentionCut(placed, caret, reach);
   if (!cut) return;
   event.preventDefault();
@@ -445,7 +449,7 @@ export function MentionBackdrop(props: {
       const onLayout = () => measure(field);
       const onBeforeInput = (event: InputEvent) => {
         // Sem o texto do campo, as posições seriam de outro.
-        if (props.text === field.value) eraseMention(event, field, props.placed);
+        if (props.text === field.value) eraseMention(event, field, props.placed, words);
       };
       field.addEventListener("scroll", onScroll);
       field.addEventListener("beforeinput", onBeforeInput);
