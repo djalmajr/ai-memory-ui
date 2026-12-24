@@ -134,7 +134,7 @@ describe("assistant-ask-and-compare-sources", { session: "common" }, () => {
 describe("assistant-navigate-while-answering", { session: "common" }, () => {
   test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
 
-  test("assistant-navigate-while-answering: the answer goes on arriving on another screen and keeps the project it was asked in", async ({
+  test("assistant-navigate-while-answering: the answer goes on arriving on another screen", async ({
     app,
     screen,
     browser,
