@@ -1225,6 +1225,8 @@ test("assistant-mention-projects-and-pages: estragar, desfazer e colar o rótulo
     expect(await marks()).toEqual([]);
     await page.keyboard.press(`${COMMAND}+v`);
     expect(await marks()).toEqual(["@Página semeada do E2E"]);
+    // Colar o rótulo abre a lista por um instante; sair da página no meio das teclas parte o desfazer.
+    await page.locator(MENU).waitFor({ state: "detached" });
     // O destaque não parte o desfazer: uma palavra digitada sai de uma vez.
     await page.keyboard.type("status of this");
     await page.keyboard.press(`${COMMAND}+z`);
@@ -1306,18 +1308,23 @@ async function checkErasing(page: Page, area: string): Promise<void> {
   expect(await page.inputValue(area)).toBe("see ");
 
   // Por palavra, o que há entre a menção e o cursor varia com o navegador; um pedaço dela nunca sobra.
-  for (const gap of [" ", ",", ", ", " (", "\n", " +"]) {
+  for (const gap of [" ", ",", ", ", " (", "\n", " +", ", (", "\n- ", ":\n- "]) {
     const text = `see ${name}${gap}`;
     // Onde o navegador pararia antes de um texto comum, ele para antes da menção.
     const plain = await erase(`see @nobody${gap}`, `see @nobody${gap}`.length, `${BY_WORD}+Backspace`);
     let left = await erase(text, text.length, `${BY_WORD}+Backspace`);
     expect([gap, left.includes(name)]).toEqual([gap, plain.includes("@nobody")]);
-    for (let press = 0; press < 4 && left.includes("@"); press += 1) {
+    for (let press = 0; press < 6 && left.includes("@"); press += 1) {
       expect(left.startsWith(`see ${name}`)).toBe(true);
       await tap(page, `${BY_WORD}+Backspace`);
       left = await page.inputValue(area);
     }
     expect("see ".startsWith(left)).toBe(true);
+  }
+  // Colada à palavra que sai: ou fica inteira, ou vai junto.
+  for (const gap of [":", "("]) {
+    const left = await erase(`see${gap}${name} ok`, 0, `${BY_WORD}+Delete`);
+    expect(left.endsWith(`${name} ok`) || left.trim() === "ok").toBe(true);
   }
   for (const gap of [" ", ", ", " (", "\n"]) {
     const left = await erase(`see${gap}${name} ok`, 3, `${BY_WORD}+Delete`);
