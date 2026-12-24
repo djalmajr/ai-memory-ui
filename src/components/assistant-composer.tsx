@@ -1,10 +1,9 @@
 import type { JSX } from "@solidjs/web";
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
-import { ArrowUp, Mic, Square, X } from "~/components/icons";
+import { ArrowUp, AtSign, Mic, Square, X } from "~/components/icons";
 import { useGrowingField } from "~/components/assistant-growing-field";
 import {
-  AtSign,
   MentionLimit,
   MentionMenu,
   createMentionController,
