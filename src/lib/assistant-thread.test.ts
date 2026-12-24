@@ -478,6 +478,17 @@ describe("assistant-thread: estado da conversa", () => {
     expect(code()).toBeUndefined();
   });
 
+  it("a queda da rede depois de um erro com código não fica com o código dele", async () => {
+    thread.send("oi", SCOPE);
+    await settle();
+    push('event: error\ndata: {"code":"provider_error","message":"x"}');
+    await settle();
+    expect(thread.messages()[1]).toMatchObject({ errorCode: "provider_error" });
+    h.controllers.at(-1)!.error(new TypeError("network lost"));
+    await settle();
+    expect(thread.messages()[1]!.errorCode).toBeUndefined();
+  });
+
   it("Parar aborta a leitura e mantém a resposta parcial", async () => {
     thread.send("oi", SCOPE);
     await settle();

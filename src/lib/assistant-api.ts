@@ -554,6 +554,7 @@ async function apiErrorFrom(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, code);
 }
 
+/** Chave única da consulta de status: cabeçalho, painel e conversa usam o mesmo cache. */
 export const ASSISTANT_STATUS_KEY = ["assistant", "status"];
 
 export function assistantStatus(): Promise<AssistantStatus> {

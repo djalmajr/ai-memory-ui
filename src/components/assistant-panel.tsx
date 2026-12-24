@@ -108,8 +108,6 @@ type MarkdownComponent = typeof Markdown;
 
 const PANEL_ID = "assistant-panel";
 
-/** Chave única da consulta de status (Shell e painel compartilham o cache). */
-
 /** O campo principal entre os campos com imagens; os outros são o id da pergunta. */
 const COMPOSER = "composer";
 

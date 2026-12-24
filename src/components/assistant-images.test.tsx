@@ -199,6 +199,23 @@ describe("anexar", () => {
     },
   );
 
+  it("o servidor que passa a aceitar menos recebe só as mais novas na pergunta seguinte", async () => {
+    await askWith([picture("10x10"), picture("20x20")], "first");
+    net.status = { available: true, images: { ...LIMITS, max_count: 1 }, reason: "ok" };
+    net.route = (url) =>
+      url.endsWith("/assistant/turn") ? json({ code: "images_too_many", error: "engine text" }, 400) : undefined;
+    const seen = net.calls.length;
+    draft("second");
+    key(composer(), "Enter");
+    await until(() => expect(panel()!.textContent).toMatch(/now accepts fewer images/));
+    await until(() => expect(net.calls.slice(seen).some(({ url }) => url.endsWith("/assistant/status"))).toBe(true));
+    await settle();
+    net.route = undefined;
+    draft("third");
+    await submit();
+    expect(askedSizes().flatMap((sizes) => sizes ?? [])).toEqual(["20x20"]);
+  });
+
   it("sem imagens no pedido, o corpo grande mantém o texto do engine", async () => {
     net.route = (url) =>
       url.endsWith("/assistant/turn") ? json({ code: "body_too_large", error: "engine text" }, 400) : undefined;
