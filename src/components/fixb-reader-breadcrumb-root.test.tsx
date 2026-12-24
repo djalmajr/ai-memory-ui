@@ -23,6 +23,7 @@ vi.mock("@tanstack/solid-router", () => ({
 }));
 
 vi.mock("~/lib/auth", () => ({
+  onIdentityChange: () => () => undefined,
   isAdminTier: () => h.admin,
   canAdminWrite: () => true,
   tier: () => (h.admin ? "root" : "user"),

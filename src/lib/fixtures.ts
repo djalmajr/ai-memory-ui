@@ -4,6 +4,7 @@
 import type {
   ApiPage,
   BriefingSnapshot,
+  NameMatches,
   PageSummary,
   ProjectKey,
   ProjectSummary,
@@ -383,4 +384,49 @@ export function fixtureSearch(query: string, scope?: ProjectKey | null): SearchH
     }
   }
   return hits.sort((a, b) => a.rank - b.rank).slice(0, 12);
+}
+
+/** Palavras sem maiúsculas nem acentos, cortadas em tudo que não é letra nem número. */
+function words(text: string): string[] {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/** As regras de `GET /api/v1/names`: toda palavra da busca começa uma palavra do nome. */
+export function fixtureNames(query: string, limit: number): NameMatches {
+  const typed = words(query);
+  if (typed.length === 0) return { pages: [], projects: [] };
+  const start = typed.join(" ");
+  const matches = (...fields: string[]) => {
+    const all = fields.flatMap(words);
+    return typed.every((word) => all.some((one) => one.startsWith(word)));
+  };
+  const startsWith = (name: string) => words(name).join(" ").startsWith(start);
+
+  const projects = fixtureProjects
+    .filter((one) => matches(one.project_name, one.workspace_name))
+    .sort(
+      (a, b) =>
+        Number(startsWith(b.project_name)) - Number(startsWith(a.project_name)) ||
+        (b.last_updated ?? "").localeCompare(a.last_updated ?? ""),
+    )
+    .map((one) => ({ project: one.project_name, workspace: one.workspace_name }));
+
+  const group = (page: FixturePage) => {
+    if (startsWith(page.title)) return 0;
+    if (matches(page.title)) return 1;
+    return matches(page.title, page.path) ? 2 : 3;
+  };
+  const pages = fixtureProjects
+    .flatMap(({ project_name: project, workspace_name: workspace }) =>
+      pagesFor(project).map((page) => ({ page, project, workspace })),
+    )
+    .filter(({ page, project, workspace }) => matches(page.title, page.path, project, workspace))
+    .sort(
+      (a, b) =>
+        group(a.page) - group(b.page) ||
+        Number(a.page.kind === "session") - Number(b.page.kind === "session") ||
+        b.page.updated_at.localeCompare(a.page.updated_at),
+    )
+    .map(({ page, project, workspace }) => ({ path: page.path, project, title: page.title, workspace }));
+  return { pages: pages.slice(0, limit), projects: projects.slice(0, limit) };
 }

@@ -12,6 +12,7 @@ import {
 } from "~/components/assistant-images";
 import { useGrowingField } from "~/components/assistant-growing-field";
 import {
+  MentionBackdrop,
   MentionLimit,
   MentionMenu,
   createMentionController,
@@ -52,6 +53,9 @@ export function QuestionEditor(props: {
     !props.busy &&
     !props.images?.preparing &&
     (props.draft.text.trim() !== "" || (props.images?.items.length ?? 0) > 0);
+
+  /** Onde o texto começa: a camada das menções usa a mesma medida. */
+  const inset = () => cn("px-2.5 py-2", props.images && "border-0");
 
   useGrowingField(() => field, () => props.draft.text);
 
@@ -111,34 +115,42 @@ export function QuestionEditor(props: {
         {...drop.handlers}
       >
         <DraftImages class="px-2.5 pt-2.5" field={() => field} source={props.images} />
-        <Textarea
-          aria-label={t(() => m.assistant_edit_question())}
-          class={cn(
-            "max-h-40 min-h-10 resize-none",
-            // A moldura é a do grupo, que também cerca as miniaturas.
-            props.images && "rounded-none border-0 bg-transparent focus-visible:ring-0 dark:bg-transparent",
-          )}
-          data-ui={props.images ? "input-group-control" : undefined}
-          onInput={(event) => props.onInput(event.currentTarget.value, event.currentTarget.selectionEnd)}
-          onPaste={(event) => pasteImages(event, props.images)}
-          onKeyDown={(event) => {
-            // O menu de menções já usou a tecla.
-            if (event.defaultPrevented) {
-              event.stopPropagation();
-              return;
-            }
-            // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
-            if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
-            event.preventDefault();
-            // O Enter que abriu o campo, ainda preso, não envia.
-            if (!event.repeat && canSubmit()) props.onSubmit();
-          }}
-          ref={(element: HTMLTextAreaElement) => {
-            field = element;
-            setArea(element);
-          }}
-          value={props.draft.text}
-        />
+        <MentionBackdrop
+          class={inset()}
+          field={area()}
+          placed={props.mentions ? props.draft.placed : []}
+          text={props.draft.text}
+        >
+          <Textarea
+            aria-label={t(() => m.assistant_edit_question())}
+            class={cn(
+              "relative max-h-40 min-h-10 resize-none",
+              inset(),
+              // A moldura é a do grupo, que também cerca as miniaturas.
+              props.images && "rounded-none bg-transparent focus-visible:ring-0 dark:bg-transparent",
+            )}
+            data-ui={props.images ? "input-group-control" : undefined}
+            onInput={(event) => props.onInput(event.currentTarget.value, event.currentTarget.selectionEnd)}
+            onPaste={(event) => pasteImages(event, props.images)}
+            onKeyDown={(event) => {
+              // O menu de menções já usou a tecla.
+              if (event.defaultPrevented) {
+                event.stopPropagation();
+                return;
+              }
+              // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
+              if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+              event.preventDefault();
+              // O Enter que abriu o campo, ainda preso, não envia.
+              if (!event.repeat && canSubmit()) props.onSubmit();
+            }}
+            ref={(element: HTMLTextAreaElement) => {
+              field = element;
+              setArea(element);
+            }}
+            value={props.draft.text}
+          />
+        </MentionBackdrop>
       </InputGroup>
       <MentionLimit full={props.draft.full} />
       <ImageNotices source={props.images} />

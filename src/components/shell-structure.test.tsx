@@ -40,6 +40,7 @@ vi.mock("~/lib/query", () => ({
 }));
 
 vi.mock("~/lib/auth", () => ({
+  onIdentityChange: () => () => undefined,
   authMe: () => ({ username: "root", name: "Root Operator" }),
   canManageUsers: () => true,
   isAdminTier: () => true,

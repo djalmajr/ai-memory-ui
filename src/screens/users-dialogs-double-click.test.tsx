@@ -30,6 +30,7 @@ function deferred<T>(key: "create"): Promise<T> {
 }
 
 vi.mock("~/lib/auth", () => ({
+  onIdentityChange: () => () => undefined,
   canManageUsers: () => true,
   tier: () => "admin",
 }));

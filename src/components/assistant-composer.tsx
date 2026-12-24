@@ -12,6 +12,7 @@ import {
   type ImageSource,
 } from "~/components/assistant-images";
 import {
+  MentionBackdrop,
   MentionLimit,
   MentionMenu,
   createMentionController,
@@ -26,6 +27,8 @@ import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 const WAVE_BARS = 40;
+/** Onde o texto do campo começa: a camada das menções usa a mesma medida. */
+const FIELD_INSET = "border-0 px-3 pt-2.5 pb-1";
 
 function errorText(error: DictationError): string {
   return t(() => {
@@ -246,42 +249,52 @@ export function AssistantComposer(props: {
         {...drop.handlers}
       >
         <DraftImages class="px-3 pt-3" disabled={!props.canType} field={() => field} source={props.images} />
-        <InputGroupTextarea
-          aria-label={t(() => m.assistant_placeholder())}
-          class="max-h-40 min-h-10 flex-none overflow-y-auto px-3 pt-2.5 pb-1 [scrollbar-width:none] placeholder:text-foreground/60 md:max-h-34"
-          disabled={!props.canType}
-          placeholder={t(() => m.assistant_placeholder())}
-          ref={(element) => {
-            field = element;
-            setParts((all) => ({ ...all, field: element }));
-            props.fieldRef(element);
-          }}
-          value={props.draft.text}
-          onInput={(event) => {
-            props.dictation.clearError();
-            props.onDraft(event.currentTarget.value, event.currentTarget.selectionEnd);
-          }}
-          onPaste={(event) => pasteImages(event, props.images)}
-          onKeyDown={(event) => {
-            // O menu de menções já usou a tecla: Enter não envia, Esc não fecha mais nada.
-            if (event.defaultPrevented) {
-              event.stopPropagation();
-              return;
-            }
-            // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
-            if (
-              event.key === "Enter" &&
-              !event.shiftKey &&
-              !event.isComposing &&
-              event.keyCode !== 229
-            ) {
-              event.preventDefault();
-              // Enter preso num botão da barra chega aqui repetido, com o texto
-              // ditado ainda sem revisão.
-              if (!event.repeat) props.onSubmit();
-            }
-          }}
-        />
+        <MentionBackdrop
+          class={FIELD_INSET}
+          field={parts().field}
+          placed={props.mentions ? props.draft.placed : []}
+          text={props.draft.text}
+        >
+          <InputGroupTextarea
+            aria-label={t(() => m.assistant_placeholder())}
+            class={cn(
+              "relative max-h-40 min-h-10 flex-none overflow-y-auto [scrollbar-width:none] placeholder:text-foreground/60 md:max-h-34",
+              FIELD_INSET,
+            )}
+            disabled={!props.canType}
+            placeholder={t(() => m.assistant_placeholder())}
+            ref={(element) => {
+              field = element;
+              setParts((all) => ({ ...all, field: element }));
+              props.fieldRef(element);
+            }}
+            value={props.draft.text}
+            onInput={(event) => {
+              props.dictation.clearError();
+              props.onDraft(event.currentTarget.value, event.currentTarget.selectionEnd);
+            }}
+            onPaste={(event) => pasteImages(event, props.images)}
+            onKeyDown={(event) => {
+              // O menu de menções já usou a tecla: Enter não envia, Esc não fecha mais nada.
+              if (event.defaultPrevented) {
+                event.stopPropagation();
+                return;
+              }
+              // Enter envia; Shift+Enter e IME mantêm o comportamento nativo.
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.isComposing &&
+                event.keyCode !== 229
+              ) {
+                event.preventDefault();
+                // Enter preso num botão da barra chega aqui repetido, com o texto
+                // ditado ainda sem revisão.
+                if (!event.repeat) props.onSubmit();
+              }
+            }}
+          />
+        </MentionBackdrop>
         <div
           class="flex items-center gap-2 p-1.5"
           ref={(element) => {

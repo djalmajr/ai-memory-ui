@@ -69,6 +69,12 @@ export interface SearchHit {
   rank: number;
 }
 
+/** Projetos e páginas achados pelo nome, já na ordem de mostrar. */
+export interface NameMatches {
+  projects: ProjectKey[];
+  pages: (ProjectKey & { path: string; title: string })[];
+}
+
 export interface ActivityWindow {
   days: number;
   sessions: number;

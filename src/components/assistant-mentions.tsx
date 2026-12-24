@@ -8,7 +8,8 @@ import {
   textFieldAdapter,
   type TriggerMenuController,
 } from "@ui-sdk/solid/trigger-menu";
-import { For, Show, createSignal, onSettled, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Box, FileText } from "~/components/icons";
 import {
@@ -32,6 +33,7 @@ import {
   type PlacedMention,
 } from "~/lib/assistant-mentions";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 type ChoiceItem = MentionChoice & { keywords?: string[] };
@@ -153,7 +155,7 @@ export function MentionMenu(props: {
     let groups: ChoiceGroup[] = [];
     let failed = false;
     try {
-      const { pages, projects } = await findMentions(client, query, untrack(() => props.source.scope));
+      const { pages, projects } = await findMentions(client, query, untrack(() => props.source.scope), signal);
       groups = [
         { items: projects, label: "projects" as const, type: "group" as const },
         { items: pages, label: "pages" as const, type: "group" as const },
@@ -279,9 +281,176 @@ export function MentionLimit(props: { full: boolean }) {
   );
 }
 
+/** Quanto o destaque passa de cada lado da menção. */
+const MARK_GAP = 2;
+
+interface LineBox {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}
+
+/** Um retângulo por linha: o navegador separa o espaço que sobra no fim dela e os
+ * trechos de outra fonte ou direção. */
+function lineBoxes(rects: Iterable<DOMRect>): LineBox[] {
+  const boxes: LineBox[] = [];
+  for (const { bottom, left, right, top } of rects) {
+    if (right <= left) continue;
+    const box = boxes.find(
+      (one) => top < one.bottom - 1 && bottom > one.top + 1 && left <= one.right + 1 && right >= one.left - 1,
+    );
+    if (!box) {
+      boxes.push({ bottom, left, right, top });
+      continue;
+    }
+    box.bottom = Math.max(box.bottom, bottom);
+    box.left = Math.min(box.left, left);
+    box.right = Math.max(box.right, right);
+    box.top = Math.min(box.top, top);
+  }
+  return boxes;
+}
+
+/**
+ * Põe um fundo em cada trecho de linha das menções. `words` tem o texto inteiro num nó só:
+ * cortado em vários, o Chromium soma a largura de outro jeito e pode quebrar a linha em
+ * outro ponto. Só cria fundos e muda os que há, nunca remove: no Chromium, remover um nó da
+ * página enquanto a pessoa digita parte o desfazer do campo em pedaços.
+ */
+function paintMentions(marks: HTMLElement, words: Text, placed: readonly PlacedMention[]): void {
+  const range = document.createRange();
+  const boxes = placed.flatMap(({ label, start }) => {
+    range.setStart(words, start);
+    range.setEnd(words, start + 1 + label.length);
+    return lineBoxes(range.getClientRects());
+  });
+  const origin = marks.getBoundingClientRect();
+  while (marks.children.length < boxes.length) {
+    const mark = document.createElement("mark");
+    mark.className =
+      "absolute rounded-sm bg-primary forced-colors:bg-transparent forced-colors:outline forced-colors:outline-[CanvasText]";
+    marks.append(mark);
+  }
+  [...marks.children].forEach((child, index) => {
+    const mark = child as HTMLElement;
+    const box = boxes[index];
+    mark.hidden = box === undefined;
+    if (!box) return;
+    mark.style.left = `${box.left - origin.left - MARK_GAP}px`;
+    mark.style.top = `${box.top - origin.top}px`;
+    mark.style.width = `${box.right - box.left + 2 * MARK_GAP}px`;
+    mark.style.height = `${box.bottom - box.top}px`;
+  });
+}
+
+/**
+ * O campo com as menções válidas em destaque. Um `textarea` não pinta um trecho do
+ * próprio texto: uma camada atrás dele repete o texto, invisível, com a mesma medida,
+ * e diz onde pintar o fundo das menções. `class` traz o que muda onde o texto cai (margem
+ * interna e borda) e tem de ser a do campo.
+ */
+export function MentionBackdrop(props: {
+  children: JSX.Element;
+  class: string;
+  field: HTMLTextAreaElement | undefined;
+  placed: readonly PlacedMention[];
+  text: string;
+}) {
+  let layer: HTMLDivElement | undefined;
+  let copy: HTMLDivElement | undefined;
+  let marks: HTMLDivElement | undefined;
+  const words = document.createTextNode("");
+  /** As menções do texto que está em `words`. */
+  let painted: readonly PlacedMention[] = [];
+
+  /** Os fundos ficam dentro de `copy` e rolam com ela. */
+  const scroll = (field: HTMLTextAreaElement) => {
+    if (copy) copy.style.transform = `translateY(${-field.scrollTop}px)`;
+  };
+
+  /** A barra de rolagem, que estreita a linha onde ocupa lugar, e o jeito de desenhar a
+   * letra, que o Firefox muda só no campo. Depois disso, onde cada menção caiu. */
+  const measure = (field: HTMLTextAreaElement) => {
+    if (!layer || !copy || !marks) return;
+    const { borderLeftWidth, borderRightWidth, textRendering } = getComputedStyle(field);
+    const borders = (Number.parseFloat(borderLeftWidth) || 0) + (Number.parseFloat(borderRightWidth) || 0);
+    layer.style.right = `${Math.max(0, Math.round(field.offsetWidth - field.clientWidth - borders))}px`;
+    copy.style.textRendering = textRendering;
+    scroll(field);
+    paintMentions(marks, words, painted);
+  };
+
+  createEffect(
+    () => props.field,
+    (field) => {
+      if (!field) return;
+      const onScroll = () => scroll(field);
+      const onLayout = () => measure(field);
+      field.addEventListener("scroll", onScroll);
+      // O zoom e a fonte que chega depois mudam as letras sem mudar o tamanho do campo.
+      window.addEventListener("resize", onLayout);
+      document.fonts?.addEventListener("loadingdone", onLayout);
+      const observer = new ResizeObserver(onLayout);
+      observer.observe(field);
+      return () => {
+        field.removeEventListener("scroll", onScroll);
+        window.removeEventListener("resize", onLayout);
+        document.fonts?.removeEventListener("loadingdone", onLayout);
+        observer.disconnect();
+      };
+    },
+  );
+  // Apagar linhas muda a rolagem e pode tirar a barra antes de qualquer evento.
+  createEffect(
+    () => ({ field: props.field, placed: props.placed, text: props.text }),
+    ({ field, placed, text }) => {
+      const shown = placed.length > 0 ? text : "";
+      if (words.data !== shown) words.data = shown;
+      painted = placed;
+      if (field) measure(field);
+    },
+  );
+
+  return (
+    <div class="group/mentions relative flex w-full flex-none flex-col">
+      <div
+        aria-hidden="true"
+        class={cn(
+          "pointer-events-none absolute inset-0 overflow-hidden border border-transparent text-base text-transparent select-none group-has-disabled/mentions:opacity-50 md:text-sm forced-color-adjust-none",
+          props.class,
+        )}
+        data-testid="assistant-mention-backdrop"
+        ref={(element) => {
+          layer = element;
+        }}
+      >
+        <div
+          class="relative"
+          ref={(element) => {
+            copy = element;
+          }}
+        >
+          <div class="wrap-break-word whitespace-pre-wrap" ref={(element) => element.append(words)} />
+          {/* A transparência é do conjunto: onde dois fundos se encostam, a cor não soma. */}
+          <div
+            class="absolute inset-0 opacity-20 dark:opacity-60 forced-colors:opacity-100 dark:forced-colors:opacity-100"
+            ref={(element) => {
+              marks = element;
+            }}
+          />
+        </div>
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
 /** A pergunta enviada: cada menção é um link para o projeto ou a página. */
 export function MentionedText(props: { mentions?: readonly PlacedMention[]; text: string }) {
-  const link = "rounded-xs font-medium underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-current";
+  // O fundo escurece o do balão nos dois temas: o texto claro só ganha contraste.
+  const link =
+    "rounded-sm bg-foreground/20 box-decoration-clone px-1 py-px font-medium underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-current dark:bg-background/40";
   return (
     <For each={textParts(props.text, props.mentions)}>
       {(part) => {
