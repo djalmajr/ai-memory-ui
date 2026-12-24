@@ -89,6 +89,8 @@ describe("assistant-ask-about-an-image: a recusa de imagem é traduzida", () => 
     ["images_too_many", /too many images/],
     ["image_too_large", /too large/],
     ["image_type", /PNG, JPEG or WebP/],
+    ["images_busy", /Wait a moment/],
+    ["images_timeout", /Wait a moment/],
     ["image_invalid", /could not be opened|damaged/],
   ])("%s", (code, text) => {
     expect(turnErrorText(code, "engine text")).toMatch(text);

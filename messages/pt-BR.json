@@ -969,6 +969,7 @@
   "assistant_image_error_count": "Uma pergunta pode ter até {max} imagens. As outras não foram adicionadas.",
   "assistant_image_error_too_large": "A imagem é grande demais, mesmo reduzida. Tente um recorte menor.",
   "assistant_image_error_unavailable": "Este servidor não está aceitando imagens agora. Edite a pergunta, remova as imagens e envie de novo.",
+  "assistant_image_error_busy": "O servidor não conseguiu receber as imagens agora. Aguarde um instante e pergunte de novo.",
   "assistant_image_error_too_many": "Há imagens demais. Edite a pergunta, remova algumas e envie de novo.",
   "assistant_voice_start": "Ditar",
   "assistant_voice_stop": "Parar e transcrever",

@@ -115,5 +115,6 @@ export function turnErrorText(code: string | undefined, original: string): strin
   if (code === "image_too_large") return t(() => m.assistant_image_error_too_large());
   if (code === "image_type") return t(() => m.assistant_image_error_type());
   if (code === "image_invalid") return t(() => m.assistant_image_error_broken());
+  if (code === "images_busy" || code === "images_timeout") return t(() => m.assistant_image_error_busy());
   return original;
 }

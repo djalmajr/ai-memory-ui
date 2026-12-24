@@ -969,6 +969,7 @@
   "assistant_image_error_count": "A question can have up to {max} images. The others were not added.",
   "assistant_image_error_too_large": "The image is too large, even after being reduced. Try a smaller part of it.",
   "assistant_image_error_unavailable": "This server is not accepting images right now. Edit the question, remove the images and send it again.",
+  "assistant_image_error_busy": "The server could not take the images right now. Wait a moment and ask again.",
   "assistant_image_error_too_many": "There are too many images. Edit the question, remove some and send it again.",
   "assistant_voice_start": "Dictate",
   "assistant_voice_stop": "Stop and transcribe",
