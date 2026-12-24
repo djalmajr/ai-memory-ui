@@ -16,6 +16,7 @@ import {
   onIdentityChange,
 } from "~/lib/auth";
 import {
+  ASSISTANT_STATUS_KEY,
   assistantTurn,
   type AssistantCitation,
   type AssistantEvent,
@@ -28,6 +29,7 @@ import {
 import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-images";
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { OperationResult } from "~/lib/operation-actions";
+import { queryClient } from "~/lib/query-client";
 
 /** Teto do engine (`MAX_TURN_MESSAGES` em `assistant.rs`): mais que isso o
  * turno volta 400, então o payload nunca passa de 40 mensagens. */
@@ -413,6 +415,19 @@ function applyEvent(event: AssistantEvent): void {
   }
 }
 
+/** O código da recusa, para a tela traduzir. Quando o servidor mudou o que aceita
+ * de imagens, busca o status de novo: a próxima pergunta já sai dentro dele. */
+function refusalCode(error: unknown, payload: TurnMessage[]): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  // Com as imagens desligadas, o engine recusa o corpo grande sem ler as imagens.
+  const off = error.code === "body_too_large" && payload.some(({ images }) => images?.length);
+  const code = off ? "images_unavailable" : error.code;
+  if (code === "images_unavailable" || code === "images_too_many") {
+    void queryClient.invalidateQueries({ queryKey: ASSISTANT_STATUS_KEY });
+  }
+  return code;
+}
+
 async function runTurn(
   payload: TurnMessage[],
   scope: TurnScope | null,
@@ -444,11 +459,8 @@ async function runTurn(
     }
     // Recusa do engine (ApiError) ou falha de rede: a mensagem mostra o erro
     // e o composer volta a ficar livre (o `finally` abaixo).
-    replaceLast((message) => ({
-      ...message,
-      error: errorText(error),
-      errorCode: error instanceof ApiError ? error.code : undefined,
-    }));
+    const errorCode = refusalCode(error, payload);
+    replaceLast((message) => ({ ...message, error: errorText(error), errorCode }));
   } finally {
     if (controller === turn) {
       settleRedo();

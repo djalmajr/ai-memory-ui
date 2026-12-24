@@ -86,11 +86,11 @@ describe("scope-page-reader: o mapeamento de erros do engine cobre conhecido e d
 describe("assistant-ask-about-an-image: a recusa de imagem é traduzida", () => {
   it.each([
     ["images_unavailable", /not accepting images/],
-    ["images_too_many", /too many images/],
+    ["images_too_many", /fewer images/],
     ["image_too_large", /too large/],
     ["image_type", /PNG, JPEG or WebP/],
     ["images_busy", /Wait a moment/],
-    ["images_timeout", /Wait a moment/],
+    ["images_timeout", /took too long/],
     ["image_invalid", /could not be opened|damaged/],
   ])("%s", (code, text) => {
     expect(turnErrorText(code, "engine text")).toMatch(text);

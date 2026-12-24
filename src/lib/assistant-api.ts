@@ -554,6 +554,8 @@ async function apiErrorFrom(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, code);
 }
 
+export const ASSISTANT_STATUS_KEY = ["assistant", "status"];
+
 export function assistantStatus(): Promise<AssistantStatus> {
   return fetch(`${API_ROOT}/assistant/status`, {
     credentials: "include",

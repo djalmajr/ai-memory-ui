@@ -465,6 +465,17 @@ describe("assistant-thread: estado da conversa", () => {
     thread.send("oi", SCOPE);
     await settle();
     expect(thread.messages()[1]).toMatchObject({ errorCode: "image_too_large" });
+    const code = () => thread.messages()[1]!.errorCode;
+
+    // Refazer recusado de novo continua com o código; a falha de rede não tem um.
+    expect(thread.redo()).toBe(true);
+    await settle();
+    expect(code()).toBe("image_too_large");
+    h.mode = "network";
+    expect(thread.redo()).toBe(true);
+    await settle();
+    expect(thread.messages()[1]!.error).toBeTruthy();
+    expect(code()).toBeUndefined();
   });
 
   it("Parar aborta a leitura e mantém a resposta parcial", async () => {

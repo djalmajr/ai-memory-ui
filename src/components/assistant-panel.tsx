@@ -69,7 +69,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { useIsMobile } from "~/hooks/use-mobile";
 import { ApiError } from "~/lib/api";
-import { assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
+import { ASSISTANT_STATUS_KEY, assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
 import type { AssistantCitation, AssistantStep, TurnScope } from "~/lib/assistant-api";
 import { createImageDrafts, imageLimits, isPreparing, readyImages, type QuestionImage } from "~/lib/assistant-images";
 import {
@@ -109,7 +109,6 @@ type MarkdownComponent = typeof Markdown;
 const PANEL_ID = "assistant-panel";
 
 /** Chave única da consulta de status (Shell e painel compartilham o cache). */
-const STATUS_QUERY_KEY = ["assistant", "status"];
 
 /** O campo principal entre os campos com imagens; os outros são o id da pergunta. */
 const COMPOSER = "composer";
@@ -489,7 +488,7 @@ export function AssistantPanel(props: {
   const thread = useAssistantThread();
   const status = useQuery(() => ({
     queryFn: assistantStatus,
-    queryKey: STATUS_QUERY_KEY,
+    queryKey: ASSISTANT_STATUS_KEY,
     retry: false,
   }));
   const [draft, setDraft] = createSignal<MentionDraft>(EMPTY_DRAFT);

@@ -1,7 +1,7 @@
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, bob, button, composer, draft, go, key, net, open, panel, settle, setUpApp, start, tearDownApp } from "~/components/assistant-app.testkit";
+import { A, B, bob, button, composer, draft, go, json, key, net, open, panel, settle, setUpApp, start, tearDownApp } from "~/components/assistant-app.testkit";
 import { decoded, fakePixels, picture, pixels } from "~/components/assistant-images.testkit";
 import type { AssistantStatus, ImageStatus } from "~/lib/assistant-api";
 import { acceptedFiles, imageLimits, pastedFiles } from "~/lib/assistant-images";
@@ -180,6 +180,31 @@ describe("anexar", () => {
     await submit();
     expect(asked().every((message) => !("images" in message))).toBe(true);
     expect(sent()).toHaveLength(1);
+  });
+
+  it.each(["images_unavailable", "body_too_large"])(
+    "%s numa pergunta só com texto: o aviso orienta, e perguntar de novo já vai sem as imagens",
+    async (code) => {
+      await askWith([picture()], "first");
+      net.status = { available: true, reason: "ok" };
+      net.route = (url) => (url.endsWith("/assistant/turn") ? json({ code, error: "engine text" }, 400) : undefined);
+      draft("second");
+      key(composer(), "Enter");
+      await until(() => expect(panel()!.textContent).toMatch(/Ask again to send only the text/));
+      await until(() => expect(panel()!.querySelector('input[type="file"]')).toBeNull());
+      net.route = undefined;
+      draft("third");
+      await submit();
+      expect(asked().every((message) => !("images" in message))).toBe(true);
+    },
+  );
+
+  it("sem imagens no pedido, o corpo grande mantém o texto do engine", async () => {
+    net.route = (url) =>
+      url.endsWith("/assistant/turn") ? json({ code: "body_too_large", error: "engine text" }, 400) : undefined;
+    draft("long");
+    key(composer(), "Enter");
+    await until(() => expect(panel()!.textContent).toContain("engine text"));
   });
 });
 
