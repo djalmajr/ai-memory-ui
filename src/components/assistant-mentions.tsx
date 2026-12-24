@@ -8,7 +8,8 @@ import {
   textFieldAdapter,
   type TriggerMenuController,
 } from "@ui-sdk/solid/trigger-menu";
-import { For, Show, createSignal, onSettled, untrack } from "solid-js";
+import type { JSX } from "@solidjs/web";
+import { For, Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Box, FileText } from "~/components/icons";
 import {
@@ -32,6 +33,7 @@ import {
   type PlacedMention,
 } from "~/lib/assistant-mentions";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 type ChoiceItem = MentionChoice & { keywords?: string[] };
@@ -279,9 +281,117 @@ export function MentionLimit(props: { full: boolean }) {
   );
 }
 
+// A folga dos lados é sombra: espaço interno mudaria onde o texto cai.
+const MARK =
+  "rounded-sm bg-primary/20 box-decoration-clone text-transparent shadow-[2px_0_0,-2px_0_0] shadow-primary/20 dark:bg-primary/60 dark:shadow-primary/60 forced-colors:bg-transparent forced-colors:outline forced-colors:outline-[CanvasText]";
+
+/**
+ * Escreve o texto em `copy`: trechos comuns e menções se alternam. Só cria nós e troca
+ * o texto deles, nunca remove: no Chromium, remover um nó da página enquanto a pessoa
+ * digita parte o desfazer do campo em pedaços.
+ */
+function paintMentions(copy: HTMLElement, text: string, placed: readonly PlacedMention[]): void {
+  const slots: string[] = [];
+  for (const part of placed.length > 0 ? textParts(text, placed) : []) {
+    // Menções coladas uma na outra: um trecho vazio mantém a alternância.
+    if (part.mention && slots.length % 2 === 0) slots.push("");
+    slots.push(part.text);
+  }
+  while (copy.children.length < slots.length) {
+    const isMark = copy.children.length % 2 === 1;
+    const slot = document.createElement(isMark ? "mark" : "span");
+    if (isMark) slot.className = MARK;
+    slot.append(document.createTextNode(""));
+    copy.append(slot);
+  }
+  [...copy.children].forEach((slot, index) => {
+    const value = slots[index] ?? "";
+    const node = slot.firstChild as Text;
+    if (node.data !== value) node.data = value;
+    (slot as HTMLElement).hidden = value === "";
+  });
+}
+
+/**
+ * O campo com as menções válidas em destaque. Um `textarea` não pinta um trecho do
+ * próprio texto: uma camada atrás dele repete o texto, invisível, com a mesma medida,
+ * e só o fundo das menções aparece. `class` traz o que muda onde o texto cai (margem
+ * interna e borda) e tem de ser a do campo.
+ */
+export function MentionBackdrop(props: {
+  children: JSX.Element;
+  class: string;
+  field: HTMLTextAreaElement | undefined;
+  placed: readonly PlacedMention[];
+  text: string;
+}) {
+  let layer: HTMLDivElement | undefined;
+  let copy: HTMLDivElement | undefined;
+
+  /** A rolagem, a barra dela, que estreita a linha onde ocupa lugar, e o jeito de
+   * desenhar a letra, que o Firefox muda só no campo. */
+  const follow = (field: HTMLTextAreaElement) => {
+    if (!layer || !copy) return;
+    const { borderLeftWidth, borderRightWidth, textRendering } = getComputedStyle(field);
+    const borders = (Number.parseFloat(borderLeftWidth) || 0) + (Number.parseFloat(borderRightWidth) || 0);
+    layer.style.right = `${Math.max(0, Math.round(field.offsetWidth - field.clientWidth - borders))}px`;
+    copy.style.textRendering = textRendering;
+    copy.style.transform = `translateY(${-field.scrollTop}px)`;
+  };
+
+  createEffect(
+    () => props.field,
+    (field) => {
+      if (!field) return;
+      const onScroll = () => follow(field);
+      field.addEventListener("scroll", onScroll);
+      const observer = new ResizeObserver(onScroll);
+      observer.observe(field);
+      return () => {
+        field.removeEventListener("scroll", onScroll);
+        observer.disconnect();
+      };
+    },
+  );
+  // Apagar linhas muda a rolagem e pode tirar a barra antes de qualquer evento.
+  createEffect(
+    () => ({ field: props.field, placed: props.placed, text: props.text }),
+    ({ field, placed, text }) => {
+      if (copy) paintMentions(copy, text, placed);
+      if (field) follow(field);
+    },
+  );
+
+  return (
+    <div class="group/mentions relative flex w-full flex-none flex-col">
+      <div
+        aria-hidden="true"
+        class={cn(
+          "pointer-events-none absolute inset-0 overflow-hidden border border-transparent text-base text-transparent select-none group-has-disabled/mentions:opacity-50 md:text-sm forced-color-adjust-none",
+          props.class,
+        )}
+        data-testid="assistant-mention-backdrop"
+        ref={(element) => {
+          layer = element;
+        }}
+      >
+        <div
+          class="wrap-break-word whitespace-pre-wrap"
+          ref={(element) => {
+            copy = element;
+          }}
+        />
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
 /** A pergunta enviada: cada menção é um link para o projeto ou a página. */
 export function MentionedText(props: { mentions?: readonly PlacedMention[]; text: string }) {
-  const link = "rounded-xs font-medium underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-current";
+  // O fundo escurece o do balão nos dois temas: o texto claro só ganha contraste.
+  const link =
+    "rounded-sm bg-foreground/20 box-decoration-clone px-1 py-px font-medium underline underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-current dark:bg-background/40";
   return (
     <For each={textParts(props.text, props.mentions)}>
       {(part) => {

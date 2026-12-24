@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   briefing,
+  findNames,
   listPages,
   listProjects,
   listProjectsForWorkspace,
@@ -99,6 +100,14 @@ describe("rotas escopadas a workspace/projeto", () => {
     expect(lastUrl()).toBe("/api/v1/workspaces/ws/projects/pr/recent?limit=3");
     await briefing({ workspace: "ws", project: "pr" }, 4);
     expect(lastUrl()).toBe("/api/v1/workspaces/ws/projects/pr/briefing?limit=4");
+  });
+});
+
+describe("findNames", () => {
+  it("é GET /names?q&limit", async () => {
+    await findNames("estoque cont");
+    expect(lastUrl()).toBe("/api/v1/names?q=estoque+cont&limit=8");
+    expect(lastInit().method).toBeUndefined();
   });
 });
 

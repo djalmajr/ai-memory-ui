@@ -1,6 +1,7 @@
 import {
   fixtureBriefing,
   fixtureListPages,
+  fixtureNames,
   fixtureProjectOverview,
   fixtureProjects,
   fixtureReadPage,
@@ -14,6 +15,7 @@ import type {
   BriefingSnapshot,
   CrossProjectEdge,
   GraphResponse,
+  NameMatches,
   PageSummary,
   ProjectKey,
   ProjectSummary,
@@ -225,6 +227,15 @@ export function searchPages(
     params.set("project", options.key.project);
   }
   return requestJson<SearchHit[]>(`/search?${params.toString()}`);
+}
+
+// GET /api/v1/names — projetos e páginas pelo nome, enquanto a pessoa digita. Um
+// engine sem a rota responde 404 (`ApiError`), e quem chama decide o que fazer.
+export function findNames(query: string, limit = 8): Promise<NameMatches> {
+  if (USE_FIXTURES) {
+    return Promise.resolve(fixtureNames(query, limit));
+  }
+  return requestJson<NameMatches>(`/names?${new URLSearchParams({ q: query, limit: String(limit) }).toString()}`);
 }
 
 interface SearchOptions {

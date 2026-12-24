@@ -3,9 +3,9 @@
 
 import type { QueryClient } from "@tanstack/solid-query";
 
-import { listProjects, recentPages, searchPages } from "~/lib/api";
+import { ApiError, findNames, listProjects, recentPages, searchPages } from "~/lib/api";
 import type { TurnMention, TurnScope } from "~/lib/assistant-api";
-import type { ProjectSummary } from "~/lib/types";
+import type { NameMatches, ProjectSummary } from "~/lib/types";
 
 /** Teto do engine por mensagem: acima disso o turno volta 400. */
 export const MAX_MENTIONS = 10;
@@ -250,45 +250,87 @@ async function latestPages(
     .sort((a, b) => newestFirst(a.updated_at, b.updated_at));
 }
 
+interface Found {
+  projects: readonly TurnScope[];
+  pages: readonly FoundPage[];
+  /** Todos os projetos conhecidos, para o nome repetido ganhar o workspace. */
+  all: readonly TurnScope[];
+}
+
+const PROJECTS_KEY = ["shell", "projects"];
+const scopeOf = (one: ProjectSummary): TurnScope => ({ project: one.project_name, workspace: one.workspace_name });
+
+async function allProjects(client: QueryClient): Promise<ProjectSummary[]> {
+  const all = await client.fetchQuery({ queryFn: () => listProjects(), queryKey: PROJECTS_KEY, retry: false });
+  return all.toSorted((a, b) => newestFirst(a.last_updated, b.last_updated));
+}
+
+/** Sem texto: os mais recentes. */
+async function findRecent(client: QueryClient, scope: TurnScope | null): Promise<Found> {
+  const projects = await allProjects(client);
+  return { all: projects.map(scopeOf), pages: await latestPages(client, projects, scope), projects: projects.map(scopeOf) };
+}
+
+/** Engine sem `/names`: o nome do projeto daqui, e as páginas da busca da paleta. */
+async function searchContent(client: QueryClient, query: string): Promise<Found> {
+  const [projects, pages] = await Promise.all([
+    allProjects(client),
+    client.fetchQuery({
+      queryFn: () => searchPages(query),
+      queryKey: ["shell", "search", query, { kind: "global" }],
+      retry: false,
+    }),
+  ]);
+  const typed = query.toLowerCase();
+  const all = projects.map(scopeOf);
+  return { all, pages, projects: all.filter((one) => `${one.workspace}/${one.project}`.toLowerCase().includes(typed)) };
+}
+
+/** Com texto: um pedido só, e a ordem é a do engine. */
+async function searchNames(client: QueryClient, query: string): Promise<Found> {
+  // O engine recusa uma busca sem letra nem número; ela também não acharia nada.
+  if (!/[\p{L}\p{N}]/u.test(query)) return { all: [], pages: [], projects: [] };
+  let found: NameMatches;
+  try {
+    found = await client.fetchQuery({
+      queryFn: () => findNames(query, PAGES_SHOWN),
+      queryKey: ["shell", "names", query],
+      retry: false,
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return searchContent(client, query);
+    throw error;
+  }
+  // Os projetos que o "@" já trouxe; sem eles, valem os da resposta.
+  const known = client.getQueryData<ProjectSummary[]>(PROJECTS_KEY)?.map(scopeOf) ?? [];
+  const all = new Map([...known, ...found.projects].map((one) => [mentionKey(one), one]));
+  return { all: [...all.values()], pages: found.pages, projects: found.projects };
+}
+
 /**
- * Opções do menu. As rotas e o cache são os da paleta de comandos, então as
- * permissões e a limpeza na troca de identidade também são. Sem repetir sozinho uma
- * falha: digitar de novo já repete.
+ * Opções do menu. As permissões são as das rotas de leitura, e a limpeza do cache na
+ * troca de identidade é a de todas. Sem repetir sozinho uma falha: digitar de novo já
+ * repete.
  */
 export async function findMentions(
   client: QueryClient,
   query: string,
   scope: TurnScope | null,
 ): Promise<MentionChoices> {
-  const [all, hits] = await Promise.all([
-    client.fetchQuery({ queryFn: () => listProjects(), queryKey: ["shell", "projects"], retry: false }),
-    query === ""
-      ? null
-      : client.fetchQuery({
-          queryFn: () => searchPages(query),
-          queryKey: ["shell", "search", query, { kind: "global" }],
-          retry: false,
-        }),
-  ]);
-  const projects = all.toSorted((a, b) => newestFirst(a.last_updated, b.last_updated));
-  const typed = query.toLowerCase();
-  const matching = projects
-    .filter((one) => `${one.workspace_name}/${one.project_name}`.toLowerCase().includes(typed))
-    .slice(0, PROJECTS_SHOWN);
-  const found: FoundPage[] = hits ?? (await latestPages(client, projects, scope));
+  const found = await (query === "" ? findRecent(client, scope) : searchNames(client, query));
 
   const pages = new Map<string, MentionChoice>();
-  for (const { path, project, title, workspace } of found) {
+  for (const { path, project, title, workspace } of found.pages) {
     if (pages.size === PAGES_SHOWN) break;
     const label = title.replace(/\s+/g, " ").trim() || path;
     const mention = { label, path, project, workspace };
     const value = mentionKey(mention);
     if (!pages.has(value)) pages.set(value, { detail: `${workspace}/${project}`, label, mention, value });
   }
-  const names = [...projects.map((one) => one.project_name), ...[...pages.values()].map((one) => one.label)];
+  const names = [...found.all.map((one) => one.project), ...[...pages.values()].map((one) => one.label)];
   return {
     pages: [...pages.values()],
-    projects: matching.map(({ project_name: project, workspace_name: workspace }) => {
+    projects: found.projects.slice(0, PROJECTS_SHOWN).map(({ project, workspace }) => {
       const detail = `${workspace}/${project}`;
       const label = names.filter((name) => name === project).length > 1 ? detail : project;
       const mention = { label, project, workspace };

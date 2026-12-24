@@ -26,6 +26,8 @@ const api = {
   held: new Map<string, (response: Response) => void>(),
   hold: new Set<string>(),
   found: {} as Record<string, Response | ReturnType<typeof hit>[]>,
+  /** A busca por nome. `null`: o engine ainda não tem a rota. */
+  names: null as null | ((query: string) => Promise<Response> | Response),
 };
 
 function route(url: string): Promise<Response> | Response | undefined {
@@ -33,6 +35,9 @@ function route(url: string): Promise<Response> | Response | undefined {
   if (at.pathname.endsWith("/api/v1/projects")) return json(api.projects);
   const recent = /\/projects\/([^/]+)\/recent$/.exec(at.pathname);
   if (recent) return json(api.recent[recent[1]!] ?? []);
+  if (at.pathname.endsWith("/api/v1/names")) {
+    return api.names ? api.names(at.searchParams.get("q")!) : json({ error: "not found" }, 404);
+  }
   if (at.pathname.endsWith("/api/v1/search")) {
     const query = at.searchParams.get("q")!;
     if (api.hold.has(query)) return new Promise((resolve) => api.held.set(query, resolve));
@@ -140,6 +145,7 @@ beforeEach(() => {
     beta: [{ kind: "note", path: "b.md", tier: "core", title: "Beta plan", updated_at: "2026-12-05T00:00:00Z" }],
   };
   api.found = {};
+  api.names = null;
   api.held.clear();
   api.hold.clear();
 });
@@ -569,5 +575,164 @@ describe("a pergunta com menções", () => {
     await settle(2);
     expect(composer().value).toBe("@beta ");
     net.me = root;
+  });
+});
+
+/** Os pedidos das duas buscas, na ordem. */
+const searches = () =>
+  net.calls.map((call) => new URL(call.url, "http://localhost")).filter((url) => /\/(names|search)$/.test(url.pathname));
+
+describe("a busca por nome", () => {
+  const seeded = { path: "notes/x.md", project: "e2e-proj", title: "Página semeada do E2E", workspace: "e2e-ws" };
+
+  it("com texto, cada busca faz um pedido só, e a ordem é a do servidor", async () => {
+    api.names = () =>
+      json({
+        pages: [seeded, { ...seeded, path: "a.md", title: "A" }],
+        projects: [{ project: "zeta", workspace: "e2e-ws" }, { project: "alpha", workspace: "default" }],
+      });
+    await start(A);
+    await open();
+    await openMenu();
+    expect(searches()).toEqual([]);
+    net.calls.length = 0;
+    type("seme");
+    await until(() =>
+      expect(options()).toEqual([
+        "zeta | e2e-ws/zeta",
+        "alpha | default/alpha",
+        "Página semeada do E2E | e2e-ws/e2e-proj",
+        "A | e2e-ws/e2e-proj",
+      ]),
+    );
+    expect(net.calls.map((call) => call.url)).toEqual(["/api/v1/names?q=seme&limit=8"]);
+    await loaded();
+    menu()!.querySelectorAll<HTMLElement>('[role="option"]')[2]!.click();
+    await settle(2);
+    expect(composer().value).toBe("@Página semeada do E2E ");
+    const [message] = await send();
+    expect(message!.mentions).toEqual([{ path: "notes/x.md", project: "e2e-proj", workspace: "e2e-ws" }]);
+  });
+
+  it("a resposta atrasada de uma busca velha não troca a lista", async () => {
+    const held = new Map<string, (response: Response) => void>();
+    api.names = (query) => new Promise((resolve) => held.set(query, resolve));
+    await start(A);
+    await open();
+    await openMenu();
+    type("se");
+    await until(() => expect(held.has("se")).toBe(true));
+    type("me");
+    await until(() => expect(held.has("seme")).toBe(true));
+    held.get("seme")!(json({ pages: [seeded], projects: [] }));
+    await until(() => expect(options()).toEqual(["Página semeada do E2E | e2e-ws/e2e-proj"]));
+    held.get("se")!(json({ pages: [{ ...seeded, title: "Old" }], projects: [] }));
+    await settle();
+    expect(options()).toEqual(["Página semeada do E2E | e2e-ws/e2e-proj"]);
+  });
+
+  it("num servidor sem a rota, vale a busca de antes; outra falha é falha", async () => {
+    api.found = { be: [hit("Found", "beta")] };
+    await start(A);
+    await open();
+    await openMenu();
+    type("be");
+    await until(() => expect(options()).toEqual(["beta | default/beta", "Found | default/beta"]));
+    expect(searches().map((url) => url.pathname)).toEqual(["/api/v1/names", "/api/v1/search"]);
+    api.names = () => json({ error: "boom" }, 500);
+    type("t");
+    await until(() => expect(menu()!.textContent).toContain("Could not search"));
+    expect(searches().map((url) => url.pathname)).toEqual(["/api/v1/names", "/api/v1/search", "/api/v1/names"]);
+  });
+
+  it("sem letra nem número não há pedido", async () => {
+    api.names = () => json({ error: "bad request" }, 400);
+    await start(A);
+    await open();
+    await openMenu();
+    type("-");
+    await until(() => expect(menu()!.textContent).toContain("No project or page found"));
+    expect(searches()).toEqual([]);
+  });
+});
+
+describe("o destaque da menção", () => {
+  const backdrop = (scope: ParentNode = panel()!) =>
+    scope.querySelector<HTMLElement>('[data-testid="assistant-mention-backdrop"]')!;
+  const marks = (scope?: ParentNode) => [...backdrop(scope).querySelectorAll("mark:not([hidden])")].map((one) => one.textContent);
+  const write = (text: string, caret = text.length) => {
+    composer().value = text;
+    composer().setSelectionRange(caret, caret);
+    composer().dispatchEvent(new InputEvent("input", { bubbles: true }));
+    flush();
+  };
+
+  it("pinta a menção escolhida, some na hora em que o rótulo quebra e volta com ele", async () => {
+    await start(A);
+    await open();
+    type("a@b @nobody ");
+    expect(marks()).toEqual([]);
+    write("");
+    await mention("beta");
+    type("and more");
+    expect(marks()).toEqual(["@beta"]);
+    expect(backdrop().textContent).toBe(composer().value);
+    write("@bta and more", 2);
+    expect(marks()).toEqual([]);
+    write("@beta and more", 3);
+    expect(marks()).toEqual(["@beta"]);
+    write("see\n@beta and more", 4);
+    expect(marks()).toEqual(["@beta"]);
+    expect(backdrop().textContent).toBe("see\n@beta and more");
+  });
+
+  it("o leitor de tela não lê a camada, e o nome do campo é o mesmo", async () => {
+    await start(A);
+    await open();
+    await mention("beta");
+    expect(backdrop().getAttribute("aria-hidden")).toBe("true");
+    expect(backdrop().contains(composer())).toBe(false);
+    expect(composer().getAttribute("aria-label")).toBe("Ask about the memory…");
+  });
+
+  it("o que passa do teto fica sem destaque", async () => {
+    api.projects = Array.from({ length: 11 }, (_, index) => project(`proj-${String.fromCharCode(97 + index)}`));
+    await start(A);
+    await open();
+    for (const one of api.projects.slice(0, 10)) await mention(one.project_name);
+    const ten = composer().value;
+    write(ten.replace("@proj-a ", ""), 0);
+    composer().setSelectionRange(composer().value.length, composer().value.length);
+    await mention("proj-k");
+    write(`${composer().value}@proj-a `);
+    expect(limit()).toContain("up to 10");
+    expect(marks()).toHaveLength(10);
+    expect(marks()).not.toContain("@proj-a");
+  }, 20_000);
+
+  it("acompanha a rolagem do campo", async () => {
+    await start(A);
+    await open();
+    await mention("beta");
+    composer().scrollTop = 37;
+    composer().dispatchEvent(new Event("scroll"));
+    expect((backdrop().firstElementChild as HTMLElement).style.transform).toBe("translateY(-37px)");
+  });
+
+  it("vale também ao editar uma pergunta antiga, e não aparece num servidor sem menções", async () => {
+    await start(A);
+    await open();
+    await mention("beta");
+    type("status?");
+    await send();
+    await answer();
+    panel()!.querySelector<HTMLButtonElement>('button[aria-label="Edit question"]')!.click();
+    await settle();
+    const edit = panel()!.querySelector<HTMLElement>('[data-testid="assistant-edit"]')!;
+    expect(marks(edit)).toEqual(["@beta"]);
+    net.status = { available: true, reason: "ok" };
+    await queryClient.refetchQueries({ queryKey: ["assistant", "status"] });
+    await settle();
+    expect(marks(edit)).toEqual([]);
   });
 });
