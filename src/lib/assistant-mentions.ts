@@ -149,6 +149,30 @@ export function typeDraft(draft: MentionDraft, text: string, caret = text.length
   return { full: over.length > 0, known: draft.known, over, placed, text };
 }
 
+/**
+ * O que apagar no lugar do trecho entre `caret` e `reach`, que é até onde o navegador
+ * iria: nenhuma menção sai em pedaços. `undefined`: o trecho não toca menção, ou o
+ * cursor está dentro de uma, e vale o que o navegador faz.
+ */
+export function mentionCut(
+  placed: readonly PlacedMention[],
+  caret: number,
+  reach: number,
+): { end: number; start: number } | undefined {
+  let start = Math.min(caret, reach);
+  let end = Math.max(caret, reach);
+  let cuts = false;
+  for (const mention of placed) {
+    const after = mention.start + 1 + mention.label.length;
+    if (mention.start < caret && caret < after) return undefined;
+    if (after <= start || mention.start >= end) continue;
+    start = Math.min(start, mention.start);
+    end = Math.max(end, after);
+    cuts = true;
+  }
+  return cuts ? { end, start } : undefined;
+}
+
 /** O rótulo de `mention` neste campo: se outro item já usa o dela, ganha o projeto,
  * depois `workspace/projeto`, depois o caminho. O texto sozinho diz o alvo. */
 function ownLabel({ label, path, project, workspace }: Mention, known: readonly Mention[]): string {

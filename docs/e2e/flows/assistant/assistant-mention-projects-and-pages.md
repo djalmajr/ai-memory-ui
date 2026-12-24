@@ -22,7 +22,8 @@ escrever o caminho deles.
 4. **Clica no botão "@"** ao lado do microfone → o caractere entra no cursor e o menu abre; tocar numa opção também escolhe.
 5. **Digita "@" e aperta Esc** → só o menu fecha; o painel, a folha do celular e um ditado em curso continuam.
 6. **Escreve um e-mail (`ana@exemplo`)** → nenhum menu abre.
-7. **Apaga parte de um "@nome" já escolhido** → ele deixa de ser menção, e o destaque some na hora.
+7. **Apaga (Backspace) logo depois de um "@nome" em destaque** → ele sai inteiro, e o cursor fica onde ele começava. Delete logo antes do "@" e apagar por palavra fazem o mesmo; com um espaço no meio, o primeiro Backspace tira só o espaço. Desfazer devolve a menção inteira. Vale também na edição, e a lista não abre por causa disso.
+   **Apaga uma letra no meio do nome** → ele deixa de ser menção, e o destaque some na hora.
    Escrever a letra de novo, desfazer ou recortar e colar traz de volta o mesmo item, com o destaque.
 8. **Escolhe outro item de nome já usado no texto** → o nome entra com o projeto, `@Overview (front-manager)`; se ainda repetir, com `(workspace/projeto)` e depois com o caminho da página. Cada texto cita sempre o mesmo item.
 9. **Tenta a 11ª menção** → um aviso diz o limite, e o texto digitado fica, sem destaque.

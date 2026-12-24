@@ -27,6 +27,7 @@ import {
   MAX_MENTIONS,
   findMentions,
   isWholeMention,
+  mentionCut,
   textParts,
   type Mention,
   type MentionChoice,
@@ -125,6 +126,65 @@ function textChange(before: string, after: string) {
   let end = 0;
   while (end < shortest - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1;
   return { inserted: after.slice(start, after.length - end), range: { end: before.length - end, start } };
+}
+
+/** Até onde o navegador apagaria a partir do cursor. `undefined`: não é apagar uma letra
+ * ou uma palavra. `words` é o texto da camada do destaque, igual ao do campo. */
+function eraseReach(field: HTMLTextAreaElement, inputType: string, words: Text): number | undefined {
+  const caret = field.selectionEnd;
+  switch (inputType) {
+    case "deleteContentBackward":
+      return caret - 1;
+    case "deleteContentForward":
+      return caret + 1;
+    case "deleteWordBackward":
+    case "deleteWordForward":
+      break;
+    default:
+      return undefined;
+  }
+  const back = inputType === "deleteWordBackward";
+  // Cada navegador tem a sua palavra: pergunta a ele, estendendo uma seleção como ele
+  // faria ao apagar, e devolve o cursor ao lugar.
+  const selection = getSelection();
+  // Sem isso, vale ao menos a letra encostada no cursor.
+  if (!selection?.modify) return back ? caret - 1 : caret + 1;
+  const extend = () => selection.modify("extend", back ? "backward" : "forward", "word");
+  if (!("mozInnerScreenX" in window)) {
+    extend();
+    const reach = back ? field.selectionStart : field.selectionEnd;
+    field.setSelectionRange(caret, caret);
+    return reach;
+  }
+  // No Firefox a seleção da página não é a do campo: pergunta no texto da camada, que
+  // quebra as linhas nos mesmos lugares.
+  const { style } = words.parentElement!;
+  style.userSelect = "text";
+  try {
+    selection.collapse(words, caret);
+    extend();
+    return selection.focusNode === words ? selection.focusOffset : back ? 0 : words.length;
+  } finally {
+    selection.removeAllRanges();
+    style.userSelect = "";
+  }
+}
+
+/** Apagar encostado numa menção a tira inteira, num passo só do desfazer. */
+function eraseMention(
+  event: InputEvent,
+  field: HTMLTextAreaElement,
+  placed: readonly PlacedMention[],
+  words: Text,
+): void {
+  const caret = field.selectionEnd;
+  if (placed.length === 0 || field.selectionStart !== caret || event.isComposing || !event.cancelable) return;
+  const reach = eraseReach(field, event.inputType, words);
+  const cut = reach === undefined ? undefined : mentionCut(placed, caret, reach);
+  if (!cut) return;
+  event.preventDefault();
+  // O mesmo caminho do menu ao escrever o rótulo: preserva o desfazer do navegador.
+  textFieldAdapter(field).replace(cut, "");
 }
 
 /** O menu de um campo que já existe: o campo não muda com ou sem ele. Fica onde é
@@ -348,7 +408,7 @@ function paintMentions(marks: HTMLElement, words: Text, placed: readonly PlacedM
  * O campo com as menções válidas em destaque. Um `textarea` não pinta um trecho do
  * próprio texto: uma camada atrás dele repete o texto, invisível, com a mesma medida,
  * e diz onde pintar o fundo das menções. `class` traz o que muda onde o texto cai (margem
- * interna e borda) e tem de ser a do campo.
+ * interna e borda) e tem de ser a do campo. Apagar encostado num destaque o tira inteiro.
  */
 export function MentionBackdrop(props: {
   children: JSX.Element;
@@ -387,7 +447,12 @@ export function MentionBackdrop(props: {
       if (!field) return;
       const onScroll = () => scroll(field);
       const onLayout = () => measure(field);
+      const onBeforeInput = (event: InputEvent) => {
+        // Sem o texto do campo, as posições seriam de outro.
+        if (props.text === field.value) eraseMention(event, field, props.placed, words);
+      };
       field.addEventListener("scroll", onScroll);
+      field.addEventListener("beforeinput", onBeforeInput);
       // O zoom e a fonte que chega depois mudam as letras sem mudar o tamanho do campo.
       window.addEventListener("resize", onLayout);
       document.fonts?.addEventListener("loadingdone", onLayout);
@@ -395,6 +460,7 @@ export function MentionBackdrop(props: {
       observer.observe(field);
       return () => {
         field.removeEventListener("scroll", onScroll);
+        field.removeEventListener("beforeinput", onBeforeInput);
         window.removeEventListener("resize", onLayout);
         document.fonts?.removeEventListener("loadingdone", onLayout);
         observer.disconnect();
