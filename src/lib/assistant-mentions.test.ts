@@ -4,10 +4,12 @@ import {
   EMPTY_DRAFT,
   draftOf,
   isWholeMention,
+  mentionCut,
   pickMention,
   textParts,
   turnMentions,
   typeDraft,
+  wordReach,
   type Mention,
   type MentionDraft,
 } from "~/lib/assistant-mentions";
@@ -244,5 +246,42 @@ describe("menções no texto da pergunta", () => {
     ]);
     expect(textParts("plain")).toEqual([{ text: "plain" }]);
     expect(draftOf(text, placed).placed).toEqual(placed);
+  });
+});
+
+describe("apagar junto de uma menção", () => {
+  // "a @one @two (x)@one": as duas últimas estão coladas.
+  const placed = [
+    { ...project("one"), start: 2 },
+    { ...project("two (x)"), start: 7 },
+    { ...project("one"), start: 15 },
+  ];
+  it.each([
+    ["Backspace no fim", 6, 5, { end: 6, start: 2 }],
+    ["Delete no começo", 2, 3, { end: 6, start: 2 }],
+    ["Backspace entre duas coladas", 15, 14, { end: 15, start: 7 }],
+    ["Delete entre duas coladas", 15, 16, { end: 19, start: 15 }],
+    ["Backspace depois do espaço", 7, 6, undefined],
+    ["Delete antes do espaço", 1, 2, undefined],
+    ["no meio do rótulo", 4, 3, undefined],
+    ["no meio do rótulo, alcançando a vizinha", 17, 14, undefined],
+    ["palavra que entra no rótulo", 7, 3, { end: 7, start: 2 }],
+    ["palavra que para antes dele", 7, 6, undefined],
+    ["palavra que passa dele", 1, 8, { end: 15, start: 1 }],
+  ])("%s", (_name, caret, reach, cut) => {
+    expect(mentionCut(placed, caret, reach)).toEqual(cut);
+  });
+
+  it.each([
+    ["see @one", 8, true, 7],
+    ["see @one, ", 10, true, 7],
+    ["see @one 😀", 11, true, 10],
+    ["see @one", 4, false, 6],
+    ["see  @one", 3, false, 7],
+    ["see (@one", 3, false, 7],
+    // Para na pontuação que vem antes de outro espaço.
+    ["see, @one", 3, false, 5],
+  ])("no Firefox, por palavra, em %j a partir de %i (para trás: %s), chega a %i", (text, caret, back, reach) => {
+    expect(wordReach(text, caret, back)).toBe(reach);
   });
 });

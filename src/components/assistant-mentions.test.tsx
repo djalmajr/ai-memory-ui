@@ -879,3 +879,82 @@ describe("o destaque da menção", () => {
     expect(marks(edit)).toEqual([]);
   });
 });
+
+describe("apagar junto de uma menção", () => {
+  /** O pedido do navegador para apagar; diz se o app apagou no lugar dele. */
+  const erase = (inputType: string, event: InputEventInit = {}): boolean => {
+    const taken = !composer().dispatchEvent(
+      new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, ...event }),
+    );
+    flush();
+    return taken;
+  };
+  const caret = (at: number, to = at) => composer().setSelectionRange(at, to);
+
+  it.each(["deleteContentBackward", "deleteWordBackward"])("%s no fim do rótulo tira só a menção do cursor", async (type_) => {
+    await start(A);
+    await open();
+    await mention("beta");
+    await mention("beta");
+    caret(5);
+    expect(erase(type_)).toBe(true);
+    expect(composer().value).toBe(" @beta ");
+    expect([composer().selectionStart, composer().selectionEnd]).toEqual([0, 0]);
+    expect(menu()).toBeNull();
+    caret(6);
+    expect(erase(type_)).toBe(true);
+    expect(composer().value).toBe("  ");
+    type("what?");
+    const [message] = await send();
+    expect(message!.mentions).toBe(undefined);
+  });
+
+  it.each([
+    ["deleteContentBackward", "a de trás", 0],
+    ["deleteContentForward", "a da frente", 13],
+  ])("entre duas coladas, %s tira %s", async (inputType, _which, left) => {
+    api.found = { over: [hit("Overview (x)", "beta")] };
+    await start(A);
+    await open();
+    await pick("over", "Overview (x) | default/beta");
+    composer().value = "@Overview (x)@Overview (x)";
+    composer().dispatchEvent(new InputEvent("input", { bubbles: true }));
+    flush();
+    caret(13);
+    expect(erase(inputType)).toBe(true);
+    expect(composer().value).toBe("@Overview (x)");
+    expect(composer().selectionStart).toBe(left);
+  });
+
+  it("no resto, vale o navegador", async () => {
+    await start(A);
+    await open();
+    await mention("beta");
+    type("@nobody");
+    // "@beta @nobody"
+    const native: [string, number, number?, InputEventInit?][] = [
+      ["deleteContentBackward", 6],
+      ["deleteContentBackward", 3],
+      ["deleteWordBackward", 3],
+      ["deleteContentForward", 3],
+      ["deleteContentForward", 5],
+      ["deleteContentBackward", 13],
+      ["deleteWordBackward", 13],
+      ["deleteContentBackward", 0, 5],
+      ["deleteContentBackward", 2, 5],
+      ["deleteSoftLineBackward", 5],
+      ["deleteHardLineBackward", 5],
+      ["insertText", 5],
+      ["deleteContentBackward", 5, 5, { isComposing: true }],
+      ["deleteContentBackward", 5, 5, { cancelable: false }],
+    ];
+    for (const [inputType, from, to, event] of native) {
+      caret(from, to);
+      expect([inputType, from, erase(inputType, event)]).toEqual([inputType, from, false]);
+      expect(composer().value).toBe("@beta @nobody");
+    }
+    caret(5);
+    expect(erase("deleteContentBackward")).toBe(true);
+    expect(composer().value).toBe(" @nobody");
+  });
+});

@@ -636,7 +636,9 @@ for (const [pair, { picks, sent, text }] of Object.entries(PAIRS)) {
       },
       "apagar o projeto do nome e desfazer": async () => {
         const short = text.slice(0, text.lastIndexOf("(") - 1);
-        for (let left = text.length; left > short.length; left -= 1) await browser.keyboard.press("Backspace");
+        // Com seleção: letra a letra, apagar encostado na menção a tiraria inteira.
+        for (let left = text.length; left > short.length; left -= 1) await browser.keyboard.press("Shift+ArrowLeft");
+        await browser.keyboard.press("Backspace");
         await expect(field).toHaveValue(short);
         await browser.keyboard.press(`${COMMAND}+z`);
       },
@@ -697,10 +699,11 @@ interface Composer {
     ) => Promise<void>;
   }>;
 }
-async function openComposer(options: object = {}): Promise<Composer> {
+type BrowserName = "chromium" | "firefox" | "webkit";
+async function openComposer(options: object = {}, name: BrowserName = "chromium"): Promise<Composer> {
   const web = createRequire(createRequire(import.meta.url).resolve("@e2e-dev/web"));
-  const { chromium } = web("playwright-core") as { chromium: { launch: (options: object) => Promise<Composer> } };
-  return chromium.launch(options);
+  const browsers = web("playwright-core") as Record<BrowserName, { launch: (options: object) => Promise<Composer> }>;
+  return browsers[name].launch(options);
 }
 
 test("assistant-mention-projects-and-pages: a lista acompanha a palavra em composição", async ({ app, browser }) => {
@@ -785,15 +788,20 @@ async function withMentions(
   use: (page: Page) => Promise<void>,
   options: {
     before?: (page: Page) => Promise<void>;
+    browser?: BrowserName;
     forcedColors?: "active";
     height?: number;
     scale?: number;
     width?: number;
   } = {},
 ): Promise<void> {
-  const chromium = (await openComposer({ ignoreDefaultArgs: ["--hide-scrollbars"] })) as unknown as PlaywrightBrowser;
+  const name = options.browser ?? "chromium";
+  const opened = (await openComposer(
+    name === "chromium" ? { ignoreDefaultArgs: ["--hide-scrollbars"] } : {},
+    name,
+  )) as unknown as PlaywrightBrowser;
   try {
-    const context = await chromium.newContext({
+    const context = await opened.newContext({
       deviceScaleFactor: options.scale ?? 1,
       forcedColors: options.forcedColors ?? "none",
       reducedMotion: "reduce",
@@ -819,7 +827,7 @@ async function withMentions(
     await page.locator(FIELD).waitFor();
     await use(page);
   } finally {
-    await chromium.close();
+    await opened.close();
   }
 }
 
@@ -835,8 +843,9 @@ async function pickOnly(page: Page, query: string, name: string): Promise<void> 
 const pickSeeded = (page: Page) => pickOnly(page, "seme", SEEDED);
 
 /** O texto sob cada fundo à vista: as letras com o centro dentro dele, sem a folga dos lados. */
-const markedTexts = (page: Page) =>
-  page.locator(BACKDROP).evaluate((layer) => {
+const markedTexts = (page: Page, area = FIELD) =>
+  page.locator(area).evaluate((field) => {
+    const layer = field.previousElementSibling!;
     const words = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT).nextNode() as Text;
     const range = document.createRange();
     const letters = words.data.split("").map((letter, at) => {
@@ -1226,6 +1235,188 @@ test("assistant-mention-projects-and-pages: estragar, desfazer e colar o rótulo
     expect(await page.locator(BACKDROP).textContent()).toBe(await page.inputValue(FIELD));
   });
 });
+
+const BY_WORD = process.platform === "darwin" ? "Alt" : "Control";
+/** Tecla em ritmo de gente: sem intervalo, o WebKit junta passos do desfazer. */
+const tap = (page: Page, key: string) => page.keyboard.press(key, { delay: 50 });
+const putCaret = (page: Page, area: string, at: number, to = at) =>
+  page.locator(area).evaluate((field, [from, end]) => {
+    (field as HTMLTextAreaElement).focus();
+    (field as HTMLTextAreaElement).setSelectionRange(from!, end!);
+  }, [at, to]);
+const caretOf = (page: Page, area: string) =>
+  page.locator(area).evaluate((field) => {
+    const { selectionEnd, selectionStart } = field as HTMLTextAreaElement;
+    return [selectionStart, selectionEnd];
+  });
+
+/** Espera a resposta e abre a edição da pergunta. */
+async function openEdit(page: Page): Promise<void> {
+  await page.locator(EDIT).waitFor({ state: "detached" });
+  await page.locator(`${PANEL} [data-role="assistant"]`).getByText("OAuth").first().waitFor();
+  await page.locator(`${PANEL} [data-role="user"]`).hover();
+  await page.click(`${PANEL} button[aria-label="Edit question"]`);
+  await page.locator(EDIT).waitFor();
+}
+
+/** Apagar junto da menção, no campo `area`, com a menção já conhecida dele. */
+async function checkErasing(page: Page, area: string): Promise<void> {
+  const name = `@${SEEDED}`;
+  const marked = () =>
+    page.locator(area).evaluate((field) => field.previousElementSibling!.querySelectorAll("mark:not([hidden])").length);
+  const erase = async (text: string, at: number, key: string) => {
+    await page.locator(area).fill(text);
+    await putCaret(page, area, at);
+    await tap(page, key);
+    return page.inputValue(area);
+  };
+
+  // Colada a um emoji, no meio, no começo e no fim: só ela sai, e o cursor fica no lugar dela.
+  for (const [before, after] of [["😀 see ", " now"], ["", " now"], ["see\n", ""], ["", ""]] as const) {
+    const text = `${before}${name}${after}`;
+    const [start, end] = [before.length, before.length + name.length];
+    for (const [at, key] of [
+      [end, "Backspace"], [start, "Delete"], [end, `${BY_WORD}+Backspace`],
+    ] as const) {
+      expect([key, await erase(text, at, key)]).toEqual([key, `${before}${after}`]);
+      expect(await caretOf(page, area)).toEqual([start, start]);
+      expect(await marked()).toBe(0);
+      // A lista não abre, nem começa a abrir.
+      expect(await page.locator(`${MENU}, ${area}[aria-controls]`).count()).toBe(0);
+    }
+    // Por palavra, para a frente, alguns navegadores levam também o espaço seguinte.
+    expect((await erase(text, start, `${BY_WORD}+Delete`)).trim()).toBe(`${before}${after}`.trim());
+  }
+
+  // Repetida, sai só a do cursor. O texto é longo: ela quebra em duas linhas.
+  const long = `Compare the plan of this week with ${name} and ${name} and ${name}`;
+  const second = long.indexOf(name, long.indexOf(name) + 1);
+  expect(await erase(long, second + name.length, "Backspace")).toBe(long.slice(0, second) + long.slice(second + name.length));
+  expect(await caretOf(page, area)).toEqual([second, second]);
+  expect(await erase(long, second, "Delete")).toBe(long.slice(0, second) + long.slice(second + name.length));
+
+  // Com espaço no meio, o primeiro tira só o espaço, e a vírgula cola na menção.
+  expect(await erase(`see ${name} `, name.length + 5, "Backspace")).toBe(`see ${name}`);
+  expect(await marked()).toBeGreaterThan(0);
+  await page.keyboard.type(",");
+  expect(await page.inputValue(area)).toBe(`see ${name},`);
+  expect(await marked()).toBeGreaterThan(0);
+  expect(await erase(`see ${name} `, name.length + 5, "Backspace")).toBe(`see ${name}`);
+  await tap(page, "Backspace");
+  expect(await page.inputValue(area)).toBe("see ");
+
+  // Por palavra, o que há entre a menção e o cursor varia com o navegador; um pedaço dela nunca sobra.
+  for (const gap of [" ", ",", ", ", " (", "\n", " +"]) {
+    const text = `see ${name}${gap}`;
+    // Onde o navegador pararia antes de um texto comum, ele para antes da menção.
+    const plain = await erase(`see @nobody${gap}`, `see @nobody${gap}`.length, `${BY_WORD}+Backspace`);
+    let left = await erase(text, text.length, `${BY_WORD}+Backspace`);
+    expect([gap, left.includes(name)]).toEqual([gap, plain.includes("@nobody")]);
+    for (let press = 0; press < 4 && left.includes("@"); press += 1) {
+      expect(left.startsWith(`see ${name}`)).toBe(true);
+      await tap(page, `${BY_WORD}+Backspace`);
+      left = await page.inputValue(area);
+    }
+    expect("see ".startsWith(left)).toBe(true);
+  }
+  for (const gap of [" ", ", ", " (", "\n"]) {
+    const left = await erase(`see${gap}${name} ok`, 3, `${BY_WORD}+Delete`);
+    expect(left.endsWith(`${name} ok`) || /^see ?ok$/.test(left)).toBe(true);
+    const plain = await erase(`see${gap}@nobody ok`, 3, `${BY_WORD}+Delete`);
+    expect([gap, left.includes(name)]).toEqual([gap, plain.includes("@nobody")]);
+  }
+
+  // Como em qualquer texto: no meio do rótulo, com seleção e sem destaque.
+  expect(await erase(`see ${name}`, 4 + 5, "Backspace")).toBe(`see ${name.slice(0, 4)}${name.slice(5)}`);
+  expect(await erase(`see ${name}`, 4 + 5, "Delete")).toBe(`see ${name.slice(0, 5)}${name.slice(6)}`);
+  expect(await erase("see @nobody", 11, "Backspace")).toBe("see @nobod");
+  await page.locator(area).fill(`see ${name}`);
+  await putCaret(page, area, 4 + name.length - 3, 4 + name.length);
+  await tap(page, "Backspace");
+  expect(await page.inputValue(area)).toBe(`see ${name.slice(0, -3)}`);
+}
+
+for (const name of ["chromium", "firefox", "webkit"] as const) {
+  test(`assistant-mention-projects-and-pages: apagar encostado tira a menção inteira, no ${name}`, async ({ app, browser }) => {
+    await app.open("/s/centralit/smart-city");
+    await withMentions(
+      await browser.url(),
+      async (page) => {
+        await page.click(FIELD);
+        await pickSeeded(page);
+        await checkErasing(page, FIELD);
+        await page.locator(FIELD).fill("");
+        await pickSeeded(page);
+        await page.keyboard.type("status?");
+        await page.keyboard.press("Enter");
+        await openEdit(page);
+        await checkErasing(page, EDIT);
+      },
+      { browser: name },
+    );
+  });
+
+  test(`assistant-mention-projects-and-pages: desfazer devolve a menção apagada, no ${name}`, async ({ app, browser }) => {
+    await app.open("/s/centralit/smart-city");
+    await withMentions(
+      await browser.url(),
+      async (page) => {
+        const asked: Asked[] = [];
+        await page.route("**/assistant/turn", (route) => {
+          asked.push(route.request().postDataJSON() as Asked);
+          return route.fulfill({ body: ANSWER, contentType: "text/event-stream" });
+        });
+        await page.locator(PENDING_COUNT).filter({ hasText: "1" }).waitFor();
+        const whole = `@${SEEDED}`;
+        const value = () => page.inputValue(FIELD);
+        await page.click(FIELD);
+        // O WebKit sem janela do Playwright junta passos do desfazer, até os de dois campos
+        // sem código nenhum; no do macOS cada um é um passo. Nele vale a edição, mais abaixo.
+        if (name !== "webkit") {
+          await page.keyboard.type("see ");
+          await pickSeeded(page);
+          await tap(page, "Backspace");
+          await tap(page, "Backspace");
+          expect(await value()).toBe("see ");
+          await tap(page, `${COMMAND}+z`);
+          expect(await value()).toBe(`see ${whole}`);
+          expect(await markedTexts(page)).toEqual([whole]);
+          // O resto do histórico continua: o espaço, o nome digitado, o campo vazio, e de volta.
+          await tap(page, `${COMMAND}+z`);
+          expect(await value()).toBe(`see ${whole} `);
+          for (let step = 0; step < 6; step += 1) await tap(page, `${COMMAND}+z`);
+          expect(await value()).toBe("");
+          for (let step = 0; step < 8; step += 1) await tap(page, `${COMMAND}+Shift+z`);
+          expect(await value()).toBe("see ");
+          await page.locator(FIELD).fill("");
+        }
+        await pickSeeded(page);
+        await page.keyboard.type("status?");
+        await page.keyboard.press("Enter");
+        for (const restored of [true, false]) {
+          await openEdit(page);
+          await putCaret(page, EDIT, whole.length);
+          await tap(page, "Backspace");
+          expect(await page.inputValue(EDIT)).toBe(" status?");
+          await tap(page, `${COMMAND}+z`);
+          expect(await page.inputValue(EDIT)).toBe(`${whole} status?`);
+          expect(await markedTexts(page, EDIT)).toEqual([whole]);
+          if (!restored) {
+            await tap(page, `${COMMAND}+Shift+z`);
+            expect(await page.inputValue(EDIT)).toBe(" status?");
+          }
+          const before = asked.length;
+          await page.locator('[data-testid="assistant-edit"]').getByRole("button", { exact: true, name: "Send" }).press("Enter");
+          await expect.poll(() => asked.length).toBe(before + 1);
+          const { mentions, text } = asked.at(-1)!.messages.at(-1)!;
+          expect(text.trim()).toBe(restored ? `${whole} status?` : "status?");
+          expect(mentions?.length).toBe(restored ? 1 : undefined);
+        }
+      },
+      { browser: name },
+    );
+  });
+}
 
 test("assistant-mention-projects-and-pages: nas cores do sistema a menção tem contorno e o texto não dobra", async ({
   app,
