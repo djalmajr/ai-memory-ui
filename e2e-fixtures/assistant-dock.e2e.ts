@@ -1327,7 +1327,7 @@ async function checkErasing(page: Page, area: string): Promise<void> {
     const plain = field.cloneNode() as HTMLTextAreaElement;
     plain.id = "plain";
     plain.style.cssText = `position:fixed;top:0;left:0;z-index:99;width:${field.getBoundingClientRect().width}px`;
-    field.closest("#assistant-panel")!.append(plain);
+    document.body.append(plain);
   });
   for (let wide = 0; wide < 16; wide += 1) {
     const text = `${"word ".repeat(4)}${"i".repeat(wide)} ${name} (`;
