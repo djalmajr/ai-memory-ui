@@ -171,6 +171,14 @@ test("assistant-dock: perguntas prontas inteiras e balões na largura toda", asy
   );
   expect(share[0]).toBeLessThan(40);
   expect(share.slice(1)).toEqual([100, 100, 100]);
+
+  // A conversa não encosta na caixa do campo.
+  const gap = await browser.evaluate(() => {
+    const log = document.querySelector('#assistant-panel [role="log"]')!.getBoundingClientRect();
+    const box = document.querySelector('#assistant-panel [data-slot="input-group"]')!.getBoundingClientRect();
+    return Math.round(box.top - log.bottom);
+  });
+  expect(gap).toBe(12);
 });
 
 test("assistant-dock: o código da resposta é igual ao da página, nos dois temas", async ({
