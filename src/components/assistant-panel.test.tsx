@@ -1738,6 +1738,8 @@ describe("Solid UI AI Elements no painel", () => {
       vi.advanceTimersByTime(5 * 60_000);
       await settle();
       expect(times()[0]!.textContent).toBe("5 minutes ago");
+      m.dispose();
+      expect(vi.getTimerCount(), "o relógio para com o painel").toBe(0);
     } finally {
       vi.useRealTimers();
     }
