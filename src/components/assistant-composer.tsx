@@ -1,8 +1,16 @@
-import type { JSX } from "@solidjs/web";
 import { For, Show, createEffect, createSignal, onSettled } from "solid-js";
 
 import { ArrowUp, AtSign, Mic, Square, X } from "~/components/icons";
 import { useGrowingField } from "~/components/assistant-growing-field";
+import { IconAction } from "~/components/assistant-icon-action";
+import {
+  DraftImages,
+  ImageNotices,
+  ImagePicker,
+  createImageDrop,
+  pasteImages,
+  type ImageSource,
+} from "~/components/assistant-images";
 import {
   MentionLimit,
   MentionMenu,
@@ -10,9 +18,7 @@ import {
   openMentions,
   type MentionSource,
 } from "~/components/assistant-mentions";
-import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupTextarea } from "~/components/ui/input-group";
-import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import type { Mention, MentionDraft } from "~/lib/assistant-mentions";
 import type { Dictation, DictationError } from "~/lib/dictation";
 import { t } from "~/lib/i18n";
@@ -20,47 +26,6 @@ import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 const WAVE_BARS = 40;
-
-/** Botão só de ícone: o nome vai para o leitor de tela e para a dica. */
-export function IconAction(props: {
-  children: JSX.Element;
-  class?: string;
-  disabled?: boolean;
-  label: string;
-  onClick: () => void;
-  primary?: boolean;
-  /** Sem dica: aberta sobre o menu de menções, ela ficaria com o Esc dele. */
-  quiet?: boolean;
-  ref?: (element: HTMLButtonElement) => void;
-  size?: "icon" | "icon-xs";
-}) {
-  return (
-    <Tooltip disabled={props.quiet}>
-      <TooltipTrigger
-        render={(part) => (
-          <Button
-            {...part}
-            aria-label={props.label}
-            class={props.class}
-            disabled={props.disabled}
-            focusableWhenDisabled
-            onClick={() => props.onClick()}
-            ref={(element: HTMLButtonElement) => {
-              (part.ref as ((element: HTMLButtonElement) => void) | undefined)?.(element);
-              props.ref?.(element);
-            }}
-            size={props.size ?? "icon"}
-            type="button"
-            variant={props.primary ? "default" : "ghost"}
-          >
-            {props.children}
-          </Button>
-        )}
-      />
-      <TooltipContent side="top">{props.label}</TooltipContent>
-    </Tooltip>
-  );
-}
 
 function errorText(error: DictationError): string {
   return t(() => {
@@ -177,6 +142,8 @@ export function AssistantComposer(props: {
   dictation: Dictation;
   draft: MentionDraft;
   fieldRef: (element: HTMLTextAreaElement) => void;
+  /** `null`: o servidor não aceita imagens e nada muda no campo. */
+  images: ImageSource | null;
   /** `null`: o servidor não aceita menções e não há "@". */
   mentions: MentionSource | null;
   /** O foco está no painel: só então o ditado pode movê-lo. */
@@ -191,6 +158,7 @@ export function AssistantComposer(props: {
   let field: HTMLTextAreaElement | undefined;
   const [parts, setParts] = createSignal<{ box?: HTMLElement; field?: HTMLTextAreaElement }>({});
   const menu = createMentionController();
+  const drop = createImageDrop(() => (props.canType ? props.images : null));
   let stopButton: HTMLButtonElement | undefined;
   let cancelButton: HTMLButtonElement | undefined;
   let actions: HTMLDivElement | undefined;
@@ -248,6 +216,7 @@ export function AssistantComposer(props: {
         )}
       </Show>
       <MentionLimit full={props.draft.full} />
+      <ImageNotices source={props.images} />
       <Show when={props.mentions}>
         {(source) => (
           <Show when={parts().field}>
@@ -267,11 +236,16 @@ export function AssistantComposer(props: {
       {/* O grupo do Solid UI esmaece quando QUALQUER controle dentro dele está
           desabilitado; aqui só o campo travado esmaece, e por conta própria. */}
       <InputGroup
-        class="h-auto flex-col items-stretch rounded-xl bg-muted has-disabled:bg-muted has-disabled:opacity-100 dark:bg-muted dark:has-disabled:bg-muted"
+        class={cn(
+          "h-auto flex-col items-stretch rounded-xl bg-muted has-disabled:bg-muted has-disabled:opacity-100 dark:bg-muted dark:has-disabled:bg-muted",
+          drop.over() && "border-ring ring-3 ring-ring/50",
+        )}
         ref={(box: HTMLDivElement) => {
           setParts((all) => ({ ...all, box }));
         }}
+        {...drop.handlers}
       >
+        <DraftImages class="px-3 pt-3" disabled={!props.canType} field={() => field} source={props.images} />
         <InputGroupTextarea
           aria-label={t(() => m.assistant_placeholder())}
           class="max-h-40 min-h-10 flex-none overflow-y-auto px-3 pt-2.5 pb-1 [scrollbar-width:none] placeholder:text-foreground/60 md:max-h-34"
@@ -287,6 +261,7 @@ export function AssistantComposer(props: {
             props.dictation.clearError();
             props.onDraft(event.currentTarget.value, event.currentTarget.selectionEnd);
           }}
+          onPaste={(event) => pasteImages(event, props.images)}
           onKeyDown={(event) => {
             // O menu de menções já usou a tecla: Enter não envia, Esc não fecha mais nada.
             if (event.defaultPrevented) {
@@ -350,6 +325,11 @@ export function AssistantComposer(props: {
               >
                 <AtSign size={16} />
               </IconAction>
+            </Show>
+            <Show when={props.images}>
+              {(source) => (
+                <ImagePicker disabled={!props.canType} quiet={props.mentions?.open} source={source()} />
+              )}
             </Show>
             <IconAction
               class="ml-auto rounded-full"

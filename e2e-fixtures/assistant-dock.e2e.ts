@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 
 import { test } from "@e2e-dev/web";
 import type { Browser } from "@e2e-dev/web";
+import type { Browser as PlaywrightBrowser, Page } from "@playwright/test";
 import { expect } from "e2e";
 
 // Painel do assistente encaixado ao lado da tela: o que só um browser prova
@@ -790,4 +791,377 @@ test("assistant-dock: o botão de voltar ao fim tapa o texto que está atrás, n
     await button.hover();
     expect(await background()).not.toMatch(/\/|rgba|transparent/);
   }
+});
+
+const LIMITS = { max_bytes: 1_048_576, max_count: 4, max_side: 1568, types: ["image/png", "image/jpeg", "image/webp"] };
+const DRAFT_IMAGES = '[data-testid="assistant-draft-images"] li';
+const READY = '[data-testid="assistant-draft-images"] [data-ready="true"] img';
+const SENT_IMAGES = '[data-testid="assistant-sent-images"] button';
+const IMAGE_INPUT = '[data-testid="assistant-image-input"]';
+const IMAGE_ERROR = '[data-testid="assistant-image-error"]';
+const SECRET = "GPS-PLACE-51.5N";
+
+interface SentTurn {
+  messages: { images?: { data: string; media_type: string }[]; role: string; text: string }[];
+}
+
+/** Página com o painel aberto. Playwright direto: área de transferência e seletor
+ * de arquivos de verdade. */
+async function openWithImages(
+  url: string,
+  use: (page: Page, asked: SentTurn[]) => Promise<void>,
+  options: { height?: number; images?: object | null; locale?: string; width?: number } = {},
+): Promise<void> {
+  const chromium = (await openComposer()) as unknown as PlaywrightBrowser;
+  try {
+    const context = await chromium.newContext({
+      viewport: { height: options.height ?? 900, width: options.width ?? 1280 },
+    });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const page = await context.newPage();
+    if (options.locale) {
+      await context.addCookies([{ name: "PARAGLIDE_LOCALE", url, value: options.locale }]);
+    }
+    const asked: SentTurn[] = [];
+    const images = options.images === undefined ? LIMITS : options.images;
+    await page.route("**/assistant/status", (route) =>
+      route.fulfill({ json: { available: true, mentions: true, reason: "ok", ...(images && { images }) } }),
+    );
+    await page.route("**/assistant/turn", (route) => {
+      asked.push(route.request().postDataJSON() as SentTurn);
+      return route.fulfill({ body: ANSWER, contentType: "text/event-stream" });
+    });
+    await page.goto(url);
+    await page.getByRole("button", { name: /^(Open the assistant|Abrir o assistente|Abrir el asistente)$/ }).click();
+    await page.locator(FIELD).waitFor();
+    await use(page, asked);
+  } finally {
+    await chromium.close();
+  }
+}
+
+/** Foto sintética deitada, com a metade esquerda vermelha e a direita azul. */
+async function photo(page: Page, orientation: number): Promise<Buffer> {
+  const plain = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 3000;
+    canvas.height = 2000;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#e00000";
+    context.fillRect(0, 0, 1500, 2000);
+    context.fillStyle = "#0000e0";
+    context.fillRect(1500, 0, 1500, 2000);
+    return canvas.toDataURL("image/jpeg", 0.9).split(",")[1]!;
+  });
+  // EXIF mínimo: a rotação (0x0112) e uma descrição (0x010e) com o lugar.
+  const place = Buffer.from(`${SECRET}\0`, "latin1");
+  const tiff = Buffer.alloc(38);
+  tiff.write("MM\0*", "latin1");
+  tiff.writeUInt32BE(8, 4);
+  tiff.writeUInt16BE(2, 8);
+  tiff.writeUInt16BE(0x010e, 10);
+  tiff.writeUInt16BE(2, 12);
+  tiff.writeUInt32BE(place.length, 14);
+  tiff.writeUInt32BE(38, 18);
+  tiff.writeUInt16BE(0x0112, 22);
+  tiff.writeUInt16BE(3, 24);
+  tiff.writeUInt32BE(1, 26);
+  tiff.writeUInt16BE(orientation, 30);
+  const body = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), tiff, place]);
+  const head = Buffer.from([0xff, 0xe1, 0, 0]);
+  head.writeUInt16BE(body.length + 2, 2);
+  const jpeg = Buffer.from(plain, "base64");
+  return Buffer.concat([jpeg.subarray(0, 2), head, body, jpeg.subarray(2)]);
+}
+
+/** O que saiu no pedido, medido num canvas: tamanho e a cor de dois cantos. */
+function measure(page: Page, sent: { data: string; media_type: string }) {
+  return page.evaluate(async ({ data, media_type }) => {
+    const image = new Image();
+    image.src = `data:${media_type};base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d")!;
+    context.drawImage(image, 0, 0);
+    const color = (x: number, y: number) => {
+      const [red, , blue] = context.getImageData(x, y, 1, 1).data;
+      return red! > blue! ? "red" : "blue";
+    };
+    return {
+      bottom: color(20, canvas.height - 20),
+      height: canvas.height,
+      top: color(canvas.width - 20, 20),
+      width: canvas.width,
+    };
+  }, sent);
+}
+
+/** Uma tela com texto pequeno, copiada como o sistema copia uma captura. */
+async function copyScreenshot(page: Page, withText = ""): Promise<string> {
+  return page.evaluate(async (text) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 500;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, 900, 500);
+    context.fillStyle = "#222";
+    context.font = "10px sans-serif";
+    for (let line = 0; line < 40; line += 1) context.fillText(`row ${line} total 1,204.${line}`, 8, 12 + line * 12);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((made) => resolve(made!), "image/png"));
+    await navigator.clipboard.write([
+      new ClipboardItem({ "image/png": blob, ...(text && { "text/plain": new Blob([text], { type: "text/plain" }) }) }),
+    ]);
+    return [...context.getImageData(0, 0, 900, 500).data].reduce((sum, value, at) => (sum * 31 + value + at) % 4294967291, 7).toString();
+  }, withText);
+}
+
+const PASTE = "ControlOrMeta+V";
+
+test("assistant-ask-about-an-image: a foto sai reduzida, em pé e sem EXIF", async ({ app, browser }) => {
+  await app.open("/s/centralit/smart-city");
+  await openWithImages(await browser.url(), async (page, asked) => {
+    const file = await photo(page, 6);
+    expect(file.includes(SECRET)).toBe(true);
+    await page.locator(IMAGE_INPUT).setInputFiles({ buffer: file, mimeType: "image/jpeg", name: "trip.jpg" });
+    await page.locator(READY).waitFor();
+    await page.locator(FIELD).press("Enter");
+    await expect.poll(() => asked.length).toBe(1);
+    const { images, text } = asked[0]!.messages[0]!;
+    expect(text).toBe("Describe the image.");
+    expect(images).toHaveLength(1);
+    const bytes = Buffer.from(images![0]!.data, "base64");
+    expect(bytes.length).toBeLessThan(LIMITS.max_bytes);
+    for (const trace of ["Exif", "EXIF", SECRET, "trip.jpg"]) expect(bytes.includes(trace)).toBe(false);
+    // Girada 90° à direita: a esquerda (vermelha) vai para cima.
+    expect(await measure(page, images![0]!)).toEqual({ bottom: "blue", height: 1568, top: "red", width: 1045 });
+    expect(JSON.stringify(asked)).not.toContain("trip.jpg");
+    await expect.poll(() => page.locator(SENT_IMAGES).count()).toBe(1);
+    expect(await page.locator(DRAFT_IMAGES).count()).toBe(0);
+  });
+});
+
+test("assistant-ask-about-an-image: colar uma tela mantém o PNG igual; com texto junto, vale o texto", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/s/centralit/smart-city");
+  await openWithImages(await browser.url(), async (page, asked) => {
+    await page.locator(FIELD).click();
+    const pixels = await copyScreenshot(page);
+    await page.keyboard.press(PASTE);
+    await page.locator(READY).waitFor();
+    expect(await page.inputValue(FIELD)).toBe("");
+
+    await copyScreenshot(page, "from the sheet");
+    await page.keyboard.press(PASTE);
+    await expect.poll(() => page.inputValue(FIELD)).toBe("from the sheet");
+    expect(await page.locator(DRAFT_IMAGES).count()).toBe(1);
+
+    await page.keyboard.press("Enter");
+    await expect.poll(() => asked.length).toBe(1);
+    const { images, text } = asked[0]!.messages[0]!;
+    expect(text).toBe("from the sheet");
+    expect(images![0]!.media_type).toBe("image/png");
+    const same = await page.evaluate(async (data) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${data}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      return [...context.getImageData(0, 0, canvas.width, canvas.height).data].reduce((sum, value, at) => (sum * 31 + value + at) % 4294967291, 7).toString();
+    }, images![0]!.data);
+    expect(same).toBe(pixels);
+  });
+});
+
+test("assistant-ask-about-an-image: arrastar anexa; tipo errado, corrompida e a quinta avisam sem perder nada", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/s/centralit/smart-city");
+  await openWithImages(await browser.url(), async (page, asked) => {
+    await page.locator(FIELD).fill("keep me");
+    const dropped = await page.evaluateHandle(async () => {
+      const data = new DataTransfer();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 40;
+      canvas.getContext("2d")!.fillRect(0, 0, 40, 40);
+      const blob = await new Promise<Blob>((resolve) => canvas.toBlob((made) => resolve(made!)));
+      for (const name of ["a.png", "b.png"]) data.items.add(new File([blob], name, { type: "image/png" }));
+      return data;
+    });
+    const box = `${PANEL} [data-slot="input-group"]`;
+    await page.dispatchEvent(box, "dragenter", { dataTransfer: dropped });
+    await page.dispatchEvent(box, "drop", { dataTransfer: dropped });
+    await expect.poll(() => page.locator(READY).count()).toBe(2);
+
+    const input = page.locator(IMAGE_INPUT);
+    await input.setInputFiles({ buffer: Buffer.from("GIF89a"), mimeType: "image/gif", name: "x.gif" });
+    await expect.poll(() => page.locator(IMAGE_ERROR).allInnerTexts()).toEqual([
+      "This file type is not accepted. Use a PNG, JPEG or WebP image.",
+    ]);
+    await input.setInputFiles({ buffer: Buffer.from("not an image"), mimeType: "image/png", name: "x.png" });
+    await expect.poll(async () => (await page.locator(IMAGE_ERROR).allInnerTexts())[0]).toMatch(/could not be opened/);
+    const small = Buffer.from(
+      await page.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 30;
+        return canvas.toDataURL("image/png").split(",")[1]!;
+      }),
+      "base64",
+    );
+    await input.setInputFiles([1, 2, 3].map((n) => ({ buffer: small, mimeType: "image/png", name: `${n}.png` })));
+    await expect.poll(async () => (await page.locator(IMAGE_ERROR).allInnerTexts())[0]).toMatch(/up to 4 images/);
+    await expect.poll(() => page.locator(READY).count()).toBe(4);
+    expect(await page.inputValue(FIELD)).toBe("keep me");
+
+    // Remover pelo teclado: o foco segue para a próxima, e no fim para o campo.
+    for (let left = 4; left > 0; left -= 1) {
+      const button = page.locator(`${DRAFT_IMAGES} button`).last();
+      if (left === 4) await button.focus();
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe(`Remove image ${left}`);
+      await page.keyboard.press("Enter");
+      await expect.poll(() => page.locator(DRAFT_IMAGES).count()).toBe(left - 1);
+    }
+    await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("TEXTAREA");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => asked.length).toBe(1);
+    expect(Object.keys(asked[0]!.messages[0]!).sort()).toEqual(["role", "text"]);
+  });
+});
+
+test("assistant-ask-about-an-image: na folha, abrir, editar com outra imagem, trocar de versão e limpar", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/s/centralit/smart-city");
+  await openWithImages(
+    await browser.url(),
+    async (page, asked) => {
+      await page.locator(FIELD).click();
+      await copyScreenshot(page);
+      await page.keyboard.press(PASTE);
+      await page.locator(READY).waitFor();
+      await page.locator(FIELD).fill("What is this?");
+      await page.keyboard.press("Enter");
+      await page.locator(`${PANEL} [data-role="assistant"]`, { hasText: "OAuth" }).waitFor();
+
+      await page.locator(SENT_IMAGES).click();
+      const dialog = page.getByRole("dialog", { name: "Image 1 of 1" });
+      await dialog.waitFor();
+      const fit = await dialog.evaluate((element) => {
+        // A entrada amplia o diálogo; a medida é a do fim dela.
+        element.getAnimations().forEach((animation) => animation.finish());
+        const box = element.getBoundingClientRect();
+        const image = element.querySelector("img")!.getBoundingClientRect();
+        return {
+          inside: box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight,
+          ratio: Math.round((image.width / image.height) * 10) / 10,
+          // A imagem usa a largura da janela, menos a margem e a moldura.
+          wide: Math.round(image.width) >= innerWidth - 70,
+        };
+      });
+      expect(fit).toEqual({ inside: true, ratio: 1.8, wide: true });
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      // O Esc fechou só o diálogo, e o foco voltou à miniatura.
+      expect(await page.locator(PANEL).isVisible()).toBe(true);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Open image 1");
+
+      await page.getByRole("button", { name: "Edit question" }).click();
+      const editor = page.locator('[data-testid="assistant-edit"]');
+      await expect.poll(() => editor.locator(READY).count()).toBe(1);
+      await editor.locator("textarea").click();
+      await page.keyboard.press(PASTE);
+      await expect.poll(() => editor.locator(READY).count()).toBe(2);
+      await page.keyboard.press("Enter");
+      await expect.poll(() => asked.length).toBe(2);
+      expect(asked[1]!.messages.map((message) => message.images?.length)).toEqual([2]);
+      await expect.poll(() => page.locator(SENT_IMAGES).count()).toBe(2);
+      await page.getByRole("button", { name: "Previous version" }).click();
+      await expect.poll(() => page.locator(SENT_IMAGES).count()).toBe(1);
+
+      const urls = await page.evaluate(
+        (selector) => [...document.querySelectorAll<HTMLImageElement>(`${selector} img`)].map((image) => image.src),
+        SENT_IMAGES,
+      );
+      const alive = () =>
+        page.evaluate(
+          (all) => Promise.all(all.map((one) => fetch(one).then(() => true, () => false))),
+          urls,
+        );
+      expect(await alive()).toEqual([true]);
+      await page.getByRole("button", { name: "Clear conversation" }).click();
+      await expect.poll(alive).toEqual([false]);
+      expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toMatch(/blob:|base64|image\//);
+    },
+    { height: 844, width: 390 },
+  );
+});
+
+test("assistant-ask-about-an-image: cabe em 320px, nos três idiomas e nos dois temas", async ({ app, browser }) => {
+  await app.open("/s/centralit/smart-city");
+  const url = await browser.url();
+  for (const locale of ["en", "pt-BR", "es"]) {
+    await openWithImages(
+      url,
+      async (page) => {
+        const small = Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+          "base64",
+        );
+        await page.locator(IMAGE_INPUT).setInputFiles(
+          [1, 2, 3, 4, 5].map((n) => ({ buffer: small, mimeType: "image/png", name: `${n}.png` })),
+        );
+        await expect.poll(() => page.locator(READY).count()).toBe(4);
+        await page.locator(IMAGE_ERROR).waitFor();
+        for (const dark of [false, true]) {
+          const fit = await page.evaluate((isDark) => {
+            document.documentElement.classList.toggle("dark", isDark);
+            const panel = document.querySelector("#assistant-panel")!;
+            const group = panel.querySelector('[data-slot="input-group"]')!;
+            const box = group.getBoundingClientRect();
+            const row = [...group.querySelectorAll(":scope > div:last-child button")].map((button) => button.getBoundingClientRect());
+            return {
+              cut: [...group.querySelectorAll("li, li button")].filter((element) => {
+                const { left, right, top } = element.getBoundingClientRect();
+                return left < box.left || right > box.right || top < box.top;
+              }).length,
+              overflow: document.documentElement.scrollWidth > innerWidth || panel.scrollWidth > panel.clientWidth,
+              sizes: new Set(row.map(({ height, width }) => `${width}x${height}`)).size,
+              rows: new Set([...group.querySelectorAll("li")].map((item) => item.getBoundingClientRect().top)).size,
+            };
+          }, dark);
+          expect(fit).toEqual({ cut: 0, overflow: false, rows: 1, sizes: 1 });
+        }
+      },
+      { height: 640, locale, width: 320 },
+    );
+  }
+});
+
+test("assistant-ask-about-an-image: num servidor sem imagens, nada muda", async ({ app, browser }) => {
+  await app.open("/s/centralit/smart-city");
+  await openWithImages(
+    await browser.url(),
+    async (page, asked) => {
+      expect(await page.locator(`${PANEL} input[type="file"]`).count()).toBe(0);
+      expect(await page.getByRole("button", { name: "Add image" }).count()).toBe(0);
+      await page.locator(FIELD).click();
+      await copyScreenshot(page);
+      await page.keyboard.press(PASTE);
+      await page.keyboard.type("Hi");
+      expect(await page.locator(DRAFT_IMAGES).count()).toBe(0);
+      await page.keyboard.press("Enter");
+      await expect.poll(() => asked.length).toBe(1);
+      expect(asked[0]!.messages).toEqual([{ role: "user", text: "Hi" }]);
+    },
+    { images: null },
+  );
 });

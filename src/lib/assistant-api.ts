@@ -24,6 +24,18 @@ export interface TranscriptionStatus {
   max_seconds: number;
 }
 
+export type ImageType = "image/png" | "image/jpeg" | "image/webp";
+
+export interface ImageStatus {
+  /** No pedido inteiro, não por pergunta. */
+  max_count: number;
+  /** De cada imagem, depois de decodificar o base64. */
+  max_bytes: number;
+  /** Lado maior, em pixels. */
+  max_side: number;
+  types: ImageType[];
+}
+
 export interface AssistantStatus {
   available: boolean;
   reason: string;
@@ -31,6 +43,8 @@ export interface AssistantStatus {
   transcription?: TranscriptionStatus;
   /** Ausente num engine que não aceita `mentions` na pergunta. */
   mentions?: boolean;
+  /** Ausente num engine que não aceita `images` na pergunta. */
+  images?: ImageStatus;
 }
 
 /** Escopo da conversa: o projeto da tela atual, ou `null` fora de um projeto. */
@@ -44,11 +58,19 @@ export interface TurnMention extends TurnScope {
   path?: string;
 }
 
+export interface TurnImage {
+  media_type: ImageType;
+  /** Base64, sem o prefixo `data:`. */
+  data: string;
+}
+
 export interface TurnMessage {
   role: "user" | "assistant";
   text: string;
   /** Só em pergunta, e só quando o status traz `mentions: true`. */
   mentions?: TurnMention[];
+  /** Só em pergunta, e só quando o status traz `images`. */
+  images?: TurnImage[];
 }
 
 /** Uma fonte que o turno leu de verdade (campo `citations` do `answer`). */

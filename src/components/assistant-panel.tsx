@@ -39,6 +39,7 @@ import {
   type VersionStep,
 } from "~/components/assistant-branch";
 import { AssistantComposer } from "~/components/assistant-composer";
+import { SentImages, type ImageSource } from "~/components/assistant-images";
 import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
@@ -70,6 +71,7 @@ import { useIsMobile } from "~/hooks/use-mobile";
 import { ApiError } from "~/lib/api";
 import { assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
 import type { AssistantCitation, AssistantStep, TurnScope } from "~/lib/assistant-api";
+import { createImageDrafts, imageLimits, isPreparing, readyImages, type QuestionImage } from "~/lib/assistant-images";
 import {
   EMPTY_DRAFT,
   draftOf,
@@ -90,7 +92,14 @@ import { turnErrorText } from "~/lib/engine-errors";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { useQuery } from "~/lib/query";
-import { acceptMentions, canBranch, canRedo, useAssistantThread } from "~/lib/assistant-thread";
+import {
+  acceptImages,
+  acceptMentions,
+  canBranch,
+  canRedo,
+  releaseImages,
+  useAssistantThread,
+} from "~/lib/assistant-thread";
 import { createDictation, type DictationEvent } from "~/lib/dictation";
 import type { Markdown } from "~/components/markdown";
 import * as m from "~/paraglide/messages";
@@ -101,6 +110,9 @@ const PANEL_ID = "assistant-panel";
 
 /** Chave única da consulta de status (Shell e painel compartilham o cache). */
 const STATUS_QUERY_KEY = ["assistant", "status"];
+
+/** O campo principal entre os campos com imagens; os outros são o id da pergunta. */
+const COMPOSER = "composer";
 
 /** 404 em `/assistant/status` = engine sem a rota: o botão do cabeçalho some. */
 export function assistantRouteMissing(error: unknown): boolean {
@@ -514,7 +526,11 @@ export function AssistantPanel(props: {
 
   const available = () => status.data?.available === true;
   const canType = () => available() && !thread.streaming();
-  const canSubmit = () => canType() && !dictation.active() && draft().text.trim() !== "";
+  const canSubmit = () =>
+    canType() &&
+    !dictation.active() &&
+    !composerImages()?.preparing &&
+    (draft().text.trim() !== "" || (composerImages()?.items.length ?? 0) > 0);
   // Uma ação que envia ou troca o texto não compete com a resposta nem com o ditado.
   const canAct = () => canType() && !dictation.active();
   // Editar e trocar de versão também esperam a ação de um cartão.
@@ -526,6 +542,35 @@ export function AssistantPanel(props: {
   const [choosing, setChoosing] = createSignal(false, { ownedWrite: true });
   const mentions = (): MentionSource | null =>
     takesMentions() ? { onOpenChange: setChoosing, open: choosing(), scope: props.scope ?? null } : null;
+
+  const limits = () => imageLimits(status.data);
+  createEffect(() => limits()?.max_count ?? 0, acceptImages);
+  const drafts = createImageDrafts({
+    onChange: (key) =>
+      setAnnouncement(
+        t(() =>
+          m.assistant_image_count({ count: readyImages(drafts.of(key)).length, max: limits()?.max_count ?? 0 }),
+        ),
+      ),
+    release: releaseImages,
+  });
+  const imagesOf = (key: string): ImageSource | null => {
+    const accepted = limits();
+    if (accepted === null) return null;
+    const field = drafts.of(key);
+    return {
+      add: (files) => drafts.add(key, files, accepted),
+      errors: field.errors,
+      items: field.items,
+      limits: accepted,
+      preparing: isPreparing(field),
+      remove: (id) => drafts.remove(key, id),
+    };
+  };
+  const composerImages = () => imagesOf(COMPOSER);
+  /** Só com imagem, a pergunta leva um texto padrão no idioma da pessoa. */
+  const questionText = (text: string, images: readonly QuestionImage[]) =>
+    text.trim() === "" && images.length > 0 ? t(() => m.assistant_image_default_question()) : text;
 
   const voiceLimits = () => transcriptionLimits(status.data);
   const [announcement, setAnnouncement] = createSignal("");
@@ -728,18 +773,22 @@ export function AssistantPanel(props: {
     const { placed, text } = draft();
     if (!canSubmit()) return;
     // Recusado (trava ocupada): o rascunho fica no composer.
-    if (!thread.send(text, props.scope ?? null, placed)) return;
+    const images = limits() ? readyImages(drafts.of(COMPOSER)) : [];
+    if (!thread.send(questionText(text, images), props.scope ?? null, placed, images)) return;
     setDraft(EMPTY_DRAFT);
+    if (limits()) drafts.take(COMPOSER);
   };
 
   // Texto em edição por pergunta. Fica no painel, que não desmonta ao navegar ou
   // fechar, e espera a pergunta voltar quando a versão dela sai da vista.
   const [edits, setEdits] = createSignal<Record<string, MentionDraft>>({});
-  const setEdit = (id: string, edit: MentionDraft | undefined) =>
+  const setEdit = (id: string, edit: MentionDraft | undefined) => {
+    if (edit === undefined) releaseImages(drafts.take(id));
     setEdits((all) => {
       const { [id]: _old, ...others } = all;
       return edit === undefined ? others : { ...others, [id]: edit };
     });
+  };
   // Pelo valor pendente: escolher no menu e escrever o texto são do mesmo tick.
   const typeEdit = (id: string, text: string, caret: number) =>
     setEdits((all) => ({ ...all, [id]: typeDraft(all[id] ?? EMPTY_DRAFT, text, caret) }));
@@ -776,8 +825,14 @@ export function AssistantPanel(props: {
       }
     });
   const placeOf = (id: string) => thread.messages().findIndex((message) => message.id === id);
-  const startEdit = (id: string, text: string, placed?: readonly PlacedMention[]) => {
+  const startEdit = (
+    id: string,
+    text: string,
+    placed?: readonly PlacedMention[],
+    images: readonly QuestionImage[] = [],
+  ) => {
     if (!canMove()) return;
+    drafts.put(id, images);
     setEdit(id, draftOf(text, placed));
     focusInMessage(placeOf(id), "textarea");
   };
@@ -787,7 +842,9 @@ export function AssistantPanel(props: {
   };
   const sendEdit = (id: string) => {
     const { placed, text } = edits()[id] ?? EMPTY_DRAFT;
-    if (!canMove() || !thread.edit(id, text, placed)) return;
+    const images = readyImages(drafts.of(id));
+    if (!canMove() || imagesOf(id)?.preparing) return;
+    if (!thread.edit(id, questionText(text, images), placed, images)) return;
     sentEdit = id;
   };
   // Trocar de versão muda o tamanho do que vem abaixo: sem soltar o fim, a
@@ -849,6 +906,8 @@ export function AssistantPanel(props: {
           onKeyDown={(event) => {
             // Só a folha é dona do Esc e do Tab; na coluna eles são da página.
             if (!sheet()) return;
+            // Num diálogo aberto por cima dela (imagem), as teclas são dele.
+            if ((event.target as Element).closest('[role="dialog"]') !== aside) return;
             if (event.key === "Escape") {
               event.preventDefault();
               close();
@@ -1015,6 +1074,7 @@ export function AssistantPanel(props: {
                               busy={!canMove()}
                               onCancel={() => cancelEdit(message().id!)}
                               draft={edited() ?? EMPTY_DRAFT}
+                              images={imagesOf(message().id!)}
                               mentions={mentions()}
                               onInput={(text, caret) => typeEdit(message().id!, text, caret)}
                               onMention={(mention, start) => mentionInEdit(message().id!, mention, start)}
@@ -1024,6 +1084,7 @@ export function AssistantPanel(props: {
                           <Show when={own() && edited() === undefined}>
                             <Bubble align="end" class="max-w-full" variant="default">
                               <BubbleContent class="whitespace-pre-wrap">
+                                <SentImages images={message().images ?? []} />
                                 <MentionedText mentions={message().mentions} text={message().text} />
                               </BubbleContent>
                             </Bubble>
@@ -1088,7 +1149,7 @@ export function AssistantPanel(props: {
                               editing={own() && edited() !== undefined}
                               locked={!canMove()}
                               latest={lastQuestion() || fromEnd() === 1}
-                              onEdit={own() ? () => startEdit(message().id!, message().text, message().mentions) : undefined}
+                              onEdit={own() ? () => startEdit(message().id!, message().text, message().mentions, message().images) : undefined}
                               now={now()}
                               onRedo={redoable() ? () => void thread.redo() : undefined}
                               onVersion={(version, step) => showVersion(message().id!, version, step)}
@@ -1135,6 +1196,7 @@ export function AssistantPanel(props: {
             dictation={dictation}
             draft={draft()}
             fieldRef={setComposer}
+            images={composerImages()}
             mentions={mentions()}
             ownsFocus={ownsFocus}
             voiceSeconds={voiceLimits()?.max_seconds ?? null}
