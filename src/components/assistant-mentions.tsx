@@ -66,6 +66,65 @@ export function openMentions(field: HTMLTextAreaElement, controller: MentionCont
   void controller.open();
 }
 
+type EditorListener = Parameters<ReturnType<typeof textFieldAdapter>["subscribe"]>[0];
+
+/**
+ * O campo para o menu, que também segue o texto em composição: o teclado do Android
+ * compõe a palavra inteira, e o adaptador da biblioteca só avisa no fim dela. As
+ * teclas continuam sendo do teclado: o menu ignora as de composição.
+ */
+function composingFieldAdapter(field: HTMLTextAreaElement): ReturnType<typeof textFieldAdapter> {
+  const base = textFieldAdapter(field);
+  return {
+    ...base,
+    composing: () => false,
+    subscribe(listener: EditorListener) {
+      let previous = field.value;
+      /** Em composição há algo que não é busca (o "´" antes do "á"): espera. */
+      let waiting = false;
+      const follow = (user: boolean) => {
+        const value = field.value;
+        const { inserted, range } = textChange(previous, value);
+        // O fim da composição repete o que já foi avisado.
+        if (inserted === "" && range.start === range.end) return;
+        waiting = base.composing() && [...inserted].some((char) => !QUERY.test(char));
+        if (waiting) return;
+        previous = value;
+        listener({ inserted, range, type: "input", user });
+      };
+      const onBeforeInput = () => {
+        if (!base.composing()) previous = field.value;
+      };
+      // No `window`: depois do campo, que já guardou o texto novo.
+      const onComposed = (event: Event) => {
+        if (event.target === field && (event as InputEvent).isComposing) follow(event.isTrusted);
+      };
+      field.addEventListener("beforeinput", onBeforeInput);
+      window.addEventListener("input", onComposed);
+      const stop = base.subscribe((change) => {
+        if (change.type === "compositionstart") previous = field.value;
+        if (change.type === "input") follow(change.user);
+        else if (change.type !== "selection" || !waiting || !base.composing()) listener(change);
+      });
+      return () => {
+        field.removeEventListener("beforeinput", onBeforeInput);
+        window.removeEventListener("input", onComposed);
+        stop();
+      };
+    },
+  };
+}
+
+/** O trecho que mudou entre dois textos. */
+function textChange(before: string, after: string) {
+  const shortest = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < shortest && before[start] === after[start]) start += 1;
+  let end = 0;
+  while (end < shortest - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end += 1;
+  return { inserted: after.slice(start, after.length - end), range: { end: before.length - end, start } };
+}
+
 /** O menu de um campo que já existe: o campo não muda com ou sem ele. Fica onde é
  * escrito, dentro do painel: na folha, o que está fora dela não existe para o
  * leitor de tela. */
@@ -75,8 +134,9 @@ export function MentionMenu(props: {
   controller: MentionController;
   field: HTMLTextAreaElement;
   known: readonly Mention[];
-  /** `false`: passou do teto, e o texto digitado fica como está. */
-  onPick: (mention: Mention) => boolean;
+  /** O rótulo a escrever no lugar do "@" em `start`. `undefined`: passou do teto, e o
+   * texto digitado fica como está. */
+  onPick: (mention: Mention, start: number) => string | undefined;
   source: MentionSource;
 }) {
   const client = useQueryClient();
@@ -124,7 +184,7 @@ export function MentionMenu(props: {
     };
   });
 
-  const editor = textFieldAdapter(untrack(() => props.field));
+  const editor = composingFieldAdapter(untrack(() => props.field));
   const triggers = [{ boundary: "word" as const, char: "@", items: load, pattern: QUERY }];
 
   return (
@@ -146,7 +206,9 @@ export function MentionMenu(props: {
       }}
       onSelect={(value, details) => {
         const mention = choices.get(value);
-        if (!mention || !props.onPick(mention)) details.preventDefault();
+        const label = mention && props.onPick(mention, details.match.start);
+        if (label === undefined) details.preventDefault();
+        else details.insert(`@${label} `);
       }}
       triggers={triggers}
     >

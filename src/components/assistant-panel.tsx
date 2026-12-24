@@ -717,15 +717,15 @@ export function AssistantPanel(props: {
   // Pelo valor pendente: escolher no menu e escrever o texto são do mesmo tick.
   const typeEdit = (id: string, text: string, caret: number) =>
     setEdits((all) => ({ ...all, [id]: typeDraft(all[id] ?? EMPTY_DRAFT, text, caret) }));
-  const mentionInDraft = (mention: Mention): boolean => {
-    const next = pickMention(draft(), mention);
+  const mentionInDraft = (mention: Mention, start: number): string | undefined => {
+    const next = pickMention(draft(), mention, start);
     setDraft(next);
-    return !next.full;
+    return next.full ? undefined : next.picked?.label;
   };
-  const mentionInEdit = (id: string, mention: Mention): boolean => {
-    const next = pickMention(edits()[id] ?? EMPTY_DRAFT, mention);
+  const mentionInEdit = (id: string, mention: Mention, start: number): string | undefined => {
+    const next = pickMention(edits()[id] ?? EMPTY_DRAFT, mention, start);
     setEdit(id, next);
-    return !next.full;
+    return next.full ? undefined : next.picked?.label;
   };
   /** Edição enviada, com a sessão ainda em conferência: se nada sair, a pergunta
    * volta com o campo aberto e o texto nele. */
@@ -991,7 +991,7 @@ export function AssistantPanel(props: {
                               draft={edited() ?? EMPTY_DRAFT}
                               mentions={mentions()}
                               onInput={(text, caret) => typeEdit(message().id!, text, caret)}
-                              onMention={(mention) => mentionInEdit(message().id!, mention)}
+                              onMention={(mention, start) => mentionInEdit(message().id!, mention, start)}
                               onSubmit={() => sendEdit(message().id!)}
                             />
                           </Show>

@@ -182,7 +182,7 @@ export function AssistantComposer(props: {
   /** O foco está no painel: só então o ditado pode movê-lo. */
   ownsFocus: () => boolean;
   onDraft: (text: string, caret: number) => void;
-  onMention: (mention: Mention) => boolean;
+  onMention: (mention: Mention, start: number) => string | undefined;
   onStop: () => void;
   onSubmit: () => void;
   /** `null`: o servidor não transcreve e não há microfone. */

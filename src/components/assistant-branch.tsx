@@ -28,7 +28,7 @@ export function QuestionEditor(props: {
   /** `null`: o servidor não aceita menções. */
   mentions: MentionSource | null;
   onInput: (text: string, caret: number) => void;
-  onMention: (mention: Mention) => boolean;
+  onMention: (mention: Mention, start: number) => string | undefined;
   onSubmit: () => void;
 }) {
   let field: HTMLTextAreaElement | undefined;

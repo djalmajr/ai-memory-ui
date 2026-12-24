@@ -80,6 +80,31 @@ function type(text: string, field: HTMLTextAreaElement = composer()): void {
   flush();
 }
 
+/** Uma etapa do teclado que compõe: `text` troca o trecho em composição desde `from`. */
+function compose(from: number, text: string): void {
+  const field = composer();
+  const event = { bubbles: true, inputType: "insertCompositionText", isComposing: true };
+  field.dispatchEvent(new InputEvent("beforeinput", event));
+  field.setRangeText(text, from, field.value.length, "end");
+  field.dispatchEvent(new InputEvent("input", event));
+  flush();
+}
+function composingKey(name: string): void {
+  composer().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, isComposing: true, key: name }));
+  flush();
+}
+
+/** Busca `query` e toca na opção `option` ("nome | lugar"). */
+async function pick(query: string, option: string): Promise<void> {
+  await openMenu();
+  type(query);
+  await until(() => expect(options()).toContain(option));
+  await loaded();
+  menu()!.querySelectorAll<HTMLElement>('[role="option"]')[options().indexOf(option)]!.click();
+  await settle(2);
+  expect(menu()).toBeNull();
+}
+
 async function mention(name: string): Promise<void> {
   await openMenu();
   type(name);
@@ -269,6 +294,49 @@ describe("o menu de menções", () => {
     expect(message!.mentions).toEqual([{ path: "notes/a.md", project: "beta", workspace: "default" }]);
   });
 
+  it("em composição, a lista acompanha o texto, e Enter e Tab não escolhem nem enviam", async () => {
+    api.found = { bet: [hit("Found", "beta")] };
+    await start(A);
+    await open();
+    await openMenu();
+    composer().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    compose(1, "b");
+    compose(1, "be");
+    compose(1, "bet");
+    await until(() => expect(options()).toEqual(["beta | default/beta", "Found | default/beta"]));
+    await loaded();
+    composingKey("Enter");
+    composingKey("Tab");
+    await settle();
+    expect(composer().value).toBe("@bet");
+    expect(net.turns).toHaveLength(0);
+    expect(menu()).not.toBeNull();
+    composer().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "bet" }));
+    flush();
+    // Confirmar a palavra não refaz a busca: a lista já é dela.
+    expect(menu()!.querySelector("[aria-busy]")).toBeNull();
+    key(composer(), "Enter");
+    await settle(2);
+    expect(composer().value).toBe("@beta ");
+    expect(net.turns).toHaveLength(0);
+  });
+
+  it("o acento solto da tecla morta não fecha a lista nem vira busca", async () => {
+    api.found = { á: [hit("Água", "beta")] };
+    await start(A);
+    await open();
+    await openMenu();
+    composer().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    compose(1, "´");
+    composer().dispatchEvent(new Event("selectionchange", { bubbles: true }));
+    await settle(2);
+    expect(options()).toContain("alpha | default/alpha");
+    compose(1, "á");
+    composer().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "á" }));
+    await until(() => expect(options()).toEqual(["Água | default/beta"]));
+    expect(net.calls.some((call) => call.url.includes(encodeURIComponent("´")))).toBe(false);
+  });
+
   it("o botão no meio de uma palavra separa o @ dela", async () => {
     await start(A);
     await open();
@@ -390,6 +458,59 @@ describe("a pergunta com menções", () => {
     expect(messages.at(-1)).toEqual({ role: "user", text: "and now?" });
   });
 
+  it("páginas de mesmo título: o rótulo com projeto e o alvo seguem no balão, ao editar, refazer e trocar de versão", async () => {
+    api.found = { over: [hit("Overview", "alpha"), hit("Overview", "beta")] };
+    const alpha = { path: "notes/a.md", project: "alpha", workspace: "default" };
+    const beta = { path: "notes/a.md", project: "beta", workspace: "default" };
+    const gamma = { path: "notes/a.md", project: "gamma", workspace: "other" };
+    const press = async (label: string) => {
+      panel()!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+      await settle();
+    };
+    const asked = () => (net.turns.at(-1)!.body.messages as Record<string, unknown>[])[0];
+    const links = () => [...questions()[0]!.querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]);
+    const text = "@Overview @Overview (beta) ";
+    const linked = [
+      ["@Overview", "/s/default/alpha/pages/notes/a.md"],
+      ["@Overview (beta)", "/s/default/beta/pages/notes/a.md"],
+    ];
+    await start(A);
+    await open();
+    await pick("over", "Overview | default/alpha");
+    await pick("over", "Overview | default/beta");
+    expect(composer().value).toBe(text);
+    expect((await send())[0]).toEqual({ mentions: [alpha, beta], role: "user", text });
+    expect(links()).toEqual(linked);
+    expect(questions()[0]!.querySelector('[data-slot="bubble-content"]')!.textContent).toBe(text);
+    await answer();
+    await press("Redo answer");
+    expect(asked()).toEqual({ mentions: [alpha, beta], role: "user", text });
+    await answer();
+
+    api.found = { view: [{ ...hit("Overview", "gamma"), workspace: "other" }] };
+    await press("Edit question");
+    const field = panel()!.querySelector<HTMLTextAreaElement>('[data-testid="assistant-edit"] textarea')!;
+    expect(field.value).toBe(text);
+    type("@", field);
+    field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, code: "Space", ctrlKey: true, key: " " }));
+    await until(() => expect(options().length).toBeGreaterThan(0));
+    type("view", field);
+    await until(() => expect(options()).toEqual(["Overview | other/gamma"]));
+    await loaded();
+    key(field, "Enter");
+    await settle(2);
+    expect(field.value).toBe(`${text}@Overview (gamma) `);
+    key(field, "Enter");
+    await settle();
+    expect(asked()).toEqual({ mentions: [alpha, beta, gamma], role: "user", text: `${text}@Overview (gamma) ` });
+    expect(links()).toEqual([...linked, ["@Overview (gamma)", "/s/other/gamma/pages/notes/a.md"]]);
+    await answer();
+    await press("Previous version");
+    expect(links()).toEqual(linked);
+    await press("Redo answer");
+    expect(asked()).toEqual({ mentions: [alpha, beta], role: "user", text });
+  });
+
   it("sem `mentions: true` no status, não há botão nem menu, e o pedido é o de antes", async () => {
     net.status = { available: true, reason: "ok" };
     await start(A);
@@ -439,6 +560,14 @@ describe("a pergunta com menções", () => {
     expect(composer().value).toBe("");
     await openMenu();
     expect(options()).toEqual(["only-bob | default/only-bob"]);
+    // Nem o rótulo escolhido pela pessoa anterior fica ocupado.
+    api.found = { bet: [hit("beta", "only-bob")] };
+    type("bet");
+    await until(() => expect(options()).toEqual(["beta | default/only-bob"]));
+    await loaded();
+    key(composer(), "Enter");
+    await settle(2);
+    expect(composer().value).toBe("@beta ");
     net.me = root;
   });
 });

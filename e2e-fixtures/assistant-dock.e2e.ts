@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 import { test } from "@e2e-dev/web";
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
@@ -515,4 +517,239 @@ test("assistant-mention-projects-and-pages: respondendo, o @ espera; ditando, Es
   await browser.keyboard.press("Escape");
   await expect(screen.getByRole("button", "Dictate")).toBeVisible();
   expect(await liveTracks(browser)).toBe(0);
+});
+
+/** Títulos repetidos, que os dados de exemplo não têm: troca o título na resposta do Vite. */
+const HOMONYMS: Record<string, string> = {
+  "Smart City — visão geral": "Overview",
+  "Front Manager": "Overview",
+  Theming: "ops",
+  Embeddings: "front-manager web",
+};
+function renamed(source: string): string {
+  let text = source;
+  for (const [title, other] of Object.entries(HOMONYMS)) {
+    const line = `title: "${title}"`;
+    if (!text.includes(line)) throw new Error(`fixture sem ${line}`);
+    text = text.replace(line, `title: "${other}"`);
+  }
+  return text;
+}
+
+const COMMAND = process.platform === "darwin" ? "Meta" : "Control";
+
+/** Digita `@query` e escolhe pelo teclado a opção `name`, a que fica em `place`. */
+async function choose(browser: Browser, query: string, name: string, place: string): Promise<void> {
+  await browser.keyboard.type(`@${query}`);
+  const option = browser.locator(`${MENU} [role="option"]`).filter({ hasText: name }).filter({ hasText: place });
+  await expect(option.first()).toBeVisible();
+  await expect(browser.locator(`${MENU} [aria-busy]`)).toHaveCount(0);
+  const at = await browser.evaluate(
+    ([label, where]) =>
+      [...document.querySelectorAll('[data-testid="assistant-mentions"] [role="option"]')].findIndex((one) => {
+        const [first, second] = [...one.querySelectorAll("span > span")].map((line) => line.textContent);
+        return first === label && second === where;
+      }),
+    [name, place] as [string, string],
+  );
+  for (let step = 0; step < at; step += 1) await browser.keyboard.press("ArrowDown");
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(MENU)).toHaveCount(0);
+}
+
+const placeCaret = (browser: Browser, at: number) =>
+  browser.evaluate((index) => {
+    document.querySelector<HTMLTextAreaElement>("#assistant-panel textarea")!.setSelectionRange(index, index);
+  }, at);
+
+interface Asked {
+  messages: { mentions?: unknown[]; text: string }[];
+}
+async function offerHomonyms(browser: Browser): Promise<Asked[]> {
+  const asked = (await offerMentions(browser)) as Asked[];
+  await browser.route(/\/src\/lib\/fixtures\.ts/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ body: renamed(await response.text()), contentType: "text/javascript", status: 200 });
+  });
+  await browser.setViewport({ width: 1280, height: 900 });
+  return asked;
+}
+
+const readme = (project: string, path = "README.md") => ({ path, project, workspace: "centralit" });
+const PAIRS = {
+  "duas páginas": {
+    picks: [["Overview", "Overview", "centralit/smart-city"], ["Overview", "Overview", "centralit/front-manager"]],
+    sent: [readme("smart-city"), readme("front-manager")],
+    text: "@Overview @Overview (front-manager) ",
+  },
+  "um projeto e uma página": {
+    // Em buscas separadas: na mesma lista, o projeto já apareceria como `centralit/ops`.
+    picks: [["centralit/ops", "ops", "centralit/ops"], ["ops", "ops", "centralit/front-manager"]],
+    sent: [{ project: "ops", workspace: "centralit" }, readme("front-manager", "ui/theming.md")],
+    text: "@ops @ops (front-manager) ",
+  },
+} as const;
+
+for (const [pair, { picks, sent, text }] of Object.entries(PAIRS)) {
+  test(`assistant-mention-projects-and-pages: ${pair} de mesmo nome mandam sempre os itens certos`, async ({
+    app,
+    browser,
+  }) => {
+    const asked = await offerHomonyms(browser);
+    const field = browser.locator(FIELD);
+    const changes: Record<string, () => Promise<void>> = {
+      controle: async () => {},
+      "apagar e desfazer": async () => {
+        await browser.keyboard.press(`${COMMAND}+a`);
+        await browser.keyboard.press("Backspace");
+        await expect(field).toHaveValue("");
+        await browser.keyboard.press(`${COMMAND}+z`);
+      },
+      "recortar e colar": async () => {
+        await browser.keyboard.press(`${COMMAND}+a`);
+        await browser.keyboard.press(`${COMMAND}+x`);
+        await expect(field).toHaveValue("");
+        await browser.keyboard.press(`${COMMAND}+v`);
+      },
+      "corrigir uma letra de cada": async () => {
+        for (const at of [3, text.lastIndexOf("@") + 3, text.length - 2]) {
+          await placeCaret(browser, at);
+          await browser.keyboard.press("Backspace");
+          await browser.keyboard.type(text[at - 1]!);
+          await expect(field).toHaveValue(text);
+        }
+        // Fim do texto: fora de qualquer menção, o menu não fica com o Enter.
+        await placeCaret(browser, text.length);
+        await expect(browser.locator(MENU)).toHaveCount(0);
+      },
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      await app.open("/s/centralit/smart-city");
+      await browser.locator(TOGGLE).click();
+      await field.click();
+      for (const [query, label, place] of picks) await choose(browser, query, label, place);
+      await expect(field).toHaveValue(text);
+      await change();
+      await expect(field).toHaveValue(text);
+      const before = asked.length;
+      await browser.keyboard.press("Enter");
+      await expect.poll(() => asked.length).toBe(before + 1);
+      const message = asked.at(-1)!.messages.at(-1)!;
+      expect({ mentions: message.mentions, name, text: message.text }).toEqual({ mentions: sent, name, text });
+      await expect(browser.locator(`${PANEL} [data-role="user"] [data-slot="bubble-content"]`)).toHaveText(text.trim());
+    }
+  });
+}
+
+test("assistant-mention-projects-and-pages: o que se escreve depois da menção não troca o item", async ({
+  app,
+  browser,
+}) => {
+  const asked = await offerHomonyms(browser);
+  await app.open("/s/centralit/smart-city");
+  await browser.locator(TOGGLE).click();
+  await browser.locator(FIELD).click();
+  await choose(browser, "front-manager", "front-manager web", "centralit/smart-city");
+  await browser.keyboard.press(`${COMMAND}+a`);
+  await browser.keyboard.press("Backspace");
+  await choose(browser, "front-manager", "front-manager", "centralit/front-manager");
+  await browser.keyboard.type("web");
+  await expect(browser.locator(FIELD)).toHaveValue("@front-manager web");
+  await browser.keyboard.press("Enter");
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]!.messages.at(-1)!.mentions).toEqual([{ project: "front-manager", workspace: "centralit" }]);
+});
+
+/** A CLI e2e não compõe texto: outra janela do mesmo Chromium, com o protocolo dele. */
+interface Composer {
+  close: () => Promise<void>;
+  newPage: () => Promise<{
+    click: (selector: string) => Promise<void>;
+    context: () => {
+      newCDPSession: (page: unknown) => Promise<{ send: (method: string, params: object) => Promise<unknown> }>;
+    };
+    goto: (url: string) => Promise<unknown>;
+    inputValue: (selector: string) => Promise<string>;
+    keyboard: { press: (key: string) => Promise<void>; type: (text: string) => Promise<void> };
+    locator: (selector: string) => { allInnerTexts: () => Promise<string[]>; count: () => Promise<number> };
+    route: (
+      url: string,
+      handler: (route: { fulfill: (response: object) => Promise<void> }) => Promise<void>,
+    ) => Promise<void>;
+  }>;
+}
+async function openComposer(): Promise<Composer> {
+  const web = createRequire(createRequire(import.meta.url).resolve("@e2e-dev/web"));
+  const { chromium } = web("playwright-core") as { chromium: { launch: () => Promise<Composer> } };
+  return chromium.launch();
+}
+
+test("assistant-mention-projects-and-pages: a lista acompanha a palavra em composição", async ({ app, browser }) => {
+  await app.open("/s/centralit/smart-city");
+  const url = await browser.url();
+  const composer = await openComposer();
+  try {
+    const page = await composer.newPage();
+    let turns = 0;
+    await page.route("**/assistant/status", (route) =>
+      route.fulfill({ json: { available: true, mentions: true, reason: "ok" } }),
+    );
+    await page.route("**/assistant/turn", (route) => {
+      turns += 1;
+      return route.fulfill({ body: ANSWER, contentType: "text/event-stream" });
+    });
+    await page.goto(url);
+    await page.click(TOGGLE);
+    await page.click(FIELD);
+    const protocol = await page.context().newCDPSession(page);
+    const compose = (text: string) =>
+      protocol.send("Input.imeSetComposition", { selectionEnd: text.length, selectionStart: text.length, text });
+    /** Tecla que o teclado usa enquanto compõe: chega à página com o código 229. */
+    const press = async (key: string) => {
+      for (const type of ["rawKeyDown", "keyUp"]) {
+        await protocol.send("Input.dispatchKeyEvent", { code: key, key, type, windowsVirtualKeyCode: 229 });
+      }
+    };
+    const names = async () =>
+      (await page.locator(`${MENU} [role="option"]`).allInnerTexts()).map((text) => text.split("\n")[0]);
+    const idle = () => page.locator(`${MENU} [aria-busy]`).count();
+
+    await page.keyboard.type("@");
+    await expect.poll(async () => (await names()).length).toBeGreaterThan(1);
+    for (const text of ["f", "fr", "front", "front-m"]) await compose(text);
+    await expect.poll(names).toEqual(["front-manager"]);
+    await expect.poll(idle).toBe(0);
+    expect(await page.inputValue(FIELD)).toBe("@front-m");
+    await press("Enter");
+    await press("Tab");
+    expect(await page.inputValue(FIELD)).toBe("@front-m");
+    expect(await page.locator(MENU).count()).toBe(1);
+    expect(turns).toBe(0);
+    // Tocar numa opção com a palavra ainda em composição.
+    await page.click(`${MENU} [role="option"]`);
+    await expect.poll(() => page.inputValue(FIELD)).toBe("@front-manager ");
+
+    // Tecla morta: o acento solto não fecha a lista; a letra acentuada busca.
+    await page.keyboard.type("@");
+    await expect.poll(async () => (await names()).length).toBeGreaterThan(1);
+    await compose("´");
+    await expect.poll(() => page.inputValue(FIELD)).toBe("@front-manager @´");
+    // O campo só aponta para a lista enquanto ela está aberta, sem esperar a animação.
+    expect(await page.locator(`${FIELD}[aria-controls]`).count()).toBe(1);
+    await protocol.send("Input.insertText", { text: "á" });
+    await expect.poll(() => page.inputValue(FIELD)).toBe("@front-manager @á");
+    await expect.poll(async () => (await names()).includes("front-manager")).toBe(false);
+    await page.keyboard.press("Backspace");
+    await compose("ops");
+    await protocol.send("Input.insertText", { text: "ops" });
+    await expect.poll(async () => (await names())[0]).toBe("ops");
+    await expect.poll(idle).toBe(0);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => page.inputValue(FIELD)).toBe("@front-manager @ops ");
+    expect(turns).toBe(0);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => turns).toBe(1);
+  } finally {
+    await composer.close();
+  }
 });

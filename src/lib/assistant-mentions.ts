@@ -25,16 +25,21 @@ export interface MentionDraft {
   text: string;
   /** Na ordem do texto. */
   placed: readonly PlacedMention[];
-  /** Tudo o que já foi escolhido neste campo: desfazer ou colar traz de volta. */
+  /** Escritas no texto, mas além do teto: contam se abrir lugar. */
+  over: readonly PlacedMention[];
+  /** Tudo o que já foi escolhido neste campo: desfazer ou colar traz de volta.
+   * Cada rótulo é de um item só. */
   known: readonly Mention[];
+  /** Escolhida no menu, com o texto ainda por escrever. */
+  picked?: PlacedMention;
   /** Uma menção foi recusada por passar do teto. */
   full: boolean;
 }
 
-export const EMPTY_DRAFT: MentionDraft = { full: false, known: [], placed: [], text: "" };
+export const EMPTY_DRAFT: MentionDraft = { full: false, known: [], over: [], placed: [], text: "" };
 
 export function draftOf(text: string, placed: readonly PlacedMention[] = []): MentionDraft {
-  return { full: false, known: placed.map(({ start: _start, ...mention }) => mention), placed, text };
+  return { full: false, known: placed.map(({ start: _start, ...mention }) => mention), over: [], placed, text };
 }
 
 export function mentionKey({ path, project, workspace }: TurnMention): string {
@@ -55,30 +60,40 @@ const WORD_BEFORE = /[\p{L}\p{N}_]$/u;
 /** "@smart-city." termina uma frase; "@smart-city-2" é outro nome. */
 const NAME_GOES_ON = /^(?:[\p{L}\p{N}\p{M}_-]|[./][\p{L}\p{N}])/u;
 
-/** O rótulo escrito depois do "@" em `at`; o mais longo, quando um começa outro. */
-function labelAt(text: string, at: number, labels: readonly string[]): string | undefined {
-  if (text[at] !== "@" || WORD_BEFORE.test(text.slice(0, at))) return undefined;
-  let found: string | undefined;
-  for (const label of labels) {
-    if (label.length <= (found?.length ?? 0) || !text.startsWith(label, at + 1)) continue;
-    const end = at + 1 + label.length;
-    if (!NAME_GOES_ON.test(text.slice(end, end + 4))) found = label;
+/** "@rótulo" está inteiro em `at`, sem ser parte de outra palavra. */
+function isWritten(text: string, at: number, label: string): boolean {
+  const end = at + 1 + label.length;
+  return (
+    text.startsWith(`@${label}`, at) &&
+    !WORD_BEFORE.test(text.slice(0, at)) &&
+    !NAME_GOES_ON.test(text.slice(end, end + 4))
+  );
+}
+
+/** O item citado em `at`; o de rótulo mais longo, quando um começa outro. */
+function mentionAt(text: string, at: number, known: readonly Mention[]): Mention | undefined {
+  let found: Mention | undefined;
+  for (const mention of known) {
+    if (mention.label.length > (found?.label.length ?? 0) && isWritten(text, at, mention.label)) found = mention;
   }
   return found;
 }
 
 /** O "@" em `at` já é uma menção inteira: não há o que completar. */
 export function isWholeMention(text: string, at: number, known: readonly Mention[]): boolean {
-  return labelAt(text, at, known.map(({ label }) => label)) !== undefined;
+  return mentionAt(text, at, known) !== undefined;
 }
 
 /**
- * O campo depois de uma mudança do texto. Duas páginas podem ter o mesmo título:
- * cada "@título" que a mudança não tocou continua sendo a página que já era.
- * `caret` é o fim do trecho digitado; sem ele, "@A @A" não diria qual saiu.
+ * O campo depois de uma mudança do texto. O que a mudança não tocou fica como
+ * estava: uma menção não vira outra de rótulo mais longo por causa do que se
+ * digita depois dela, e a que perdeu uma letra não vira a de rótulo mais curto.
+ * No trecho tocado, vale o rótulo escrito. `caret` é o fim do trecho digitado;
+ * sem ele, "@A @A" não diria qual saiu.
  */
 export function typeDraft(draft: MentionDraft, text: string, caret = text.length): MentionDraft {
   const before = draft.text;
+  if (text === before) return draft;
   const shortest = Math.min(before.length, text.length);
   let tail = 0;
   while (
@@ -88,40 +103,63 @@ export function typeDraft(draft: MentionDraft, text: string, caret = text.length
   let head = 0;
   while (head < shortest - tail && before[head] === text[head]) head += 1;
 
-  const labels = draft.known.map(({ label }) => label);
   const moved = text.length - before.length;
+  const written = [...draft.placed, ...draft.over];
+  const keptAt = (at: number) =>
+    written.find(({ label, start }) => {
+      const same = start + 1 + label.length <= head ? start === at : start >= before.length - tail && start + moved === at;
+      return same && isWritten(text, at, label);
+    });
+  const typedAt = (at: number) => {
+    const mention = mentionAt(text, at, draft.known);
+    // Um caractere além do rótulo também decide se ele está inteiro ("@a.b").
+    const touched = mention && at + 2 + mention.label.length >= head && at <= text.length - tail;
+    return touched ? mention : undefined;
+  };
   const targets = new Set<string>();
   const placed: PlacedMention[] = [];
-  let full = false;
+  const over: PlacedMention[] = [];
   for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
-    const label = labelAt(text, at, labels);
-    if (label === undefined) continue;
-    const kept = draft.placed.find((mention) => {
-      if (mention.label !== label) return false;
-      if (mention.start + 1 + label.length <= head) return mention.start === at;
-      return mention.start >= before.length - tail && mention.start + moved === at;
-    });
-    const mention = kept ?? draft.known.findLast((one) => one.label === label)!;
+    const picked = draft.picked?.start === at && isWritten(text, at, draft.picked.label) ? draft.picked : undefined;
+    const mention = picked ?? keptAt(at) ?? typedAt(at);
+    if (mention === undefined) continue;
     const key = mentionKey(mention);
-    if (targets.size >= MAX_MENTIONS && !targets.has(key)) {
-      full = true;
-      continue;
+    if (targets.size < MAX_MENTIONS || targets.has(key)) {
+      targets.add(key);
+      placed.push({ ...mention, start: at });
+    } else {
+      over.push({ ...mention, start: at });
     }
-    targets.add(key);
-    placed.push({ ...mention, start: at });
-    at += label.length;
+    at += mention.label.length;
   }
-  return { full, known: draft.known, placed, text };
+  return { full: over.length > 0, known: draft.known, over, placed, text };
 }
 
-/** A pessoa escolheu `mention` no menu, que ainda vai escrever o texto dela.
- * Além do teto nada muda, só o aviso. */
-export function pickMention(draft: MentionDraft, mention: Mention): MentionDraft {
-  const targets = new Set(draft.placed.map(mentionKey));
+/** O rótulo de `mention` neste campo: se outro item já usa o dela, ganha o projeto,
+ * depois `workspace/projeto`, depois o caminho. O texto sozinho diz o alvo. */
+function ownLabel({ label, path, project, workspace }: Mention, known: readonly Mention[]): string {
+  const key = mentionKey({ path, project, workspace });
+  const isFree = (text: string) => known.every((one) => one.label !== text || mentionKey(one) === key);
+  const place = `${workspace}/${project}`;
+  const labels = [label, `${label} (${project})`, `${label} (${place})`];
+  if (path !== undefined) labels.push(`${label} (${path})`, `${label} (${place}/${path})`);
+  let free = labels.find(isFree);
+  for (let count = 2; free === undefined; count += 1) {
+    const numbered = `${labels.at(-1)} ${count}`;
+    if (isFree(numbered)) free = numbered;
+  }
+  return free;
+}
+
+/** A pessoa escolheu `mention` no menu para o "@" em `start`: `picked` traz o rótulo
+ * a escrever. Além do teto nada muda, só o aviso. */
+export function pickMention(draft: MentionDraft, mention: Mention, start: number): MentionDraft {
+  const targets = new Set(draft.placed.filter((one) => one.start !== start).map(mentionKey));
   const key = mentionKey(mention);
   if (targets.size >= MAX_MENTIONS && !targets.has(key)) return { ...draft, full: true };
-  const others = draft.known.filter((one) => mentionKey(one) !== key || one.label !== mention.label);
-  return { ...draft, full: false, known: [...others, mention] };
+  const own = { ...mention, label: ownLabel(mention, draft.known) };
+  const others = draft.known.filter((one) => one.label !== own.label);
+  return { ...draft, full: false, known: [...others, own], picked: { ...own, start } };
 }
 
 export interface TextPart {
