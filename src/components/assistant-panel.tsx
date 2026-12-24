@@ -1053,7 +1053,11 @@ export function AssistantPanel(props: {
               </MessageScrollerContent>
             </MessageScrollerViewport>
             <ScrollBar />
-            <MessageScrollerButton aria-label={t(() => m.assistant_scroll_to_end())} />
+            {/* Fica sobre o texto: fundo sólido, que o `outline` não tem no tema escuro. */}
+            <MessageScrollerButton
+              aria-label={t(() => m.assistant_scroll_to_end())}
+              class="bg-popover shadow-md hover:bg-muted dark:bg-popover dark:hover:bg-muted"
+            />
           </MessageScroller>
 
           <p class="sr-only" data-testid="assistant-announcement" role="status">
