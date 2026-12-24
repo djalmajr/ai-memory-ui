@@ -622,6 +622,12 @@ for (const [pair, { picks, sent, text }] of Object.entries(PAIRS)) {
         await placeCaret(browser, text.length);
         await expect(browser.locator(MENU)).toHaveCount(0);
       },
+      "apagar o projeto do nome e desfazer": async () => {
+        const short = text.slice(0, text.lastIndexOf("(") - 1);
+        for (let left = text.length; left > short.length; left -= 1) await browser.keyboard.press("Backspace");
+        await expect(field).toHaveValue(short);
+        await browser.keyboard.press(`${COMMAND}+z`);
+      },
     };
     for (const [name, change] of Object.entries(changes)) {
       await app.open("/s/centralit/smart-city");

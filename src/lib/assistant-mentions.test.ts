@@ -98,6 +98,39 @@ describe("menções no texto da pergunta", () => {
     expect(where(write(broken, both.text, 25))).toEqual(["0:alpha", "10:beta"]);
   });
 
+  describe("um rótulo cortado que vira outro volta a ser o que era", () => {
+    const both = choose(choose(EMPTY_DRAFT, page("Overview", "alpha")), page("Overview", "beta"));
+    const want = ["0:alpha", "10:beta"];
+
+    it.each([
+      ["no campo", both],
+      ["na edição da pergunta", draftOf(both.text, both.placed)],
+    ])("apagar o projeto do rótulo e desfazer, %s", (_where, draft) => {
+      const cut = write(draft, "@Overview @Overview ", 20);
+      expect(where(cut)).toEqual(["0:alpha", "10:alpha"]);
+      expect(where(write(cut, both.text))).toEqual(want);
+    });
+
+    it("apagar o projeto letra a letra e redigitar", () => {
+      let draft = both;
+      for (let end = both.text.length - 1; end >= 20; end -= 1) draft = write(draft, both.text.slice(0, end));
+      for (let end = 21; end <= both.text.length; end += 1) draft = write(draft, both.text.slice(0, end));
+      expect(where(draft)).toEqual(want);
+    });
+
+    it("colar as duas em outra ordem, ou juntar o projeto à primeira", () => {
+      expect(where(write(both, "@Overview (beta) @Overview "))).toEqual(["0:beta", "17:alpha"]);
+      expect(where(write(both, "@Overview (beta) ", 9))).toEqual(["0:beta"]);
+    });
+
+    it("sem projeto no rótulo: apagar o fim do longo e desfazer", () => {
+      const draft = choose(choose(EMPTY_DRAFT, project("app")), page("app web", "site"));
+      const cut = write(draft, "@app @app", 9);
+      expect(where(cut)).toEqual(["0:app", "5:app"]);
+      expect(where(write(cut, draft.text))).toEqual(["0:app", "5:site"]);
+    });
+  });
+
   it("um caractere que continuava o nome, apagado, devolve a menção", () => {
     const dotted = write(write(choose(EMPTY_DRAFT, project("alpha")), "@alpha."), "@alpha.b");
     expect(dotted.placed).toEqual([]);
