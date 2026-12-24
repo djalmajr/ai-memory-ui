@@ -108,5 +108,12 @@ export function engineErrorText(error: unknown): string {
 export function turnErrorText(code: string | undefined, original: string): string {
   if (code === "provider_error") return t(() => m.assistant_turn_error_provider());
   if (code === "turn_timeout") return t(() => m.assistant_turn_error_timeout());
+  // A tela já respeita os limites do servidor; isto chega se eles mudarem com ela
+  // aberta.
+  if (code === "images_unavailable") return t(() => m.assistant_image_error_unavailable());
+  if (code === "images_too_many") return t(() => m.assistant_image_error_too_many());
+  if (code === "image_too_large") return t(() => m.assistant_image_error_too_large());
+  if (code === "image_type") return t(() => m.assistant_image_error_type());
+  if (code === "image_invalid") return t(() => m.assistant_image_error_broken());
   return original;
 }

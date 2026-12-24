@@ -444,7 +444,11 @@ async function runTurn(
     }
     // Recusa do engine (ApiError) ou falha de rede: a mensagem mostra o erro
     // e o composer volta a ficar livre (o `finally` abaixo).
-    replaceLast((message) => ({ ...message, error: errorText(error) }));
+    replaceLast((message) => ({
+      ...message,
+      error: errorText(error),
+      errorCode: error instanceof ApiError ? error.code : undefined,
+    }));
   } finally {
     if (controller === turn) {
       settleRedo();

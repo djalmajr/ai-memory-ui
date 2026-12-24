@@ -541,15 +541,17 @@ function toAssistantEvent(type: string, data: string | null): AssistantEvent {
  * mensagem; corpo não-JSON mantém o fallback do status). */
 async function apiErrorFrom(response: Response): Promise<ApiError> {
   let message = `${response.status} ${response.statusText}`;
+  let code: string | undefined;
   try {
-    const payload = (await response.json()) as { error?: string };
+    const payload = (await response.json()) as { code?: string; error?: string };
     if (payload.error) {
       message = payload.error;
     }
+    code = payload.code;
   } catch {
     // Keep the HTTP status fallback when the body is not JSON.
   }
-  return new ApiError(response.status, message);
+  return new ApiError(response.status, message, code);
 }
 
 export function assistantStatus(): Promise<AssistantStatus> {

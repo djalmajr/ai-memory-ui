@@ -39,6 +39,7 @@ const h = vi.hoisted(() => ({
   abortKillsStream: true,
   mode: "stream" as "stream" | "network" | "http",
   httpStatus: 503,
+  httpCode: undefined as string | undefined,
   httpMessage: "assistant unavailable",
   // E4a-2: portões para segurar `/auth/me` e a resposta do turno no meio do
   // voo (promessas que o teste resolve/rejeita quando quer).
@@ -72,7 +73,7 @@ vi.stubGlobal(
     }
     if (h.mode === "network") throw new TypeError("Failed to fetch");
     if (h.mode === "http") {
-      return new Response(JSON.stringify({ error: h.httpMessage }), { status: h.httpStatus });
+      return new Response(JSON.stringify({ code: h.httpCode, error: h.httpMessage }), { status: h.httpStatus });
     }
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -144,6 +145,7 @@ beforeEach(() => {
   h.abortKillsStream = true;
   h.mode = "stream";
   h.httpStatus = 503;
+  h.httpCode = undefined;
   h.httpMessage = "assistant unavailable";
 });
 
@@ -453,6 +455,16 @@ describe("assistant-thread: estado da conversa", () => {
     await settle();
     expect(thread.messages()[1]!.error).toBe(h.httpMessage);
     expect(thread.streaming()).toBe(false);
+  });
+
+  it("a recusa com código guarda o código, para a tela traduzir", async () => {
+    h.mode = "http";
+    h.httpStatus = 400;
+    h.httpCode = "image_too_large";
+    h.httpMessage = "an image is too large";
+    thread.send("oi", SCOPE);
+    await settle();
+    expect(thread.messages()[1]).toMatchObject({ errorCode: "image_too_large" });
   });
 
   it("Parar aborta a leitura e mantém a resposta parcial", async () => {
