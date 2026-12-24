@@ -1681,60 +1681,15 @@ describe("Solid UI AI Elements no painel", () => {
     expect(m.host.querySelectorAll('[data-slot="trace-line"][data-status="running"]')).toHaveLength(1);
   });
 
-  it("[4] as perguntas prontas são uma fileira que rola, na ordem do teclado", async () => {
+  it("[4] as perguntas prontas estão todas na ordem do teclado", async () => {
     const m = mountPanel();
     await settle();
-    const row = m.host.querySelector<HTMLElement>('[data-testid="assistant-suggestions"]')!;
-    for (const name of ["overflow-x-auto", "scroll-fade-x"]) expect(row.classList).toContain(name);
-    expect(row.classList).not.toContain("flex-wrap");
-    const pills = Array.from(row.querySelectorAll("button"));
+    const pills = Array.from(m.host.querySelectorAll<HTMLElement>('[data-testid="assistant-suggestions"] button'));
     expect(pills).toHaveLength(4);
     for (const pill of pills) {
-      expect(pill.classList).toContain("shrink-0");
       expect(pill.tabIndex).toBe(0);
       expect(pill.closest('[inert],[aria-hidden="true"]')).toBeNull();
     }
-  });
-
-  it("[4] a pergunta focada pelo teclado rola até aparecer; pelo ponteiro, não", async () => {
-    const m = mountPanel();
-    await settle();
-    const pill = buttonByText(m.host, "What decisions have already been made?")!;
-    const scrolled = vi.fn();
-    pill.scrollIntoView = scrolled;
-    const matches = pill.matches.bind(pill);
-    let keyboard = false;
-    pill.matches = ((selector: string) =>
-      selector === ":focus-visible" ? keyboard : matches(selector)) as typeof pill.matches;
-    pill.focus();
-    expect(scrolled).not.toHaveBeenCalled();
-    pill.blur();
-    keyboard = true;
-    pill.focus();
-    expect(scrolled).toHaveBeenCalledTimes(1);
-  });
-
-  it("[4] a roda do mouse leva às últimas perguntas e, no fim, volta a ser da conversa", async () => {
-    const m = mountPanel();
-    await settle();
-    const row = m.host.querySelector<HTMLElement>('[data-testid="assistant-suggestions"]')!;
-    Object.defineProperty(row, "scrollWidth", { value: 900 });
-    Object.defineProperty(row, "clientWidth", { value: 300 });
-    const wheel = (init: WheelEventInit) => {
-      const event = new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init });
-      row.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
-    expect(wheel({ deltaY: -100 }), "no começo, para cima é da conversa").toBe(false);
-    expect(wheel({ deltaY: 400 })).toBe(true);
-    expect(row.scrollLeft).toBe(400);
-    expect(wheel({ deltaMode: 1, deltaY: 3 })).toBe(true);
-    expect(row.scrollLeft).toBe(448);
-    expect(wheel({ deltaX: 50, deltaY: 10 }), "gesto horizontal é do navegador").toBe(false);
-    expect(wheel({ ctrlKey: true, deltaY: 10 }), "zoom é do navegador").toBe(false);
-    expect(wheel({ deltaY: 400 })).toBe(true);
-    expect(row.scrollLeft).toBe(600);
-    expect(wheel({ deltaY: 100 }), "no fim, para baixo é da conversa").toBe(false);
   });
 
   it("[5] a conversa vazia usa as partes de Empty e some na primeira pergunta", async () => {

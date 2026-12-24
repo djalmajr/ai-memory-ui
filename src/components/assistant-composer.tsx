@@ -222,7 +222,7 @@ export function AssistantComposer(props: {
   );
 
   return (
-    <div class="flex shrink-0 flex-col gap-2 px-3 pb-3">
+    <div class="flex shrink-0 flex-col gap-2 p-3">
       <Show when={props.dictation.error()}>
         {(error) => (
           <p class="px-1 text-xs text-destructive" data-testid="assistant-voice-error" role="alert">

@@ -166,10 +166,6 @@ describe("assistant-navigate-while-answering", { session: "common" }, () => {
       await release(`${project}-meio`);
       await expect(chat.answer.getByText("Fim da história.")).toBeVisible();
       await chat.settled();
-      await expect(chat.panel.getByTestId("assistant-next-scope")).toHaveText("Em tudo que você pode ler");
-      await expect(chat.answer.getByTestId("assistant-asked-in")).toHaveText(
-        `Perguntado em ${workspace()}/${project}`,
-      );
     });
   });
 

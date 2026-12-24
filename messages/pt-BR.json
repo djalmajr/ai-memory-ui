@@ -931,8 +931,6 @@
   "assistant_toggle": "Abrir o assistente",
   "assistant_close": "Fechar",
   "assistant_resize": "Redimensionar o assistente",
-  "assistant_asked_project": "Perguntado em {workspace}/{project}",
-  "assistant_asked_global": "Perguntado fora de um projeto",
   "assistant_empty": "Pergunte qualquer coisa sobre esta memória.",
   "assistant_thinking": "Pensando…",
   "assistant_placeholder": "Pergunte sobre a memória…",

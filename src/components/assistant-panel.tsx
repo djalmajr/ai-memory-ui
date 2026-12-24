@@ -273,27 +273,6 @@ function plainText(source: string): string {
   return source.replace(/^\s*(#{1,6}|>)\s+/gm, "").replace(/\*\*|`/g, "");
 }
 
-/**
- * A roda de um mouse comum só rola na vertical, e a fileira não tem barra: sem
- * isto as últimas perguntas ficam fora do alcance dele. No fim da fileira a roda
- * volta a ser da conversa.
- */
-function scrollRowWithWheel(row: HTMLElement): void {
-  row.addEventListener(
-    "wheel",
-    (event) => {
-      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-      const room = row.scrollWidth - row.clientWidth;
-      const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY;
-      const next = Math.min(room, Math.max(0, row.scrollLeft + step));
-      if (next === row.scrollLeft) return;
-      event.preventDefault();
-      row.scrollLeft = next;
-    },
-    { passive: false },
-  );
-}
-
 function ReadyQuestion(props: {
   text: string;
   disabled: boolean;
@@ -301,15 +280,9 @@ function ReadyQuestion(props: {
 }) {
   return (
     <Button
-      class="rounded-full"
+      class="h-auto min-h-7 max-w-full rounded-full whitespace-normal"
       disabled={props.disabled}
       onClick={props.onSelect}
-      onFocus={(event) => {
-        // O navegador não rola até uma pergunta que já aparece em parte. Só com o
-        // teclado: rolar sob o ponteiro faria o clique perder o botão.
-        const pill = event.currentTarget;
-        if (pill.matches(":focus-visible")) pill.scrollIntoView({ block: "nearest", inline: "nearest" });
-      }}
       size="sm"
       type="button"
       variant="outline"
@@ -348,28 +321,6 @@ function AssistantMarkdown(props: { source: string; scope: TurnScope | null }) {
           workspace={props.scope?.workspace}
         />
       )}
-    </Show>
-  );
-}
-
-function sameScope(a: TurnScope | null, b: TurnScope | null): boolean {
-  return a?.workspace === b?.workspace && a?.project === b?.project;
-}
-
-/** Projeto da pergunta, só quando não é o da tela atual. */
-function AskedIn(props: { current: TurnScope | null; scope: TurnScope | null }) {
-  return (
-    <Show when={!sameScope(props.scope, props.current)}>
-      <p class="max-w-full truncate text-xs text-muted-foreground" data-slot="message-scope" data-testid="assistant-asked-in">
-        {props.scope
-          ? t(() =>
-              m.assistant_asked_project({
-                project: props.scope!.project,
-                workspace: props.scope!.workspace,
-              }),
-            )
-          : t(() => m.assistant_asked_global())}
-      </p>
     </Show>
   );
 }
@@ -934,12 +885,10 @@ export function AssistantPanel(props: {
                       <EmptyTitle>{t(() => m.assistant_empty())}</EmptyTitle>
                     </EmptyHeader>
                     <EmptyContent class="max-w-none">
-                      {/* O respiro em volta guarda o anel de foco, que a rolagem cortaria;
-                          o `scroll-px` tira a pergunta focada de baixo do esmaecido. */}
+                      {/* Quebra de linha, não rolagem: toda pergunta aparece inteira. */}
                       <div
-                        class="flex max-w-full gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain p-1 scroll-px-10 scrollbar-none scroll-fade-x"
+                        class="flex max-w-full flex-wrap justify-center gap-2"
                         data-testid="assistant-suggestions"
-                        ref={scrollRowWithWheel}
                       >
                         <Show when={props.scope}>
                           <ReadyQuestion
@@ -1002,7 +951,6 @@ export function AssistantPanel(props: {
                         hidden={blank()}
                       >
                         <MessageContent>
-                          <AskedIn current={props.scope ?? null} scope={asked()} />
                           <Show when={own() && edited() !== undefined}>
                             <QuestionEditor
                               busy={!canMove()}
@@ -1013,7 +961,7 @@ export function AssistantPanel(props: {
                             />
                           </Show>
                           <Show when={own() && edited() === undefined}>
-                            <Bubble align="end" variant="default">
+                            <Bubble align="end" class="max-w-full" variant="default">
                               <BubbleContent class="whitespace-pre-wrap">
                                 {message().text}
                               </BubbleContent>
@@ -1037,7 +985,7 @@ export function AssistantPanel(props: {
                                 </For>
                                 <Show when={message().text !== ""}>
                                   {/* No fundo da página, o markdown sai igual ao da página, código incluído. */}
-                                  <Bubble class="has-[pre,table]:w-full has-[pre,table]:max-w-full" variant="outline">
+                                  <Bubble class="w-full max-w-full" variant="outline">
                                     <BubbleContent class="w-full bg-content-bg! [&_pre.hljs]:my-1! [&_table]:my-1!">
                                       <AssistantMarkdown scope={asked()} source={message().text} />
                                     </BubbleContent>

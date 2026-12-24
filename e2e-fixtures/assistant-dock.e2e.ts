@@ -106,28 +106,71 @@ test("assistant-dock: a faixa do caminho fica parada e na altura do cabeçalho d
   browser,
 }) => {
   await browser.setViewport({ width: 1280, height: 240 });
-  await app.open("/s/centralit/smart-city/pages/_rules/api-contract.md");
-  await browser.locator(TOGGLE).click();
-  await expect(browser.locator(PANEL)).toBeVisible();
-  const bars = () =>
-    browser.evaluate(() => {
-      const box = (element: Element | null | undefined) => {
-        const rect = element?.getBoundingClientRect();
-        return rect ? [Math.round(rect.top), Math.round(rect.height)] : null;
+  // A tela de página traz a própria faixa; as outras usam o trilho do Shell.
+  for (const path of ["/s/centralit/smart-city/pages/_rules/api-contract.md", "/s/centralit/smart-city"]) {
+    await app.open(path);
+    await browser.locator(TOGGLE).click();
+    await expect(browser.locator(PANEL)).toBeVisible();
+    await expect(browser.locator('[data-testid="page-reader"] table, header + * [role="treeitem"], header + * main a, header + * table').first()).toBeVisible();
+    const result = await browser.evaluate(() => {
+      const box = (selector: string) => {
+        const rect = document.querySelector(selector)!.getBoundingClientRect();
+        return [Math.round(rect.top), Math.round(rect.height)];
       };
-      const viewport = document.querySelector("header + * .overflow-auto");
-      viewport?.scrollTo(0, 40);
+      const viewport = document.querySelector("header + * .overflow-auto")!;
+      viewport.scrollTo(0, 40);
       return {
-        assistant: box(document.querySelector("#assistant-panel > *")),
-        path: box(document.querySelector("header + * > :first-child")),
-        scrolled: viewport?.scrollTop,
+        assistant: box("#assistant-panel > *"),
+        buttons: [...document.querySelectorAll("#assistant-panel > :first-child button, #page-body-actions button")].map(
+          (button) => button.getBoundingClientRect().height,
+        ),
+        nav: box('header + * nav[aria-label="Breadcrumb"]')[0]! < 88,
+        path: box("header + * > :first-child"),
+        scrolled: viewport.scrollTop,
       };
     });
-  await expect(browser.locator('[data-testid="page-reader"] table')).toHaveCount(1);
-  const result = await bars();
-  expect(result.scrolled).toBe(40);
-  expect(result.path).toEqual(result.assistant);
-  expect(result.path?.[1]).toBe(36);
+    expect(result.scrolled).toBe(40);
+    expect(result.nav).toBe(true);
+    expect(result.path).toEqual(result.assistant);
+    expect(result.path[1]).toBe(36);
+    expect(new Set(result.buttons)).toEqual(new Set([32]));
+  }
+});
+
+test("assistant-dock: perguntas prontas inteiras e balões na largura toda", async ({ app, screen, browser }) => {
+  await browser.setViewport({ width: 1024, height: 900 });
+  await app.open("/s/centralit/smart-city");
+  await browser.locator(TOGGLE).click();
+  await browser.locator(HANDLE).press("Home");
+  await expect.poll(async () => (await layout(browser)).panel).toBe(320);
+  const cut = await browser.evaluate(() => {
+    const panel = document.querySelector("#assistant-panel")!.getBoundingClientRect();
+    const pills = [...document.querySelectorAll('[data-testid="assistant-suggestions"] button')];
+    return {
+      cut: pills.filter((pill) => {
+        const box = pill.getBoundingClientRect();
+        return box.left < panel.left || box.right > panel.right || pill.scrollWidth > pill.clientWidth;
+      }).length,
+      pills: pills.length,
+    };
+  });
+  expect(cut).toEqual({ cut: 0, pills: 4 });
+
+  const composer = screen.getByRole("textbox", "Ask about the memory…");
+  await composer.fill("Hi");
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(`${PANEL} [data-role="assistant"]`)).toContainText(/OAuth/);
+  await composer.fill("What was decided about the sign-in, who decided it and where is it written? ".repeat(3).trim());
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(`${PANEL} [data-role="assistant"] [data-slot="bubble"]`)).toHaveCount(2);
+  const share = await browser.evaluate(() =>
+    [...document.querySelectorAll('#assistant-panel [data-slot="bubble"]')].map((bubble) => {
+      const row = bubble.closest('[data-slot="message"]')!;
+      return Math.round((bubble.getBoundingClientRect().width / row.getBoundingClientRect().width) * 100);
+    }),
+  );
+  expect(share[0]).toBeLessThan(40);
+  expect(share.slice(1)).toEqual([100, 100, 100]);
 });
 
 test("assistant-dock: o código da resposta é igual ao da página, nos dois temas", async ({
