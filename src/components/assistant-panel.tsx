@@ -39,7 +39,7 @@ import {
   type VersionStep,
 } from "~/components/assistant-branch";
 import { AssistantComposer } from "~/components/assistant-composer";
-import { SentImages, type ImageSource } from "~/components/assistant-images";
+import { SentImages, holdStrayFiles, type ImageSource } from "~/components/assistant-images";
 import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
@@ -546,12 +546,8 @@ export function AssistantPanel(props: {
   const limits = () => imageLimits(status.data);
   createEffect(() => limits()?.max_count ?? 0, acceptImages);
   const drafts = createImageDrafts({
-    onChange: (key) =>
-      setAnnouncement(
-        t(() =>
-          m.assistant_image_count({ count: readyImages(drafts.of(key)).length, max: limits()?.max_count ?? 0 }),
-        ),
-      ),
+    onChange: (count) =>
+      setAnnouncement(t(() => m.assistant_image_count({ count, max: limits()?.max_count ?? 0 }))),
     release: releaseImages,
   });
   const imagesOf = (key: string): ImageSource | null => {
@@ -886,6 +882,7 @@ export function AssistantPanel(props: {
           />
         </Show>
         <aside
+          {...holdStrayFiles(() => limits() !== null)}
           aria-labelledby="assistant-panel-title"
           aria-modal={sheet() ? "true" : undefined}
           class={cn(

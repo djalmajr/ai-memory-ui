@@ -69,6 +69,17 @@ export function createImageDrop(source: () => ImageSource | null) {
   };
 }
 
+/** Arquivo solto no painel fora de um campo, ou num campo ocupado: sem isto o
+ * navegador o abriria. O cursor mostra que ali não entra. */
+export function holdStrayFiles(accepts: () => boolean) {
+  const hold = (event: DragEvent) => {
+    if (event.defaultPrevented || !accepts() || !event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "none";
+  };
+  return { onDragEnter: hold, onDragOver: hold, onDrop: hold };
+}
+
 /** Botão que abre o seletor do sistema; no celular, galeria ou câmera. */
 export function ImagePicker(props: {
   class?: string;

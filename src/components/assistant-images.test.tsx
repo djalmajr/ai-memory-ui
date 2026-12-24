@@ -112,6 +112,33 @@ describe("anexar", () => {
     expect(sent()).toHaveLength(3);
   });
 
+  it("anuncia quantas há, ao anexar e ao remover", async () => {
+    const said = () => panel()!.querySelector('[data-testid="assistant-announcement"]')!.textContent;
+    paste([picture("10x10")]);
+    await until(() => expect(said()).toBe("Images attached: 1 of 4"));
+    paste([picture("20x20")]);
+    await until(() => expect(said()).toBe("Images attached: 2 of 4"));
+    named("Remove image 1")!.click();
+    await until(() => expect(said()).toBe("Images attached: 1 of 4"));
+    expect(pixels.open.size, "a removida é fechada na hora").toBe(1);
+  });
+
+  it("arquivo solto fora do campo, ou durante a resposta, não abre no navegador nem entra", async () => {
+    const title = panel()!.querySelector("#assistant-panel-title")!;
+    const over = (target: Element, files = [picture()]) =>
+      send(target, "dragover", "dataTransfer", { ...transfer(files), dropEffect: "move" }) as DragEvent;
+    expect(over(composer()).dataTransfer!.dropEffect).toBe("copy");
+    expect(over(title)).toMatchObject({ dataTransfer: { dropEffect: "none" }, defaultPrevented: true });
+    expect(drop([picture()], title).defaultPrevented).toBe(true);
+    expect(over(title, []).defaultPrevented, "texto arrastado é do navegador").toBe(false);
+    draft("Hi");
+    await submit();
+    expect(over(composer())).toMatchObject({ dataTransfer: { dropEffect: "none" }, defaultPrevented: true });
+    expect(drop([picture()]).defaultPrevented).toBe(true);
+    await answer();
+    expect(drafts()).toHaveLength(0);
+  });
+
   it("colar texto, ou texto com imagem, deixa o texto com o navegador", async () => {
     expect(paste([], "only text").defaultPrevented).toBe(false);
     expect(paste([picture()], "A1\tB1").defaultPrevented).toBe(false);
@@ -250,6 +277,18 @@ describe("depois de enviar", () => {
       expect(pixels.open.has(image.src)).toBe(true);
     }
     expect(pixels.open.size).toBe(5);
+  });
+
+  it("editar deixando só a imagem manda o texto padrão", async () => {
+    await askWith([picture("11x1")], "one");
+    named("Edit question")!.click();
+    await settle();
+    const field = editor().querySelector("textarea")!;
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    flush();
+    await submit(field);
+    expect(asked()[0]).toMatchObject({ images: [expect.anything()], text: "Describe the image." });
   });
 
   it("cancelar a edição fecha só a imagem nova", async () => {

@@ -197,7 +197,9 @@ let sequence = 0;
 export function createImageDrafts(options: {
   /** Fecha as que não estão na conversa. */
   release: (images: readonly QuestionImage[]) => void;
-  onChange: (key: string) => void;
+  /** Quantas prontas um campo passou a ter. Vem do espelho: aqui o sinal ainda
+   * guarda o valor anterior. */
+  onChange: (ready: number) => void;
 }): ImageDrafts {
   // Espelho síncrono: a escrita do sinal só vale no fim do tick, e um preparo que
   // termina precisa saber agora se a imagem ainda é esperada.
@@ -227,7 +229,7 @@ export function createImageDrafts(options: {
       const image = { height, id, sent: { data, media_type: type }, url, width };
       const { errors, items } = of(key);
       write(key, { errors, items: items.map((item) => (item.id === id ? { id, image } : item)) });
-      options.onChange(key);
+      options.onChange(readyImages(of(key)).length);
     } catch (error) {
       if (!waits(key, id)) return;
       const { errors, items } = of(key);
@@ -274,7 +276,7 @@ export function createImageDrafts(options: {
       const gone = items.filter((item) => item.id === id);
       write(key, { errors: [], items: items.filter((item) => item.id !== id) });
       options.release(readyImages({ errors: [], items: gone }));
-      options.onChange(key);
+      options.onChange(readyImages(of(key)).length);
     },
     put: (key, images) => write(key, { errors: [], items: images.map((image) => ({ id: image.id, image })) }),
     take: (key) => {
