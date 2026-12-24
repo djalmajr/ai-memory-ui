@@ -173,19 +173,6 @@ export function mentionCut(
   return cuts ? { end, start } : undefined;
 }
 
-/**
- * Até onde, pelo menos, o Firefox apaga por palavra. Para trás, ele leva os espaços
- * colados ao cursor e a pontuação antes deles, e só passa por outro espaço se for na
- * mesma linha e logo depois de uma palavra. Para a frente, a palavra ou os espaços, e a
- * pontuação que os segue. Emoji conta como palavra.
- */
-export function wordReach(text: string, caret: number, back: boolean): number {
-  const gap = back
-    ? /(?:(?<=[\p{L}\p{N}\p{Cf}\u{10000}-\u{10FFFF}])[^\S\n]+)?[^\s\p{L}\p{N}\p{Cf}\u{10000}-\u{10FFFF}]*\s*$/u.exec(text.slice(0, caret))![0].length
-    : /^(?:[\p{L}\p{N}\p{Cf}\u{10000}-\u{10FFFF}]+|\s*)[^\s\p{L}\p{N}\p{Cf}\u{10000}-\u{10FFFF}]*/u.exec(text.slice(caret))![0].length;
-  return back ? caret - gap - 1 : caret + gap + 1;
-}
-
 /** O rótulo de `mention` neste campo: se outro item já usa o dela, ganha o projeto,
  * depois `workspace/projeto`, depois o caminho. O texto sozinho diz o alvo. */
 function ownLabel({ label, path, project, workspace }: Mention, known: readonly Mention[]): string {

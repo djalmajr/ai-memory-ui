@@ -29,7 +29,6 @@ import {
   isWholeMention,
   mentionCut,
   textParts,
-  wordReach,
   type Mention,
   type MentionChoice,
   type PlacedMention,
@@ -145,13 +144,30 @@ function eraseReach(field: HTMLTextAreaElement, inputType: string): number | und
       return undefined;
   }
   const back = inputType === "deleteWordBackward";
-  // Cada navegador tem a sua palavra: estende a seleção como ele faria e a devolve. No
-  // Firefox a seleção da página não é a do campo.
-  const selection = "mozInnerScreenX" in window ? null : getSelection();
-  if (!selection?.modify) return wordReach(field.value, caret, back);
-  selection.modify("extend", back ? "backward" : "forward", "word");
-  const reach = back ? field.selectionStart : field.selectionEnd;
-  field.setSelectionRange(caret, caret);
+  // Cada navegador tem a sua palavra: pergunta a ele, estendendo uma seleção como ele
+  // faria ao apagar, e devolve o cursor ao lugar.
+  const selection = getSelection();
+  // Sem isso, vale ao menos a letra encostada no cursor.
+  if (!selection?.modify) return back ? caret - 1 : caret + 1;
+  const extend = () => selection.modify("extend", back ? "backward" : "forward", "word");
+  if (!("mozInnerScreenX" in window)) {
+    extend();
+    const reach = back ? field.selectionStart : field.selectionEnd;
+    field.setSelectionRange(caret, caret);
+    return reach;
+  }
+  // No Firefox a seleção da página não é a do campo: pergunta numa cópia do texto. Fica
+  // ao lado do campo, porque fora de uma folha aberta nada pode ser selecionado.
+  const copy = document.createElement("pre");
+  copy.ariaHidden = "true";
+  copy.style.cssText = "position:fixed;top:0;left:0;margin:0;opacity:0;pointer-events:none;user-select:text";
+  const text = document.createTextNode(field.value);
+  copy.append(text);
+  field.after(copy);
+  selection.collapse(text, caret);
+  extend();
+  const reach = selection.focusNode === text ? selection.focusOffset : back ? 0 : field.value.length;
+  copy.remove();
   return reach;
 }
 

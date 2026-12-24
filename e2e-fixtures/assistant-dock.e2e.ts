@@ -1322,9 +1322,11 @@ async function checkErasing(page: Page, area: string): Promise<void> {
     expect("see ".startsWith(left)).toBe(true);
   }
   // Colada à palavra que sai: ou fica inteira, ou vai junto.
-  for (const gap of [":", "("]) {
-    const left = await erase(`see${gap}${name} ok`, 0, `${BY_WORD}+Delete`);
-    expect(left.endsWith(`${name} ok`) || left.trim() === "ok").toBe(true);
+  for (const [before, at] of [["see:", 0], ["see(", 0], ["a see:", 1], ["(see):", 0], ["see👍:", 0]] as const) {
+    const plain = await erase(`${before}@nobody ok`, at, `${BY_WORD}+Delete`);
+    const left = await erase(`${before}${name} ok`, at, `${BY_WORD}+Delete`);
+    expect([before, left.includes(name)]).toEqual([before, plain.includes("@nobody")]);
+    if (!left.includes(name)) expect(left.trimEnd()).toBe(`${before.slice(0, at)} ok`);
   }
   for (const gap of [" ", ", ", " (", "\n"]) {
     const left = await erase(`see${gap}${name} ok`, 3, `${BY_WORD}+Delete`);

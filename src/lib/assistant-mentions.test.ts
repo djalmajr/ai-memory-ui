@@ -9,7 +9,6 @@ import {
   textParts,
   turnMentions,
   typeDraft,
-  wordReach,
   type Mention,
   type MentionDraft,
 } from "~/lib/assistant-mentions";
@@ -270,25 +269,5 @@ describe("apagar junto de uma menção", () => {
     ["palavra que passa dele", 1, 8, { end: 15, start: 1 }],
   ])("%s", (_name, caret, reach, cut) => {
     expect(mentionCut(placed, caret, reach)).toEqual(cut);
-  });
-
-  it.each([
-    ["see @one", 8, true, 7],
-    ["see @one, ", 10, true, 7],
-    ["see @one 😀", 11, true, 10],
-    ["see @one", 4, false, 6],
-    ["see  @one", 3, false, 7],
-    ["see (@one", 3, false, 7],
-    // Para na pontuação que vem antes de outro espaço.
-    ["see, @one", 3, false, 5],
-    // Lista e parêntese depois dela: só o marcador sai.
-    ["see @one\n- ", 11, true, 8],
-    ["see @one, (", 11, true, 9],
-    ["see @one (", 10, true, 7],
-    // Colada ao fim da palavra que sai.
-    ["see:@one", 0, false, 6],
-    ["see @one", 0, false, 4],
-  ])("no Firefox, por palavra, em %j a partir de %i (para trás: %s), chega a %i", (text, caret, back, reach) => {
-    expect(wordReach(text, caret, back)).toBe(reach);
   });
 });
