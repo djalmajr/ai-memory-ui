@@ -32,11 +32,14 @@ const USE_FIXTURES = import.meta.env.DEV && import.meta.env.VITE_FIXTURES === "1
 
 export class ApiError extends Error {
   status: number;
+  /** O código que algumas recusas do engine trazem junto da mensagem. */
+  code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
