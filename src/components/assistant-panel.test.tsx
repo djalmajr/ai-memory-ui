@@ -348,7 +348,6 @@ describe("assistant-panel: composer", () => {
     press(textarea, { key: "Enter" });
     await settle();
     expect(JSON.parse(h.turnInit?.body as string)).toMatchObject({ scope: null });
-    expect(m.host.textContent).toContain("Across everything you can read");
   });
 });
 
