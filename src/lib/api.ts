@@ -231,11 +231,11 @@ export function searchPages(
 
 // GET /api/v1/names — projetos e páginas pelo nome, enquanto a pessoa digita. Um
 // engine sem a rota responde 404 (`ApiError`), e quem chama decide o que fazer.
-export function findNames(query: string, limit = 8): Promise<NameMatches> {
+export function findNames(query: string, limit = 8, signal?: AbortSignal): Promise<NameMatches> {
   if (USE_FIXTURES) {
     return Promise.resolve(fixtureNames(query, limit));
   }
-  return requestJson<NameMatches>(`/names?${new URLSearchParams({ q: query, limit: String(limit) }).toString()}`);
+  return requestJson<NameMatches>(`/names?${new URLSearchParams({ q: query, limit: String(limit) }).toString()}`, { signal });
 }
 
 interface SearchOptions {

@@ -20,6 +20,10 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as unknown as typeof ResizeObserver;
+// O jsdom não mede texto: cada caractere tem 1px, numa linha só.
+Range.prototype.getClientRects ??= function (this: Range) {
+  return [new DOMRect(this.startOffset, 0, this.endOffset - this.startOffset, 20)] as unknown as DOMRectList;
+};
 Element.prototype.scrollIntoView ??= function () {};
 Element.prototype.getAnimations ??= function () { return []; };
 (Document.prototype as unknown as { getAnimations?: unknown }).getAnimations ??= function () { return []; };

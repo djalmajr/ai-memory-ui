@@ -93,8 +93,10 @@ longa (200 rodadas, sob demanda).
     a folha, os nomes repetidos, a palavra em composição (pelo protocolo do
     Chromium, sem aparelho Android) e o corpo do pedido estão em `e2e-fixtures/assistant-dock.e2e.ts`, com
     o turno simulado; o destaque sob a palavra (1280px, 320px e 320px a 200%, nos
-    dois temas, só no Chromium), o desfazer e as cores do sistema também estão lá;
-    a busca por nome e a queda no 404, busca atrasada, falha, teto de 10, troca de identidade e
+    dois temas, só no Chromium, com a barra de rolagem à vista), a palavra rente à
+    borda, a largura do painel, a fonte que chega depois, o desfazer e as cores do
+    sistema também estão lá; o zoom da página, só com medida simulada, a busca por
+    nome e a queda no 404, busca atrasada, pedido cancelado, falha, teto de 10, troca de identidade e
     versões são unit (`assistant-mentions.test.tsx`, `assistant-mentions.test.ts`);
   - `assistant-ask-about-an-image`: a suíte com engine real ainda não a cobre. O
     tamanho, a rotação e a falta de EXIF do que sai, a área de transferência, o

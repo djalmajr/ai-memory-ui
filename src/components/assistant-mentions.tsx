@@ -155,7 +155,7 @@ export function MentionMenu(props: {
     let groups: ChoiceGroup[] = [];
     let failed = false;
     try {
-      const { pages, projects } = await findMentions(client, query, untrack(() => props.source.scope));
+      const { pages, projects } = await findMentions(client, query, untrack(() => props.source.scope), signal);
       groups = [
         { items: projects, label: "projects" as const, type: "group" as const },
         { items: pages, label: "pages" as const, type: "group" as const },
@@ -281,41 +281,73 @@ export function MentionLimit(props: { full: boolean }) {
   );
 }
 
-// A folga dos lados é sombra: espaço interno mudaria onde o texto cai.
-const MARK =
-  "rounded-sm bg-primary/20 box-decoration-clone text-transparent shadow-[2px_0_0,-2px_0_0] shadow-primary/20 dark:bg-primary/60 dark:shadow-primary/60 forced-colors:bg-transparent forced-colors:outline forced-colors:outline-[CanvasText]";
+/** Quanto o destaque passa de cada lado da menção. */
+const MARK_GAP = 2;
+
+interface LineBox {
+  bottom: number;
+  left: number;
+  right: number;
+  top: number;
+}
+
+/** Um retângulo por linha: o navegador separa o espaço que sobra no fim dela e os
+ * trechos de outra fonte ou direção. */
+function lineBoxes(rects: Iterable<DOMRect>): LineBox[] {
+  const boxes: LineBox[] = [];
+  for (const { bottom, left, right, top } of rects) {
+    if (right <= left) continue;
+    const box = boxes.find(
+      (one) => top < one.bottom - 1 && bottom > one.top + 1 && left <= one.right + 1 && right >= one.left - 1,
+    );
+    if (!box) {
+      boxes.push({ bottom, left, right, top });
+      continue;
+    }
+    box.bottom = Math.max(box.bottom, bottom);
+    box.left = Math.min(box.left, left);
+    box.right = Math.max(box.right, right);
+    box.top = Math.min(box.top, top);
+  }
+  return boxes;
+}
 
 /**
- * Escreve o texto em `copy`: trechos comuns e menções se alternam. Só cria nós e troca
- * o texto deles, nunca remove: no Chromium, remover um nó da página enquanto a pessoa
- * digita parte o desfazer do campo em pedaços.
+ * Põe um fundo em cada trecho de linha das menções. `words` tem o texto inteiro num nó só:
+ * cortado em vários, o Chromium soma a largura de outro jeito e pode quebrar a linha em
+ * outro ponto. Só cria fundos e muda os que há, nunca remove: no Chromium, remover um nó da
+ * página enquanto a pessoa digita parte o desfazer do campo em pedaços.
  */
-function paintMentions(copy: HTMLElement, text: string, placed: readonly PlacedMention[]): void {
-  const slots: string[] = [];
-  for (const part of placed.length > 0 ? textParts(text, placed) : []) {
-    // Menções coladas uma na outra: um trecho vazio mantém a alternância.
-    if (part.mention && slots.length % 2 === 0) slots.push("");
-    slots.push(part.text);
+function paintMentions(marks: HTMLElement, words: Text, placed: readonly PlacedMention[]): void {
+  const range = document.createRange();
+  const boxes = placed.flatMap(({ label, start }) => {
+    range.setStart(words, start);
+    range.setEnd(words, start + 1 + label.length);
+    return lineBoxes(range.getClientRects());
+  });
+  const origin = marks.getBoundingClientRect();
+  while (marks.children.length < boxes.length) {
+    const mark = document.createElement("mark");
+    mark.className =
+      "absolute rounded-sm bg-primary forced-colors:bg-transparent forced-colors:outline forced-colors:outline-[CanvasText]";
+    marks.append(mark);
   }
-  while (copy.children.length < slots.length) {
-    const isMark = copy.children.length % 2 === 1;
-    const slot = document.createElement(isMark ? "mark" : "span");
-    if (isMark) slot.className = MARK;
-    slot.append(document.createTextNode(""));
-    copy.append(slot);
-  }
-  [...copy.children].forEach((slot, index) => {
-    const value = slots[index] ?? "";
-    const node = slot.firstChild as Text;
-    if (node.data !== value) node.data = value;
-    (slot as HTMLElement).hidden = value === "";
+  [...marks.children].forEach((child, index) => {
+    const mark = child as HTMLElement;
+    const box = boxes[index];
+    mark.hidden = box === undefined;
+    if (!box) return;
+    mark.style.left = `${box.left - origin.left - MARK_GAP}px`;
+    mark.style.top = `${box.top - origin.top}px`;
+    mark.style.width = `${box.right - box.left + 2 * MARK_GAP}px`;
+    mark.style.height = `${box.bottom - box.top}px`;
   });
 }
 
 /**
  * O campo com as menções válidas em destaque. Um `textarea` não pinta um trecho do
  * próprio texto: uma camada atrás dele repete o texto, invisível, com a mesma medida,
- * e só o fundo das menções aparece. `class` traz o que muda onde o texto cai (margem
+ * e diz onde pintar o fundo das menções. `class` traz o que muda onde o texto cai (margem
  * interna e borda) e tem de ser a do campo.
  */
 export function MentionBackdrop(props: {
@@ -327,28 +359,44 @@ export function MentionBackdrop(props: {
 }) {
   let layer: HTMLDivElement | undefined;
   let copy: HTMLDivElement | undefined;
+  let marks: HTMLDivElement | undefined;
+  const words = document.createTextNode("");
+  /** As menções do texto que está em `words`. */
+  let painted: readonly PlacedMention[] = [];
 
-  /** A rolagem, a barra dela, que estreita a linha onde ocupa lugar, e o jeito de
-   * desenhar a letra, que o Firefox muda só no campo. */
-  const follow = (field: HTMLTextAreaElement) => {
-    if (!layer || !copy) return;
+  /** Os fundos ficam dentro de `copy` e rolam com ela. */
+  const scroll = (field: HTMLTextAreaElement) => {
+    if (copy) copy.style.transform = `translateY(${-field.scrollTop}px)`;
+  };
+
+  /** A barra de rolagem, que estreita a linha onde ocupa lugar, e o jeito de desenhar a
+   * letra, que o Firefox muda só no campo. Depois disso, onde cada menção caiu. */
+  const measure = (field: HTMLTextAreaElement) => {
+    if (!layer || !copy || !marks) return;
     const { borderLeftWidth, borderRightWidth, textRendering } = getComputedStyle(field);
     const borders = (Number.parseFloat(borderLeftWidth) || 0) + (Number.parseFloat(borderRightWidth) || 0);
     layer.style.right = `${Math.max(0, Math.round(field.offsetWidth - field.clientWidth - borders))}px`;
     copy.style.textRendering = textRendering;
-    copy.style.transform = `translateY(${-field.scrollTop}px)`;
+    scroll(field);
+    paintMentions(marks, words, painted);
   };
 
   createEffect(
     () => props.field,
     (field) => {
       if (!field) return;
-      const onScroll = () => follow(field);
+      const onScroll = () => scroll(field);
+      const onLayout = () => measure(field);
       field.addEventListener("scroll", onScroll);
-      const observer = new ResizeObserver(onScroll);
+      // O zoom e a fonte que chega depois mudam as letras sem mudar o tamanho do campo.
+      window.addEventListener("resize", onLayout);
+      document.fonts?.addEventListener("loadingdone", onLayout);
+      const observer = new ResizeObserver(onLayout);
       observer.observe(field);
       return () => {
         field.removeEventListener("scroll", onScroll);
+        window.removeEventListener("resize", onLayout);
+        document.fonts?.removeEventListener("loadingdone", onLayout);
         observer.disconnect();
       };
     },
@@ -357,8 +405,10 @@ export function MentionBackdrop(props: {
   createEffect(
     () => ({ field: props.field, placed: props.placed, text: props.text }),
     ({ field, placed, text }) => {
-      if (copy) paintMentions(copy, text, placed);
-      if (field) follow(field);
+      const shown = placed.length > 0 ? text : "";
+      if (words.data !== shown) words.data = shown;
+      painted = placed;
+      if (field) measure(field);
     },
   );
 
@@ -376,11 +426,20 @@ export function MentionBackdrop(props: {
         }}
       >
         <div
-          class="wrap-break-word whitespace-pre-wrap"
+          class="relative"
           ref={(element) => {
             copy = element;
           }}
-        />
+        >
+          <div class="wrap-break-word whitespace-pre-wrap" ref={(element) => element.append(words)} />
+          {/* A transparência é do conjunto: onde dois fundos se encostam, a cor não soma. */}
+          <div
+            class="absolute inset-0 opacity-20 dark:opacity-60 forced-colors:opacity-100 dark:forced-colors:opacity-100"
+            ref={(element) => {
+              marks = element;
+            }}
+          />
+        </div>
       </div>
       {props.children}
     </div>

@@ -538,6 +538,15 @@ function renamed(source: string): string {
   return text;
 }
 
+/**
+ * No Chromium, qualquer nó que sai da página enquanto se digita parte o desfazer. A
+ * contagem de pendências redesenha a barra lateral, e sem engine ela só falhava de vez
+ * depois de 1s, às vezes no meio das teclas. Quem prova o desfazer responde com uma
+ * pendência e espera o número dela na barra.
+ */
+const PENDING = { body: "[{}]", contentType: "application/json", status: 200 };
+const PENDING_COUNT = 'li:has(> a[href$="/centralit/smart-city/pending"])';
+
 const COMMAND = process.platform === "darwin" ? "Meta" : "Control";
 
 /** Digita `@query` e escolhe pelo teclado a opção `name`, a que fica em `place`. */
@@ -598,6 +607,7 @@ for (const [pair, { picks, sent, text }] of Object.entries(PAIRS)) {
     browser,
   }) => {
     const asked = await offerHomonyms(browser);
+    await browser.route("**/admin/pending-writes*", (route) => route.fulfill(PENDING));
     const field = browser.locator(FIELD);
     const changes: Record<string, () => Promise<void>> = {
       controle: async () => {},
@@ -633,6 +643,7 @@ for (const [pair, { picks, sent, text }] of Object.entries(PAIRS)) {
     };
     for (const [name, change] of Object.entries(changes)) {
       await app.open("/s/centralit/smart-city");
+      await expect(browser.locator(PENDING_COUNT)).toContainText("1");
       await browser.locator(TOGGLE).click();
       await field.click();
       for (const [query, label, place] of picks) await choose(browser, query, label, place);
@@ -686,10 +697,10 @@ interface Composer {
     ) => Promise<void>;
   }>;
 }
-async function openComposer(): Promise<Composer> {
+async function openComposer(options: object = {}): Promise<Composer> {
   const web = createRequire(createRequire(import.meta.url).resolve("@e2e-dev/web"));
-  const { chromium } = web("playwright-core") as { chromium: { launch: () => Promise<Composer> } };
-  return chromium.launch();
+  const { chromium } = web("playwright-core") as { chromium: { launch: (options: object) => Promise<Composer> } };
+  return chromium.launch(options);
 }
 
 test("assistant-mention-projects-and-pages: a lista acompanha a palavra em composição", async ({ app, browser }) => {
@@ -765,14 +776,22 @@ test("assistant-mention-projects-and-pages: a lista acompanha a palavra em compo
 });
 
 const BACKDROP = '[data-testid="assistant-mention-backdrop"]';
+const SEEDED = "Página semeada do E2E";
 
-/** Uma página só dela, com o painel aberto: imagem da tela, zoom e cores do sistema. */
+/** Uma página só dela, com o painel aberto: imagem da tela, zoom e cores do sistema. A
+ * barra de rolagem fica à vista e ocupa lugar; o Playwright a esconderia. */
 async function withMentions(
   url: string,
   use: (page: Page) => Promise<void>,
-  options: { forcedColors?: "active"; height?: number; scale?: number; width?: number } = {},
+  options: {
+    before?: (page: Page) => Promise<void>;
+    forcedColors?: "active";
+    height?: number;
+    scale?: number;
+    width?: number;
+  } = {},
 ): Promise<void> {
-  const chromium = (await openComposer()) as unknown as PlaywrightBrowser;
+  const chromium = (await openComposer({ ignoreDefaultArgs: ["--hide-scrollbars"] })) as unknown as PlaywrightBrowser;
   try {
     const context = await chromium.newContext({
       deviceScaleFactor: options.scale ?? 1,
@@ -787,12 +806,14 @@ async function withMentions(
     await page.route("**/assistant/turn", (route) =>
       route.fulfill({ body: ANSWER, contentType: "text/event-stream" }),
     );
+    await page.route("**/admin/pending-writes*", (route) => route.fulfill(PENDING));
     // "seme" não está nas fixtures.
     await page.route(/\/src\/lib\/fixtures\.ts/, async (route) => {
       const response = await route.fetch();
-      const body = (await response.text()).replace('title: "Theming"', 'title: "Página semeada do E2E"');
+      const body = (await response.text()).replace('title: "Embeddings"', `title: "${SEEDED}"`);
       await route.fulfill({ body, contentType: "text/javascript" });
     });
+    await options.before?.(page);
     await page.goto(url);
     await page.click(TOGGLE);
     await page.locator(FIELD).waitFor();
@@ -802,17 +823,38 @@ async function withMentions(
   }
 }
 
-/** Escolhe a página de "seme" pelo teclado, no cursor. */
-async function pickSeeded(page: Page): Promise<void> {
-  await page.keyboard.type("@seme");
+/** Escolhe pelo teclado, no cursor, a única opção de `query`: `name`. */
+async function pickOnly(page: Page, query: string, name: string): Promise<void> {
+  await page.keyboard.type(`@${query}`);
   const options = page.locator(`${MENU} [role="option"]`);
-  await expect.poll(async () => (await options.allInnerTexts()).map((text) => text.split("\n")[0])).toEqual([
-    "Página semeada do E2E",
-  ]);
+  await expect.poll(async () => (await options.allInnerTexts()).map((text) => text.split("\n")[0])).toEqual([name]);
   await expect.poll(() => page.locator(`${MENU} [aria-busy]`).count()).toBe(0);
   await page.keyboard.press("Enter");
   await expect.poll(() => page.locator(MENU).count()).toBe(0);
 }
+const pickSeeded = (page: Page) => pickOnly(page, "seme", SEEDED);
+
+/** O texto sob cada fundo à vista: as letras com o centro dentro dele, sem a folga dos lados. */
+const markedTexts = (page: Page) =>
+  page.locator(BACKDROP).evaluate((layer) => {
+    const words = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const range = document.createRange();
+    const letters = words.data.split("").map((letter, at) => {
+      range.setStart(words, at);
+      range.setEnd(words, at + 1);
+      const box = range.getBoundingClientRect();
+      return { letter, x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    return [...layer.querySelectorAll("mark")]
+      .map((mark) => mark.getBoundingClientRect())
+      .filter((box) => box.width > 0)
+      .map((box) =>
+        letters
+          .filter(({ x, y }) => x > box.left + 2 && x < box.right - 2 && y > box.top && y < box.bottom)
+          .map(({ letter }) => letter)
+          .join(""),
+      );
+  });
 
 const setDark = (page: Page, dark: boolean) =>
   page.evaluate((isDark) => {
@@ -823,16 +865,28 @@ const setDark = (page: Page, dark: boolean) =>
  * Compara a tinta do campo com a da camada, em imagens da tela. Um `textarea` não diz
  * onde está cada palavra, então o mesmo texto é pintado uma vez por ele e outra pela
  * camada. `apart` é a maior distância, em px de CSS, de um ponto de uma imagem ao mais
- * próximo da outra; `marked` diz se a tinta da menção cai dentro do fundo dela.
+ * próximo da outra; `marked` diz se a tinta de `@name` cai dentro do fundo dela, e só ela.
  */
-async function alignment(page: Page, area: string): Promise<{ apart: number; ink: number; marked: boolean }> {
+async function alignment(page: Page, area: string, name: string): Promise<{ apart: number; ink: number; marked: boolean }> {
   // Inteiro à vista: o cabeçalho do painel, por cima, também teria tinta.
   await page.locator(area).evaluate((field) => field.scrollIntoView({ block: "center" }));
   const box = (await page.locator(area).boundingBox())!;
+  // A camada vem logo antes do campo dela.
+  await page.locator(area).evaluate((field, word) => {
+    const words = document.createTreeWalker(field.previousElementSibling!, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    const ranges: Range[] = [];
+    for (let at = words.data.indexOf(word); at !== -1; at = words.data.indexOf(word, at + 1)) {
+      const range = document.createRange();
+      range.setStart(words, at);
+      range.setEnd(words, at + word.length);
+      ranges.push(range);
+    }
+    CSS.highlights.set("mention", new Highlight(...ranges));
+  }, `@${name}`);
   const shot = async (css: string) => {
     const style = await page.addStyleTag({
       content: `${area}, ${BACKDROP}, ${BACKDROP} * { background: #fff !important; transition: none !important; caret-color: transparent !important; }
-        ${area} { background: transparent !important; } ${css}`,
+        ${area}, ${BACKDROP} * { background: transparent !important; } ${css}`,
     });
     const image = (await page.screenshot({ clip: box })).toString("base64");
     await style.evaluate((element) => (element as Element).remove());
@@ -841,7 +895,7 @@ async function alignment(page: Page, area: string): Promise<{ apart: number; ink
   const field = await shot(`${area} { color: #000 !important; } ${BACKDROP}, ${BACKDROP} * { color: transparent !important; }`);
   const layer = await shot(`${area} { color: transparent !important; } ${BACKDROP}, ${BACKDROP} * { color: #000 !important; }`);
   const words = await shot(
-    `${area} { color: transparent !important; } ${BACKDROP} { color: transparent !important; } ${BACKDROP} mark { color: #000 !important; }`,
+    `${area} { color: transparent !important; } ${BACKDROP}, ${BACKDROP} * { color: transparent !important; } ::highlight(mention) { color: #000; }`,
   );
   return page.evaluate(
     async ([images, selector, backdrop]) => {
@@ -889,15 +943,21 @@ async function alignment(page: Page, area: string): Promise<{ apart: number; ink
       };
       const outer = document.querySelector(selector)!.getBoundingClientRect();
       const rects = [...document.querySelectorAll(`${backdrop} mark`)].flatMap((mark) => [...mark.getClientRects()]);
+      /** `slack`: quanto o ponto pode passar da borda do fundo; negativo, quanto tem de entrar. */
+      const onMark = ([x, y]: [number, number], slack: number) => {
+        const [left, top] = [outer.left + x / scale, outer.top + y / scale];
+        return rects.some(
+          (rect) =>
+            left >= rect.left - slack && left <= rect.right + slack && top >= rect.top - slack && top <= rect.bottom + slack,
+        );
+      };
       return {
         apart: Math.max(farthest(inField!, inLayer!), farthest(inLayer!, inField!)),
         ink: inWords!.dark.length,
-        marked: inWords!.dark.every(([x, y]) =>
-          rects.some((rect) => {
-            const [left, top] = [outer.left + x / scale, outer.top + y / scale];
-            return left >= rect.left - 1 && left <= rect.right + 1 && top >= rect.top - 1 && top <= rect.bottom + 1;
-          }),
-        ),
+        // Os 2px de folga podem encostar na letra vizinha, e a medida erra até 1px.
+        marked:
+          inWords!.dark.every((point) => onMark(point, 1)) &&
+          inLayer!.dark.every((point) => inWords!.gray.has(`${point[0]},${point[1]}`) || !onMark(point, -3)),
       };
     },
     [[field, layer, words], area, BACKDROP] as [string[], string, string],
@@ -916,15 +976,16 @@ function textContrast(page: Page, text: string, behind: string): Promise<number>
         });
         return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
       };
-      const paint = (color: string) => {
+      const paint = (color: string, opacity = 1) => {
+        context.globalAlpha = opacity;
         context.fillStyle = color;
         context.fillRect(0, 0, 1, 1);
       };
-      const layers: string[] = [];
-      for (let one: Element | null = document.querySelector(back!); one; one = one.parentElement) {
-        layers.unshift(getComputedStyle(one).backgroundColor);
-      }
-      layers.forEach(paint);
+      const opacity = (element: Element | null): number =>
+        element ? Number(getComputedStyle(element).opacity) * opacity(element.parentElement) : 1;
+      const layers: Element[] = [];
+      for (let one: Element | null = document.querySelector(back!); one; one = one.parentElement) layers.unshift(one);
+      for (const one of layers) paint(getComputedStyle(one).backgroundColor, opacity(one));
       const field = document.querySelector(front!)!;
       field.getAnimations().forEach((animation) => animation.finish());
       if (field.tagName === "TEXTAREA") paint(getComputedStyle(field).backgroundColor);
@@ -943,8 +1004,8 @@ const background = (page: Page, selector: string) =>
 
 const EDIT = '[data-testid="assistant-edit"] textarea';
 const ALIGNED = { apart: true, ink: true, marked: true };
-const aligned = async (page: Page, area: string) => {
-  const { apart, ink, marked } = await alignment(page, area);
+const aligned = async (page: Page, area: string, name = SEEDED) => {
+  const { apart, ink, marked } = await alignment(page, area, name);
   return { apart: apart <= 1 || apart, ink: ink > 50 || ink, marked };
 };
 
@@ -974,10 +1035,20 @@ async function checkAlignment(page: Page, area: string): Promise<void> {
     await page.keyboard.type("ok");
     const scrolled = () => page.locator(area).evaluate((field) => field.scrollTop);
     await expect.poll(scrolled).toBeGreaterThan(20);
+    // Na edição a barra está à vista e estreita a linha; o campo principal não tem barra.
+    const bar = await page.locator(area).evaluate((field) => (field as HTMLElement).offsetWidth - field.clientWidth);
+    expect(bar > 10).toBe(area === EDIT);
     expect(await aligned(page, area)).toEqual(ALIGNED);
     await page.locator(area).evaluate((field) => field.scrollTo(0, 13));
     await expect.poll(scrolled).toBe(13);
     expect(await aligned(page, area)).toEqual(ALIGNED);
+
+    // Muitas linhas cheias: a largura que a barra tira muda onde elas quebram.
+    await page.locator(area).fill(`Compare the plan with @${SEEDED} and say what changed since then. `.repeat(8));
+    for (const top of [0, 9999]) {
+      await page.locator(area).evaluate((field, to) => field.scrollTo(0, to), top);
+      expect(await aligned(page, area)).toEqual(ALIGNED);
+    }
   }
 }
 
@@ -1010,6 +1081,8 @@ for (const [size, options] of Object.entries(SIZES)) {
         await page.locator(EDIT).waitFor();
         // Sobra uma camada na tela: a do campo medido.
         await page.addStyleTag({ content: `${PANEL} [data-testid="assistant-mention-backdrop"]:has(+ [placeholder]) { display: none; }` });
+        // O campo já aparece com texto, antes de qualquer tecla.
+        expect(await aligned(page, EDIT)).toEqual(ALIGNED);
         await checkAlignment(page, EDIT);
       },
       options,
@@ -1017,13 +1090,119 @@ for (const [size, options] of Object.entries(SIZES)) {
   });
 }
 
+test("assistant-mention-projects-and-pages: uma palavra rente à borda não tira o destaque do lugar", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/s/centralit/smart-city");
+  await withMentions(await browser.url(), async (page) => {
+    await page.click(FIELD);
+    await pickOnly(page, "theming", "Theming");
+    // No Chromium, este texto cabe na linha por centésimos de pixel.
+    const text = "Compare the plan of the week      @Theming     and say       what changed          @Theming     ok   ";
+    await page.locator(FIELD).fill(text);
+    expect(await aligned(page, FIELD, "Theming")).toEqual(ALIGNED);
+    expect(await markedTexts(page)).toEqual(["@Theming", "@Theming"]);
+  });
+});
+
+test("assistant-mention-projects-and-pages: a menção que quebra num espaço tem um fundo inteiro por linha", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/s/centralit/smart-city");
+  await withMentions(await browser.url(), async (page) => {
+    await page.click(FIELD);
+    await page.keyboard.type("Compare the plan of this week with ");
+    await pickOnly(page, "oauth", "ADR-0012 — Auth OAuth PKCE");
+    expect((await markedTexts(page)).map((text) => text.trim())).toEqual(["@ADR-0012 —", "Auth OAuth PKCE"]);
+    expect(await aligned(page, FIELD, "ADR-0012 — Auth OAuth PKCE")).toEqual(ALIGNED);
+  });
+});
+
+test("assistant-mention-projects-and-pages: dois destaques que se encostam não somam a cor", async ({ app, browser }) => {
+  await app.open("/s/centralit/smart-city");
+  await withMentions(await browser.url(), async (page) => {
+    await page.click(FIELD);
+    await pickOnly(page, "theming", "Theming");
+    // O espaço de largura zero separa as menções sem separar os fundos.
+    await page.locator(FIELD).fill("@Theming\u200b@Theming ok");
+    await page.addStyleTag({
+      content: `* { transition: none !important; } ${FIELD} { color: transparent !important; caret-color: transparent !important; }`,
+    });
+    for (const dark of [false, true]) {
+      await setDark(page, dark);
+      const boxes = await page.locator(`${BACKDROP} mark`).evaluateAll((marks) =>
+        marks.map((mark) => mark.getBoundingClientRect()).filter((box) => box.width > 0).map(({ height, left, right, top }) => ({ height, left, right, top })),
+      );
+      expect(boxes).toHaveLength(2);
+      const [first, second] = boxes as [(typeof boxes)[0], (typeof boxes)[0]];
+      expect(first.right - second.left).toBeGreaterThan(3);
+      const color = async (x: number) => {
+        const y = Math.round(first.top + first.height / 2);
+        return (await page.screenshot({ clip: { height: 1, width: 1, x: Math.round(x), y } })).toString("base64");
+      };
+      const inside = await color((first.left + first.right) / 2);
+      expect(await color((first.right + second.left) / 2)).toBe(inside);
+      expect(await color(second.right + 6)).not.toBe(inside);
+    }
+  });
+});
+
+test("assistant-mention-projects-and-pages: o destaque acompanha a largura do painel e a fonte que chega depois", async ({
+  app,
+  browser,
+}) => {
+  await app.open("/s/centralit/smart-city");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await withMentions(
+    await browser.url(),
+    async (page) => {
+      await page.click(FIELD);
+      await page.keyboard.type("Compare the plan of this week with ");
+      await pickSeeded(page);
+      await page.keyboard.type("and say what changed");
+      const places = () =>
+        page.locator(`${BACKDROP} mark`).evaluateAll((marks) =>
+          marks.map((mark) => mark.getBoundingClientRect()).filter((box) => box.width > 0).map((box) => [box.x, box.y, box.width].map(Math.round).join()),
+        );
+      // A imagem da tela espera a fonte: antes dela, só a posição dos fundos.
+      const fallback = await places();
+      expect((await markedTexts(page)).join(" ")).toContain("semeada");
+      release();
+      await expect.poll(places).not.toEqual(fallback);
+      expect(await aligned(page, FIELD)).toEqual(ALIGNED);
+      const narrow = await places();
+      await page.locator(HANDLE).press("End");
+      await expect.poll(places).not.toEqual(narrow);
+      expect(await aligned(page, FIELD)).toEqual(ALIGNED);
+      const wide = await places();
+      await page.locator(HANDLE).press("Home");
+      await expect.poll(places).not.toEqual(wide);
+      expect(await aligned(page, FIELD)).toEqual(ALIGNED);
+    },
+    {
+      before: async (page) => {
+        await page.route(/\.woff2/, async (route) => {
+          await held;
+          await route.continue();
+        });
+      },
+    },
+  );
+});
+
 test("assistant-mention-projects-and-pages: estragar, desfazer e colar o rótulo tiram e devolvem o destaque", async ({
   app,
   browser,
 }) => {
   await app.open("/s/centralit/smart-city");
   await withMentions(await browser.url(), async (page) => {
-    const marks = () => page.locator(`${BACKDROP} mark:not([hidden])`).allInnerTexts();
+    await page.locator(PENDING_COUNT).filter({ hasText: "1" }).waitFor();
+    const marks = () => markedTexts(page);
     await page.click(FIELD);
     await pickSeeded(page);
     expect(await marks()).toEqual(["@Página semeada do E2E"]);
@@ -1058,11 +1237,21 @@ test("assistant-mention-projects-and-pages: nas cores do sistema a menção tem 
     async (page) => {
       await page.click(FIELD);
       await pickSeeded(page);
-      const look = await page.locator(`${BACKDROP} mark`).evaluate((mark) => {
-        const { backgroundColor, color, outlineStyle } = getComputedStyle(mark);
-        return { backgroundColor, color, outlineStyle };
-      });
-      expect(look).toEqual({ backgroundColor: "rgba(0, 0, 0, 0)", color: "rgba(0, 0, 0, 0)", outlineStyle: "solid" });
+      for (const dark of [false, true]) {
+        await setDark(page, dark);
+        const look = await page.locator(BACKDROP).evaluate((layer) => {
+          const words = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT).nextNode()!.parentElement!;
+          const mark = layer.querySelector("mark")!;
+          const { backgroundColor, outlineStyle } = getComputedStyle(mark);
+          return {
+            backgroundColor,
+            color: getComputedStyle(words).color,
+            opacity: getComputedStyle(mark.parentElement!).opacity,
+            outlineStyle,
+          };
+        });
+        expect(look).toEqual({ backgroundColor: CLEAR, color: CLEAR, opacity: "1", outlineStyle: "solid" });
+      }
     },
     { forcedColors: "active" },
   );

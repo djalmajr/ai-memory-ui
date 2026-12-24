@@ -286,17 +286,43 @@ async function searchContent(client: QueryClient, query: string): Promise<Found>
   return { all, pages, projects: all.filter((one) => `${one.workspace}/${one.project}`.toLowerCase().includes(typed)) };
 }
 
+/** Quantas buscas abertas esperam cada texto: dois campos podem dividir um pedido. */
+const waiting = new Map<string, number>();
+
+/** O engine faz uma busca de cada vez: a que ninguém mais espera sai da fila. */
+async function askNames(client: QueryClient, query: string, signal: AbortSignal): Promise<NameMatches> {
+  signal.throwIfAborted();
+  const queryKey = ["shell", "names", query];
+  let here = true;
+  const leave = () => {
+    if (!here) return;
+    here = false;
+    const others = waiting.get(query)! - 1;
+    if (others > 0) waiting.set(query, others);
+    else waiting.delete(query);
+    if (signal.aborted && others === 0) void client.cancelQueries({ exact: true, queryKey });
+  };
+  waiting.set(query, (waiting.get(query) ?? 0) + 1);
+  signal.addEventListener("abort", leave, { once: true });
+  try {
+    return await client.fetchQuery({
+      queryFn: (context) => findNames(query, PAGES_SHOWN, context.signal),
+      queryKey,
+      retry: false,
+    });
+  } finally {
+    signal.removeEventListener("abort", leave);
+    leave();
+  }
+}
+
 /** Com texto: um pedido só, e a ordem é a do engine. */
-async function searchNames(client: QueryClient, query: string): Promise<Found> {
+async function searchNames(client: QueryClient, query: string, signal: AbortSignal): Promise<Found> {
   // O engine recusa uma busca sem letra nem número; ela também não acharia nada.
   if (!/[\p{L}\p{N}]/u.test(query)) return { all: [], pages: [], projects: [] };
   let found: NameMatches;
   try {
-    found = await client.fetchQuery({
-      queryFn: () => findNames(query, PAGES_SHOWN),
-      queryKey: ["shell", "names", query],
-      retry: false,
-    });
+    found = await askNames(client, query, signal);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return searchContent(client, query);
     throw error;
@@ -310,14 +336,15 @@ async function searchNames(client: QueryClient, query: string): Promise<Found> {
 /**
  * Opções do menu. As permissões são as das rotas de leitura, e a limpeza do cache na
  * troca de identidade é a de todas. Sem repetir sozinho uma falha: digitar de novo já
- * repete.
+ * repete. `signal` avisa que ninguém mais espera esta busca.
  */
 export async function findMentions(
   client: QueryClient,
   query: string,
   scope: TurnScope | null,
+  signal: AbortSignal,
 ): Promise<MentionChoices> {
-  const found = await (query === "" ? findRecent(client, scope) : searchNames(client, query));
+  const found = await (query === "" ? findRecent(client, scope) : searchNames(client, query, signal));
 
   const pages = new Map<string, MentionChoice>();
   for (const { path, project, title, workspace } of found.pages) {
