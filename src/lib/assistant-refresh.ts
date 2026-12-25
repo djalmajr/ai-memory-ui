@@ -1,6 +1,7 @@
 import { useQueryClient, type Query } from "@tanstack/solid-query";
 import { flush } from "solid-js";
 
+import { refreshNotices } from "~/lib/assistant-notices";
 import { refreshAttentionRow } from "~/lib/attention";
 import { shownProjects } from "~/lib/follow-project";
 
@@ -83,6 +84,7 @@ export function useRefreshAfterAssistant(): (action: AssistantAction) => void {
       });
     }
     void queryClient.invalidateQueries({ predicate: (query) => changedBy(action, query) });
+    void refreshNotices(queryClient);
     if (target && (operation === "approve_pending" || operation === "reject_pending")) {
       void refreshAttentionRow(queryClient, target);
     }

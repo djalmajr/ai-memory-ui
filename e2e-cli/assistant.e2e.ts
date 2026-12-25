@@ -599,7 +599,7 @@ describe("assistant-unavailable-or-failing", { session: "common" }, () => {
     await screen.getByTestId("login-password").fill(user.password);
     await screen.getByTestId("login-submit").tap();
     await expect(screen.getByRole("navigation", "Navegação principal")).toBeVisible();
-    await screen.getByRole("button", "Abrir o assistente").tap();
+    await screen.getByRole("button", /^Abrir o assistente/).tap();
     const chat = assistantPanel(screen, browser);
     await expect(chat.panel.getByRole("alert")).toHaveText(
       "O assistente não está configurado neste servidor.",

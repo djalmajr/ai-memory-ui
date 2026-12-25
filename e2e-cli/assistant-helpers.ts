@@ -83,7 +83,7 @@ export function assistantPanel(screen: Screen, browser: Browser) {
   return {
     answer: answers.last(),
     answers,
-    button: (name: string): Locator => panel.getByRole("button", name),
+    button: (name: string | RegExp): Locator => panel.getByRole("button", name),
     /** O cartão da proposta, em qualquer estado. */
     card: cards.last(),
     cards,
@@ -101,7 +101,8 @@ export function assistantPanel(screen: Screen, browser: Browser) {
       await expect(questions.last()).toContainText(question);
     },
     open: async (): Promise<void> => {
-      await screen.getByRole("button", "Abrir o assistente").tap();
+      // O nome termina com a quantidade de avisos, quando há.
+      await screen.getByRole("button", /^Abrir o assistente/).tap();
       await expect(field).toBeEnabled();
     },
     /** A resposta terminou: o botão voltou de Parar para Enviar. */

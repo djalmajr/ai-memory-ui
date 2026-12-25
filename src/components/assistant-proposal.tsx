@@ -340,9 +340,11 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
           </Show>
         </div>
         <div class="text-xs wrap-anywhere text-muted-foreground">{target()}</div>
-        <ItemDescription class="line-clamp-none wrap-anywhere whitespace-pre-wrap">
-          {props.proposal.summary}
-        </ItemDescription>
+        <Show when={props.proposal.summary.trim()}>
+          <ItemDescription class="line-clamp-none wrap-anywhere whitespace-pre-wrap">
+            {props.proposal.summary}
+          </ItemDescription>
+        </Show>
         <TraceCollapsible>
           <TraceCollapsibleTrigger>
             <TraceLine>

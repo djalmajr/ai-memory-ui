@@ -459,7 +459,12 @@ export async function createHookSessionIn(
   project: string,
   prompt: string,
   cwd: string,
-  options: { end?: boolean; token?: string } = {},
+  options: {
+    end?: boolean;
+    token?: string;
+    /** O repositório do projeto (`github.com/dono/nome`), como o hook o declara. */
+    repository?: string;
+  } = {},
 ): Promise<{ id: string; cwd: string; prompt: string }> {
   const seeded = seededCredentials();
   const base = seeded.baseUrl.replace(/\/?web\/?$/, "");
@@ -470,6 +475,11 @@ export async function createHookSessionIn(
     cwd,
     project,
     workspace: seeded.workspace,
+    ...(options.repository && {
+      identity: options.repository,
+      identity_src: "git_remote",
+      identity_style: "path",
+    }),
   });
   const wantEnd = options.end !== false;
   const postHook = async (

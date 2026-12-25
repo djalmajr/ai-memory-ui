@@ -415,6 +415,14 @@ describe("assistant operation cards in the mounted panel", () => {
     dispose();
   });
 
+  it("has no empty line when the engine sends no reason", async () => {
+    const line = '[data-slot="item-description"]';
+    const card = await mountProposal(operationCases[0]!.payload);
+    expect(card.querySelector(line)?.textContent).toBe("commit summary");
+    const silent = await mountProposal({ ...operationCases[0]!.payload, id: "case-silent", summary: "" });
+    expect(silent.querySelector(line)).toBeNull();
+  });
+
   it("hides both actions and sends nothing without the admin tier", async () => {
     h.authMe = USER;
     applyServerIdentity(USER);

@@ -578,6 +578,14 @@ describe("assistant proposal cards", () => {
     expect(summary.className).toContain("whitespace-pre-wrap");
   });
 
+  it("has no empty line when the engine sends no summary", async () => {
+    const value = proposal("write_page");
+    value.summary = " ";
+    const mounted = mount(value);
+    await settle();
+    expect(mounted.host.querySelector('[data-slot="item-description"]')).toBeNull();
+  });
+
   it("summary and path are text, never HTML", async () => {
     const value = proposal("write_page");
     value.summary = '<img src=summary onerror="globalThis.summaryPwned=true">';
