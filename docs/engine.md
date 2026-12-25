@@ -50,18 +50,24 @@ a `severity` daquele momento, e compara a cada leitura:
 
 - `count` maior, ou `severity` mais grave: o aviso volta a aparecer;
 - `count` menor, ou `severity` mais leve: o guardado desce, então piorar depois disso aparece;
-- o `id` não veio numa leitura completa: o problema acabou, e o `id` sai do guardado. Se o
-  problema voltar, o aviso volta. É o que conta nos avisos de estado, como disco cheio, que têm
-  sempre o mesmo `id`;
+- o `id` não veio numa leitura completa: o problema acabou, e o `id` é marcado com a hora
+  (`ended`). Continua escondido nas listas pedidas até essa hora, que outra aba pode ter, e
+  aparece se vier numa leitura posterior. É o que conta nos avisos de estado, como disco cheio,
+  que têm sempre o mesmo `id`. O marcado sai do guardado depois de 1 dia. As horas são sempre as
+  do navegador, nunca as do servidor;
 - valor de um formato antigo, sem `count` ou `severity`: continua escondido e ganha o que falta
   na próxima leitura.
 
 Uma leitura é completa com `more` igual a 0, nenhum `source_unavailable` e nenhum item fora do
 contrato. A que falhou, a de um engine sem a rota e a de outra pessoa não mudam o guardado. O
 que mudou depois do pedido, nesta aba ou em outra, também fica como está: é mais novo que a
-resposta. Um engine com `[notices]` desligado responde uma lista vazia e completa, então
-desligar apaga o que estava escondido.
+resposta. Antes de gravar o que uma leitura mudou, a tela confirma em `GET /auth/me` que a
+sessão ainda é da mesma pessoa, porque outra conta pode ter entrado em outra aba; se não for, ou
+se não der para confirmar, nada é gravado e a lista não aparece. Um engine com `[notices]`
+desligado responde uma lista vazia e completa, então, ao ligar de novo, o que estava escondido
+volta a aparecer.
 
 O que a pessoa escondeu fica no `localStorage` do navegador, por nome de usuário
-(`ai-memory-ui.notices-hidden.<usuário>`), até os 500 ids mais novos. Outra aba já aberta relê
+(`ai-memory-ui.notices-hidden.<usuário>`, com o prefixo antes do usuário quando há
+`AI_MEMORY_BASE_PATH`), até os 500 ids mais novos. Outra aba já aberta relê
 a lista na hora.

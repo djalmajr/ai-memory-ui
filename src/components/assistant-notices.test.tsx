@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { A, B, ask, bob, button, card, commit, go, host, json, net, open, panel, root, settle, setUpApp, shown, start, tearDownApp, toggle } from "~/components/assistant-app.testkit";
 import { clearAssistant } from "~/lib/assistant-thread";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
-import { applyServerIdentity, signOut } from "~/lib/auth";
+import { applyServerIdentity, authMe, signOut } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
 
 // Os avisos com o roteador, o Shell, o painel e o cache reais; só a rede é falsa.
@@ -43,6 +43,7 @@ const failure = notice("disk", {
 let answer: () => Promise<Response> | Response;
 const serve = (notices: unknown[], more = 0) => (answer = () => json({ more, notices }));
 const asked = () => net.calls.filter(({ url }) => url.includes("/assistant/notices")).length;
+const whoAsked = () => net.calls.filter(({ url }) => url.endsWith("/auth/me")).length;
 const badge = () => host.querySelector('[data-testid="assistant-notice-count"]')?.textContent ?? null;
 const items = () => [...(panel()?.querySelectorAll<HTMLElement>("[data-notice-id]") ?? [])];
 const ids = () => items().map((item) => item.dataset.noticeId);
@@ -542,7 +543,7 @@ describe("a hidden notice whose problem ends or gets worse", () => {
     expect(ids(), "the same occurrence").toEqual([]);
     serve([]);
     await readAgain();
-    expect(kept()).toEqual([]);
+    expect(kept()).toEqual([{ ...at("disk", 1, "error"), ended: Date.now() }]);
     serve([failure]);
     await readAgain();
     expect(ids()).toEqual(["disk"]);
@@ -637,10 +638,11 @@ describe("a hidden notice whose problem ends or gets worse", () => {
     answer = () => new Promise((resolve) => (late = resolve));
     await start(A);
     await open();
+    vi.setSystemTime(Date.now());
     await otherTab(`${HIDDEN}root`, [at("old", 3), at("b", 5), at("new", 2)]);
     late(json({ more: 0, notices: [notice("b", { count: 4 })] }));
     await settle();
-    expect(kept(), "only what was there and did not change is settled").toEqual([at("b", 5), at("new", 2)]);
+    expect(kept(), "only what was there and did not change is settled").toEqual([{ ...at("old", 3), ended: Date.now() }, at("b", 5), at("new", 2)]);
   });
 
   it("two tabs do not answer each other: a cleaning elsewhere is read, never written again", async () => {
@@ -663,6 +665,168 @@ describe("a hidden notice whose problem ends or gets worse", () => {
     } finally {
       save.mockRestore();
     }
+  });
+});
+
+describe("[F2] a problem that ended, in a tab with the list from before", () => {
+  const HOUR = 60 * 60_000;
+  const ended = (id: string, when: number) => ({ ...at(id, 3), ended: when });
+
+  it("does not come back until a later reading brings it", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    const calls = asked();
+    await otherTab(`${HIDDEN}root`, [ended("a", Date.now())]);
+    expect(ids()).toEqual(["b"]);
+    expect(badge()).toBe("1");
+    await comeBack();
+    expect(asked(), "less than five minutes").toBe(calls);
+    expect(ids()).toEqual(["b"]);
+    await readAgain();
+    expect(ids(), "it is a problem again").toEqual(["a", "b"]);
+  });
+
+  it("both tabs see it end: the second neither writes nor asks who is here", async () => {
+    keep([at("a", 3)]);
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    await start(A);
+    const there = [ended("a", Date.now())];
+    await otherTab(`${HIDDEN}root`, there);
+    const me = whoAsked();
+    late(json({ more: 0, notices: [] }));
+    await settle();
+    expect(kept()).toEqual(there);
+    expect(whoAsked()).toBe(me);
+  });
+
+  it("an old answer that arrives after the end does not show it", async () => {
+    keep([at("a", 3)]);
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    await start(A);
+    await open();
+    await otherTab(`${HIDDEN}root`, [ended("a", Date.now())]);
+    late(json({ more: 0, notices: [notice("a")] }));
+    await settle();
+    expect(ids()).toEqual([]);
+  });
+
+  it("bringing back takes it out for good", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await otherTab(`${HIDDEN}root`, [ended("a", Date.now())]);
+    expect(ids()).toEqual([]);
+    await press("Bring back 1 hidden notice");
+    expect(ids()).toEqual(["a"]);
+    expect(kept()).toEqual([]);
+  });
+
+  it("leaves the storage after one day", async () => {
+    const now = Date.now();
+    keep([ended("new", now - 23 * HOUR), ended("old", now - 25 * HOUR)]);
+    await start(A);
+    expect(kept()).toEqual([ended("new", now - 23 * HOUR)]);
+  });
+
+  it("counts among the 500", async () => {
+    const now = Date.now();
+    keep(Array.from({ length: 500 }, (_, n) => ended(`e${n}`, now)));
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    expect(kept()).toHaveLength(500);
+    expect(kept()[0]).toEqual(ended("e1", now));
+  });
+
+  it.each<[string, unknown]>([
+    ["in the future", Date.now() + 365 * 24 * HOUR],
+    ["text", "yesterday"],
+    ["negative", -1],
+    ["a list", [1]],
+  ])("a stored time that is not one does not silence the notice: %s", async (_name, when) => {
+    keep([{ ...at("a", 3), ended: when }]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual(["a", "b"]);
+    await press("Don't tell me again", items()[1]);
+    expect(kept(), "and does not stay in the storage").toEqual([at("b", 3)]);
+  });
+});
+
+describe("[F1] another account signed in in another tab", () => {
+  const bobReads = async (notices: unknown[]) => {
+    net.me = bob;
+    serve(notices);
+    await readAgain();
+  };
+
+  it.each<[string, unknown[]]>([
+    ["with nothing to tell", []],
+    ["with a lower count", [notice("a", { count: 1 })]],
+    ["with a lower severity", [suggestion("a")]],
+  ])("its list, %s, changes nothing of who was here, and the page goes to it", async (_name, theirs) => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    await bobReads(theirs);
+    expect(kept()).toEqual([at("a", 3)]);
+    expect(kept("bob")).toEqual([]);
+    expect(authMe()?.username).toBe("bob");
+    await open();
+    expect(ids(), "bob hid nothing").toEqual(theirs.length > 0 ? ["a"] : []);
+  });
+
+  it.each<[string, () => void]>([
+    ["the session ended", () => (net.me = null)],
+    ["nobody could tell", () => {
+      const before = net.route!;
+      net.route = (url, init) => (url.endsWith("/auth/me") ? json({}, 500) : before(url, init));
+    }],
+  ])("writes nothing when %s", async (_name, change) => {
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    change();
+    serve([]);
+    await readAgain();
+    expect(kept()).toEqual([at("a", 3)]);
+  });
+
+  it("asks who is here once, and only when there is something to write", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    const me = whoAsked();
+    await readAgain();
+    expect(whoAsked(), "nothing changed").toBe(me);
+    serve([]);
+    await readAgain();
+    expect(whoAsked()).toBe(me + 1);
+  });
+
+  it("the page survives the change with another reading in progress", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    const before = net.route!;
+    let late: ((response: Response) => void) | undefined;
+    net.route = (url, init) =>
+      url.endsWith("/assistant/status") && !late ? new Promise((resolve) => (late = resolve)) : before(url, init);
+    await bobReads([notice("b")]);
+    late!(json(net.status));
+    await settle();
+    await open();
+    expect(ids()).toEqual(["b"]);
   });
 });
 

@@ -675,6 +675,12 @@ export async function checkSession(isCurrent: () => boolean): Promise<SessionChe
   }
   // Limpar/troca de identidade durante a checagem: não escreve nada.
   if (!isCurrent()) return { state: "abandoned" };
+  if (identityKey(me) !== identityKey(authMe())) {
+    // Trocar de pessoa com uma consulta em andamento deixa o resultado dela
+    // pendente, e lê-lo para a tela inteira (Solid 2). Cancela e espera antes.
+    await queryClient.cancelQueries();
+    if (!isCurrent()) return { state: "abandoned" };
+  }
   if (me === null) {
     // Sem sessão: `authMe` e `tier` refletem o servidor NA HORA (síncrono, sem
     // segundo `/auth/me`), a conversa morre e o envio não sai (o brief não pede

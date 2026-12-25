@@ -7,8 +7,9 @@ import { createSignal } from "solid-js";
 
 import { apiErrorFrom, isRecord, type TurnScope } from "~/lib/assistant-api";
 import { MAX_MENTIONS, type Mention, type PlacedMention } from "~/lib/assistant-mentions";
+import { checkSession } from "~/lib/assistant-thread";
 import { authMe, identityKey } from "~/lib/auth";
-import { API_ROOT } from "~/lib/base-path";
+import { API_ROOT, BASE_PATH } from "~/lib/base-path";
 import { t } from "~/lib/i18n";
 import { listed, noticeText } from "~/lib/notice-text";
 import { operationTitle } from "~/lib/operation-text";
@@ -44,6 +45,13 @@ export interface NoticeList {
 }
 
 const NOTHING: NoticeList = { complete: false, more: 0, notices: [] };
+
+/** Uma lista e quando foi pedida, no relógio do navegador. */
+interface Reading extends NoticeList {
+  readAt: number;
+}
+
+const UNREAD: Reading = { ...NOTHING, readAt: 0 };
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isName = (value: unknown): value is string | null => value === null || (typeof value === "string" && value !== "");
@@ -88,10 +96,12 @@ export function parseNotices(value: unknown): NoticeList {
 
 /** Os avisos são um extra: qualquer falha, também a rota que um engine anterior não
  * tem, é uma lista vazia, sem erro na tela. */
-async function readNotices(signal: AbortSignal): Promise<NoticeList> {
+async function readNotices(signal: AbortSignal): Promise<Reading> {
   // De quem pede: outra pessoa pode entrar antes da resposta.
+  const person = identityKey(authMe());
   const key = hiddenKey();
   const before = readHidden(key);
+  const readAt = Date.now();
   try {
     const response = await fetch(`${API_ROOT}/assistant/notices`, {
       credentials: "include",
@@ -100,11 +110,18 @@ async function readNotices(signal: AbortSignal): Promise<NoticeList> {
     });
     if (!response.ok) throw await apiErrorFrom(response);
     const list = parseNotices(await response.json());
-    settleHidden(key, before, list);
-    return list;
+    if (settled(key, before, list)) {
+      // Outra conta pode ter entrado em outra aba: a lista seria a dela.
+      const session = await checkSession(() => identityKey(authMe()) === person);
+      if (session.state !== "confirmed" || session.owner !== person) return UNREAD;
+      // De novo: outra aba pode ter gravado durante a conferência.
+      const hidden = settled(key, before, list);
+      if (hidden) saveHidden(key, hidden);
+    }
+    return { ...list, readAt };
   } catch (error) {
     if (signal.aborted) throw error;
-    return NOTHING;
+    return UNREAD;
   }
 }
 
@@ -134,12 +151,18 @@ export async function refreshNotices(client: QueryClient): Promise<void> {
 const HIDDEN_KEY = "ai-memory-ui.notices-hidden";
 /** Os mais novos que ficam guardados: a lista não cresce sem fim. */
 const HIDDEN_MAX = 500;
+/** Por quanto tempo se sabe que um problema acabou: o bastante para as outras abas
+ * lerem de novo. */
+const ENDED_MS = 24 * 60 * 60_000;
 
 /** Como o aviso estava quando a pessoa o escondeu. `null` no que um formato antigo
  * não guardava, até a próxima leitura dos avisos. */
 interface HiddenAt {
   count: number | null;
   severity: NoticeSeverity | null;
+  /** Quando se viu que o problema acabou. Continua escondido nas listas pedidas até
+   * essa hora, que outra aba pode ter; numa posterior, o problema voltou. */
+  ended: number | null;
 }
 type Hidden = ReadonlyMap<string, HiddenAt>;
 
@@ -147,18 +170,21 @@ const [hiddenChanged, setHiddenChanged] = createSignal(0);
 /** Sem armazenamento, o que foi escondido vale até recarregar. */
 const unsaved = new Map<string, Hidden>();
 
-/** Só o nome: mudar de papel não traz de volta o que a pessoa escondeu. */
-const hiddenKey = () => `${HIDDEN_KEY}.${authMe()?.username ?? ""}`;
+/** O prefixo separa dois servidores do mesmo endereço. Da pessoa, só o nome: mudar de
+ * papel não traz de volta o que ela escondeu. */
+const hiddenKey = () => `${HIDDEN_KEY}${BASE_PATH && `.${BASE_PATH}`}.${authMe()?.username ?? ""}`;
 
 function parseHidden(raw: string | null): Hidden {
   const stored: unknown = JSON.parse(raw ?? "[]");
   if (!Array.isArray(stored)) return new Map();
   return new Map(
     stored.flatMap((one: unknown): Array<[string, HiddenAt]> => {
-      if (typeof one === "string") return [[one, { count: null, severity: null }]];
+      if (typeof one === "string") return [[one, { count: null, ended: null, severity: null }]];
       if (!isRecord(one) || typeof one.id !== "string") return [];
-      const { count, id, severity } = one;
-      return [[id, { count: isCount(count) ? count : null, severity: isSeverity(severity) ? severity : null }]];
+      const { count, ended = null, id, severity } = one;
+      // Uma hora que não existe ou ainda não chegou calaria o aviso: ele volta.
+      if (ended !== null && !(isCount(ended) && ended <= Date.now())) return [];
+      return [[id, { count: isCount(count) ? count : null, ended, severity: isSeverity(severity) ? severity : null }]];
     }),
   );
 }
@@ -177,7 +203,7 @@ function readHidden(key: string): Hidden {
 function saveHidden(key: string, hidden: Hidden): void {
   const kept = [...hidden].slice(-HIDDEN_MAX);
   try {
-    localStorage.setItem(key, JSON.stringify(kept.map(([id, at]) => ({ id, ...at }))));
+    localStorage.setItem(key, JSON.stringify(kept.map(([id, { ended, ...at }]) => ({ id, ...at, ...(ended !== null && { ended }) }))));
     unsaved.delete(key);
   } catch {
     unsaved.set(key, new Map(kept));
@@ -196,7 +222,7 @@ function hideNotice({ count, id, severity }: AssistantNotice): void {
   const hidden = new Map(readHidden(key));
   // Sai e entra: o último a ser escondido é o último da fila.
   hidden.delete(id);
-  saveHidden(key, hidden.set(id, { count, severity }));
+  saveHidden(key, hidden.set(id, { count, ended: null, severity }));
 }
 
 function showNotices(ids: readonly string[]): void {
@@ -214,36 +240,39 @@ function isWorse({ count, severity }: AssistantNotice, at: HiddenAt): boolean {
 function eased({ count, severity }: AssistantNotice, at: HiddenAt): HiddenAt {
   return {
     count: Math.min(count, at.count ?? count),
+    ended: null,
     severity: at.severity === null || rank(severity) > rank(at.severity) ? severity : at.severity,
   };
 }
 
-const isSame = (a: HiddenAt | undefined, b: HiddenAt) => a?.count === b.count && a.severity === b.severity;
+const isSame = (a: HiddenAt | undefined, b: HiddenAt) =>
+  a?.count === b.count && a.ended === b.ended && a.severity === b.severity;
 
 /**
- * Uma leitura nova: o que melhorou é guardado como está agora, e o que acabou sai,
- * para o aviso voltar se o problema voltar. O que não veio só acabou se a lista
- * estiver completa. O que mudou depois do pedido (`before`), nesta aba ou em outra, é
- * mais novo que a resposta e fica como está. Só grava quando algo muda, e o evento
- * `storage` só relê: uma aba não responde à outra.
+ * O guardado depois de uma leitura nova, ou `null` se nada muda: o que melhorou fica
+ * como está agora, e o que acabou é marcado, para o aviso voltar se o problema voltar.
+ * O que não veio só acabou se a lista estiver completa. O que mudou depois do pedido
+ * (`before`), nesta aba ou em outra, é mais novo que a resposta e fica como está.
  */
-function settleHidden(key: string, before: Hidden, { complete, notices }: NoticeList): void {
+function settled(key: string, before: Hidden, { complete, notices }: NoticeList): Hidden | null {
   const found = new Map(notices.map((notice) => [notice.id, notice]));
+  const now = Date.now();
   const hidden = new Map(readHidden(key));
   let changed = false;
   for (const [id, at] of [...hidden]) {
-    if (!isSame(before.get(id), at)) continue;
-    const notice = found.get(id);
-    if (notice === undefined) {
-      if (complete) changed = hidden.delete(id);
+    if (at.ended !== null) {
+      if (now - at.ended > ENDED_MS) changed = hidden.delete(id);
       continue;
     }
-    const next = eased(notice, at);
+    if (!isSame(before.get(id), at)) continue;
+    const notice = found.get(id);
+    if (!notice && !complete) continue;
+    const next = notice ? eased(notice, at) : { ...at, ended: now };
     if (isSame(next, at)) continue;
     hidden.set(id, next);
     changed = true;
   }
-  if (changed) saveHidden(key, hidden);
+  return changed ? hidden : null;
 }
 
 export interface AssistantNotices {
@@ -275,10 +304,11 @@ export function useAssistantNotices(): AssistantNotices {
     retry: false,
     staleTime: AWAY_MS,
   }));
-  const list = () => query.data ?? NOTHING;
+  const list = () => query.data ?? UNREAD;
   const isHidden = (notice: AssistantNotice) => {
     const at = readHidden(hiddenKey()).get(notice.id);
-    return at !== undefined && !isWorse(notice, at);
+    if (at === undefined) return false;
+    return at.ended === null ? !isWorse(notice, at) : list().readAt <= at.ended;
   };
   const shown = () => list().notices.filter((notice) => !isHidden(notice));
   const hidden = () => list().notices.filter(isHidden);
