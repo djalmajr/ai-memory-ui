@@ -33,4 +33,5 @@ navegador. Sair da conta não espera.
 ## Known limits
 - Não há botão para sobrescrever: a pessoa abre a versão atual em outra aba e junta os textos.
 - Se a gravação é feita e a resposta se perde, o próximo "Salvar" também diz que a página mudou.
-- Se a gravação é recusada depois de um Avançar do navegador, ou de um salto de várias páginas no histórico, o editor fica, mas o endereço na barra pode ficar errado: o roteador só sabe desfazer o Voltar.
+- Apertar Voltar duas vezes durante uma gravação que termina recusada: o editor e o texto ficam, mas no Chromium e no Firefox a barra mostra o endereço do leitor, e o próximo Voltar pula uma tela. O Avançar e o salto de várias páginas voltam certo.
+- Voltar ao editor antes de a releitura responder abre o texto de antes do salvamento. O próximo "Salvar" é recusado e nada se apaga.
