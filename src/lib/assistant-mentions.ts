@@ -5,6 +5,8 @@ import type { QueryClient } from "@tanstack/solid-query";
 
 import { ApiError, findNames, listProjects, recentPages, searchPages } from "~/lib/api";
 import type { TurnMention, TurnScope } from "~/lib/assistant-api";
+import type { ProjectMove } from "~/lib/assistant-refresh";
+import { afterMove } from "~/lib/follow-project";
 import type { NameMatches, ProjectSummary } from "~/lib/types";
 
 /** Teto do engine por mensagem: acima disso o turno volta 400. */
@@ -46,6 +48,17 @@ export const EMPTY_DRAFT: MentionDraft = { full: false, known: [], over: [], pla
 
 export function draftOf(text: string, placed: readonly PlacedMention[] = []): MentionDraft {
   return { full: false, known: placed.map(({ guess: _guess, start: _start, ...mention }) => mention), over: [], placed, text };
+}
+
+/** O campo depois que um projeto mudou de endereço: o texto fica, o alvo muda. */
+export function moveDraft(draft: MentionDraft, move: ProjectMove): MentionDraft {
+  return {
+    ...draft,
+    known: draft.known.map((mention) => afterMove(mention, move)),
+    over: draft.over.map((mention) => afterMove(mention, move)),
+    placed: draft.placed.map((mention) => afterMove(mention, move)),
+    ...(draft.picked && { picked: afterMove(draft.picked, move) }),
+  };
 }
 
 export function mentionKey({ path, project, workspace }: TurnMention): string {

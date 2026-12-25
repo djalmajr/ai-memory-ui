@@ -44,7 +44,7 @@ import { MentionedText, type MentionSource } from "~/components/assistant-mentio
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { PAGE_BAR } from "~/components/page-bar";
-import { trapTabFocus } from "~/components/confirm-dialog";
+import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
 import { useCopyFeedback } from "~/components/copy-button";
 import { ScrollBar } from "~/components/ui/scroll-area";
 import { Bubble, BubbleContent } from "~/components/ui/bubble";
@@ -75,6 +75,7 @@ import { createImageDrafts, imageLimits, isPreparing, readyImages, type Question
 import {
   EMPTY_DRAFT,
   draftOf,
+  moveDraft,
   pickMention,
   typeDraft,
   type Mention,
@@ -97,6 +98,8 @@ import {
   acceptMentions,
   canBranch,
   canRedo,
+  isSecretComing,
+  onProjectMoved,
   releaseImages,
   useAssistantThread,
 } from "~/lib/assistant-thread";
@@ -615,7 +618,19 @@ export function AssistantPanel(props: {
       }
     },
   );
+  // Uma operação que devolve um segredo ainda roda: o valor só existe no cartão.
+  const secretComing = () => isSecretComing(thread.messages());
+  const [confirmingClear, setConfirmingClear] = createSignal(false);
+  createEffect(secretComing, (coming) => {
+    // Chegou com o diálogo aberto: ele sai da frente do valor.
+    if (!coming) setConfirmingClear(false);
+  });
+  const askToClear = () => {
+    if (secretComing()) setConfirmingClear(true);
+    else clear();
+  };
   const clear = () => {
+    setConfirmingClear(false);
     dictation.cancel();
     dictation.clearError();
     thread.clear();
@@ -795,6 +810,13 @@ export function AssistantPanel(props: {
     setEdit(id, next);
     return next.full ? undefined : next.picked?.label;
   };
+  // Um projeto citado num texto ainda não enviado mudou de endereço.
+  onCleanup(
+    onProjectMoved((move) => {
+      setDraft((now) => moveDraft(now, move));
+      setEdits((all) => Object.fromEntries(Object.entries(all).map(([id, edit]) => [id, moveDraft(edit, move)])));
+    }),
+  );
   /** Edição enviada, com a sessão ainda em conferência: se nada sair, a pergunta
    * volta com o campo aberto e o texto nele. */
   let sentEdit: string | undefined;
@@ -930,7 +952,7 @@ export function AssistantPanel(props: {
                       aria-label={t(() => m.assistant_clear())}
                       disabled={thread.messages().length === 0 && !thread.streaming() && !dictation.active()}
                       focusableWhenDisabled
-                      onClick={clear}
+                      onClick={askToClear}
                       size="icon"
                       type="button"
                       variant="ghost"
@@ -1036,6 +1058,12 @@ export function AssistantPanel(props: {
                     const citations = () => message().citations ?? [];
                     const citationCount = () => citations().length;
                     const asked = () => message().scope ?? null;
+                    /** Pedir de novo segue o endereço de agora, que é o da pergunta. */
+                    const askedNow = () => {
+                      const all = thread.messages();
+                      const before = all.slice(0, all.findIndex((item) => item.id === message().id));
+                      return before.findLast(({ role }) => role === "user")?.scope ?? null;
+                    };
                     const own = () => message().role === "user";
                     const fromEnd = () => {
                       const all = thread.messages();
@@ -1095,7 +1123,7 @@ export function AssistantPanel(props: {
                                     <AssistantProposal
                                       proposal={proposal()}
                                       scope={asked()}
-                                      onAskAgain={() => askAgain(proposal(), asked())}
+                                      onAskAgain={() => askAgain(proposal(), askedNow())}
                                     />
                                   )}
                                 </For>
@@ -1201,6 +1229,16 @@ export function AssistantPanel(props: {
           />
           </div>
         </aside>
+        <Show when={confirmingClear()}>
+          <ConfirmDialog
+            body={t(() => m.assistant_clear_secret_body())}
+            confirmLabel={t(() => m.assistant_clear())}
+            destructive
+            onClose={() => setConfirmingClear(false)}
+            onConfirm={clear}
+            title={t(() => m.assistant_clear_secret_title())}
+          />
+        </Show>
       </>
     </Show>
   );

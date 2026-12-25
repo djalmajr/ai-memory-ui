@@ -28,6 +28,8 @@ import {
 } from "~/lib/assistant-api";
 import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-images";
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
+import type { ProjectMove } from "~/lib/assistant-refresh";
+import { afterMove } from "~/lib/follow-project";
 import type { OperationResult } from "~/lib/operation-actions";
 import { queryClient } from "~/lib/query-client";
 
@@ -62,7 +64,11 @@ export interface ThreadProposal extends AssistantProposal, ProposalState {}
 
 export type PageThreadProposal = ThreadProposal;
 export type OperationThreadProposal = AssistantOperationProposal &
-  ProposalState & { result?: OperationResult | null };
+  ProposalState & {
+    result?: OperationResult | null;
+    /** A resposta traz um segredo, que só o cartão na tela guarda. */
+    secret?: true;
+  };
 export type AnyThreadProposal = ThreadProposal | OperationThreadProposal;
 
 export interface ThreadMessage {
@@ -71,7 +77,8 @@ export interface ThreadMessage {
   role: "user" | "assistant";
   text: string;
   /** Projeto da tela em que a pergunta foi feita; `null` fora de um projeto.
-   * Links, propostas e "pedir de novo" usam este valor, nunca o da tela atual. */
+   * Links e propostas usam este valor, nunca o da tela atual. Na pergunta ele
+   * acompanha o projeto que muda de endereço; na resposta, não. */
   scope?: TurnScope | null;
   /** Projetos e páginas citados na pergunta, na ordem do texto. */
   mentions?: readonly PlacedMention[];
@@ -343,6 +350,52 @@ function setProposalResult(id: string, result: OperationResult | null): void {
     if (proposal.action !== "operation") return proposal;
     return { ...proposal, result };
   });
+}
+
+function markProposalSecret(id: string): void {
+  updateProposal(id, (proposal) => (proposal.action === "operation" ? { ...proposal, secret: true } : proposal));
+}
+
+/** Uma operação que devolve um segredo está rodando: apagar a conversa agora
+ * perderia o valor. */
+export function isSecretComing(history: readonly ThreadMessage[]): boolean {
+  return history
+    .flatMap((message) => message.proposals ?? [])
+    .some((proposal) => proposal.action === "operation" && proposal.secret && proposal.status === "running");
+}
+
+/** Projetos que mudaram de endereço, na ordem: uma pergunta que ainda espera a
+ * conferência da sessão aplica os que vieram depois dela. */
+const projectMoves: ProjectMove[] = [];
+const moveListeners = new Set<(move: ProjectMove) => void>();
+
+/** Avisa quem guarda perguntas fora da conversa, como os rascunhos do painel. */
+export function onProjectMoved(listener: (move: ProjectMove) => void): () => void {
+  moveListeners.add(listener);
+  return () => void moveListeners.delete(listener);
+}
+
+function moveQuestion(message: ThreadMessage, move: ProjectMove): ThreadMessage {
+  return {
+    ...message,
+    ...(message.scope && { scope: afterMove(message.scope, move) }),
+    ...(message.mentions && { mentions: message.mentions.map((mention) => afterMove(mention, move)) }),
+  };
+}
+
+/** Um projeto foi unido, renomeado ou movido: as perguntas dele, também nas
+ * versões fora da vista, passam a valer para o que ficou. A resposta guarda o
+ * endereço de quando foi escrita, que é o dos links dela. */
+function moveProject(move: ProjectMove): void {
+  projectMoves.push(move);
+  const moved = (history: ThreadMessage[]): ThreadMessage[] =>
+    history.map((message) => {
+      if (message.role !== "user") return message;
+      const question = moveQuestion(message, move);
+      return question.versions ? { ...question, versions: question.versions.map(moved) } : question;
+    });
+  writeMessages(moved(latestMessages));
+  for (const listener of [...moveListeners]) listener(move);
 }
 
 /** Texto da resposta em curso. O primeiro que não é só espaço dispensa a
@@ -679,12 +732,14 @@ export async function confirmSession(): Promise<boolean> {
 }
 
 async function checkIdentityAndSend(
-  question: ThreadMessage,
+  asked: ThreadMessage,
   gen: number,
   /** Refazer e editar: a pergunta já está na conversa. */
   placed = false,
 ): Promise<void> {
+  const movesBefore = projectMoves.length;
   const session = await checkSession(() => gen === generation);
+  const question = projectMoves.slice(movesBefore).reduce(moveQuestion, asked);
   // A pergunta não chegou a entrar na conversa: ninguém mais mostra as imagens.
   if (!placed && (gen !== generation || session.state !== "confirmed")) releaseImages(question.images ?? []);
   if (gen !== generation) return;
@@ -778,7 +833,10 @@ export interface AssistantThread {
   clear: () => void;
   setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
   setProposalResult: (id: string, result: OperationResult | null) => void;
+  markProposalSecret: (id: string) => void;
   dismissProposal: (id: string) => void;
+  /** Um projeto mudou de endereço: as perguntas guardadas o acompanham. */
+  moveProject: (move: ProjectMove) => void;
 }
 
 /** Acesso aos sinais da conversa (mesmas instâncias do módulo em toda tela). */
@@ -796,6 +854,8 @@ export function useAssistantThread(): AssistantThread {
     clear: clearAssistant,
     setProposalStatus,
     setProposalResult,
+    markProposalSecret,
     dismissProposal,
+    moveProject,
   };
 }

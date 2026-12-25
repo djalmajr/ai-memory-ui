@@ -12,11 +12,9 @@ import {
 import { API_ROOT, BASE_PATH } from "~/lib/base-path";
 
 const METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
-const UNDO = ["checkpoint", "inverse", "none"] as const;
 const PLACES = ["body", "path", "query"] as const;
 
 export type OperationMethod = (typeof METHODS)[number];
-export type OperationUndo = (typeof UNDO)[number];
 
 interface OperationArgument {
   maxChars: number | null;
@@ -45,7 +43,10 @@ export interface CatalogOperation {
   secret: boolean;
   /** O campo do alvo que a pessoa digita; `null` quando basta o botão. */
   typedField: string | null;
-  undo: OperationUndo;
+  /** Só informa: um valor que a tela não conhece não esconde a operação. */
+  undo: string;
+  /** O servidor pede uma confirmação que esta tela não conhece: não executa. */
+  unsupported: boolean;
 }
 
 export interface OperationRequest {
@@ -110,7 +111,7 @@ function parseOperation(value: unknown): CatalogOperation | null {
   const { confirmation, group, id, method, path, permission, preview, secret, typed_field: typed, undo } = value;
   if (typeof id !== "string" || !NAME.test(id)) return null;
   if (typeof group !== "string" || typeof permission !== "string" || typeof secret !== "boolean") return null;
-  if (typeof path !== "string" || !oneOf(METHODS, method) || !oneOf(UNDO, undo)) return null;
+  if (typeof path !== "string" || !oneOf(METHODS, method) || typeof undo !== "string") return null;
 
   const known = all(value.arguments, parseArgument);
   const request = known && all(value.request, (field) => parseField(field, known));
@@ -119,14 +120,18 @@ function parseOperation(value: unknown): CatalogOperation | null {
   const inPath = request.filter(({ place }) => place === "path").map(({ name }) => name);
   if (placeholders(path)?.sort().join() !== inPath.sort().join()) return null;
 
-  if (confirmation === "typed" ? typeof typed !== "string" || typed === "" : confirmation !== "button" || typed !== null) {
-    return null;
-  }
+  if (typeof confirmation !== "string") return null;
+  if (confirmation === "typed" && (typeof typed !== "string" || typed === "")) return null;
+  if (confirmation === "button" && typed !== null) return null;
   if (preview !== null) {
     if (!isRecord(preview) || Object.keys(preview).length === 0) return null;
-    const inBody = ([name, changed]: [string, unknown]) =>
-      isOperationValue(changed) && request.some((field) => field.name === name && field.place === "body");
-    if (!Object.entries(preview).every(inBody)) return null;
+    // Uma prévia que não troca um valor fixo do corpo seria a própria execução.
+    const differs = ([name, changed]: [string, unknown]) =>
+      isOperationValue(changed) &&
+      request.some(
+        (field) => field.name === name && field.place === "body" && field.argument === null && field.value !== changed,
+      );
+    if (!Object.entries(preview).every(differs)) return null;
   }
   return {
     group,
@@ -137,8 +142,9 @@ function parseOperation(value: unknown): CatalogOperation | null {
     preview: preview as CatalogOperation["preview"],
     request,
     secret,
-    typedField: typed as string | null,
+    typedField: confirmation === "typed" ? (typed as string) : null,
     undo,
+    unsupported: confirmation !== "typed" && confirmation !== "button",
   };
 }
 
@@ -185,11 +191,17 @@ function pathSegment(value: OperationValue): string | null {
   return encodeURIComponent(value);
 }
 
+/** Argumentos que dizem onde a operação age: o cartão tem de mostrar todos. */
+const PLACE_TYPES = ["workspace", "project_name", "project"];
+
 /** O que o cartão mostra (`target`) é o que o pedido leva (`body`). O argumento
- * `project` vai por id, e o alvo guarda o nome com o nome do argumento. */
+ * `project` vai por id, e o alvo guarda também o nome, com o nome do argumento. */
 function sameAsShown({ argument, name }: RequestField, value: OperationValue, target: AssistantOperationProposal["target"]): boolean {
-  const shown = [name, ...(argument && argument.type !== "project" ? [argument.name] : [])];
-  return shown.every((key) => !Object.hasOwn(target, key) || target[key] === value);
+  const byId = argument?.type === "project";
+  const shown = [name, ...(argument && !byId ? [argument.name] : [])].filter((key) => Object.hasOwn(target, key));
+  if (byId && (typeof target[argument.name] !== "string" || target[argument.name] === "")) return false;
+  if (argument && PLACE_TYPES.includes(argument.type) && shown.length === 0) return false;
+  return shown.every((key) => target[key] === value);
 }
 
 /** O pedido de uma proposta, ou `null` se ela não confere com o catálogo. */
@@ -198,7 +210,7 @@ export function buildRequest(
   { body, target }: Pick<AssistantOperationProposal, "body" | "target">,
   preview = false,
 ): OperationRequest | null {
-  if (preview && !operation.preview) return null;
+  if (operation.unsupported || (preview && !operation.preview)) return null;
   const { request } = operation;
   if (Object.keys(body).length !== request.length) return null;
   if (operation.typedField !== null && !typedValue(operation, target)) return null;

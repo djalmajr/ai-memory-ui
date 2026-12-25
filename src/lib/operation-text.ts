@@ -3,7 +3,6 @@
 
 import { ApiError } from "~/lib/api";
 import type { AssistantOperationProposal } from "~/lib/assistant-api";
-import type { OperationUndo } from "~/lib/assistant-operations";
 import type { ProposalFailure } from "~/lib/assistant-thread";
 import { engineErrorText } from "~/lib/engine-errors";
 import { t, useLocale } from "~/lib/i18n";
@@ -114,10 +113,13 @@ export function operationTarget({ operation, target }: Shown): string {
   return values.join(" · ");
 }
 
-export function undoText(undo: OperationUndo): string {
+/** `null` quando não há o que dizer: a operação não muda conteúdo de ninguém. */
+export function undoText(undo: string | undefined): string | null {
+  if (undo === undefined || undo === "not_needed") return null;
   if (undo === "checkpoint") return t(() => m.assistant_operation_undo_checkpoint());
   if (undo === "inverse") return t(() => m.assistant_operation_undo_inverse());
-  return t(() => m.assistant_operation_undo_none());
+  if (undo === "none") return t(() => m.assistant_operation_undo_none());
+  return t(() => m.assistant_operation_undo_unknown());
 }
 
 /** As recusas 409 das rotas de projeto, na ordem em que são testadas. */
@@ -129,10 +131,30 @@ const CONFLICTS: ReadonlyArray<[RegExp, () => string]> = [
   [/case or Unicode|duplicate|page path/i, () => m.assistant_operation_error_page_repeated()],
 ];
 
+export interface FailedAttempt {
+  /** Uma tentativa anterior ficou sem resposta certa. */
+  maybeDone: boolean;
+  operation: string;
+  /** Era a execução, e não a prévia. */
+  ran: boolean;
+}
+
+/** O alvo não está mais onde estava, ou o nome novo já existe: é também o que se
+ * vê quando a tentativa anterior deu certo. */
+function looksDone(status: number, said: string): boolean {
+  if (status === 404) return /project/i.test(said);
+  return status === 422 ? /already taken/i.test(said) : status === 409 && /already holds a project/i.test(said);
+}
+
 /** Por que não deu certo, em linguagem de gente. */
-export function operationFailureText(failure: ProposalFailure): string {
+export function operationFailureText(failure: ProposalFailure, { maybeDone, operation, ran }: FailedAttempt): string {
   const { code, status } = failure;
   const said = failure.message ?? code ?? "";
+  if (maybeDone && looksDone(status, said)) return t(() => m.assistant_operation_error_maybe_done());
+  if (status === 409 && operation === "reject_pending") return t(() => m.assistant_operation_error_already_decided());
+  // O pedido pode ter chegado, e a operação, terminado. Um 503 não a começou.
+  if (ran && code === "network") return t(() => m.assistant_operation_error_network_unconfirmed());
+  if (ran && [500, 502, 504].includes(status)) return t(() => m.assistant_operation_error_unconfirmed());
   if (code === "network") return t(() => m.assistant_operation_network_error());
   if (code === "unreadable") return t(() => m.assistant_operation_error_unreadable());
   if (status === 0) return said || t(() => m.assistant_operation_server_error());

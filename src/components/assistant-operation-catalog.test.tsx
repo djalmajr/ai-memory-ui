@@ -28,6 +28,7 @@ import {
   renameProposal,
 } from "~/lib/assistant-operations.testkit";
 import { useAssistantThread } from "~/lib/assistant-thread";
+import { applyServerIdentity } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
 import { queryClient } from "~/lib/query-client";
 
@@ -52,6 +53,12 @@ function gate(): { release: () => void; wait: Promise<void> } {
 
 const admin = () => net.calls.filter(({ url }) => /\/admin\/(?!projects|status|pending|checkpoints|activity|sessions)|\/management\/v1\/(?!projects|sessions)/.test(url));
 const sent = () => admin().map(({ body, url }) => [url, body === "" ? null : JSON.parse(body)]);
+const plain = (scope: Element = card()) => scope.textContent!.replace(/[\u2068\u2069]/g, "").replaceAll("\u00a0", " ");
+const counts = () =>
+  [...card().querySelectorAll("[data-operation-result] dt")].map((label) => [
+    label.textContent,
+    label.nextElementSibling!.textContent,
+  ]);
 const field = () => card().querySelector("input");
 const alert = () => card().querySelector('[role="alert"]')?.textContent ?? null;
 const live = () => card().querySelector('[role="status"]')!.textContent;
@@ -118,16 +125,15 @@ describe("merging two projects, from the proposal to the lists", () => {
 
     await press("Preview");
     expect(sent()).toEqual([["/admin/merge-project", { ...mergeProposal.body, confirm: false }]]);
-    const counts = [...card().querySelectorAll("strong")].map((value) => [
-      value.previousElementSibling!.textContent,
-      value.textContent,
-    ]);
-    expect(counts).toEqual([
-      ["Page versions", "12"],
+    expect(counts()).toEqual([
       ["Sessions", "7"],
       ["Handoffs", "3"],
-      ["Pages in both", "1"],
+      ["Pages in both projects", "1"],
+      ["Page versions", "12"],
     ]);
+    expect(plain()).toContain(
+      "When a page exists in both projects, the text of the page in “beta” goes at the end of the page in “alpha”.",
+    );
     expect(live()).toBe("Preview ready");
     expect(document.activeElement).toBe(card());
     expect(button("Execute", card())!.disabled, "the preview alone is not enough").toBe(true);
@@ -154,6 +160,9 @@ describe("merging two projects, from the proposal to the lists", () => {
     expect(status()).toBe("done");
     expect(live()).toBe("done");
     expect(card().textContent!.replace(/[\u2068\u2069]/g, "")).toContain("“beta” is now part of “alpha”.");
+    expect(counts(), "the table of the preview is not repeated").toEqual([]);
+    expect(plain()).toContain("Sessions: 7 · Handoffs: 3 · Pages in both projects: 1 · Page versions: 12");
+    expect(card().querySelector("a")!.getAttribute("href")).toContain(ALPHA);
     expect(document.activeElement).toBe(card());
 
     expect(router.state.location.pathname).toBe(ALPHA);
@@ -162,6 +171,28 @@ describe("merging two projects, from the proposal to the lists", () => {
     }
     const late = net.calls.filter(({ url }) => url.includes("/projects/beta/"));
     expect(late, "the project that is gone is not asked for again").toEqual([]);
+  });
+
+  it("no page in both projects: neither the count nor its explanation", async () => {
+    const none = { ...mergeReport, page_conflicts: 0 };
+    merging({ preview: () => json(none), run: () => json({ ...none, dry_run: false }) });
+    await mount(mergeProposal);
+    await press("Preview");
+    expect(counts().map(([label]) => label)).toEqual(["Sessions", "Handoffs", "Page versions"]);
+    expect(plain()).not.toContain("both projects");
+    type("beta");
+    await press("Execute");
+    expect(plain()).toContain("Sessions: 7 · Handoffs: 3 · Page versions: 12");
+    expect(plain()).not.toContain("both projects");
+  });
+
+  it("the field to type tells that the preview comes first, until it comes", async () => {
+    merging();
+    await mount(mergeProposal);
+    const hint = document.getElementById(field()!.getAttribute("aria-describedby")!);
+    expect(hint!.textContent).toBe("See the preview before running it.");
+    await press("Preview");
+    expect(field()!.hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("the model is told the outcome and nothing of the answer", async () => {
@@ -600,10 +631,280 @@ describe("clicks, people and cards that change in the middle", () => {
       return undefined;
     };
     await press("Execute");
-    expect(alert()).toBe("Could not reach the server.");
+    expect(alert()).toBe(
+      "Could not reach the server. The operation may have been done: check before trying again.",
+    );
     net.route = undefined;
     await press("Try again");
     expect(status()).toBe("done");
+  });
+});
+
+describe("an answer that arrives without the card", () => {
+  const LISTS = ["shell", "projects"];
+  const clear = () => button("Clear conversation")!;
+  const stale = () => queryClient.getQueryState(LISTS)?.isInvalidated;
+
+  async function runHeld(proposal: object, url: string, answer: () => Response, path = BETA) {
+    const held = gate();
+    net.route = (at, init) => {
+      if (!at.endsWith(url)) return undefined;
+      const asked = JSON.parse(String(init?.body)) as { confirm?: boolean };
+      return asked.confirm === false ? json(mergeReport) : held.wait.then(answer);
+    };
+    await mount(proposal, path);
+    if (button("Preview", card())) {
+      await press("Preview");
+      type("beta");
+    }
+    await press("Execute");
+    expect(status()).toBe("running");
+    queryClient.setQueryData(LISTS, []);
+    return held;
+  }
+  const cleared = () => expect(document.querySelector("[data-proposal-id]")).toBeNull();
+
+  it.each([
+    ["merge_project", mergeProposal, "/admin/merge-project", { ...mergeReport, dry_run: false }, ALPHA],
+    ["rename_project", renameProposal, "/admin/rename-project", { from: "beta", to: "gamma" }, "/s/default/gamma"],
+    ["move_project", moveProposal, "/admin/move-project", { from: "default/beta", to: "archive/beta" }, "/s/archive/beta"],
+  ])("%s: with the conversation cleared, the lists refresh and the person goes to the project that stayed", async (_id, proposal, url, answer, path) => {
+    const held = await runHeld(proposal, url, () => json(answer));
+    clear().click();
+    await settle();
+    cleared();
+    expect(document.querySelector('[role="dialog"]'), "nothing to lose: no question asked").toBeNull();
+    expect(stale()).toBe(false);
+    held.release();
+    await settle(40);
+    expect(router.state.location.pathname).toBe(path);
+    expect(stale()).toBe(true);
+    expect(useAssistantThread().messages(), "the cleared conversation stays empty").toEqual([]);
+  });
+
+  it("a refusal after the conversation was cleared changes nothing", async () => {
+    const held = await runHeld(renameProposal, "/admin/rename-project", () => json({ error: "no" }, 409));
+    clear().click();
+    await settle();
+    held.release();
+    await settle(40);
+    expect(router.state.location.pathname).toBe(BETA);
+    expect(stale()).toBe(false);
+  });
+
+  it("a person who also left the project is not taken anywhere", async () => {
+    const held = await runHeld(renameProposal, "/admin/rename-project", () => json({ from: "beta", to: "gamma" }));
+    clear().click();
+    await go("/workspaces");
+    queryClient.setQueryData(LISTS, []);
+    held.release();
+    await settle(40);
+    expect(router.state.location.pathname).toBe("/workspaces");
+    expect(stale()).toBe(true);
+  });
+
+  it("another person in the session is not taken anywhere, and their lists are not touched", async () => {
+    const held = await runHeld(renameProposal, "/admin/rename-project", () => json({ from: "beta", to: "gamma" }));
+    net.me = bob;
+    applyServerIdentity(bob);
+    await settle();
+    cleared();
+    queryClient.setQueryData(LISTS, []);
+    held.release();
+    await settle(40);
+    expect(router.state.location.pathname).toBe(BETA);
+    expect(stale()).toBe(false);
+  });
+});
+
+describe("the conversation follows a project that changed its address", () => {
+  const renaming = () => {
+    net.route = (url) => (url.endsWith("/admin/rename-project") ? json({ from: "beta", to: "gamma" }) : undefined);
+  };
+  const GAMMA = { project: "gamma", workspace: "default" };
+  async function finish(text = "Fine."): Promise<void> {
+    net.turns.at(-1)!.push("answer", { citations: [], text });
+    net.turns.at(-1)!.push("done");
+    await settle();
+  }
+
+  it("an edited question goes to the new name, also from a version out of sight", async () => {
+    renaming();
+    await start(BETA);
+    await open();
+    await ask("first");
+    expect(net.turns.at(-1)!.body.scope).toEqual({ project: "beta", workspace: "default" });
+    await finish();
+    const thread = useAssistantThread();
+    const first = () => thread.messages()[0]!.id!;
+    expect(thread.edit(first(), "second")).toBe(true);
+    await settle();
+    await finish();
+    await propose(renameProposal);
+    await press("Execute");
+    expect(status()).toBe("done");
+
+    expect(thread.messages()[1]!.scope, "an old answer keeps the address its links had").toEqual({
+      project: "beta",
+      workspace: "default",
+    });
+    expect(thread.edit(first(), "third")).toBe(true);
+    await settle();
+    expect(net.turns.at(-1)!.body.scope).toEqual(GAMMA);
+    await finish();
+    expect(thread.selectVersion(first(), 0)).toBe(true);
+    await settle();
+    expect(thread.messages()[0]!.text).toBe("first");
+    expect(thread.redo()).toBe(true);
+    await settle();
+    expect(net.turns.at(-1)!.body.scope).toEqual(GAMMA);
+  });
+
+  it("the mentions follow too, in the conversation and in a question being edited", async () => {
+    renaming();
+    net.status = { available: true, mentions: true, reason: "ok" };
+    await start(ALPHA);
+    await open();
+    const thread = useAssistantThread();
+    const at = { label: "beta", project: "beta", start: 0, workspace: "default" };
+    const page = { label: "Old", path: "notes/old.md", project: "beta", start: 6, workspace: "default" };
+    const other = { label: "alpha", project: "alpha", start: 11, workspace: "default" };
+    thread.send("@beta @Old @alpha", { project: "alpha", workspace: "default" }, [at, page, other]);
+    await settle();
+    await finish();
+    await propose(renameProposal);
+    panel()!.querySelector<HTMLButtonElement>('[data-action="edit"]')!.click();
+    await settle();
+    const editor = panel()!.querySelector<HTMLElement>('[data-testid="assistant-edit"]')!;
+    await press("Execute");
+    expect(status()).toBe("done");
+    const moved = [GAMMA, { ...GAMMA, path: "notes/old.md" }, { project: "alpha", workspace: "default" }];
+    expect(thread.messages()[0]!.mentions).toMatchObject(moved);
+    expect(thread.messages()[0]!.text, "what the person wrote stays").toBe("@beta @Old @alpha");
+    button("Send", editor)!.click();
+    await settle();
+    const { messages, scope } = net.turns.at(-1)!.body;
+    expect((messages[0] as { mentions: unknown }).mentions).toEqual(moved);
+    expect(scope).toEqual({ project: "alpha", workspace: "default" });
+  });
+
+  it("a question still waiting for the session check leaves with the new name", async () => {
+    await start(BETA);
+    await open();
+    const held = gate();
+    net.authGate = held.wait;
+    const thread = useAssistantThread();
+    thread.send("now", { project: "beta", workspace: "default" });
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    thread.moveProject({ gone: { project: "beta", workspace: "default" }, kept: GAMMA });
+    held.release();
+    await settle();
+    expect(net.turns.at(-1)!.body.scope).toEqual(GAMMA);
+    expect(thread.messages()[0]!.scope).toEqual(GAMMA);
+  });
+
+  it("asking again for a page in conflict goes to the new name", async () => {
+    await mount(
+      { action: "write_page", body: { content: "# New", create_only: true, path: "notes/new.md", project: "beta", workspace: "default" }, id: "write", path: "notes/new.md", project: "beta", summary: "create it", workspace: "default" },
+      BETA,
+    );
+    net.writeStatus = 409;
+    const confirm = [...card().querySelectorAll("button")].at(-1)!;
+    confirm.click();
+    await settle(30);
+    useAssistantThread().moveProject({ gone: { project: "beta", workspace: "default" }, kept: GAMMA });
+    await settle();
+    button("Ask the assistant again", card())!.click();
+    await settle();
+    expect(net.turns).toHaveLength(2);
+    expect(net.turns.at(-1)!.body.scope).toEqual(GAMMA);
+  });
+});
+
+describe("what the card says when it does not know", () => {
+  it.each([
+    ["not_needed", null],
+    ["none", "Cannot be undone"],
+    ["maybe", "May not be possible to undo"],
+  ])("undo %j", async (undo, text) => {
+    net.operations = [entry("commit", { undo })];
+    await mount(commit);
+    expect(card().querySelector("[data-operation-undo]")?.textContent ?? null).toBe(text);
+    expect(button("Execute", card())!.disabled).toBe(false);
+  });
+
+  it("a confirmation it does not know blocks the run and says why", async () => {
+    net.operations = [entry("commit", { confirmation: "fingerprint" })];
+    await mount(commit);
+    expect(plain()).toContain("This screen cannot run this operation yet.");
+    expect(plain()).not.toContain("does not offer this operation");
+    expect(button("Execute", card())).toBeUndefined();
+    expect(button("Discard", card())).toBeDefined();
+  });
+
+  it("a card that does not show the project the body names cannot run", async () => {
+    await mount({
+      ...commit,
+      body: { dry_run: false, no_llm: false, project: "y", workspace: "x" },
+      operation: "lint",
+      target: {},
+    });
+    expect(plain()).toContain("does not match what the server accepts");
+    expect(button("Execute", card())).toBeUndefined();
+    expect(sent()).toEqual([]);
+  });
+});
+
+describe("an attempt whose end is not known", () => {
+  it("rejecting what was already decided says so, with nothing to try again", async () => {
+    net.route = (url) => (url.includes("/reject") ? json({ error: "proposal is not pending" }, 409) : undefined);
+    const scope = { project: "beta", workspace: "default" };
+    await mount({ ...commit, body: { ...scope, id: "w1", reason: "no" }, operation: "reject_pending", target: { ...scope, path: "a.md" } });
+    await press("Execute");
+    expect(status()).toBe("failed");
+    expect(alert()).toBe("This proposal was already decided.");
+    expect(button("Try again", card())).toBeUndefined();
+    expect(button("Execute", card())).toBeUndefined();
+    expect(button("Discard", card())).toBeDefined();
+  });
+
+  it("a move that timed out may have been done, and the next refusal does not say the project is gone", async () => {
+    let answer = json({}, 504);
+    net.route = (url) => (url.endsWith("/admin/move-project") ? answer : undefined);
+    await mount(moveProposal);
+    await press("Execute");
+    expect(alert()).toBe(
+      "The server did not confirm the result. The operation may have been done: check before trying again.",
+    );
+    answer = json({ error: "project not found in workspace" }, 404);
+    await press("Try again");
+    expect(alert()).toBe("The previous attempt may have worked. Check the project before asking again.");
+  });
+
+  it("a merge that timed out says the same in the next preview", async () => {
+    let gone = false;
+    merging({
+      preview: () => (gone ? json({ error: "project not found in workspace" }, 404) : json(mergeReport)),
+      run: () => json({}, 504),
+    });
+    await mount(mergeProposal);
+    await press("Preview");
+    type("beta");
+    await press("Execute");
+    gone = true;
+    await press("Preview");
+    expect([...card().querySelectorAll('[role="alert"]')].at(-1)!.textContent).toBe(
+      "The previous attempt may have worked. Check the project before asking again.",
+    );
+  });
+
+  it("a first refusal with a definite reason keeps its own text", async () => {
+    net.route = (url) =>
+      url.endsWith("/admin/move-project") ? json({ error: "project not found in workspace" }, 404) : undefined;
+    await mount(moveProposal);
+    await press("Execute");
+    expect(alert()).toContain("The project of this proposal no longer exists");
   });
 });
 
@@ -637,6 +938,51 @@ describe("an answer with a secret", () => {
     );
     expect(stored.join("\n")).not.toContain(SECRET);
     expect(JSON.stringify(said.map(({ mock }) => mock.calls.map(String)))).not.toContain(SECRET);
+  });
+
+  it("clearing the conversation while it runs asks first, and the question leaves when the value arrives", async () => {
+    const held = gate();
+    net.operations = [rotate];
+    net.route = (url) => (url.endsWith("/admin/rotate") ? held.wait.then(() => json({ token: SECRET })) : undefined);
+    await mount(proposal);
+    await press("Execute");
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    const clear = () => button("Clear conversation")!.click();
+    clear();
+    await settle();
+    expect(dialog()!.textContent).toContain("the value is lost");
+    expect(status()).toBe("running");
+    button("Cancel", dialog()!)!.click();
+    await settle();
+    expect(dialog()).toBeNull();
+    expect(status()).toBe("running");
+    clear();
+    await settle();
+    held.release();
+    await settle(30);
+    expect(dialog()).toBeNull();
+    expect(card().querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
+    clear();
+    await settle();
+    expect(dialog(), "nothing is running any more").toBeNull();
+    expect(useAssistantThread().messages()).toEqual([]);
+  });
+
+  it("clearing it anyway loses only the value", async () => {
+    const held = gate();
+    net.operations = [rotate];
+    net.route = (url) => (url.endsWith("/admin/rotate") ? held.wait.then(() => json({ token: SECRET })) : undefined);
+    await mount(proposal);
+    await press("Execute");
+    button("Clear conversation")!.click();
+    await settle();
+    button("Clear conversation", document.querySelector('[role="dialog"]')!)!.click();
+    await settle();
+    expect(useAssistantThread().messages()).toEqual([]);
+    held.release();
+    await settle(30);
+    expect(useAssistantThread().messages()).toEqual([]);
+    expect(document.body.textContent).not.toContain(SECRET);
   });
 
   it.each([

@@ -84,6 +84,10 @@ longa (200 rodadas, sob demanda).
     aqui o lint prova prévia, execução e descarte no engine. O cartão depende de
     `GET /api/v1/assistant/operations`: num engine sem essa rota, ele explica e
     não executa nada;
+  - resposta de uma operação que chega depois de limpar a conversa, sair do projeto
+    ou trocar de pessoa, e as perguntas que seguem o projeto unido, renomeado ou
+    movido: unit (`assistant-operation-catalog.test.tsx` e
+    `follow-project.test.ts`);
   - escrita perdida entre a proposta e a confirmação (403 no cartão), queda de
     rede no meio da escrita e resultado incerto: unit
     (`assistant-proposal.test.tsx`);

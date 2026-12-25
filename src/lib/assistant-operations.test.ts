@@ -41,6 +41,22 @@ describe("the catalog the server sends", () => {
     ]);
   });
 
+  it("keeps an operation whose way back it does not know", () => {
+    expect(one(entry("commit", { undo: "maybe" })).undo).toBe("maybe");
+  });
+
+  it.each([
+    ["fingerprint", null],
+    ["fingerprint", "from"],
+  ])("keeps an operation with the confirmation %j (%j), but has no request for it", (confirmation, typed_field) => {
+    const { body, target } = mergeProposal;
+    const operation = one(entry("merge_project", { confirmation, typed_field }));
+    expect(operation.unsupported).toBe(true);
+    expect(buildRequest(operation, { body, target })).toBeNull();
+    expect(buildRequest(operation, { body, target }, true)).toBeNull();
+    expect(one(entry("merge_project")).unsupported).toBe(false);
+  });
+
   it("keeps a field it does not know from taking the entry away", () => {
     expect(ids(entry("commit", { icon: "disk" }))).toEqual(["commit"]);
   });
@@ -63,7 +79,11 @@ describe("the catalog the server sends", () => {
     ["a path with a field nobody fills", entry("commit", { path: "/admin/commit/{id}" })],
     ["a preview of a field that is not sent", entry("reorg", { preview: { confirm: false } })],
     ["an empty preview", entry("reorg", { preview: {} })],
-    ["an unknown way back", entry("commit", { undo: "maybe" })],
+    ["no word on the way back", entry("commit", { undo: undefined })],
+    ["no word on the confirmation", entry("commit", { confirmation: undefined })],
+    ["a preview that is the run itself", entry("merge_project", { preview: { confirm: true } })],
+    ["a preview that changes one field and repeats another", entry("compact", { id: "pack", preview: { background: true, confirm: false } })],
+    ["a preview of a field the person's request fills", entry("embed", { preview: { reembed: true } })],
     ["typed without a field", entry("merge_project", { typed_field: null })],
     ["a field to type and a button", entry("commit", { typed_field: "message" })],
     ["no word on the secret", entry("commit", { secret: undefined })],
@@ -168,6 +188,26 @@ describe("the request of the project operations", () => {
   ])("a merge with %s has no request", (_name, changed, shown) => {
     expect(request("merge_project", changed, shown)).toBeNull();
     expect(request("merge_project", changed, shown, true)).toBeNull();
+  });
+
+  it.each<[string, string, { body: Values; target: Values }]>([
+    ["merge_project", "from_project_id", mergeProposal],
+    ["merge_project", "into_project_id", mergeProposal],
+    ["merge_project", "into", mergeProposal],
+    ["merge_project", "workspace", mergeProposal],
+    ["rename_project", "project_id", renameProposal],
+    ["rename_project", "project", renameProposal],
+    ["rename_project", "workspace", renameProposal],
+    ["move_project", "project_id", moveProposal],
+    ["move_project", "project", moveProposal],
+    ["move_project", "workspace", moveProposal],
+    ["lint", "project", { body: { ...scope, dry_run: false, no_llm: false }, target: scope }],
+    ["lint", "workspace", { body: { ...scope, dry_run: false, no_llm: false }, target: scope }],
+    ["forget_sweep", "project", { body: { ...scope, dry_run: false }, target: scope }],
+    ["reject_pending", "project", { body: { ...scope, id: "w1", reason: "no" }, target: scope }],
+  ])("%s: a card that does not show %s has no request", (id, key, { body: sent, target: shown }) => {
+    expect(request(id, sent, shown), "the whole target").not.toBeNull();
+    expect(request(id, sent, without(shown, key))).toBeNull();
   });
 
   it("a move whose card shows another workspace has no request", () => {

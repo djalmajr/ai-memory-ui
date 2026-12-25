@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { Link, useRouter } from "@tanstack/solid-router";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 
 import { AlertTriangle, Check, Settings2, X } from "~/components/icons";
 import { Button } from "~/components/ui/button";
@@ -22,7 +22,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "~/components/ui/trace";
-import { StatCell, StatStrip } from "~/components/stat-strip";
+import { CompactStat, CompactStats, StatCell, StatStrip } from "~/components/stat-strip";
 import { CopyButton } from "~/components/copy-button";
 import { Input } from "~/components/ui/input";
 import { ApiError } from "~/lib/api";
@@ -46,6 +46,7 @@ import {
   knownResult,
   runOperation,
   type KnownResult,
+  type MergeProjectReport,
   type OperationResult,
 } from "~/lib/operation-actions";
 import {
@@ -98,6 +99,8 @@ export interface AssistantOperationProps {
 /** Recusas passageiras: a mesma operação pode dar certo depois. Um compact cujo
  * proxy desistiu de esperar ainda está rodando, então não se repete. */
 function canPassLater(status: number, operation: string): boolean {
+  // Uma proposta já decidida não volta a esperar decisão.
+  if (status === 409 && operation === "reject_pending") return false;
   if (status === 0 || status === 409 || status === 500) return true;
   return [429, 502, 503, 504].includes(status) && ![PREVIEW_FIRST, "compact"].includes(operation);
 }
@@ -119,6 +122,11 @@ function failureFrom(error: unknown, operation: string): ProposalFailure {
     message: error instanceof Error ? error.message : String(error),
     retryable: error instanceof TypeError,
   };
+}
+
+/** A espera pelo compact parou porque o cartão saiu da tela. */
+function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
 function reorgSummary(value: unknown): { dryRun: boolean | null; moved: number | null } {
@@ -286,8 +294,27 @@ function projectMove(result: KnownResult | null, target: OperationThreadProposal
   }
 }
 
-/** A frase do que aconteceu com o projeto e o caminho até o que ficou. */
-function ProjectResult(props: { move: ProjectMove; operation: string }) {
+/** Os números de uma união, do que a pessoa conhece para o que é do servidor. */
+function mergeCounts(report: MergeProjectReport): Array<{ label: string; value: number }> {
+  return [
+    { label: t(() => m.overview_sessions()), value: report.sessions },
+    { label: t(() => m.nav_handoffs()), value: report.handoffs },
+    ...(report.page_conflicts > 0
+      ? [{ label: t(() => m.assistant_operation_count_both()), value: report.page_conflicts }]
+      : []),
+    { label: t(() => m.assistant_operation_count_pages()), value: report.page_versions },
+  ];
+}
+
+/** A frase do que aconteceu com o projeto, o caminho até o que ficou e, numa
+ * união, os números em uma linha. */
+function ProjectResult(props: { move: ProjectMove; operation: string; result: OperationResult }) {
+  const counts = () => {
+    const known = knownResult(props.result);
+    return known?.operation === "merge_project"
+      ? mergeCounts(known.value).map(({ label, value }) => `${label}: ${value}`).join("\u00a0· ")
+      : null;
+  };
   const sentence = () => {
     const { gone, kept } = props.move;
     if (props.operation === "merge_project") {
@@ -298,16 +325,21 @@ function ProjectResult(props: { move: ProjectMove; operation: string }) {
       : t(() => m.assistant_operation_result_rename({ to: quoted(kept.project) }));
   };
   return (
-    <p class="text-sm wrap-anywhere">
-      {sentence()}{" "}
-      <Link
-        class="text-foreground underline underline-offset-2 hover:no-underline"
-        params={props.move.kept}
-        to="/s/$workspace/$project"
-      >
-        {t(() => m.assistant_operation_open_project())}
-      </Link>
-    </p>
+    <>
+      <p class="text-sm wrap-anywhere">
+        {sentence()}{" "}
+        <Link
+          class="text-foreground underline underline-offset-2 hover:no-underline"
+          params={props.move.kept}
+          to="/s/$workspace/$project"
+        >
+          {t(() => m.assistant_operation_open_project())}
+        </Link>
+      </p>
+      <Show when={counts()}>
+        <p class="text-xs text-muted-foreground">{counts()}</p>
+      </Show>
+    </>
   );
 }
 
@@ -320,18 +352,11 @@ function OperationResultView(props: { result: OperationResult }) {
       </Show>
       <Show when={result().operation === "merge_project" ? (result() as MergeOperationResult) : undefined}>
         {(current) => (
-          <StatStrip>
-            <StatCell
-              label={t(() => m.assistant_operation_count_pages())}
-              value={current().value.page_versions}
-            />
-            <StatCell label={t(() => m.overview_sessions())} value={current().value.sessions} />
-            <StatCell label={t(() => m.nav_handoffs())} value={current().value.handoffs} />
-            <StatCell
-              label={t(() => m.assistant_operation_count_conflicts())}
-              value={current().value.page_conflicts}
-            />
-          </StatStrip>
+          <CompactStats>
+            <For each={mergeCounts(current().value)}>
+              {(count) => <CompactStat label={count.label} value={count.value} />}
+            </For>
+          </CompactStats>
         )}
       </Show>
       <Show
@@ -501,9 +526,12 @@ export function AssistantOperation(props: AssistantOperationProps) {
   const [previewResult, setPreviewResult] = createSignal<OperationResult | null>(null);
   const [previewFailure, setPreviewFailure] = createSignal<ProposalFailure | null>(null);
   const [typed, setTyped] = createSignal("");
+  const previewHint = createUniqueId();
   let card: HTMLDivElement | undefined;
   let activeController: AbortController | undefined;
   let disposed = false;
+  // A resposta pode chegar com o cartão já fora da tela.
+  const { id, target } = untrack(() => props.proposal);
 
   createEffect(
     () => ({
@@ -544,7 +572,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
   );
 
   /** Por que o cartão não oferece a execução; `null` quando oferece. */
-  const blocked = (): "admin" | "loading" | "mismatch" | "not_offered" | "unavailable" | null => {
+  const blocked = (): "admin" | "loading" | "mismatch" | "not_offered" | "unavailable" | "unsupported" | null => {
     const entry = operation();
     if (!entry) {
       if (catalog.isPending || catalog.isFetching) return "loading";
@@ -552,6 +580,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       return canAdminWrite(tier()) ? "not_offered" : "admin";
     }
     if (entry.permission === "admin" && !canAdminWrite(tier())) return "admin";
+    if (entry.unsupported) return "unsupported";
     return buildRequest(entry, props.proposal) ? null : "mismatch";
   };
   const offered = () => (blocked() === null ? operation() : undefined);
@@ -566,16 +595,18 @@ export function AssistantOperation(props: AssistantOperationProps) {
   };
 
   const changeStatus = (next: ProposalStatus, error: ProposalFailure | null = null) => {
-    if (next === "done") keepFocusInCard(card);
-    setStatus(next);
-    setFailure(error);
-    if (props.onStatusChange) props.onStatusChange(props.proposal.id, next, error);
-    else thread.setProposalStatus(props.proposal.id, next, error);
+    if (!disposed) {
+      if (next === "done") keepFocusInCard(card);
+      setStatus(next);
+      setFailure(error);
+    }
+    if (props.onStatusChange) props.onStatusChange(id, next, error);
+    else thread.setProposalStatus(id, next, error);
   };
   const changeResult = (next: OperationResult | null) => {
-    setResult(next);
-    if (props.onResultChange) props.onResultChange(props.proposal.id, next);
-    else thread.setProposalResult(props.proposal.id, next);
+    if (!disposed) setResult(next);
+    if (props.onResultChange) props.onResultChange(id, next);
+    else thread.setProposalResult(id, next);
   };
 
   const brief = () => operationBrief(props.proposal);
@@ -600,7 +631,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
   /** Uma recusa de permissão ou de rota diz que o catálogo desta tela envelheceu. */
   const fail = (caught: unknown, secretAnswer: boolean): ProposalFailure => {
     const found = failureFrom(caught, props.proposal.operation);
-    if (found.status === 403) void catalog.refetch();
+    if (found.status === 403 && !disposed) void catalog.refetch();
     return secretAnswer ? { ...found, message: undefined, code: found.status === 0 ? found.code : undefined } : found;
   };
 
@@ -621,46 +652,53 @@ export function AssistantOperation(props: AssistantOperationProps) {
       setPreviewResult(null);
     } else {
       changeStatus("running");
+      if (entry.secret) thread.markProposalSecret(id);
     }
     focusCard();
+    let person: string | undefined;
     try {
       // A prévia também roda no servidor, com a sessão de quem estiver nela.
-      if (!(await confirmSession())) {
+      if (!(await confirmSession()) || over()) {
         if (mode === "execute") changeStatus(before.status, before.error);
         return;
       }
-      if (over()) return;
+      person = identityKey(authMe());
       if (mode === "execute") changeResult(null);
       const outcome = await runOperation(entry.id, request, controller.signal);
-      if (over()) return;
       if (mode === "preview") {
+        if (over()) return;
         if (entry.id === "merge_project" && !isMergePreview(outcome)) throw new SyntaxError("preview");
         setPreviewResult(outcome);
         return;
       }
-      setPreviewResult(null);
+      // Daqui em diante vale mesmo sem o cartão na tela: o servidor já mudou. Só
+      // não vale para outra pessoa, que não pediu nada.
+      if (identityKey(authMe()) !== person) return;
+      if (!disposed) setPreviewResult(null);
       if (entry.secret) {
-        setSecret(asText(outcome.value));
+        if (!disposed) setSecret(asText(outcome.value));
         changeResult({ operation: entry.id, secret: true, value: null });
       } else {
         changeResult(outcome);
       }
       changeStatus("done");
-      const { target } = props.proposal;
       const moved = entry.secret ? undefined : projectMove(knownResult(outcome), target);
       // Antes de atualizar: a tela do projeto que sumiu não chega a pedi-lo de novo.
-      if (moved) followProject(router, moved);
+      if (moved) {
+        thread.moveProject(moved);
+        followProject(router, moved);
+      }
       refresh({
         moved,
         operation: entry.id,
         target: "workspace" in target ? (target as unknown as RefreshTarget) : undefined,
       });
     } catch (caught) {
-      if (over()) return;
+      if (mode === "preview" ? over() : isAbort(caught) || identityKey(authMe()) !== person) return;
       const nextFailure = fail(caught, entry.secret);
       if (mode === "preview") setPreviewFailure(nextFailure);
       else {
-        if (needsPreview()) setPreviewResult(null);
+        if (!disposed && needsPreview()) setPreviewResult(null);
         changeStatus("failed", nextFailure);
       }
     } finally {
@@ -688,6 +726,20 @@ export function AssistantOperation(props: AssistantOperationProps) {
     const current = result();
     return current ? projectMove(knownResult(current), props.proposal.target) : undefined;
   };
+  /** A união prevista, quando há páginas de mesmo caminho nos dois projetos. */
+  const joinedPages = () => {
+    const known = knownResult(previewResult() ?? { operation: "", value: null });
+    if (known?.operation !== "merge_project" || known.value.page_conflicts === 0) return undefined;
+    return projectMove(known, props.proposal.target);
+  };
+  /** A operação oferecida, quando há o que dizer sobre voltar atrás. */
+  const withUndo = () => (undoText(offered()?.undo) === null ? undefined : offered());
+  const failureText = (error: ProposalFailure, ran: boolean) =>
+    operationFailureText(error, {
+      maybeDone: props.proposal.uncertain === true,
+      operation: props.proposal.operation,
+      ran,
+    });
   /** O projeto que some mudou de nome entre a proposta e a prévia. */
   const renamed = () => {
     const current = previewResult();
@@ -713,6 +765,8 @@ export function AssistantOperation(props: AssistantOperationProps) {
         return t(() => m.assistant_operation_only_admin());
       case "mismatch":
         return t(() => m.assistant_operation_mismatch());
+      case "unsupported":
+        return t(() => m.assistant_operation_unsupported());
       case "not_offered":
         // A recusa 403 logo abaixo já diz o mesmo.
         return failure()?.status === 403 ? null : t(() => m.assistant_operation_not_offered());
@@ -765,9 +819,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
               <div class="flex flex-col gap-2 pl-6">
                 <Show fallback={<SecretResult value={secret()} />} when={!current().secret}>
                   <Show when={moved()}>
-                    {(move) => <ProjectResult move={move()} operation={props.proposal.operation} />}
+                    {(move) => <ProjectResult move={move()} operation={props.proposal.operation} result={current()} />}
                   </Show>
-                  <Show when={!moved() || props.proposal.operation === "merge_project"}>
+                  <Show when={!moved()}>
                     <OperationResultView result={current()} />
                   </Show>
                 </Show>
@@ -831,7 +885,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
             </>
           )}
         </Show>
-        <Show when={offered()}>
+        <Show when={withUndo()}>
           {(entry) => (
             <p
               class={
@@ -878,6 +932,18 @@ export function AssistantOperation(props: AssistantOperationProps) {
         <Show when={previewResult()}>
           {(current) => <OperationResultView result={current()} />}
         </Show>
+        <Show when={joinedPages()}>
+          {(move) => (
+            <p class="text-xs wrap-anywhere text-muted-foreground">
+              {t(() =>
+                m.assistant_operation_both_explains({
+                  from: quoted(move().gone.project),
+                  into: quoted(move().kept.project),
+                }),
+              )}
+            </p>
+          )}
+        </Show>
         <Show when={previewResult() && props.proposal.operation === "merge_project"}>
           <p class="text-xs text-muted-foreground">
             {t(() => m.assistant_operation_preview_changes_nothing())}
@@ -899,6 +965,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
                 {t(() => m.workspaces_confirm_name({ name: value() }))}
               </span>
               <Input
+                aria-describedby={previewReady() ? undefined : previewHint}
                 aria-label={t(() => m.workspaces_confirm_name({ name: value() }))}
                 autocomplete="off"
                 disabled={status() === "running"}
@@ -912,7 +979,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
                 }}
               />
               <Show when={!previewReady()}>
-                <span class="text-xs text-muted-foreground">
+                <span class="text-xs text-muted-foreground" id={previewHint}>
                   {t(() => m.assistant_operation_preview_first())}
                 </span>
               </Show>
@@ -922,14 +989,14 @@ export function AssistantOperation(props: AssistantOperationProps) {
         <Show when={status() === "failed" && failure()}>
           {(current) => (
             <p class="text-sm wrap-anywhere text-destructive" role="alert">
-              {operationFailureText(current())}
+              {failureText(current(), true)}
             </p>
           )}
         </Show>
         <Show when={previewFailure()}>
           {(error) => (
             <p class="text-sm wrap-anywhere text-destructive" role="alert">
-              {operationFailureText(error())}
+              {failureText(error(), false)}
             </p>
           )}
         </Show>
