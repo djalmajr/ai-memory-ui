@@ -14,6 +14,7 @@ vi.mock("~/lib/query", () => ({
 }));
 
 vi.mock("~/lib/auth", () => ({
+  beforeIdentityChange: () => () => undefined,
   onIdentityChange: () => () => undefined,
   canManageUsers: () => true,
   tier: () => "admin",

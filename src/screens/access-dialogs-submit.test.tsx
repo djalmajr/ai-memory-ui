@@ -56,6 +56,7 @@ vi.mock("~/lib/admin-api", () => ({
 }));
 
 vi.mock("~/lib/auth", () => ({
+  beforeIdentityChange: () => () => undefined,
   onIdentityChange: () => () => undefined,
   authMe: () => ({ username: "root" }),
   canManageUsers: () => true,

@@ -43,6 +43,7 @@ function gateFor(
 }
 
 vi.mock("~/lib/auth", () => ({
+  beforeIdentityChange: () => () => undefined,
   onIdentityChange: () => () => undefined,
   canManageUsers: () => state.canManage,
   tier: () => "admin",

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import {
   applyServerIdentity,
   authMe,
+  beforeIdentityChange,
   canAdminWrite,
   canManageUsers,
   clearLegacyCredential,
@@ -364,6 +365,34 @@ describe("gancho de troca de identidade (F1)", () => {
     expect(seen).toHaveLength(3);
     flush();
     expect(authMe()).toBe(userA);
+  });
+
+  it("beforeIdentityChange roda antes da troca, só quando a pessoa muda, e um erro nele não a segura", () => {
+    setAuthMe(userA);
+    flush();
+    const reported = vi.fn();
+    vi.stubGlobal("reportError", reported);
+    const failure = new Error("a tela falhou ao sair");
+    const seen: string[] = [];
+    const offBefore = beforeIdentityChange(() => {
+      seen.push(`antes: ${authMe()?.username}`);
+      throw failure;
+    });
+    const offAfter = onIdentityChange((next) => seen.push(`depois: ${next?.username}`));
+    try {
+      setAuthMe(userA);
+      expect(seen).toEqual([]);
+      setAuthMe(userB);
+      expect(seen).toEqual([`antes: ${userA.username}`, `depois: ${userB.username}`]);
+      expect(reported.mock.calls).toEqual([[failure]]);
+      flush();
+      expect(authMe()).toBe(userB);
+    } finally {
+      offBefore();
+      offAfter();
+    }
+    setAuthMe(null);
+    expect(seen).toHaveLength(2);
   });
 
   it("signOut (apaga a identidade) dispara o gancho uma vez", async () => {

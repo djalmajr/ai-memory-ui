@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("~/lib/auth", () => ({
+  beforeIdentityChange: () => () => undefined,
   onIdentityChange: () => () => undefined,
   canManageUsers: () => state.canManage,
   tier: () => "root",
