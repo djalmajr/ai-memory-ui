@@ -15,7 +15,7 @@ o trabalho no que ficou.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. Na lista de projetos do workspace, como root, **abre o projeto que vai sumir** → a wiki dele.
-2. **Pede "Una <antigo> com <atual>."** → surge o cartão "Unir projetos", com o que some, o que fica e "Sem volta".
+2. **Pede "Una <antigo> com <atual>."** → surge o cartão "Unir projetos", com o que some, o que fica e "Sem volta". Se outro workspace tem um projeto de mesmo nome, e o engine manda `target.same_name`, o cartão diz qual é e que não mexe nele, até a operação terminar.
 3. (cartão) **digita o nome antes da prévia** → "Executar" continua desabilitado.
 4. (cartão) **clica em "Prévia"** → sessões, handoffs, páginas nos dois projetos e versões de página, com os números do engine; nada mudou ainda.
 5. (cartão) **digita o nome do outro projeto** → "Executar" continua desabilitado.

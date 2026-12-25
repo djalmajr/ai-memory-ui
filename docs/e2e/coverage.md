@@ -87,6 +87,8 @@ longa (200 rodadas, sob demanda).
     O cartão depende de
     `GET /api/v1/assistant/operations`: num engine sem essa rota, ele explica e
     não executa nada;
+  - o aviso de projeto de mesmo nome em outro workspace (`target.same_name`): unit
+    (`assistant-operation-same-name.test.tsx`), até o engine da suíte mandar o campo;
   - a operação que começa ou acaba durante a conferência, sair da tela ou trocar de
     pessoa nesse momento, duas operações seguidas, página nova e cancelar a edição:
     unit (`scope-page-moved-project.test.tsx`); no engine,

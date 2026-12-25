@@ -87,6 +87,8 @@ type MergeOperationResult = ResultOf<"merge_project">;
 /** Apaga páginas: a prévia vem antes, embora o catálogo só peça o botão. */
 const PREVIEW_FIRST = "forget_sweep";
 const DESTRUCTIVE = [PREVIEW_FIRST, "compact", "reject_pending"];
+/** Quantos projetos de mesmo nome o cartão cita um a um. */
+const SAME_NAME_SHOWN = 3;
 
 export interface AssistantOperationProps {
   proposal: OperationThreadProposal;
@@ -162,6 +164,8 @@ function reorgSummary(value: unknown): { dryRun: boolean | null; moved: number |
 export function ProposalCard(props: {
   answered: JSX.Element;
   children: JSX.Element;
+  /** O aviso que o leitor de tela lê junto do cartão. */
+  describedBy?: string;
   id: string;
   operation?: string;
   ref: (element: HTMLDivElement) => void;
@@ -170,6 +174,7 @@ export function ProposalCard(props: {
   return (
     <div
       aria-busy={props.status === "running" ? "true" : "false"}
+      aria-describedby={props.describedBy}
       class="w-full min-w-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
       data-operation={props.operation}
       data-proposal-id={props.id}
@@ -536,6 +541,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
   const [previewFailure, setPreviewFailure] = createSignal<ProposalFailure | null>(null);
   const [typed, setTyped] = createSignal("");
   const previewHint = createUniqueId();
+  const sameNameNotice = createUniqueId();
   let card: HTMLDivElement | undefined;
   let activeController: AbortController | undefined;
   let disposed = false;
@@ -619,6 +625,8 @@ export function AssistantOperation(props: AssistantOperationProps) {
   };
 
   const brief = () => operationBrief(props.proposal);
+  const sameName = () => props.proposal.sameName ?? [];
+  const sameNameLeft = () => sameName().length - SAME_NAME_SHOWN;
   const expected = () => {
     const entry = offered();
     return entry ? typedValue(entry, props.proposal.target) : null;
@@ -856,6 +864,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
           </Show>
         </div>
       }
+      describedBy={sameName().length > 0 && !answered() ? sameNameNotice : undefined}
       id={props.proposal.id}
       operation={props.proposal.operation}
       ref={(element) => {
@@ -910,6 +919,31 @@ export function AssistantOperation(props: AssistantOperationProps) {
               <ItemDescription class="line-clamp-none wrap-anywhere">{current().explains}</ItemDescription>
             </>
           )}
+        </Show>
+        <Show when={sameName().length > 0}>
+          <div class="flex items-start gap-1.5 text-sm" id={sameNameNotice}>
+            <AlertTriangle class="mt-0.5 size-4 shrink-0" />
+            <div class="flex min-w-0 flex-col gap-1 wrap-anywhere">
+              <For each={sameName().slice(0, SAME_NAME_SHOWN)}>
+                {(one) => (
+                  <p>
+                    {t(() =>
+                      m.assistant_operation_same_name({ name: quoted(one.name), workspace: quoted(one.workspace) }),
+                    )}
+                  </p>
+                )}
+              </For>
+              <Show when={sameNameLeft() > 0}>
+                <p>
+                  {t(() =>
+                    sameNameLeft() === 1
+                      ? m.assistant_operation_same_name_more_one()
+                      : m.assistant_operation_same_name_more({ count: sameNameLeft() }),
+                  )}
+                </p>
+              </Show>
+            </div>
+          </div>
         </Show>
         <Show when={withUndo()}>
           {(entry) => (

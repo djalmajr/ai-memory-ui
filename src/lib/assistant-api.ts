@@ -91,6 +91,12 @@ export type ProposalAction = "write_page" | "patch_page" | "delete_page";
 
 export type OperationValue = boolean | number | string | null;
 
+/** Outro projeto com exatamente o nome do alvo ou do destino da operação. */
+export interface SameNameProject {
+  name: string;
+  workspace: string;
+}
+
 /** Uma operação do catálogo do servidor (`assistant-operations.ts`), que diz como
  * executá-la. O `preview` do evento não é usado: quem decide é o catálogo. */
 export interface AssistantOperationProposal {
@@ -101,6 +107,8 @@ export interface AssistantOperationProposal {
   target: Record<string, OperationValue>;
   body: Record<string, OperationValue>;
   preview: boolean;
+  /** Vem em `target.same_name`. Fora do alvo aqui: é aviso, não parte do pedido. */
+  sameName?: SameNameProject[];
 }
 
 /** A página keeps its original flat wire shape. */
@@ -249,16 +257,29 @@ function isFlatRecord(value: unknown): value is Record<string, OperationValue> {
   return isRecord(value) && Object.values(value).every(isOperationValue);
 }
 
+/** O que não segue o formato fica de fora: um aviso não impede o cartão. */
+function parseSameName(value: unknown): SameNameProject[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((one: unknown) => {
+    if (!isRecord(one)) return [];
+    const { name, workspace } = one;
+    return typeof name === "string" && name && typeof workspace === "string" && workspace ? [{ name, workspace }] : [];
+  });
+}
+
 /** Só a forma do evento. Se a operação existe, e se o corpo é o que ela aceita, é
  * o catálogo que diz, no cartão. */
 function parseOperationProposal(
   value: Record<string, unknown>,
 ): AssistantOperationProposal | null {
-  const { action, body, id, operation, preview, summary, target } = value;
+  const { action, body, id, operation, preview, summary } = value;
+  if (!isRecord(value.target)) return null;
+  const { same_name, ...target } = value.target;
   if (action !== "operation" || typeof id !== "string" || typeof summary !== "string") return null;
   if (typeof operation !== "string" || !/^[a-z][a-z0-9_]*$/i.test(operation)) return null;
   if (typeof preview !== "boolean" || !isFlatRecord(target) || !isFlatRecord(body)) return null;
-  return { id, action, operation, summary, target: { ...target }, body: { ...body }, preview };
+  const sameName = parseSameName(same_name);
+  return { id, action, operation, summary, target, body: { ...body }, preview, ...(sameName.length > 0 && { sameName }) };
 }
 
 function isProposal(value: Record<string, unknown>): value is Record<string, unknown> & AssistantProposal {
