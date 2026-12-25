@@ -884,9 +884,11 @@ export function AssistantOperation(props: AssistantOperationProps) {
               <div class="text-xs wrap-anywhere text-muted-foreground">
                 <bdi>{operationTarget(props.proposal)}</bdi>
               </div>
-              <ItemDescription class="line-clamp-none wrap-anywhere whitespace-pre-wrap">
-                {props.proposal.summary}
-              </ItemDescription>
+              <Show when={props.proposal.summary.trim()}>
+                <ItemDescription class="line-clamp-none wrap-anywhere whitespace-pre-wrap">
+                  {props.proposal.summary}
+                </ItemDescription>
+              </Show>
             </>
           }
           when={brief()}
