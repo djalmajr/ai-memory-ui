@@ -41,6 +41,7 @@ import {
 import { AssistantComposer } from "~/components/assistant-composer";
 import { SentImages, holdStrayFiles, type ImageSource } from "~/components/assistant-images";
 import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
+import { NoticeBar, NoticeList, type NoticesProps } from "~/components/assistant-notices";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { PAGE_BAR } from "~/components/page-bar";
@@ -82,6 +83,7 @@ import {
   type MentionDraft,
   type PlacedMention,
 } from "~/lib/assistant-mentions";
+import { noticeQuestion, noticeScope, useAssistantNotices, type AssistantNotice } from "~/lib/assistant-notices";
 import {
   PANEL_MIN_WIDTH,
   assistantWidth,
@@ -885,6 +887,31 @@ export function AssistantPanel(props: {
     }
   };
 
+  const notices = useAssistantNotices();
+  /** Só pergunta: quem propõe é o assistente, e quem executa é a pessoa, no cartão. */
+  const askAboutNotice = (notice: AssistantNotice) => {
+    if (!canAct()) return;
+    const { mentions: cited, text } = noticeQuestion(notice, takesMentions());
+    if (thread.send(text, noticeScope(notice) ?? props.scope ?? null, cited)) aside?.focus();
+  };
+  const noticesProps = (): NoticesProps => ({
+    busy: !canAct(),
+    canAsk: available(),
+    notices,
+    onAsk: askAboutNotice,
+    onFocusLost: () => aside?.focus(),
+  });
+  const conversing = () => thread.messages().length > 0;
+  /** Sem conversa, a lista de avisos toma o começo do painel. */
+  const listing = () => !conversing() && notices.shown().length + notices.hidden().length > 0;
+  // Um aviso resolvido some com o botão que tinha o foco.
+  createEffect(
+    () => notices.shown().length,
+    () => {
+      if (props.open && document.activeElement === document.body && ownsFocus()) aside?.focus();
+    },
+  );
+
   return (
     <Show when={!assistantRouteMissing(status.error)}>
       <>
@@ -1003,14 +1030,22 @@ export function AssistantPanel(props: {
             </p>
           </Show>
 
-          <MessageScroller class="min-h-0 flex-1" stickToEnd={follow()}>
+          <Show when={conversing() && notices.shown().length > 0}>
+            <NoticeBar {...noticesProps()} />
+          </Show>
+
+          {/* A lista de avisos começa pelo primeiro: não há fim a seguir. */}
+          <MessageScroller class="min-h-0 flex-1" stickToEnd={!listing() && follow()}>
             <MessageScrollerViewport
               aria-label={t(() => m.assistant_conversation())}
               aria-live="off"
               role="log"
             >
               <MessageScrollerContent class="gap-3 p-4">
-                <Show when={thread.messages().length === 0}>
+                <Show when={listing()}>
+                  <NoticeList {...noticesProps()} />
+                </Show>
+                <Show when={!conversing()}>
                   <Empty class="px-0">
                     <EmptyHeader>
                       <EmptyMedia variant="icon">
@@ -1199,11 +1234,14 @@ export function AssistantPanel(props: {
               </MessageScrollerContent>
             </MessageScrollerViewport>
             <ScrollBar />
-            {/* Fica sobre o texto: fundo sólido, que o `outline` não tem no tema escuro. */}
-            <MessageScrollerButton
-              aria-label={t(() => m.assistant_scroll_to_end())}
-              class="bg-popover shadow-md hover:bg-muted dark:bg-popover dark:hover:bg-muted"
-            />
+            {/* Fica sobre o texto: fundo sólido, que o `outline` não tem no tema escuro.
+                Com a lista de avisos, cobriria uma pergunta pronta. */}
+            <Show when={!listing()}>
+              <MessageScrollerButton
+                aria-label={t(() => m.assistant_scroll_to_end())}
+                class="bg-popover shadow-md hover:bg-muted dark:bg-popover dark:hover:bg-muted"
+              />
+            </Show>
           </MessageScroller>
 
           <p class="sr-only" data-testid="assistant-announcement" role="status">

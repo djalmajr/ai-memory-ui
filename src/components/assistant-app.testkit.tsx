@@ -181,7 +181,7 @@ export async function go(path: string): Promise<void> {
   }, { timeout: 5000 });
 }
 
-export const toggle = () => host.querySelector<HTMLButtonElement>('button[aria-label="Open the assistant"]');
+export const toggle = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Open the assistant"]');
 export const panel = () => host.querySelector<HTMLElement>("#assistant-panel");
 export const shown = () => panel() !== null && !panel()!.hidden;
 export const composer = () => panel()!.querySelector("textarea")!;

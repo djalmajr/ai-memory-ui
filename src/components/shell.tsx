@@ -32,9 +32,11 @@ import type { JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
+import { useAssistantNotices } from "~/lib/assistant-notices";
 import { assistantOpen, registerAssistantScreen, toggleAssistant } from "~/lib/assistant-panel-state";
 import { assistantRouteMissing } from "~/components/assistant-panel";
 import { PAGE_BAR } from "~/components/page-bar";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Tooltip } from "~/components/tooltip";
 import { useQuery } from "~/lib/query";
@@ -666,6 +668,12 @@ export function Shell(props: ShellProps) {
     retry: false,
   }));
   let assistantButton: HTMLButtonElement | undefined;
+  const { urgent } = useAssistantNotices();
+  const assistantLabel = () =>
+    t(() => {
+      if (urgent() === 0) return m.assistant_toggle();
+      return urgent() === 1 ? m.assistant_toggle_one({ count: 1 }) : m.assistant_toggle_n({ count: urgent() });
+    });
   onSettled(() => {
     const desktop = window.matchMedia("(min-width: 1024px)");
     const closeOnDesktop = (event: MediaQueryListEvent | MediaQueryList) => {
@@ -763,10 +771,11 @@ export function Shell(props: ShellProps) {
               <div class="flex items-center gap-2 text-xs text-muted-foreground">{props.actions}</div>
             </Show>
             <Show when={!assistantRouteMissing(assistantStatusQuery.error)}>
-              <Tooltip content={t(() => m.assistant_toggle())} side="bottom">
+              <Tooltip content={assistantLabel()} side="bottom">
                 <Button
                   aria-expanded={assistantOpen() ? "true" : "false"}
-                  aria-label={t(() => m.assistant_toggle())}
+                  aria-label={assistantLabel()}
+                  class="relative"
                   ref={(element) => {
                     assistantButton = element;
                   }}
@@ -776,6 +785,15 @@ export function Shell(props: ShellProps) {
                   onClick={toggleAssistant}
                 >
                   <Brain size={16} />
+                  <Show when={urgent() > 0}>
+                    <Badge
+                      aria-hidden="true"
+                      class="pointer-events-none absolute -top-1.5 -right-1.5 h-4 min-w-4 px-1 tabular-nums"
+                      data-testid="assistant-notice-count"
+                    >
+                      {urgent() > 9 ? "9+" : urgent()}
+                    </Badge>
+                  </Show>
                 </Button>
               </Tooltip>
             </Show>

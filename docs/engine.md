@@ -20,3 +20,30 @@ página mudou, e `404` quando o workspace ou o projeto não existe, sem criá-lo
 cria de novo o projeto que mudou de nome. Por isso, não publique esta tela com um engine
 anterior a eles. `expected_page_id: null` também conta como ausente: a tela não grava quando
 não tem o `id` da página.
+
+## Avisos do assistente
+
+O número no botão do assistente e a lista no painel vêm de `GET /api/v1/assistant/notices`
+(`src/lib/assistant-notices.ts`). A tela não mede nem deduz nada: mostra o que o engine
+mandou para a pessoa da sessão.
+
+| O que a tela usa | Para quê |
+|---|---|
+| `id` | guardar o que a pessoa escondeu. O engine mantém o `id` enquanto o problema é o mesmo |
+| `kind`, `count` e `params` | escrever a frase (`src/lib/notice-text.ts`). Um `kind` novo usa uma frase genérica com a contagem |
+| `severity` | ordem, cor e número no botão, que conta `error` e `warning` |
+| `workspace` e `project` | dizer onde é, e citar o projeto na pergunta |
+| `operation.id` | escolher entre "Resolver" e "Entender". Os argumentos não são usados: quem propõe é o assistente, e o cartão é o de sempre |
+| `more` | dizer quantos ficaram de fora |
+
+Um item fora do contrato é ignorado, e os outros aparecem. **Um engine sem a rota (404),
+com `[notices]` desligado ou com qualquer falha deixa a tela como era antes dos avisos**, sem
+mensagem de erro.
+
+A tela consulta ao entrar, ao voltar para a aba quando a última consulta tem 5 minutos ou
+mais, e quando uma ação de um cartão termina. O engine reaproveita por 30 segundos o que
+mediu; por isso, se ainda houver aviso depois da ação, a tela consulta mais uma vez, 31
+segundos depois. Não há outra repetição.
+
+O que a pessoa escondeu fica no `localStorage` do navegador, por nome de usuário
+(`ai-memory-ui.notices-hidden.<usuário>`), até 500 ids.
