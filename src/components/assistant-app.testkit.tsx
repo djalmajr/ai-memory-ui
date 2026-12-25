@@ -5,6 +5,7 @@ import { flush } from "solid-js";
 import { expect, vi } from "vitest";
 
 import type { AssistantStatus } from "~/lib/assistant-api";
+import { CATALOG, type CatalogEntry } from "~/lib/assistant-operations.testkit";
 import { resetAssistantPanel, resizeAssistant } from "~/lib/assistant-panel-state";
 import { clearAssistant } from "~/lib/assistant-thread";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
@@ -48,6 +49,8 @@ export const net = {
   gate: undefined as Promise<void> | undefined,
   authGate: undefined as Promise<void> | undefined,
   me: root as AuthMe | null,
+  /** O catálogo que o servidor oferece a quem está na sessão. */
+  operations: CATALOG.operations as CatalogEntry[],
   pages: ["notes/old.md"],
   status: { available: true, reason: "ok" } as AssistantStatus,
   /** A resposta já chegou quando a pessoa cancela: abortar não a impede. */
@@ -94,6 +97,7 @@ async function network(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   }
   if (url.endsWith("/auth/logout")) return json({});
   if (url.endsWith("/assistant/status")) return json(net.status);
+  if (url.endsWith("/assistant/operations")) return json({ operations: net.operations });
   if (url.endsWith("/assistant/turn")) {
     const encoder = new TextEncoder();
     let controller!: ReadableStreamDefaultController<Uint8Array>;
@@ -242,6 +246,7 @@ export function setUpApp(): void {
     lateUploads: false,
     uploads: [],
     me: root,
+    operations: CATALOG.operations,
     pages: ["notes/old.md"],
     status: { available: true, reason: "ok" },
     turns: [],

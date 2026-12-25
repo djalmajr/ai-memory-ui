@@ -1,5 +1,6 @@
 import { ApiError } from "~/lib/api";
 import { csrfHeaders } from "~/lib/auth";
+import type { OperationRequest } from "~/lib/assistant-operations";
 import { BASE_PATH } from "~/lib/base-path";
 import type {
   AdminDeleteUserResult,
@@ -35,10 +36,14 @@ import type {
 // - 401 do host => `text/plain` ("auth required\n").
 // Por isso o parser de erro tenta JSON e cai para texto, nunca o contrário.
 
-async function adminFetch(path: string, init?: RequestInit): Promise<Response> {
+function adminFetch(path: string, init?: RequestInit): Promise<Response> {
+  return engineFetch(`${BASE_PATH}/admin${path}`, init);
+}
+
+async function engineFetch(url: string, init?: RequestInit): Promise<Response> {
   const method = (init?.method ?? "GET").toUpperCase();
   const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(method);
-  return fetch(`${BASE_PATH}/admin${path}`, {
+  return fetch(url, {
     ...init,
     credentials: "include",
     headers: {
@@ -50,8 +55,11 @@ async function adminFetch(path: string, init?: RequestInit): Promise<Response> {
 }
 
 async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await adminFetch(path, init);
+  return responseJson<T>(await adminFetch(path, init));
+}
 
+/** O corpo de uma resposta de administração; a recusa vira `ApiError`. */
+export async function responseJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
     throw new ApiError(response.status, await errorMessage(response));
   }
@@ -60,6 +68,14 @@ async function adminRequest<T>(path: string, init?: RequestInit): Promise<T> {
     return undefined as T;
   }
   return (await response.json()) as T;
+}
+
+/** Envia o pedido que `buildRequest` montou a partir do catálogo de operações. */
+export function sendOperation({ body, method, url }: OperationRequest): Promise<Response> {
+  return engineFetch(url, {
+    method,
+    ...(body !== undefined && { body, headers: { "Content-Type": "application/json" } }),
+  });
 }
 
 // Corpo de erro de proxy (Cloudflare: `cloudflare_error: true`, `title`,
@@ -540,7 +556,10 @@ export type CompactStart =
  *  e roda síncrono (200, ou 504/524 do proxy aos 120 s com o VACUUM ainda
  *  correndo). 409 e 504/524 são desfechos, não falhas: voltam como valor. */
 export async function adminCompact(): Promise<CompactStart> {
-  const response = await adminFetch("/compact", json({ confirm: true, background: true }));
+  return compactStart(await adminFetch("/compact", json({ confirm: true, background: true })));
+}
+
+export async function compactStart(response: Response): Promise<CompactStart> {
   switch (response.status) {
     case 202:
       return { kind: "started", job: (await response.json()) as CompactJobStatus };

@@ -1,7 +1,6 @@
 import { useQueryClient, type Query } from "@tanstack/solid-query";
 import { flush } from "solid-js";
 
-import type { AssistantOperationProposal } from "~/lib/assistant-api";
 import { refreshAttentionRow } from "~/lib/attention";
 
 export interface RefreshTarget {
@@ -13,8 +12,22 @@ export interface RefreshTarget {
 
 export interface AssistantAction {
   /** Ausente numa escrita ou exclusão de página. */
-  operation?: AssistantOperationProposal["operation"];
+  operation?: string;
   target?: RefreshTarget;
+  /** Projetos que mudaram de nome, de workspace ou deixaram de existir. */
+  moved?: ProjectMove;
+}
+
+export interface ProjectMove {
+  /** O endereço que não existe mais. */
+  gone: ProjectAddress;
+  /** O projeto que ficou com tudo. */
+  kept: ProjectAddress;
+}
+
+interface ProjectAddress {
+  workspace: string;
+  project: string;
 }
 
 /** Página em que o engine grava o relatório do lint. */
@@ -35,12 +48,15 @@ const PAGE_LISTS = ["pages", "recent", "briefing", "project-overview"];
  * - o lint, que só escreve o próprio relatório;
  * - consultas com uma ida por projeto (`meta.fanOut`): só a ação que muda o
  *   resultado as refaz. Decidir uma proposta refaz a linha do projeto dela, e
- *   só o reorg muda as sessões de cada projeto.
+ *   só o reorg muda as sessões de cada projeto. Unir, renomear e mover mudam a
+ *   própria lista de projetos, então refazem todas;
+ * - o projeto que deixou de existir: as consultas dele responderiam 404 na tela
+ *   de onde a pessoa está saindo.
  */
 export function useRefreshAfterAssistant(): (action: AssistantAction) => void {
   const queryClient = useQueryClient();
   return (action) => {
-    const { operation, target } = action;
+    const { moved, operation, target } = action;
     // O Solid segura as escritas pendentes até a consulta refeita responder: sem
     // isto o cartão diria "executando" enquanto a tela ao lado se atualiza.
     flush();
@@ -49,6 +65,13 @@ export function useRefreshAfterAssistant(): (action: AssistantAction) => void {
       // reaproveitada; cancelada, a invalidação abaixo começa outra.
       void queryClient.cancelQueries({ predicate: (query) => query.meta?.fanOut === "sessions" });
     }
+    if (moved) {
+      void queryClient.cancelQueries({ predicate: (query) => query.meta?.fanOut !== undefined });
+      void queryClient.invalidateQueries({
+        predicate: (query) => isAbout(moved.gone, query),
+        refetchType: "none",
+      });
+    }
     void queryClient.invalidateQueries({ predicate: (query) => changedBy(action, query) });
     if (target && (operation === "approve_pending" || operation === "reject_pending")) {
       void refreshAttentionRow(queryClient, target);
@@ -56,9 +79,16 @@ export function useRefreshAfterAssistant(): (action: AssistantAction) => void {
   };
 }
 
-function changedBy({ operation, target }: AssistantAction, { meta, queryKey }: Query): boolean {
+/** O projeto aparece na chave: `[..., workspace, projeto, ...]`. */
+function isAbout({ project, workspace }: ProjectAddress, { queryKey }: Query): boolean {
+  return queryKey.some((part, index) => part === workspace && queryKey[index + 1] === project);
+}
+
+function changedBy({ moved, operation, target }: AssistantAction, query: Query): boolean {
+  const { meta, queryKey } = query;
   const [root, workspace, project, path] = queryKey;
   if (root === "assistant") return false;
+  if (moved) return !isAbout(moved.gone, query) && (root !== "page" || isAbout(moved.kept, query));
   if (meta?.fanOut !== undefined) return meta.fanOut === "sessions" && operation === "reorg";
   const inTarget =
     target !== undefined && workspace === target.workspace && project === target.project;

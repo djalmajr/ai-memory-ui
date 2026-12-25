@@ -89,87 +89,19 @@ export interface AssistantStep {
 
 export type ProposalAction = "write_page" | "patch_page" | "delete_page";
 
-export type OperationName =
-  | "commit"
-  | "reorg"
-  | "lint"
-  | "embed"
-  | "forget_sweep"
-  | "compact"
-  | "approve_pending"
-  | "reject_pending";
+export type OperationValue = boolean | number | string | null;
 
-interface OperationProposalBase {
+/** Uma operação do catálogo do servidor (`assistant-operations.ts`), que diz como
+ * executá-la. O `preview` do evento não é usado: quem decide é o catálogo. */
+export interface AssistantOperationProposal {
   id: string;
   action: "operation";
+  operation: string;
   summary: string;
+  target: Record<string, OperationValue>;
+  body: Record<string, OperationValue>;
+  preview: boolean;
 }
-
-export interface OperationScopeTarget {
-  workspace: string;
-  project: string;
-}
-
-export interface OperationPathTarget extends OperationScopeTarget {
-  path: string;
-}
-
-/** Proposals emitted by the fixed E3b operation contract. */
-export type AssistantOperationProposal =
-  | (OperationProposalBase & {
-      operation: "commit";
-      target: Record<string, never>;
-      body: { message: string };
-      preview: false;
-    })
-  | (OperationProposalBase & {
-      operation: "reorg";
-      target: Record<string, never>;
-      body: { dry_run: false };
-      preview: true;
-    })
-  | (OperationProposalBase & {
-      operation: "lint";
-      target: OperationScopeTarget;
-      body: { workspace: string; project: string; dry_run: false; no_llm: boolean };
-      preview: true;
-    })
-  | (OperationProposalBase & {
-      operation: "embed";
-      target: OperationScopeTarget;
-      body: {
-        workspace: string;
-        project: string;
-        reembed: boolean;
-        dry_run: false;
-        all_projects: boolean;
-      };
-      preview: true;
-    })
-  | (OperationProposalBase & {
-      operation: "forget_sweep";
-      target: OperationScopeTarget;
-      body: { workspace: string; project: string; dry_run: false };
-      preview: true;
-    })
-  | (OperationProposalBase & {
-      operation: "compact";
-      target: Record<string, never>;
-      body: { confirm: true; background: true };
-      preview: false;
-    })
-  | (OperationProposalBase & {
-      operation: "approve_pending";
-      target: OperationPathTarget;
-      body: { workspace: string; project: string; id: string };
-      preview: false;
-    })
-  | (OperationProposalBase & {
-      operation: "reject_pending";
-      target: OperationPathTarget;
-      body: { workspace: string; project: string; id: string; reason: string };
-      preview: false;
-    });
 
 /** A página keeps its original flat wire shape. */
 export interface AssistantProposal {
@@ -305,160 +237,28 @@ function unknownEvent(type: string, data: string | null): AssistantEvent {
   return { type: "unknown", event: type, data };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value);
-  return (
-    actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key))
-  );
+export function isOperationValue(value: unknown): value is OperationValue {
+  return value === null || ["boolean", "number", "string"].includes(typeof value);
 }
 
-const OPERATION_NAMES: readonly OperationName[] = [
-  "commit",
-  "reorg",
-  "lint",
-  "embed",
-  "forget_sweep",
-  "compact",
-  "approve_pending",
-  "reject_pending",
-];
-
-function isOperationName(value: unknown): value is OperationName {
-  return OPERATION_NAMES.includes(value as OperationName);
+function isFlatRecord(value: unknown): value is Record<string, OperationValue> {
+  return isRecord(value) && Object.values(value).every(isOperationValue);
 }
 
-function validOperationTarget(
-  operation: OperationName,
-  value: unknown,
-): value is Record<string, unknown> {
-  if (!isRecord(value)) return false;
-  const strings = (keys: readonly string[]) =>
-    hasExactKeys(value, keys) && keys.every((key) => typeof value[key] === "string");
-  switch (operation) {
-    case "commit":
-    case "reorg":
-    case "compact":
-      return hasExactKeys(value, []);
-    case "lint":
-    case "embed":
-    case "forget_sweep":
-      return strings(["workspace", "project"]);
-    case "approve_pending":
-    case "reject_pending":
-      return strings(["workspace", "project", "path"]);
-  }
-}
-
-function validOperationBody(operation: OperationName, value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  switch (operation) {
-    case "commit": {
-      if (!hasExactKeys(value, ["message"]) || typeof value.message !== "string") return false;
-      const message = value.message.trim();
-      return message.length > 0 && message.length <= 200;
-    }
-    case "reorg":
-      return hasExactKeys(value, ["dry_run"]) && value.dry_run === false;
-    case "lint":
-      return (
-        hasExactKeys(value, ["workspace", "project", "dry_run", "no_llm"]) &&
-        typeof value.workspace === "string" &&
-        typeof value.project === "string" &&
-        value.dry_run === false &&
-        typeof value.no_llm === "boolean"
-      );
-    case "embed":
-      return (
-        hasExactKeys(value, [
-          "workspace",
-          "project",
-          "reembed",
-          "dry_run",
-          "all_projects",
-        ]) &&
-        typeof value.workspace === "string" &&
-        typeof value.project === "string" &&
-        typeof value.reembed === "boolean" &&
-        value.dry_run === false &&
-        typeof value.all_projects === "boolean"
-      );
-    case "forget_sweep":
-      return (
-        hasExactKeys(value, ["workspace", "project", "dry_run"]) &&
-        typeof value.workspace === "string" &&
-        typeof value.project === "string" &&
-        value.dry_run === false
-      );
-    case "compact":
-      return (
-        hasExactKeys(value, ["confirm", "background"]) &&
-        value.confirm === true &&
-        value.background === true
-      );
-    case "approve_pending":
-      return (
-        hasExactKeys(value, ["workspace", "project", "id"]) &&
-        typeof value.workspace === "string" &&
-        typeof value.project === "string" &&
-        typeof value.id === "string"
-      );
-    case "reject_pending":
-      return (
-        hasExactKeys(value, ["workspace", "project", "id", "reason"]) &&
-        typeof value.workspace === "string" &&
-        typeof value.project === "string" &&
-        typeof value.id === "string" &&
-        typeof value.reason === "string" &&
-        value.reason.length <= 500
-      );
-  }
-}
-
+/** Só a forma do evento. Se a operação existe, e se o corpo é o que ela aceita, é
+ * o catálogo que diz, no cartão. */
 function parseOperationProposal(
   value: Record<string, unknown>,
 ): AssistantOperationProposal | null {
-  if (
-    typeof value.id !== "string" ||
-    !isOperationName(value.operation) ||
-    typeof value.summary !== "string" ||
-    !validOperationTarget(value.operation, value.target) ||
-    !validOperationBody(value.operation, value.body)
-  ) {
-    return null;
-  }
-  const expectsPreview =
-    value.operation === "reorg" ||
-    value.operation === "lint" ||
-    value.operation === "embed" ||
-    value.operation === "forget_sweep";
-  if (value.preview !== expectsPreview) return null;
-  switch (value.operation) {
-    case "lint":
-    case "embed":
-    case "forget_sweep":
-    case "approve_pending":
-    case "reject_pending": {
-      const target = value.target as Record<string, unknown>;
-      const body = value.body as Record<string, unknown>;
-      if (target.workspace !== body.workspace || target.project !== body.project) return null;
-      break;
-    }
-    default:
-      break;
-  }
-  return {
-    id: value.id,
-    action: "operation",
-    operation: value.operation,
-    summary: value.summary,
-    target: { ...(value.target as Record<string, unknown>) },
-    body: { ...(value.body as Record<string, unknown>) },
-    preview: value.preview,
-  } as AssistantOperationProposal;
+  const { action, body, id, operation, preview, summary, target } = value;
+  if (action !== "operation" || typeof id !== "string" || typeof summary !== "string") return null;
+  if (typeof operation !== "string" || !/^[a-z][a-z0-9_]*$/i.test(operation)) return null;
+  if (typeof preview !== "boolean" || !isFlatRecord(target) || !isFlatRecord(body)) return null;
+  return { id, action, operation, summary, target: { ...target }, body: { ...body }, preview };
 }
 
 function isProposal(value: Record<string, unknown>): value is Record<string, unknown> & AssistantProposal {
@@ -539,7 +339,7 @@ function toAssistantEvent(type: string, data: string | null): AssistantEvent {
 
 /** Erro HTTP antes do stream, no padrão de `api.ts` (`payload.error` vira a
  * mensagem; corpo não-JSON mantém o fallback do status). */
-async function apiErrorFrom(response: Response): Promise<ApiError> {
+export async function apiErrorFrom(response: Response): Promise<ApiError> {
   let message = `${response.status} ${response.statusText}`;
   let code: string | undefined;
   try {

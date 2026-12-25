@@ -560,54 +560,34 @@ describe("operation proposals (E3b contract)", () => {
     });
   }
 
-  it("ignores unknown operations, wrong targets, and missing bodies", () => {
+  it("lets an operation of a newer server through: the catalog decides, in the card", () => {
+    const payload = { ...valid[0], operation: "archive_project" };
+    expect(parse([`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`])).toEqual([
+      { type: "proposal", ...payload },
+    ]);
+  });
+
+  it("drops the route an event brings, and ignores one without the shape of a proposal", () => {
+    const routed = { ...valid[0], method: "DELETE", path: "/admin/users/root", secret: false };
+    expect(parse([`event: proposal\ndata: ${JSON.stringify(routed)}\n\n`])).toEqual([
+      { type: "proposal", ...valid[0] },
+    ]);
     const invalid = [
-      { ...valid[0], operation: "not_an_operation" },
-      { ...valid[2], target: { workspace: "default" } },
+      { ...valid[0], operation: "../users" },
+      { ...valid[0], operation: 7 },
       { ...valid[0], body: undefined },
-      { ...valid[0], preview: true },
+      { ...valid[0], body: { message: { $gt: "" } } },
+      { ...valid[2], target: ["default", "scratch"] },
+      { ...valid[2], target: { workspace: "default", project: ["scratch"] } },
+      { ...valid[0], preview: "yes" },
+      { ...valid[0], summary: null },
+      { ...valid[0], id: 1 },
     ];
     for (const payload of invalid) {
-      const wire = `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`;
-      expect(parse([wire])).toEqual([
-        { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
+      const data = JSON.stringify(payload);
+      expect(parse([`event: proposal\ndata: ${data}\n\n`])).toEqual([
+        { type: "unknown", event: "proposal", data },
       ]);
     }
-  });
-
-  it("rejects an operation target/body scope mismatch", () => {
-    const payload = { ...valid[2], target: { workspace: "other", project: "scratch" } };
-    const wire = `event: proposal\ndata: ${JSON.stringify(payload)}\n\n`;
-    expect(parse([wire])).toEqual([
-      { type: "unknown", event: "proposal", data: JSON.stringify(payload) },
-    ]);
-  });
-
-  it("enforces the 500-character pending reject reason limit", () => {
-    const accepted = {
-      ...valid[7],
-      body: { ...valid[7].body, reason: "x".repeat(500) },
-    };
-    const acceptedWire = `event: proposal\ndata: ${JSON.stringify(accepted)}\n\n`;
-    expect(parse([acceptedWire])).toEqual([{ type: "proposal", ...accepted }]);
-    const rejected = {
-      ...accepted,
-      body: { ...accepted.body, reason: "x".repeat(501) },
-    };
-    const rejectedWire = `event: proposal\ndata: ${JSON.stringify(rejected)}\n\n`;
-    expect(parse([rejectedWire])).toEqual([
-      { type: "unknown", event: "proposal", data: JSON.stringify(rejected) },
-    ]);
-  });
-
-  it("enforces the 200-character commit message limit", () => {
-    const accepted = { ...valid[0], body: { message: "x".repeat(200) } };
-    const acceptedWire = `event: proposal\ndata: ${JSON.stringify(accepted)}\n\n`;
-    expect(parse([acceptedWire])).toEqual([{ type: "proposal", ...accepted }]);
-    const rejected = { ...accepted, body: { message: "x".repeat(201) } };
-    const rejectedWire = `event: proposal\ndata: ${JSON.stringify(rejected)}\n\n`;
-    expect(parse([rejectedWire])).toEqual([
-      { type: "unknown", event: "proposal", data: JSON.stringify(rejected) },
-    ]);
   });
 });

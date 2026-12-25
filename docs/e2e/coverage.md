@@ -78,9 +78,12 @@ longa (200 rodadas, sob demanda).
   - permissão do microfone no navegador e fala real: não há aparelho nem diálogo
     em browser headless. A gravação (`MediaRecorder`) e o envio são reais nos
     três browsers, sobre um oscilador;
-  - operações além do lint (commit, reorg, embed, sweep, compact, aprovar e
-    rejeitar): a tela delas é unit (`assistant-operation.test.tsx`); aqui o lint
-    prova prévia, execução e descarte no engine;
+  - operações além do lint (commit, reorg, embed, sweep, compact, aprovar,
+    rejeitar, unir, renomear e mover projeto): a tela delas é unit
+    (`assistant-operation.test.tsx` e `assistant-operation-catalog.test.tsx`);
+    aqui o lint prova prévia, execução e descarte no engine. O cartão depende de
+    `GET /api/v1/assistant/operations`: num engine sem essa rota, ele explica e
+    não executa nada;
   - escrita perdida entre a proposta e a confirmação (403 no cartão), queda de
     rede no meio da escrita e resultado incerto: unit
     (`assistant-proposal.test.tsx`);

@@ -1,7 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  adminApprovePendingWrite,
+  adminCommit,
+  adminCompact,
+  adminEmbed,
+  adminForgetSweep,
+  adminLint,
+  adminRejectPendingWrite,
+  adminReorg,
+} from "~/lib/admin-api";
 import type { AssistantOperationProposal } from "~/lib/assistant-api";
-import { runOperation } from "~/lib/operation-actions";
+import { buildRequest, parseCatalog } from "~/lib/assistant-operations";
+import { CATALOG } from "~/lib/assistant-operations.testkit";
+import { runOperation as send } from "~/lib/operation-actions";
+
+const catalog = parseCatalog(CATALOG);
+
+/** O caminho do cartão: a entrada do catálogo, o pedido e o envio. */
+function runOperation(proposal: AssistantOperationProposal, dryRun = false, signal?: AbortSignal) {
+  const operation = catalog.find(({ id }) => id === proposal.operation)!;
+  return send(operation.id, buildRequest(operation, proposal, dryRun)!, signal);
+}
 
 const scope = { workspace: "default", project: "scratch" };
 const path = "notes/x.md";
@@ -169,6 +189,34 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+/** O que o cartão chamava antes do catálogo: os mesmos auxiliares das telas. */
+const before: Record<keyof typeof proposals, (dryRun: boolean) => Promise<unknown>> = {
+  commit: () => adminCommit("update pages"),
+  reorg: (dryRun) => adminReorg(dryRun),
+  lint: (dryRun) => adminLint(scope, { dry_run: dryRun, no_llm: true }),
+  embed: (dryRun) => adminEmbed(scope, { reembed: true, dry_run: dryRun, all_projects: true }),
+  forget_sweep: (dryRun) => adminForgetSweep(scope, dryRun),
+  compact: () => adminCompact(),
+  approve_pending: () => adminApprovePendingWrite(scope, "pending/1"),
+  reject_pending: () => adminRejectPendingWrite(scope, "pending/1", "not safe"),
+};
+
+describe("the request of each operation is the one the card sent before the catalog", () => {
+  for (const item of cases) {
+    const { operation, preview } = item.proposal;
+    for (const dryRun of preview ? [false, true] : [false]) {
+      it(`${operation}${dryRun ? " preview" : ""}: same address, method, headers and body text`, async () => {
+        current = item;
+        await before[operation as keyof typeof before](dryRun);
+        await runOperation(item.proposal, dryRun);
+        const [old, now] = fetchMock.mock.calls;
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(now).toEqual(old);
+      });
+    }
+  }
 });
 
 describe("operation-actions contract map", () => {
