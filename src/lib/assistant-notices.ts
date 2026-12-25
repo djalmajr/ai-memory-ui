@@ -17,6 +17,9 @@ import * as m from "~/paraglide/messages";
 
 const SEVERITIES = ["error", "warning", "suggestion"] as const;
 export type NoticeSeverity = (typeof SEVERITIES)[number];
+const isSeverity = (value: unknown): value is NoticeSeverity => SEVERITIES.includes(value as NoticeSeverity);
+/** Quanto menor, mais grave. */
+const rank = (severity: NoticeSeverity) => SEVERITIES.indexOf(severity);
 
 export interface AssistantNotice {
   /** O mesmo enquanto o problema for o mesmo. */
@@ -36,9 +39,11 @@ export interface NoticeList {
   notices: AssistantNotice[];
   /** Quantos o servidor deixou de fora. */
   more: number;
+  /** Está tudo aqui: o que falta na lista não é mais um problema. */
+  complete: boolean;
 }
 
-const NOTHING: NoticeList = { more: 0, notices: [] };
+const NOTHING: NoticeList = { complete: false, more: 0, notices: [] };
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const isName = (value: unknown): value is string | null => value === null || (typeof value === "string" && value !== "");
@@ -48,7 +53,7 @@ function parseNotice(value: unknown): AssistantNotice | null {
   if (!isRecord(value)) return null;
   const { count, id, kind, operation, params, project, severity, since, workspace } = value;
   if (typeof id !== "string" || id === "" || typeof kind !== "string" || !isCount(count)) return null;
-  if (!SEVERITIES.includes(severity as NoticeSeverity) || !isRecord(params)) return null;
+  if (!isSeverity(severity) || !isRecord(params)) return null;
   if (!isName(workspace) || !isName(project) || (project !== null && workspace === null)) return null;
   if (since !== null && (typeof since !== "string" || Number.isNaN(Date.parse(since)))) return null;
   if (operation !== null && (!isRecord(operation) || typeof operation.id !== "string")) return null;
@@ -59,7 +64,7 @@ function parseNotice(value: unknown): AssistantNotice | null {
     operation: operation === null ? null : (operation.id as string),
     params,
     project,
-    severity: severity as NoticeSeverity,
+    severity,
     since,
     workspace,
   };
@@ -68,14 +73,16 @@ function parseNotice(value: unknown): AssistantNotice | null {
 export function parseNotices(value: unknown): NoticeList {
   if (!isRecord(value) || !Array.isArray(value.notices)) return NOTHING;
   const unique = new Map<string, AssistantNotice>();
+  let complete = value.more === 0;
   for (const one of value.notices) {
     const notice = parseNotice(one);
+    if (notice === null || notice.kind === "source_unavailable") complete = false;
     if (notice && !unique.has(notice.id)) unique.set(notice.id, notice);
   }
-  const rank = (notice: AssistantNotice) => SEVERITIES.indexOf(notice.severity);
   return {
+    complete,
     more: isCount(value.more) ? value.more : 0,
-    notices: [...unique.values()].sort((a, b) => rank(a) - rank(b)),
+    notices: [...unique.values()].sort((a, b) => rank(a.severity) - rank(b.severity)),
   };
 }
 
@@ -84,6 +91,7 @@ export function parseNotices(value: unknown): NoticeList {
 async function readNotices(signal: AbortSignal): Promise<NoticeList> {
   // De quem pede: outra pessoa pode entrar antes da resposta.
   const key = hiddenKey();
+  const before = readHidden(key);
   try {
     const response = await fetch(`${API_ROOT}/assistant/notices`, {
       credentials: "include",
@@ -92,7 +100,7 @@ async function readNotices(signal: AbortSignal): Promise<NoticeList> {
     });
     if (!response.ok) throw await apiErrorFrom(response);
     const list = parseNotices(await response.json());
-    lowerHidden(key, list.notices);
+    settleHidden(key, before, list);
     return list;
   } catch (error) {
     if (signal.aborted) throw error;
@@ -127,9 +135,13 @@ const HIDDEN_KEY = "ai-memory-ui.notices-hidden";
 /** Os mais novos que ficam guardados: a lista não cresce sem fim. */
 const HIDDEN_MAX = 500;
 
-/** O que a pessoa escondeu: o id e a contagem daquele momento. `null` no formato
- * antigo, só com o id, até a próxima leitura dos avisos. */
-type Hidden = ReadonlyMap<string, number | null>;
+/** Como o aviso estava quando a pessoa o escondeu. `null` no que um formato antigo
+ * não guardava, até a próxima leitura dos avisos. */
+interface HiddenAt {
+  count: number | null;
+  severity: NoticeSeverity | null;
+}
+type Hidden = ReadonlyMap<string, HiddenAt>;
 
 const [hiddenChanged, setHiddenChanged] = createSignal(0);
 /** Sem armazenamento, o que foi escondido vale até recarregar. */
@@ -142,10 +154,11 @@ function parseHidden(raw: string | null): Hidden {
   const stored: unknown = JSON.parse(raw ?? "[]");
   if (!Array.isArray(stored)) return new Map();
   return new Map(
-    stored.flatMap((one: unknown): Array<[string, number | null]> => {
-      if (typeof one === "string") return [[one, null]];
+    stored.flatMap((one: unknown): Array<[string, HiddenAt]> => {
+      if (typeof one === "string") return [[one, { count: null, severity: null }]];
       if (!isRecord(one) || typeof one.id !== "string") return [];
-      return [[one.id, isCount(one.count) ? one.count : null]];
+      const { count, id, severity } = one;
+      return [[id, { count: isCount(count) ? count : null, severity: isSeverity(severity) ? severity : null }]];
     }),
   );
 }
@@ -164,7 +177,7 @@ function readHidden(key: string): Hidden {
 function saveHidden(key: string, hidden: Hidden): void {
   const kept = [...hidden].slice(-HIDDEN_MAX);
   try {
-    localStorage.setItem(key, JSON.stringify(kept.map(([id, count]) => (count === null ? id : { count, id }))));
+    localStorage.setItem(key, JSON.stringify(kept.map(([id, at]) => ({ id, ...at }))));
     unsaved.delete(key);
   } catch {
     unsaved.set(key, new Map(kept));
@@ -178,12 +191,12 @@ window.addEventListener("storage", ({ key }) => {
   if (key === null || key.startsWith(HIDDEN_KEY)) setHiddenChanged((count) => count + 1);
 });
 
-function hideNotice({ count, id }: AssistantNotice): void {
+function hideNotice({ count, id, severity }: AssistantNotice): void {
   const key = hiddenKey();
   const hidden = new Map(readHidden(key));
   // Sai e entra: o último a ser escondido é o último da fila.
   hidden.delete(id);
-  saveHidden(key, hidden.set(id, count));
+  saveHidden(key, hidden.set(id, { count, severity }));
 }
 
 function showNotices(ids: readonly string[]): void {
@@ -191,14 +204,46 @@ function showNotices(ids: readonly string[]): void {
   saveHidden(key, new Map([...readHidden(key)].filter(([id]) => !ids.includes(id))));
 }
 
-/** O problema diminuiu: a contagem guardada desce com ele, para que piorar de novo
- * apareça. É também quando o formato antigo ganha a contagem. */
-function lowerHidden(key: string, notices: readonly AssistantNotice[]): void {
+/** O problema cresceu ou ficou mais grave desde que foi escondido. */
+function isWorse({ count, severity }: AssistantNotice, at: HiddenAt): boolean {
+  return (at.count !== null && count > at.count) || (at.severity !== null && rank(severity) < rank(at.severity));
+}
+
+/** O mais leve dos dois, para que piorar de novo apareça. É também quando um formato
+ * antigo ganha o que não guardava. */
+function eased({ count, severity }: AssistantNotice, at: HiddenAt): HiddenAt {
+  return {
+    count: Math.min(count, at.count ?? count),
+    severity: at.severity === null || rank(severity) > rank(at.severity) ? severity : at.severity,
+  };
+}
+
+const isSame = (a: HiddenAt | undefined, b: HiddenAt) => a?.count === b.count && a.severity === b.severity;
+
+/**
+ * Uma leitura nova: o que melhorou é guardado como está agora, e o que acabou sai,
+ * para o aviso voltar se o problema voltar. O que não veio só acabou se a lista
+ * estiver completa. O que mudou depois do pedido (`before`), nesta aba ou em outra, é
+ * mais novo que a resposta e fica como está. Só grava quando algo muda, e o evento
+ * `storage` só relê: uma aba não responde à outra.
+ */
+function settleHidden(key: string, before: Hidden, { complete, notices }: NoticeList): void {
+  const found = new Map(notices.map((notice) => [notice.id, notice]));
   const hidden = new Map(readHidden(key));
-  const lower = notices.filter(({ count, id }) => hidden.has(id) && count < (hidden.get(id) ?? Infinity));
-  if (lower.length === 0) return;
-  for (const { count, id } of lower) hidden.set(id, count);
-  saveHidden(key, hidden);
+  let changed = false;
+  for (const [id, at] of [...hidden]) {
+    if (!isSame(before.get(id), at)) continue;
+    const notice = found.get(id);
+    if (notice === undefined) {
+      if (complete) changed = hidden.delete(id);
+      continue;
+    }
+    const next = eased(notice, at);
+    if (isSame(next, at)) continue;
+    hidden.set(id, next);
+    changed = true;
+  }
+  if (changed) saveHidden(key, hidden);
 }
 
 export interface AssistantNotices {
@@ -208,7 +253,7 @@ export interface AssistantNotices {
   more: () => number;
   /** O número no ícone: sugestão não conta. */
   urgent: () => number;
-  /** Até a contagem passar da de agora. */
+  /** Até o problema acabar, crescer ou ficar mais grave. */
   hide: (notice: AssistantNotice) => void;
   /** Traz de volta os escondidos desta lista. */
   restore: () => void;
@@ -231,9 +276,9 @@ export function useAssistantNotices(): AssistantNotices {
     staleTime: AWAY_MS,
   }));
   const list = () => query.data ?? NOTHING;
-  const isHidden = ({ count, id }: AssistantNotice) => {
-    const kept = readHidden(hiddenKey()).get(id);
-    return kept !== undefined && (kept === null || count <= kept);
+  const isHidden = (notice: AssistantNotice) => {
+    const at = readHidden(hiddenKey()).get(notice.id);
+    return at !== undefined && !isWorse(notice, at);
   };
   const shown = () => list().notices.filter((notice) => !isHidden(notice));
   const hidden = () => list().notices.filter(isHidden);

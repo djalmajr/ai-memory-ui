@@ -312,15 +312,22 @@ describe("[E4] not telling again", () => {
     serve([notice("a"), notice("b")]);
     await start(A);
     await open();
-    const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    const save = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new DOMException("full", "QuotaExceededError");
     });
     try {
       await press("Don't tell me again", items()[0]);
+      expect(save).toHaveBeenCalled();
+      expect(localStorage.getItem("ai-memory-ui.notices-hidden.root"), "nothing was stored").toBeNull();
       expect(ids()).toEqual(["b"]);
     } finally {
       save.mockRestore();
     }
+    // Com o armazenamento de volta, a próxima mudança já fica guardada.
+    await press("Show all");
+    await press("Bring back 1 hidden notice");
+    expect(ids()).toEqual(["a", "b"]);
+    expect(localStorage.getItem("ai-memory-ui.notices-hidden.root")).toBe("[]");
   });
 });
 
@@ -333,10 +340,19 @@ const talk = async () => {
 };
 const line = () => bar()?.querySelector("button") ?? null;
 /** Outra aba gravou: o navegador já mudou o armazenamento quando avisa esta. */
-const otherTab = async (key: string, ids: string[]) => {
-  localStorage.setItem(key, JSON.stringify(ids));
+const otherTab = async (key: string, hidden: unknown[]) => {
+  localStorage.setItem(key, JSON.stringify(hidden));
   window.dispatchEvent(new StorageEvent("storage", { key }));
   await settle();
+};
+
+const kept = (person = "root") => JSON.parse(localStorage.getItem(`${HIDDEN}${person}`) ?? "[]") as unknown[];
+const keep = (value: unknown[], person = "root") => localStorage.setItem(`${HIDDEN}${person}`, JSON.stringify(value));
+const at = (id: string, count: number, severity: string | null = "warning") => ({ count, id, severity });
+/** A pessoa volta à aba depois de 5 minutos: outra leitura. */
+const readAgain = async () => {
+  vi.setSystemTime(Date.now() + 6 * 60_000);
+  await comeBack();
 };
 
 describe("[F1] a hidden notice always has a way back", () => {
@@ -403,14 +419,19 @@ describe("[F1] a hidden notice always has a way back", () => {
 describe("[F2] the limits of what is kept", () => {
   it("keeps the 500 newest", async () => {
     localStorage.setItem(`${HIDDEN}root`, JSON.stringify(Array.from({ length: 700 }, (_, at) => `old-${at}`)));
-    serve([notice("a")]);
+    // Lista incompleta: numa completa, a leitura tiraria os que não vieram.
+    serve([notice("a")], 1);
     await start(A);
     await open();
     await press("Don't tell me again");
     expect(ids()).toEqual([]);
     const kept = JSON.parse(localStorage.getItem(`${HIDDEN}root`)!) as unknown[];
     expect(kept).toHaveLength(500);
-    expect([kept[0], kept.at(-2), kept.at(-1)]).toEqual(["old-201", "old-699", { count: 3, id: "a" }]);
+    expect([kept[0], kept.at(-2), kept.at(-1)]).toEqual([
+      { count: null, id: "old-201", severity: null },
+      { count: null, id: "old-699", severity: null },
+      at("a", 3),
+    ]);
   });
 
   it.each([
@@ -421,6 +442,8 @@ describe("[F2] the limits of what is kept", () => {
     ['{"a":1}', ["a", "b"]],
     ['[1,{},null,"a"]', ["b"]],
     ['[{"id":7,"count":3},{"count":3}]', ["a", "b"]],
+    ['[{"id":"a","count":3,"severity":"fatal"}]', ["b"]],
+    ['[{"id":"a","count":3,"severity":["error"]}]', ["b"]],
     ['[{"id":7,"count":3},{"count":3},{"id":"a","count":"many"}]', ["b"]],
   ])("a stored value that is not the list does not break it: %s", async (raw, left) => {
     localStorage.setItem(`${HIDDEN}root`, raw);
@@ -430,7 +453,7 @@ describe("[F2] the limits of what is kept", () => {
     expect(ids()).toEqual(left);
     await press("Don't tell me again", items()[0]);
     expect(ids()).toEqual(left.slice(1));
-    expect(JSON.parse(localStorage.getItem(`${HIDDEN}root`)!)).toContainEqual({ count: 3, id: left[0] });
+    expect(JSON.parse(localStorage.getItem(`${HIDDEN}root`)!)).toContainEqual(at(left[0], 3));
   });
 
   it("the line counts what the server left out", async () => {
@@ -443,12 +466,10 @@ describe("[F2] the limits of what is kept", () => {
 });
 
 describe("a hidden notice and its count", () => {
-  const kept = (person = "root") => JSON.parse(localStorage.getItem(`${HIDDEN}${person}`) ?? "[]") as unknown[];
   /** A pessoa volta à aba, e o servidor manda esta contagem. */
   const now = async (count: number) => {
     serve([notice("a", { count })]);
-    vi.setSystemTime(Date.now() + 6 * 60_000);
-    await comeBack();
+    await readAgain();
   };
 
   it("comes back when the count passes the one of when it was hidden, and hides again at the new one", async () => {
@@ -456,58 +477,192 @@ describe("a hidden notice and its count", () => {
     await start(A);
     await open();
     await press("Don't tell me again");
-    expect(kept()).toEqual([{ count: 3, id: "a" }]);
+    expect(kept()).toEqual([at("a", 3)]);
     await now(3);
     expect(ids(), "the same count").toEqual([]);
     await now(4);
     expect(ids()).toEqual(["a"]);
     expect(badge()).toBe("1");
     await press("Don't tell me again");
-    expect(kept()).toEqual([{ count: 4, id: "a" }]);
+    expect(kept()).toEqual([at("a", 4)]);
     await now(4);
     expect(ids()).toEqual([]);
   });
 
   it("goes down with the problem, so a new rise shows even under the first count", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([{ count: 5, id: "a" }, { count: 9, id: "gone" }]));
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([at("a", 5)]));
     serve([notice("a", { count: 2 })]);
     await start(A);
     await open();
     expect(ids()).toEqual([]);
-    expect(kept(), "what the server did not send stays as it was").toEqual([{ count: 2, id: "a" }, { count: 9, id: "gone" }]);
+    expect(kept()).toEqual([at("a", 2)]);
     await now(3);
     expect(ids()).toEqual(["a"]);
   });
 
-  it("the old format, with only the id, stays hidden and gets the count of the next reading", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(["a", "gone"]));
-    serve([notice("a", { count: 7 })]);
+  it("the old formats stay hidden and get the count and the severity of the next reading", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(["a", { count: 9, id: "b" }]));
+    serve([notice("a", { count: 7 }), notice("b", { count: 9 })]);
     await start(A);
     await open();
     expect(ids()).toEqual([]);
-    expect(kept()).toEqual([{ count: 7, id: "a" }, "gone"]);
+    expect(kept()).toEqual([at("a", 7), at("b", 9)]);
     await now(8);
     expect(ids()).toEqual(["a"]);
   });
 
   it("a failed reading changes nothing, and a late answer only changes who asked", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([{ count: 5, id: "a" }]));
-    localStorage.setItem(`${HIDDEN}bob`, JSON.stringify([{ count: 5, id: "a" }]));
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([at("a", 5)]));
+    localStorage.setItem(`${HIDDEN}bob`, JSON.stringify([at("a", 5)]));
     answer = () => json({ error: "boom" }, 500);
     await start(A);
-    expect(kept()).toEqual([{ count: 5, id: "a" }]);
+    expect(kept()).toEqual([at("a", 5)]);
     let late!: (response: Response) => void;
     answer = () => new Promise((resolve) => (late = resolve));
     vi.setSystemTime(Date.now() + 6 * 60_000);
     await comeBack();
     const lateForRoot = late;
-    serve([]);
+    serve([notice("a", { count: 5 })]);
     net.me = bob;
     applyServerIdentity(bob);
     await settle();
     lateForRoot(json({ more: 0, notices: [notice("a", { count: 1 })] }));
     await settle();
-    expect(kept("bob")).toEqual([{ count: 5, id: "a" }]);
+    expect(kept("bob")).toEqual([at("a", 5)]);
+  });
+});
+
+describe("a hidden notice whose problem ends or gets worse", () => {
+  it("full disk: hidden while it lasts; freed and full again, it is told again", async () => {
+    serve([failure]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    await readAgain();
+    expect(ids(), "the same occurrence").toEqual([]);
+    serve([]);
+    await readAgain();
+    expect(kept()).toEqual([]);
+    serve([failure]);
+    await readAgain();
+    expect(ids()).toEqual(["disk"]);
+    expect(badge()).toBe("1");
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["some were left out", () => json({ more: 1, notices: [] })],
+    ["a source failed", () => json({ more: 0, notices: [notice("s", { kind: "source_unavailable" })] })],
+    ["an item is out of the contract", () => json({ more: 0, notices: [{ id: "disk" }] })],
+    ["the reading failed", () => json({ error: "boom" }, 500)],
+    ["the route is missing", () => json({ error: "not found" }, 404)],
+    ["the network fell in the middle", () => new Response('{"more":0,"notices":[', { status: 200 })],
+    ["there is no network", () => Promise.reject(new TypeError("offline"))],
+  ])("stays hidden when the list does not tell that it ended: %s", async (_name, response) => {
+    keep([at("disk", 1, "error")]);
+    answer = response;
+    await start(A);
+    await open();
+    expect(asked()).toBe(1);
+    expect(kept()).toEqual([at("disk", 1, "error")]);
+    serve([failure]);
+    await readAgain();
+    expect(ids()).toEqual([]);
+  });
+
+  it("comes back when it gets more severe, with the same count", async () => {
+    keep([at("a", 3, "suggestion"), at("b", 3)]);
+    serve([notice("a", { severity: "suggestion" }), notice("b")]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual([]);
+    serve([notice("a"), notice("b", { severity: "error" })]);
+    await readAgain();
+    expect(ids()).toEqual(["b", "a"]);
+    await press("Don't tell me again", items()[0]);
+    expect(kept()).toContainEqual(at("b", 3, "error"));
+    expect(ids()).toEqual(["a"]);
+  });
+
+  it("what another tab hid as more severe stays hidden in a list read before", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual(["a"]);
+    await otherTab(`${HIDDEN}root`, [at("a", 3, "error")]);
+    expect(ids()).toEqual([]);
+  });
+
+  it("an unknown severity in the storage is not kept", async () => {
+    keep([at("other", 3, "fatal")]);
+    serve([notice("a")], 1);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    expect(kept()).toEqual([at("other", 3, null), at("a", 3)]);
+  });
+
+  it("less severe, it stays hidden, and the next rise shows", async () => {
+    keep([at("a", 3, "error")]);
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual([]);
+    expect(kept()).toEqual([at("a", 3, "warning")]);
+    serve([notice("a", { severity: "error" })]);
+    await readAgain();
+    expect(ids()).toEqual(["a"]);
+  });
+
+  it("the reading of who was here before never clears the list of who is here now", async () => {
+    keep([at("a", 3)]);
+    keep([at("a", 3)], "bob");
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    await start(A);
+    const lateForRoot = late;
+    serve([notice("a")]);
+    net.me = bob;
+    applyServerIdentity(bob);
+    await settle();
+    lateForRoot(json({ more: 0, notices: [] }));
+    await settle();
+    expect(kept("bob")).toEqual([at("a", 3)]);
+    await open();
+    expect(ids()).toEqual([]);
+  });
+
+  it("an answer asked for before another tab changed the list does not undo that", async () => {
+    keep([at("old", 3), at("b", 9)]);
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    await start(A);
+    await open();
+    await otherTab(`${HIDDEN}root`, [at("old", 3), at("b", 5), at("new", 2)]);
+    late(json({ more: 0, notices: [notice("b", { count: 4 })] }));
+    await settle();
+    expect(kept(), "only what was there and did not change is settled").toEqual([at("b", 5), at("new", 2)]);
+  });
+
+  it("two tabs do not answer each other: a cleaning elsewhere is read, never written again", async () => {
+    keep([at("a", 3), at("b", 3)]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual([]);
+    const calls = asked();
+    const save = vi.spyOn(localStorage, "setItem");
+    try {
+      await otherTab(`${HIDDEN}root`, [at("b", 3)]);
+      await otherTab(`${HIDDEN}root`, [at("b", 3)]);
+      expect(ids()).toEqual(["a"]);
+      expect(save.mock.calls, "only the two writes of the other tab").toHaveLength(2);
+      expect(asked()).toBe(calls);
+      await readAgain();
+      expect(asked()).toBe(calls + 1);
+      expect(save.mock.calls, "a reading that changes nothing writes nothing").toHaveLength(2);
+    } finally {
+      save.mockRestore();
+    }
   });
 });
 

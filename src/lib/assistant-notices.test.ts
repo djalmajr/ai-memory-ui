@@ -50,7 +50,19 @@ describe("parseNotices", () => {
   });
 
   it.each([null, [], "x", { notices: {} }])("an answer that is not the contract is an empty list: %j", (value) => {
-    expect(parseNotices(value)).toEqual({ more: 0, notices: [] });
+    expect(parseNotices(value)).toEqual({ complete: false, more: 0, notices: [] });
+  });
+
+  it.each<[string, unknown, boolean]>([
+    ["everything", { more: 0, notices: [valid] }, true],
+    ["nothing to tell", { more: 0, notices: [] }, true],
+    ["the same one twice", { more: 0, notices: [valid, valid] }, true],
+    ["some left out", { more: 1, notices: [valid] }, false],
+    ["no `more`", { notices: [valid] }, false],
+    ["a source that failed", { more: 0, notices: [valid, { ...valid, id: "s", kind: "source_unavailable" }] }, false],
+    ["an item out of the contract", { more: 0, notices: [{ ...valid, id: "x", severity: "fatal" }, valid] }, false],
+  ])("knows whether the list is complete: %s", (_name, value, complete) => {
+    expect(parseNotices(value).complete).toBe(complete);
   });
 });
 
