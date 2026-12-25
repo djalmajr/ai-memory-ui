@@ -1137,6 +1137,8 @@
   "assistant_notices": "Avisos",
   "assistant_notices_one": "{count} aviso",
   "assistant_notices_n": "{count} avisos",
+  "assistant_notices_hidden_one": "1 aviso oculto",
+  "assistant_notices_hidden_n": "{count} avisos ocultos",
   "assistant_notices_show_all": "Ver todos",
   "assistant_notices_show_less": "Ver menos",
   "assistant_notices_more": "El servidor tiene {count} más, que aparecen cuando se resuelvan estos.",

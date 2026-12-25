@@ -122,18 +122,26 @@ export function NoticeList(props: NoticesProps) {
   const shown = () => props.notices.shown();
   const hidden = () => props.notices.hidden().length;
   const visible = () => (all() ? shown() : shown().slice(0, SHOWN_FIRST));
-  const hasRest = () => shown().length > SHOWN_FIRST || hidden() > 0 || props.notices.more() > 0;
+  /** Só restam escondidos: não há lista a abrir antes de trazê-los de volta. */
+  const onlyHidden = () => shown().length === 0;
+  const hasRest = () => !onlyHidden() && (shown().length > SHOWN_FIRST || hidden() > 0 || props.notices.more() > 0);
 
-  /** O foco vai para o aviso que tomou o lugar do que saiu. */
-  const hide = (notice: AssistantNotice) => {
-    const at = visible().findIndex(({ id }) => id === notice.id);
-    props.notices.hide(notice.id);
+  /** O botão clicado sai: o foco vai para o aviso no lugar `at`, ou para o último. */
+  const focusNotice = (at: number) =>
     queueMicrotask(() => {
       const left = list?.isConnected ? [...list.querySelectorAll<HTMLElement>("[data-notice-hide]")] : [];
       const next = left[at] ?? left.at(-1);
       if (next) next.focus();
       else props.onFocusLost();
     });
+  const hide = (notice: AssistantNotice) => {
+    const at = visible().findIndex(({ id }) => id === notice.id);
+    props.notices.hide(notice);
+    focusNotice(at);
+  };
+  const restore = () => {
+    props.notices.restore();
+    focusNotice(0);
   };
 
   return (
@@ -160,21 +168,23 @@ export function NoticeList(props: NoticesProps) {
           </For>
         </ItemGroup>
       </Show>
-      <Show when={all() && props.notices.more() > 0}>
+      <Show when={(all() || onlyHidden()) && props.notices.more() > 0}>
         <p class="text-xs text-muted-foreground">{t(() => m.assistant_notices_more({ count: props.notices.more() }))}</p>
       </Show>
-      <Show when={hasRest()}>
+      <Show when={hasRest() || hidden() > 0}>
         <div class="flex flex-wrap justify-end gap-2">
-          <Show when={all() && hidden() > 0}>
-            <Button onClick={() => props.notices.restore()} size="sm" type="button" variant="ghost">
+          <Show when={(all() || onlyHidden()) && hidden() > 0}>
+            <Button onClick={restore} size="sm" type="button" variant="ghost">
               {t(() =>
                 hidden() === 1 ? m.assistant_notices_restore_one() : m.assistant_notices_restore_n({ count: hidden() }),
               )}
             </Button>
           </Show>
-          <Button aria-expanded={all() ? "true" : "false"} onClick={() => setAll((open) => !open)} size="sm" type="button" variant="ghost">
-            {all() ? t(() => m.assistant_notices_show_less()) : t(() => m.assistant_notices_show_all())}
-          </Button>
+          <Show when={hasRest()}>
+            <Button aria-expanded={all() ? "true" : "false"} onClick={() => setAll((open) => !open)} size="sm" type="button" variant="ghost">
+              {all() ? t(() => m.assistant_notices_show_less()) : t(() => m.assistant_notices_show_all())}
+            </Button>
+          </Show>
         </div>
       </Show>
     </section>
@@ -184,7 +194,17 @@ export function NoticeList(props: NoticesProps) {
 /** Com conversa, uma linha no topo do painel, que abre e fecha. */
 export function NoticeBar(props: NoticesProps) {
   const [open, setOpen] = createSignal(false);
-  const count = () => props.notices.shown().length + props.notices.more();
+  let line: HTMLButtonElement | undefined;
+  /** Só restam escondidos: a linha fica, mais discreta, para trazê-los de volta. */
+  const onlyHidden = () => props.notices.shown().length === 0;
+  const title = () => {
+    if (onlyHidden()) {
+      const count = props.notices.hidden().length;
+      return t(() => (count === 1 ? m.assistant_notices_hidden_one() : m.assistant_notices_hidden_n({ count })));
+    }
+    const count = props.notices.shown().length + props.notices.more();
+    return t(() => (count === 1 ? m.assistant_notices_one({ count }) : m.assistant_notices_n({ count })));
+  };
   return (
     <TraceCollapsible
       class="max-h-1/2 shrink-0 border-b border-hairline"
@@ -192,11 +212,14 @@ export function NoticeBar(props: NoticesProps) {
       onOpenChange={setOpen}
       open={open()}
     >
-      <TraceCollapsibleTrigger class="mx-4 my-2 shrink-0">
-        <TraceLine>
-          <TraceTitle>
-            {t(() => (count() === 1 ? m.assistant_notices_one({ count: 1 }) : m.assistant_notices_n({ count: count() })))}
-          </TraceTitle>
+      <TraceCollapsibleTrigger
+        class="mx-4 my-2 shrink-0"
+        ref={(element: HTMLButtonElement) => {
+          line = element;
+        }}
+      >
+        <TraceLine class={onlyHidden() ? "text-xs" : undefined}>
+          <TraceTitle>{title()}</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <CollapsibleContent class="min-h-0 overflow-y-auto px-4 pb-3">
@@ -207,6 +230,7 @@ export function NoticeBar(props: NoticesProps) {
             setOpen(false);
             props.onAsk(notice);
           }}
+          onFocusLost={() => line?.focus()}
         />
       </CollapsibleContent>
     </TraceCollapsible>

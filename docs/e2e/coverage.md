@@ -122,7 +122,8 @@ longa (200 rodadas, sob demanda).
   - avisos: no engine real, só o do nome repetido, porque os outros pedem dias de espera,
     disco cheio ou provedor fora do ar. A frase de cada `kind`, a ordem, "9+", cinquenta com
     `more`, a falha e a rota ausente, a volta para a aba, a segunda consulta depois de um
-    cartão, a resposta atrasada de outra pessoa e o item fora do contrato são unit
+    cartão, a resposta atrasada de outra pessoa, o item fora do contrato, a linha só com escondidos, a contagem guardada, o teto de
+    500, o valor guardado corrompido e a mudança feita em outra aba são unit
     (`assistant-notices.test.tsx`, `assistant-notices.test.ts`). O leitor de tela é provado
     só pelos nomes e papéis;
   - `assistant-ask-about-an-image`: a suíte com engine real ainda não a cobre. O

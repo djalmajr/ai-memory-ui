@@ -6,7 +6,7 @@ import type { QueryClient } from "@tanstack/solid-query";
 import { createSignal } from "solid-js";
 
 import { apiErrorFrom, isRecord, type TurnScope } from "~/lib/assistant-api";
-import { EMPTY_DRAFT, MAX_MENTIONS, typeDraft, type Mention, type PlacedMention } from "~/lib/assistant-mentions";
+import { MAX_MENTIONS, type Mention, type PlacedMention } from "~/lib/assistant-mentions";
 import { authMe, identityKey } from "~/lib/auth";
 import { API_ROOT } from "~/lib/base-path";
 import { t } from "~/lib/i18n";
@@ -82,6 +82,8 @@ export function parseNotices(value: unknown): NoticeList {
 /** Os avisos são um extra: qualquer falha, também a rota que um engine anterior não
  * tem, é uma lista vazia, sem erro na tela. */
 async function readNotices(signal: AbortSignal): Promise<NoticeList> {
+  // De quem pede: outra pessoa pode entrar antes da resposta.
+  const key = hiddenKey();
   try {
     const response = await fetch(`${API_ROOT}/assistant/notices`, {
       credentials: "include",
@@ -89,7 +91,9 @@ async function readNotices(signal: AbortSignal): Promise<NoticeList> {
       signal,
     });
     if (!response.ok) throw await apiErrorFrom(response);
-    return parseNotices(await response.json());
+    const list = parseNotices(await response.json());
+    lowerHidden(key, list.notices);
+    return list;
   } catch (error) {
     if (signal.aborted) throw error;
     return NOTHING;
@@ -120,47 +124,81 @@ export async function refreshNotices(client: QueryClient): Promise<void> {
 }
 
 const HIDDEN_KEY = "ai-memory-ui.notices-hidden";
-/** Os ids mais novos que ficam guardados: a lista não cresce sem fim. */
+/** Os mais novos que ficam guardados: a lista não cresce sem fim. */
 const HIDDEN_MAX = 500;
+
+/** O que a pessoa escondeu: o id e a contagem daquele momento. `null` no formato
+ * antigo, só com o id, até a próxima leitura dos avisos. */
+type Hidden = ReadonlyMap<string, number | null>;
 
 const [hiddenChanged, setHiddenChanged] = createSignal(0);
 /** Sem armazenamento, o que foi escondido vale até recarregar. */
-const unsaved = new Map<string, string[]>();
+const unsaved = new Map<string, Hidden>();
 
 /** Só o nome: mudar de papel não traz de volta o que a pessoa escondeu. */
 const hiddenKey = () => `${HIDDEN_KEY}.${authMe()?.username ?? ""}`;
 
-function hiddenIds(key: string): string[] {
+function parseHidden(raw: string | null): Hidden {
+  const stored: unknown = JSON.parse(raw ?? "[]");
+  if (!Array.isArray(stored)) return new Map();
+  return new Map(
+    stored.flatMap((one: unknown): Array<[string, number | null]> => {
+      if (typeof one === "string") return [[one, null]];
+      if (!isRecord(one) || typeof one.id !== "string") return [];
+      return [[one.id, isCount(one.count) ? one.count : null]];
+    }),
+  );
+}
+
+function readHidden(key: string): Hidden {
   hiddenChanged();
   const kept = unsaved.get(key);
   if (kept) return kept;
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : [];
+    return parseHidden(localStorage.getItem(key));
   } catch {
-    return [];
+    return new Map();
   }
 }
 
-function saveHidden(key: string, ids: string[]): void {
-  const kept = ids.slice(-HIDDEN_MAX);
+function saveHidden(key: string, hidden: Hidden): void {
+  const kept = [...hidden].slice(-HIDDEN_MAX);
   try {
-    localStorage.setItem(key, JSON.stringify(kept));
+    localStorage.setItem(key, JSON.stringify(kept.map(([id, count]) => (count === null ? id : { count, id }))));
     unsaved.delete(key);
   } catch {
-    unsaved.set(key, kept);
+    unsaved.set(key, new Map(kept));
   }
   setHiddenChanged((count) => count + 1);
 }
 
-function hideNotice(id: string): void {
+// Outra aba escondeu ou trouxe de volta (`null`: apagou tudo). Só relê: cada pessoa
+// tem a própria chave, e a de outra não muda a lista desta.
+window.addEventListener("storage", ({ key }) => {
+  if (key === null || key.startsWith(HIDDEN_KEY)) setHiddenChanged((count) => count + 1);
+});
+
+function hideNotice({ count, id }: AssistantNotice): void {
   const key = hiddenKey();
-  saveHidden(key, [...hiddenIds(key).filter((one) => one !== id), id]);
+  const hidden = new Map(readHidden(key));
+  // Sai e entra: o último a ser escondido é o último da fila.
+  hidden.delete(id);
+  saveHidden(key, hidden.set(id, count));
 }
 
 function showNotices(ids: readonly string[]): void {
   const key = hiddenKey();
-  saveHidden(key, hiddenIds(key).filter((one) => !ids.includes(one)));
+  saveHidden(key, new Map([...readHidden(key)].filter(([id]) => !ids.includes(id))));
+}
+
+/** O problema diminuiu: a contagem guardada desce com ele, para que piorar de novo
+ * apareça. É também quando o formato antigo ganha a contagem. */
+function lowerHidden(key: string, notices: readonly AssistantNotice[]): void {
+  const hidden = new Map(readHidden(key));
+  const lower = notices.filter(({ count, id }) => hidden.has(id) && count < (hidden.get(id) ?? Infinity));
+  if (lower.length === 0) return;
+  for (const { count, id } of lower) hidden.set(id, count);
+  saveHidden(key, hidden);
 }
 
 export interface AssistantNotices {
@@ -170,7 +208,8 @@ export interface AssistantNotices {
   more: () => number;
   /** O número no ícone: sugestão não conta. */
   urgent: () => number;
-  hide: (id: string) => void;
+  /** Até a contagem passar da de agora. */
+  hide: (notice: AssistantNotice) => void;
   /** Traz de volta os escondidos desta lista. */
   restore: () => void;
 }
@@ -192,7 +231,10 @@ export function useAssistantNotices(): AssistantNotices {
     staleTime: AWAY_MS,
   }));
   const list = () => query.data ?? NOTHING;
-  const isHidden = ({ id }: AssistantNotice) => hiddenIds(hiddenKey()).includes(id);
+  const isHidden = ({ count, id }: AssistantNotice) => {
+    const kept = readHidden(hiddenKey()).get(id);
+    return kept !== undefined && (kept === null || count <= kept);
+  };
   const shown = () => list().notices.filter((notice) => !isHidden(notice));
   const hidden = () => list().notices.filter(isHidden);
   return {
@@ -214,42 +256,73 @@ const NAME_MAX = 200;
 /** Marcas de direção e letras da direita para a esquerda trocariam a ordem da frase. */
 const TURNS_AROUND = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\p{Script=Arabic}\p{Script=Hebrew}]/u;
 
-/** Um nome dentro da pergunta: numa linha, e sem passar do que o turno aceita. */
+/** Um nome dentro da pergunta: numa linha, visível, e sem passar do que o turno
+ * aceita. */
 function plainName(name: string): string {
   const line = Array.from(name.replace(/\s+/g, " ").trim());
+  if (line.length === 0) return "“ ”";
   return line.length > NAME_MAX ? `${line.slice(0, NAME_MAX).join("")}…` : line.join("");
 }
-
-const isolated = (text: string) => (TURNS_AROUND.test(text) ? `\u2068${text}\u2069` : text);
 
 export interface NoticeQuestion {
   text: string;
   mentions: readonly PlacedMention[];
 }
 
+/** Um nome da pergunta e, se for citado com "@", o projeto dele. */
+interface Piece {
+  text: string;
+  mention?: Mention;
+}
+
+/** O lugar de um nome na frase traduzida. O nome só entra depois, então nada do que
+ * ele tenha escrito é lido como lugar. */
+const slot = (index: number) => `\ue000${index}\ue001`;
+const SLOTS = /\ue000(\d+)\ue001/;
+
+/** Põe cada nome no lugar e anota onde cada menção ficou. */
+function fill(sentence: string, pieces: readonly Piece[]): NoticeQuestion {
+  const mentions: PlacedMention[] = [];
+  let text = "";
+  sentence.split(SLOTS).forEach((part, at) => {
+    if (at % 2 === 0) {
+      text += part;
+      return;
+    }
+    const { mention, text: name } = pieces[Number(part)];
+    const isolate = TURNS_AROUND.test(name);
+    if (isolate) text += "\u2068";
+    if (mention) mentions.push({ ...mention, start: text.length });
+    text += isolate ? `${name}\u2069` : name;
+  });
+  return { mentions, text };
+}
+
 /** A pergunta pronta do aviso, com nomes e nunca com ids. `mentions` diz se o
  * engine aceita "@". */
 export function noticeQuestion(notice: AssistantNotice, mentions: boolean): NoticeQuestion {
   const { kind, operation, params, project, workspace } = notice;
-  const known: Mention[] = [];
+  const pieces: Piece[] = [];
+  const put = (piece: Piece) => slot(pieces.push(piece) - 1);
+  const write = (name: string) => put({ text: plainName(name) });
   const cite = (name: string) => {
+    const cited = pieces.filter(({ mention }) => mention).length;
+    if (!mentions || workspace === null || cited === MAX_MENTIONS) return write(name);
     const label = plainName(name);
-    if (!mentions || workspace === null || known.length === MAX_MENTIONS) return isolated(label);
-    known.push({ label, project: name, workspace });
-    return isolated(`@${label}`);
+    return put({ mention: { label, project: name, workspace }, text: `@${label}` });
   };
-  const place = isolated(plainName(workspace ?? ""));
-  const said = noticeText(notice, (name) => isolated(plainName(name)));
-  const text = t(() => {
+  const sentence = t(() => {
+    const place = write(workspace ?? "");
     if (kind === "shared_project_name" && Array.isArray(params.projects) && workspace !== null) {
       const names = params.projects.filter((name) => typeof name === "string");
       const projects = listed(names, cite, MAX_MENTIONS);
       if (operation === null) return m.assistant_notice_ask_same_name({ projects, workspace: place });
       return m.assistant_notice_ask_merge({ projects, workspace: place });
     }
+    const said = noticeText(notice, write);
     const about = project === null ? said : m.assistant_notice_ask_in_project({ notice: said, project: cite(project), workspace: place });
     if (operation === null) return m.assistant_notice_ask_explain({ notice: about });
-    return m.assistant_notice_ask_resolve({ notice: about, operation: operationTitle(operation) });
+    return m.assistant_notice_ask_resolve({ notice: about, operation: put({ text: operationTitle(operation) }) });
   });
-  return { mentions: typeDraft({ ...EMPTY_DRAFT, known }, text).placed, text };
+  return fill(sentence, pieces);
 }

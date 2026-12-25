@@ -324,6 +324,213 @@ describe("[E4] not telling again", () => {
   });
 });
 
+const HIDDEN = "ai-memory-ui.notices-hidden.";
+const talk = async () => {
+  const turn = await ask("hello");
+  turn.push("answer", { citations: [], text: "hi" });
+  turn.push("done");
+  await settle();
+};
+const line = () => bar()?.querySelector("button") ?? null;
+/** Outra aba gravou: o navegador já mudou o armazenamento quando avisa esta. */
+const otherTab = async (key: string, ids: string[]) => {
+  localStorage.setItem(key, JSON.stringify(ids));
+  window.dispatchEvent(new StorageEvent("storage", { key }));
+  await settle();
+};
+
+describe("[F1] a hidden notice always has a way back", () => {
+  it("during a conversation, the line stays with only hidden ones, and brings them back", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    await talk();
+    await press("2 notices");
+    await press("Don't tell me again", items()[0]);
+    expect(line()!.textContent, "with one in sight, only that one counts").toBe("1 notice");
+    await press("Don't tell me again", items()[0]);
+    expect(line()!.textContent).toBe("2 hidden notices");
+    expect(document.activeElement, "the focus goes to the line").toBe(line());
+    expect(line()!.getAttribute("aria-expanded")).toBe("true");
+    expect(badge()).toBeNull();
+    await press("Bring back 2 hidden notices");
+    expect(ids()).toEqual(["a", "b"]);
+    expect(badge()).toBe("2");
+    expect((document.activeElement as HTMLElement).closest<HTMLElement>("[data-notice-id]")?.dataset.noticeId).toBe("a");
+  });
+
+  it("the line is there, closed, for who had already hidden everything, in the three languages", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(["a"]));
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    expect(button("Bring back 1 hidden notice"), "without a conversation too").toBeDefined();
+    await talk();
+    expect(line()!.textContent).toBe("1 hidden notice");
+    expect(line()!.getAttribute("aria-expanded")).toBe("false");
+    switchLocale("pt-BR");
+    await settle();
+    expect(line()!.textContent).toBe("1 aviso escondido");
+    switchLocale("es");
+    await settle();
+    expect(line()!.textContent).toBe("1 aviso oculto");
+  });
+
+  it("without notices there is no line", async () => {
+    await start(A);
+    await open();
+    await talk();
+    expect(bar()).toBeNull();
+  });
+
+  it("another person does not get the line of who was here", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(["a"]));
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await talk();
+    expect(line()!.textContent).toBe("1 hidden notice");
+    net.me = bob;
+    applyServerIdentity(bob);
+    await settle();
+    await open();
+    expect(ids()).toEqual(["a"]);
+    await talk();
+    expect(line()!.textContent).toBe("1 notice");
+  });
+});
+
+describe("[F2] the limits of what is kept", () => {
+  it("keeps the 500 newest", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(Array.from({ length: 700 }, (_, at) => `old-${at}`)));
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    expect(ids()).toEqual([]);
+    const kept = JSON.parse(localStorage.getItem(`${HIDDEN}root`)!) as unknown[];
+    expect(kept).toHaveLength(500);
+    expect([kept[0], kept.at(-2), kept.at(-1)]).toEqual(["old-201", "old-699", { count: 3, id: "a" }]);
+  });
+
+  it.each([
+    ["{", ["a", "b"]],
+    ["null", ["a", "b"]],
+    ["5", ["a", "b"]],
+    ['"a"', ["a", "b"]],
+    ['{"a":1}', ["a", "b"]],
+    ['[1,{},null,"a"]', ["b"]],
+    ['[{"id":7,"count":3},{"count":3}]', ["a", "b"]],
+    ['[{"id":7,"count":3},{"count":3},{"id":"a","count":"many"}]', ["b"]],
+  ])("a stored value that is not the list does not break it: %s", async (raw, left) => {
+    localStorage.setItem(`${HIDDEN}root`, raw);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual(left);
+    await press("Don't tell me again", items()[0]);
+    expect(ids()).toEqual(left.slice(1));
+    expect(JSON.parse(localStorage.getItem(`${HIDDEN}root`)!)).toContainEqual({ count: 3, id: left[0] });
+  });
+
+  it("the line counts what the server left out", async () => {
+    serve([notice("a"), notice("b")], 7);
+    await start(A);
+    await open();
+    await talk();
+    expect(line()!.textContent).toBe("9 notices");
+  });
+});
+
+describe("a hidden notice and its count", () => {
+  const kept = (person = "root") => JSON.parse(localStorage.getItem(`${HIDDEN}${person}`) ?? "[]") as unknown[];
+  /** A pessoa volta à aba, e o servidor manda esta contagem. */
+  const now = async (count: number) => {
+    serve([notice("a", { count })]);
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await comeBack();
+  };
+
+  it("comes back when the count passes the one of when it was hidden, and hides again at the new one", async () => {
+    serve([notice("a", { count: 3 })]);
+    await start(A);
+    await open();
+    await press("Don't tell me again");
+    expect(kept()).toEqual([{ count: 3, id: "a" }]);
+    await now(3);
+    expect(ids(), "the same count").toEqual([]);
+    await now(4);
+    expect(ids()).toEqual(["a"]);
+    expect(badge()).toBe("1");
+    await press("Don't tell me again");
+    expect(kept()).toEqual([{ count: 4, id: "a" }]);
+    await now(4);
+    expect(ids()).toEqual([]);
+  });
+
+  it("goes down with the problem, so a new rise shows even under the first count", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([{ count: 5, id: "a" }, { count: 9, id: "gone" }]));
+    serve([notice("a", { count: 2 })]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual([]);
+    expect(kept(), "what the server did not send stays as it was").toEqual([{ count: 2, id: "a" }, { count: 9, id: "gone" }]);
+    await now(3);
+    expect(ids()).toEqual(["a"]);
+  });
+
+  it("the old format, with only the id, stays hidden and gets the count of the next reading", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(["a", "gone"]));
+    serve([notice("a", { count: 7 })]);
+    await start(A);
+    await open();
+    expect(ids()).toEqual([]);
+    expect(kept()).toEqual([{ count: 7, id: "a" }, "gone"]);
+    await now(8);
+    expect(ids()).toEqual(["a"]);
+  });
+
+  it("a failed reading changes nothing, and a late answer only changes who asked", async () => {
+    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([{ count: 5, id: "a" }]));
+    localStorage.setItem(`${HIDDEN}bob`, JSON.stringify([{ count: 5, id: "a" }]));
+    answer = () => json({ error: "boom" }, 500);
+    await start(A);
+    expect(kept()).toEqual([{ count: 5, id: "a" }]);
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    await comeBack();
+    const lateForRoot = late;
+    serve([]);
+    net.me = bob;
+    applyServerIdentity(bob);
+    await settle();
+    lateForRoot(json({ more: 0, notices: [notice("a", { count: 1 })] }));
+    await settle();
+    expect(kept("bob")).toEqual([{ count: 5, id: "a" }]);
+  });
+});
+
+describe("another tab", () => {
+  it("what it hides or brings back changes here at once, and only for the same person", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await open();
+    await otherTab(`${HIDDEN}root`, ["a"]);
+    expect(ids()).toEqual(["b"]);
+    expect(badge()).toBe("1");
+    await otherTab(`${HIDDEN}bob`, ["a", "b"]);
+    expect(ids(), "another person's list").toEqual(["b"]);
+    await otherTab(`${HIDDEN}root`, []);
+    expect(ids()).toEqual(["a", "b"]);
+    await otherTab(`${HIDDEN}root`, ["b"]);
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    await settle();
+    expect(ids(), "everything cleared").toEqual(["a", "b"]);
+  });
+});
+
 describe("when it asks the server", () => {
   it("on entering, not on each screen, and on coming back only after five minutes", async () => {
     serve([notice("a")]);

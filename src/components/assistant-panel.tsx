@@ -902,8 +902,9 @@ export function AssistantPanel(props: {
     onFocusLost: () => aside?.focus(),
   });
   const conversing = () => thread.messages().length > 0;
+  const hasNotices = () => notices.shown().length + notices.hidden().length > 0;
   /** Sem conversa, a lista de avisos toma o começo do painel. */
-  const listing = () => !conversing() && notices.shown().length + notices.hidden().length > 0;
+  const listing = () => !conversing() && hasNotices();
   // Um aviso resolvido some com o botão que tinha o foco.
   createEffect(
     () => notices.shown().length,
@@ -1030,7 +1031,7 @@ export function AssistantPanel(props: {
             </p>
           </Show>
 
-          <Show when={conversing() && notices.shown().length > 0}>
+          <Show when={conversing() && hasNotices()}>
             <NoticeBar {...noticesProps()} />
           </Show>
 

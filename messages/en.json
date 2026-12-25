@@ -1137,6 +1137,8 @@
   "assistant_notices": "Notices",
   "assistant_notices_one": "{count} notice",
   "assistant_notices_n": "{count} notices",
+  "assistant_notices_hidden_one": "1 hidden notice",
+  "assistant_notices_hidden_n": "{count} hidden notices",
   "assistant_notices_show_all": "Show all",
   "assistant_notices_show_less": "Show less",
   "assistant_notices_more": "The server has {count} more, shown once these are resolved.",

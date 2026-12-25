@@ -121,4 +121,29 @@ describe("noticeQuestion", () => {
     expect(text.length).toBeLessThan(500);
     for (const { label, start } of mentions) expect(text.slice(start, start + label.length + 1)).toBe(`@${label}`);
   });
+
+  const long = "x".repeat(200);
+  it.each<[string, string[], string[]]>([
+    ["one name inside the other", ["api", "api and"], ["@api", "@api and"]],
+    ["the longer one first", ["api and", "api"], ["@api and", "@api"]],
+    ["the same first 200 characters", [`${long}1`, `${long}2`], [`@${long}…`, `@${long}…`]],
+    ["the same name but for spaces", ["a  b", "a b"], ["@a b", "@a b"]],
+    ["only spaces", [" ", "b"], ["@“ ”", "@b"]],
+    ["another mention inside", ["x", "y @x"], ["@x", "@y @x"]],
+    ["the marks of a slot", ["\ue0001\ue001", "b"], ["@\ue0001\ue001", "@b"]],
+    ["a letter glued after it", ["a", "b."], ["@a", "@b."]],
+  ])("each project is its own mention, in its own place: %s", (_name, projects, written) => {
+    const { mentions, text } = noticeQuestion(parse({ kind: "shared_project_name", params: { projects }, project: null }), true);
+    expect(mentions.map(({ project }) => project)).toEqual(projects);
+    expect(mentions.map(({ label, start }) => text.slice(start, start + label.length + 1))).toEqual(written);
+    const [first, second] = mentions;
+    expect(second.start).toBeGreaterThanOrEqual(first.start + first.label.length + 1);
+    expect(text).toMatch(/^The projects @[^]* of the workspace default answer to the same name\./);
+  });
+
+  it("the project of a notice is a mention, and a name in its sentence is not", () => {
+    const { mentions, text } = noticeQuestion(parse({ kind: "model_provider", params: { model: "alpha" } }), true);
+    expect(text).toMatch(/^In the project @alpha of the workspace default: The model alpha failed/);
+    expect(mentions).toEqual([{ label: "alpha", project: "alpha", start: "In the project ".length, workspace: "default" }]);
+  });
 });

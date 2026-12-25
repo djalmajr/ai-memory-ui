@@ -29,7 +29,7 @@ mandou para a pessoa da sessão.
 
 | O que a tela usa | Para quê |
 |---|---|
-| `id` | guardar o que a pessoa escondeu. O engine mantém o `id` enquanto o problema é o mesmo |
+| `id` e `count` | guardar o que a pessoa escondeu. O engine mantém o `id` enquanto o problema é o mesmo |
 | `kind`, `count` e `params` | escrever a frase (`src/lib/notice-text.ts`). Um `kind` novo usa uma frase genérica com a contagem |
 | `severity` | ordem, cor e número no botão, que conta `error` e `warning` |
 | `workspace` e `project` | dizer onde é, e citar o projeto na pergunta |
@@ -45,5 +45,17 @@ mais, e quando uma ação de um cartão termina. O engine reaproveita por 30 seg
 mediu; por isso, se ainda houver aviso depois da ação, a tela consulta mais uma vez, 31
 segundos depois. Não há outra repetição.
 
+"Não avisar mais" esconde o aviso até ele piorar. A tela guarda o `id` com o `count` daquele
+momento:
+
+- `count` maior que o guardado: o aviso volta a aparecer;
+- `count` menor: o guardado desce para ele, então um aumento depois disso aparece;
+- valor do formato antigo, só com o `id`: continua escondido e ganha o `count` na próxima
+  leitura.
+
+Isso importa nos avisos de estado, que têm o mesmo `id` quando o problema volta. Os que sempre
+têm `count` 1, como disco cheio, continuam escondidos até a pessoa trazê-los de volta.
+
 O que a pessoa escondeu fica no `localStorage` do navegador, por nome de usuário
-(`ai-memory-ui.notices-hidden.<usuário>`), até 500 ids.
+(`ai-memory-ui.notices-hidden.<usuário>`), até os 500 ids mais novos. Outra aba já aberta relê
+a lista na hora.
