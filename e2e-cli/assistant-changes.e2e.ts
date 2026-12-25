@@ -368,9 +368,11 @@ describe("assistant-merge-projects", { session: "root" }, () => {
         await chat.settled();
         const execute = chat.card.getByRole("button", "Executar");
         const typed = chat.card.getByRole("textbox", `Digite ${gone} para confirmar`);
-        await typed.fill(gone);
         await expect(execute).toBeDisabled();
+        await typed.fill(gone);
+        await expect(execute).toBeEnabled();
 
+        // A prévia é opcional; quem quer ver antes o que vai passar, vê.
         await chat.card.getByRole("button", "Prévia").tap();
         const counts = browser.locator("[data-proposal-id] [data-operation-result] dl > div");
         await expect(counts).toHaveCount(4);
@@ -421,6 +423,62 @@ describe("assistant-merge-projects", { session: "root" }, () => {
       }
     });
   });
+
+  for (const renamed of [false, true]) {
+    test(`assistant-merge-projects: the merge runs without the preview${renamed ? ", by id, even when the project was renamed after the proposal" : ""}`, async ({
+      app,
+      screen,
+      browser,
+    }) => {
+      await withProject(async (kept, api) => {
+        const gone = `${kept}-antigo`;
+        const now = renamed ? `${kept}-outro` : gone;
+        try {
+          await writeTestPage(api, gone, DECISAO, "# Prazo de entrega\n\nEram 9 dias.\n");
+          const question = `Una ${gone} com ${kept}, sem prévia.`;
+          await script(question, {
+            plan: [
+              step("propose_operation", {
+                operation: "merge_project",
+                params: { workspace: workspace(), from: gone, into: kept },
+                summary: "Juntar os dois projetos",
+              }),
+            ],
+            text: "Preparei a união.",
+          });
+          const chat = assistantPanel(screen, browser);
+          await app.open(`/s/${workspace()}/${kept}`);
+          await chat.open();
+          await chat.ask(question);
+          await chat.settled();
+          const execute = chat.card.getByRole("button", "Executar");
+          await expect(chat.card.getByRole("button", "Prévia")).toBeEnabled();
+          await expect(execute).toBeDisabled();
+          if (renamed) {
+            await api.call("POST", "/admin/rename-project", {
+              workspace: workspace(),
+              project_id: (await projectIds(api)).get(gone),
+              to: now,
+            });
+          }
+          // O cartão pede o nome que ele mostra, que é o da proposta.
+          await chat.card.getByRole("textbox", `Digite ${gone} para confirmar`).fill(gone);
+          expect(await projectNames(api)).toContain(now);
+          await execute.tap();
+          await expect(chat.card.getByRole("status")).toHaveText("concluído");
+          await expect(chat.card).toContainText(now);
+          await expect(chat.card).toContainText("Páginas nos dois projetos: 1");
+          expect(await projectNames(api)).toContain(kept);
+          expect(await projectNames(api)).not.toContain(now);
+          const joined = await storedPage(api, kept, DECISAO);
+          expect(joined).toContain("O prazo é de 5 dias.");
+          expect(joined).toContain("Eram 9 dias.");
+        } finally {
+          for (const name of new Set([gone, now])) await purgeTestProject(api, name);
+        }
+      });
+    });
+  }
 
   test("assistant-merge-projects: a rename whose answer was lost is found again on the next try", async ({
     app,

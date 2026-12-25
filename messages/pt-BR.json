@@ -1080,7 +1080,6 @@
   "assistant_operation_unavailable": "Não foi possível carregar as operações deste servidor. Nada foi executado.",
   "assistant_operation_not_offered": "Este servidor não oferece esta operação, ou a sua conta não pode mais executá-la.",
   "assistant_operation_mismatch": "Esta proposta não confere com o que o servidor aceita, então não pode ser executada. Peça outra ao assistente.",
-  "assistant_operation_preview_first": "Veja a prévia antes de executar.",
   "assistant_operation_preview_ready": "Prévia pronta",
   "assistant_operation_preview_changes_nothing": "É isto que vai passar. Nada mudou ainda.",
   "assistant_operation_same_name": "Há outro projeto {name} no workspace {workspace}. Este cartão não mexe nele.",

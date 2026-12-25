@@ -337,7 +337,7 @@ const operationCases = [
 ];
 
 describe("assistant operation cards in the mounted panel", () => {
-  for (const item of operationCases.filter((candidate) => candidate.name !== "forget_sweep")) {
+  for (const item of operationCases) {
     it(`${item.name}: Execute runs directly and sends one exact request`, async () => {
       h.adminReply = { body: item.response, status: 200 };
       const card = await mountProposal(item.payload);
@@ -357,12 +357,12 @@ describe("assistant operation cards in the mounted panel", () => {
     });
   }
 
-  it("[M4] sweep requires a successful preview and sends dry_run=true first", async () => {
+  it("[M4] the preview of a sweep is a choice: it sends dry_run=true, and Execute sends dry_run=false", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
     const execute = () => buttonByText(card, "Execute")!;
-    expect(execute().disabled).toBe(true);
+    expect(execute().disabled).toBe(false);
     buttonByText(card, "Preview")!.click();
     await settle();
     expect(h.adminCalls).toHaveLength(1);
@@ -633,7 +633,7 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(stale()).toEqual(SCREENS_BUT_PAGES);
   });
 
-  it("keeps sweep Execute disabled after a failed second preview", async () => {
+  it("a failed preview runs nothing and leaves sweep Execute as it was", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
@@ -643,8 +643,35 @@ describe("assistant operation cards in the mounted panel", () => {
     h.adminReply = { body: { error: "boom" }, status: 500 };
     buttonByText(card, "Preview")!.click();
     await settle();
-    expect(buttonByText(card, "Execute")!.disabled).toBe(true);
+    expect(buttonByText(card, "Execute")!.disabled).toBe(false);
+    expect(card.getAttribute("data-status")).toBe("pending");
     expect(h.adminCalls).toHaveLength(2);
+  });
+
+  it("a sweep refused for sure can be tried again at once; an uncertain one, only after a preview", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
+    const card = await mountProposal({ ...item.payload, id: "sweep-refused" });
+    h.adminReply = { body: { error: "busy" }, status: 409 };
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
+    expect(buttonByText(card, "Preview")).toBeDefined();
+    h.adminReply = { body: { error: "boom" }, status: 500 };
+    buttonByText(card, "Try again")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(2);
+    expect(buttonByText(card, "Try again")).toBeUndefined();
+    expect(buttonByText(card, "Execute")!.disabled).toBe(true);
+
+    // A recusa certa que vem depois não desfaz a dúvida da anterior.
+    h.adminReply = { body: item.response, status: 200 };
+    buttonByText(card, "Preview")!.click();
+    await settle();
+    h.adminReply = { body: { error: "busy" }, status: 409 };
+    buttonByText(card, "Try again")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(4);
+    expect(buttonByText(card, "Execute")!.disabled).toBe(true);
   });
 
   it("invalidates sweep preview after a failed execute until a new preview", async () => {
@@ -704,7 +731,7 @@ describe("assistant operation cards in the mounted panel", () => {
     },
   );
 
-  it("does not execute from a stale button after a failed second preview", async () => {
+  it("does not execute from a stale button after an uncertain failure", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
@@ -712,8 +739,9 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     const stale = buttonByText(card, "Execute")!;
     h.adminReply = { body: { error: "boom" }, status: 500 };
-    buttonByText(card, "Preview")!.click();
+    stale.click();
     await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
     stale.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await settle();
     expect(h.adminCalls).toHaveLength(2);

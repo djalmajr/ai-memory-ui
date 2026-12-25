@@ -122,7 +122,7 @@ describe("merging two projects, from the proposal to the lists", () => {
     );
     expect(button("Execute", card())!.disabled).toBe(true);
     type("beta");
-    expect(button("Execute", card())!.disabled, "the name alone is not enough").toBe(true);
+    expect(button("Execute", card())!.disabled, "the name is enough").toBe(false);
     type("");
 
     await press("Preview");
@@ -188,13 +188,58 @@ describe("merging two projects, from the proposal to the lists", () => {
     expect(plain()).not.toContain("both projects");
   });
 
-  it("the field to type tells that the preview comes first, until it comes", async () => {
+  it("runs without the preview: the name releases the button, and two clicks send one request", async () => {
+    merging();
+    await mount(mergeProposal, BETA);
+    expect(field()!.hasAttribute("aria-describedby"), "nothing asks for the preview first").toBe(false);
+    for (const wrong of ["", "bet", "Beta", "alpha"]) {
+      type(wrong);
+      expect(button("Execute", card())!.disabled, wrong).toBe(true);
+      field()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+      await settle();
+    }
+    expect(sent()).toEqual([]);
+    type("beta");
+    expect(button("Preview", card())!.disabled, "still there for who wants it").toBe(false);
+    const execute = button("Execute", card())!;
+    expect(execute.dataset.variant).toBe("destructive");
+    net.calls = [];
+    execute.click();
+    execute.click();
+    await settle(40);
+    expect(sent()).toEqual([["/admin/merge-project", mergeProposal.body]]);
+    const order = net.calls.map(({ url }) => url).filter((url) => /auth\/me$|merge-project$/.test(url));
+    expect(order.slice(0, 2).map((url) => url.split("/").at(-1)), "the session is checked first").toEqual(["me", "merge-project"]);
+    expect(status()).toBe("done");
+    expect(router.state.location.pathname).toBe(ALPHA);
+  });
+
+  it("without the preview, another person in the session runs nothing", async () => {
     merging();
     await mount(mergeProposal);
-    const hint = document.getElementById(field()!.getAttribute("aria-describedby")!);
-    expect(hint!.textContent).toBe("See the preview before running it.");
+    type("beta");
+    net.me = bob;
+    await press("Execute");
+    expect(sent()).toEqual([]);
+    expect(panel()?.querySelector("[data-proposal-id]") ?? null).toBeNull();
+    net.me = root;
+  });
+
+  it("changing the name keeps the preview, and a preview on its way holds Execute", async () => {
+    const held = gate();
+    merging({ preview: () => held.wait.then(() => json(mergeReport)) });
+    await mount(mergeProposal);
+    type("beta");
     await press("Preview");
-    expect(field()!.hasAttribute("aria-describedby")).toBe(false);
+    expect(button("Execute", card())!.disabled).toBe(true);
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    held.release();
+    await settle(30);
+    expect(sent()).toHaveLength(1);
+    expect(button("Execute", card())!.disabled).toBe(false);
+    type("bet");
+    type("beta");
+    expect(counts()).toHaveLength(4);
   });
 
   it("the model is told the outcome and nothing of the answer", async () => {
@@ -236,7 +281,27 @@ describe("merging two projects, from the proposal to the lists", () => {
     );
   });
 
-  it("a failed run asks for another preview, and then it works", async () => {
+  it("a failure that cannot be repeated still needs a preview, and Enter does not go around it", async () => {
+    let refuse = true;
+    merging({
+      run: () => (refuse ? json({ error: "project not found in workspace" }, 404) : json({ ...mergeReport, dry_run: false })),
+    });
+    await mount(mergeProposal);
+    type("beta");
+    await press("Execute");
+    expect(status()).toBe("failed");
+    expect(button("Try again", card())).toBeUndefined();
+    expect(button("Execute", card())!.disabled).toBe(true);
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle();
+    expect(sent()).toHaveLength(1);
+    refuse = false;
+    await press("Preview");
+    await press("Execute");
+    expect(status()).toBe("done");
+  });
+
+  it("a failed run can be tried again without a preview, and the preview is still offered", async () => {
     let refuse = true;
     merging({
       run: () =>
@@ -245,17 +310,19 @@ describe("merging two projects, from the proposal to the lists", () => {
           : json({ ...mergeReport, dry_run: false }),
     });
     await mount(mergeProposal);
-    await press("Preview");
     type("beta");
     await press("Execute");
     expect(status()).toBe("failed");
     expect(alert()).toBe("There is an open session in this project. Finish it and try again.");
     expect(document.activeElement).toBe(card());
-    expect(button("Execute", card())!.disabled).toBe(true);
+    expect(button("Preview", card())!.disabled).toBe(false);
+    type("bet");
+    expect(button("Try again", card())!.disabled, "the name is still checked").toBe(true);
+    type("beta");
     refuse = false;
-    await press("Preview");
     await press("Try again");
     expect(status()).toBe("done");
+    expect(sent().map(([, body]) => (body as { confirm: boolean }).confirm)).toEqual([true, true]);
   });
 
   it.each([
@@ -590,7 +657,7 @@ describe("clicks, people and cards that change in the middle", () => {
     net.me = root;
   });
 
-  it("an old card brought back by its version needs a new preview", async () => {
+  it("an old card brought back by its version comes without its preview, and still runs", async () => {
     merging();
     await mount(mergeProposal);
     await press("Preview");
@@ -607,8 +674,10 @@ describe("clicks, people and cards that change in the middle", () => {
     expect(thread.selectVersion(thread.messages()[0]!.id!, 0)).toBe(true);
     await settle();
     expect(status()).toBe("pending");
+    expect(counts()).toEqual([]);
+    expect(button("Execute", card())!.disabled, "the name is typed again").toBe(true);
     type("beta");
-    expect(button("Execute", card())!.disabled).toBe(true);
+    expect(button("Execute", card())!.disabled).toBe(false);
     expect(sent()).toHaveLength(1);
   });
 
@@ -934,6 +1003,17 @@ describe("a project whose name changed between the proposal and the answer", () 
     expect(status()).toBe("done");
     expect(router.state.location.pathname).toBe(to);
     expect(scopes()[0]).toEqual(["user", "default", kept]);
+  });
+
+  it("without the preview, a merge of a project renamed meanwhile runs by id and ends on its new name", async () => {
+    merging({ run: () => json({ ...mergeReport, dry_run: false, from: "default/beta-2" }) });
+    await mount(mergeProposal, BETA);
+    type("beta");
+    await press("Execute");
+    expect(sent()).toEqual([["/admin/merge-project", mergeProposal.body]]);
+    expect(status()).toBe("done");
+    expect(plain()).toContain("“beta-2” is now part of “alpha”.");
+    expect(router.state.location.pathname).toBe(ALPHA);
   });
 
   it("a move of a project renamed meanwhile leaves nobody on the old name", async () => {

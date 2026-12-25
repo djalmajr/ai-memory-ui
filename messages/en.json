@@ -1080,7 +1080,6 @@
   "assistant_operation_unavailable": "Could not load this server's operations. Nothing was run.",
   "assistant_operation_not_offered": "This server does not offer this operation, or your account can no longer run it.",
   "assistant_operation_mismatch": "This proposal does not match what the server accepts, so it cannot be run. Ask the assistant for another one.",
-  "assistant_operation_preview_first": "See the preview before running it.",
   "assistant_operation_preview_ready": "Preview ready",
   "assistant_operation_preview_changes_nothing": "This is what will move. Nothing has changed yet.",
   "assistant_operation_same_name": "There is another project {name} in the workspace {workspace}. This card does not change it.",

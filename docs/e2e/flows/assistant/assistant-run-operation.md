@@ -16,7 +16,7 @@ de verdade.
 ## Steps (each step is a UI ACTION + the expected result)
 1. No projeto, como root, **pede "Rode o lint deste projeto."** → surge o cartão "Lint do projeto" com o projeto alvo, "Prévia", "Descartar" e "Executar".
 2. (cartão) **clica em "Prévia"** → o número de problemas aparece no cartão; nenhum relatório é gravado.
-3. (cartão) **clica em "Executar"** → o cartão vira "Lint do projeto · <projeto> · concluído" com o resultado; `_lint/report.md` passa a existir no projeto.
+3. (cartão) **clica em "Executar"**, com ou sem a prévia → o cartão vira "Lint do projeto · <projeto> · concluído" com o resultado; `_lint/report.md` passa a existir no projeto.
 4. **Pede de novo e clica em "Descartar"** → "descartada"; nada roda.
 
 ## Expected result

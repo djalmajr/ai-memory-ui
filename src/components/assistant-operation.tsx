@@ -83,9 +83,9 @@ type PendingOperationResult = Extract<
 >;
 type MergeOperationResult = ResultOf<"merge_project">;
 
-/** Apaga páginas: a prévia vem antes, embora o catálogo só peça o botão. */
-const PREVIEW_FIRST = "forget_sweep";
-const DESTRUCTIVE = [PREVIEW_FIRST, "compact", "reject_pending"];
+/** Apaga páginas: depois de uma falha incerta, só a prévia libera a repetição. */
+const SWEEP = "forget_sweep";
+const DESTRUCTIVE = [SWEEP, "compact", "reject_pending"];
 /** Quantos projetos de mesmo nome o cartão cita um a um. */
 const SAME_NAME_SHOWN = 3;
 
@@ -106,7 +106,7 @@ function canPassLater(status: number, operation: string): boolean {
   // Uma proposta já decidida não volta a esperar decisão.
   if (status === 409 && operation === "reject_pending") return false;
   if (status === 0 || status === 409 || status === 500) return true;
-  return [429, 502, 503, 504].includes(status) && ![PREVIEW_FIRST, "compact"].includes(operation);
+  return [429, 502, 503, 504].includes(status) && ![SWEEP, "compact"].includes(operation);
 }
 
 function failureFrom(error: unknown, operation: string): ProposalFailure {
@@ -539,7 +539,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
   const [previewResult, setPreviewResult] = createSignal<OperationResult | null>(null);
   const [previewFailure, setPreviewFailure] = createSignal<ProposalFailure | null>(null);
   const [typed, setTyped] = createSignal("");
-  const previewHint = createUniqueId();
   const sameNameNotice = createUniqueId();
   let card: HTMLDivElement | undefined;
   let activeController: AbortController | undefined;
@@ -630,16 +629,27 @@ export function AssistantOperation(props: AssistantOperationProps) {
     const entry = offered();
     return entry ? typedValue(entry, props.proposal.target) : null;
   };
-  const needsPreview = () => {
+  const canRetry = () => failure()?.retryable === true;
+  /** Depois de uma falha sem repetição direta, uma prévia nova abre o caminho. */
+  const previewUnlocks = () => {
     const entry = offered();
-    return entry?.preview != null && (entry.typedField !== null || entry.id === PREVIEW_FIRST);
+    return entry?.preview != null && (entry.typedField !== null || entry.id === SWEEP);
+  };
+  /** A prévia é opcional, menos onde repetir às cegas é o risco: a falha não deixa
+   * repetir, a varredura pode ter apagado, ou a própria prévia pode ter executado. */
+  const needsPreview = () => {
+    if (!previewUnlocks()) return false;
+    if (previewFailure()?.code === "unreadable") return true;
+    if (status() !== "failed") return false;
+    const maybeSwept =
+      props.proposal.operation === SWEEP && (props.proposal.uncertain === true || isUncertain(failure()));
+    return !canRetry() || maybeSwept;
   };
   const previewReady = () => !needsPreview() || previewResult() !== null;
-  const canRetry = () => failure()?.retryable === true;
   const canExecute = () => {
     if (!offered() || previewing() || !previewReady()) return false;
     if (expected() !== null && typed() !== expected()) return false;
-    return status() === "pending" || (status() === "failed" && (canRetry() || needsPreview()));
+    return status() === "pending" || (status() === "failed" && (canRetry() || previewUnlocks()));
   };
   const executeVariant = () =>
     expected() !== null || DESTRUCTIVE.includes(props.proposal.operation) ? "destructive" : "default";
@@ -716,7 +726,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       const nextFailure = fail(caught, entry.secret);
       if (mode === "preview") setPreviewFailure(nextFailure);
       else {
-        if (!disposed && needsPreview()) setPreviewResult(null);
+        if (!disposed && previewUnlocks()) setPreviewResult(null);
         changeStatus("failed", nextFailure);
         // A resposta se perdeu, e o cartão manda conferir: as listas dizem o que há.
         // Um trabalho que o servidor deu por falho (`operation`) não é o caso.
@@ -1016,7 +1026,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
                 {t(() => m.workspaces_confirm_name({ name: value() }))}
               </span>
               <Input
-                aria-describedby={previewReady() ? undefined : previewHint}
                 aria-label={t(() => m.workspaces_confirm_name({ name: value() }))}
                 autocomplete="off"
                 disabled={status() === "running"}
@@ -1029,11 +1038,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
                   }
                 }}
               />
-              <Show when={!previewReady()}>
-                <span class="text-xs text-muted-foreground" id={previewHint}>
-                  {t(() => m.assistant_operation_preview_first())}
-                </span>
-              </Show>
             </label>
           )}
         </Show>
@@ -1086,10 +1090,10 @@ export function AssistantOperation(props: AssistantOperationProps) {
               }
               when={status() === "failed"}
             >
-              <Show when={!previewReady()}>
+              <Show when={previewUnlocks() && previewResult() === null}>
                 <PreviewButton />
               </Show>
-              <Show when={needsPreview() || canRetry()}>
+              <Show when={previewUnlocks() || canRetry()}>
                 <ExecuteButton
                   label={
                     canRetry() && previewReady()
