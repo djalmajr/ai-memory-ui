@@ -21,6 +21,7 @@ globalThis.ResizeObserver ??= class {
 
 import { AssistantOperation } from "~/components/assistant-operation";
 import { AssistantPanel } from "~/components/assistant-panel";
+import { CATALOG } from "~/lib/assistant-operations.testkit";
 import { applyServerIdentity, type AuthMe } from "~/lib/auth";
 import { clearAssistant, type OperationThreadProposal } from "~/lib/assistant-thread";
 
@@ -55,6 +56,10 @@ async function defaultFetch(input: unknown, init?: RequestInit) {
       headers: { "Content-Type": "application/json" },
       status: 200,
     });
+  }
+  if (url.endsWith("/assistant/operations")) {
+    const operations = h.authMe?.capabilities.admin ? CATALOG.operations : [];
+    return new Response(JSON.stringify({ operations }), { status: 200 });
   }
   if (url.endsWith("/auth/me")) {
     return new Response(JSON.stringify(h.authMe), {

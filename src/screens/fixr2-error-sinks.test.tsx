@@ -54,6 +54,7 @@ vi.mock("@tanstack/solid-router", async (importOriginal) => {
   return {
     ...actual,
     Link: (props: { children?: JSX.Element }) => <a>{props.children}</a>,
+    useBlocker: () => undefined,
     useNavigate: () => vi.fn(),
   };
 });
@@ -170,6 +171,7 @@ vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   ensureTier: vi.fn(async () => "anonymous"),
   isAdminTier: () => true,
+  onIdentityChange: () => () => undefined,
   tier: () => h.auth.tier,
   tierResolved: () => true,
 }));
@@ -360,6 +362,7 @@ const PURGE_REPORT = {
 const PAGE = {
   backlinks: [],
   body_markdown: "# Titulo\n\nconteudo\n",
+  id: "p1",
   created_at: "2026-12-01T07:00:00Z",
   frontmatter: {},
   kind: "note",

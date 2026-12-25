@@ -88,11 +88,13 @@ export const useQuery: typeof useSolidQuery = ((
  * obsoletas e recarrega as ativas — a lista vizinha (ex.: a Wiki do escopo)
  * refaz a consulta na próxima montagem em vez de esperar o `staleTime` de
  * 15 s. Use só com a chave do que a escrita mudou (`["pages", ws, proj]` etc.);
- * invalidar demais dispara refetch em telas não relacionadas.
+ * invalidar demais dispara refetch em telas não relacionadas. `dropUnused`
+ * descarta o que nenhuma tela usa: a próxima lê de novo, em vez de abrir o velho.
  */
-export function useInvalidate(): (queryKey: readonly unknown[]) => void {
+export function useInvalidate(): (queryKey: readonly unknown[], options?: { dropUnused?: boolean }) => void {
   const queryClient = useQueryClient();
-  return (queryKey: readonly unknown[]) => {
+  return (queryKey, options) => {
+    if (options?.dropUnused) queryClient.removeQueries({ queryKey, type: "inactive" });
     void queryClient.invalidateQueries({ queryKey });
   };
 }

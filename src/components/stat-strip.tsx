@@ -10,6 +10,22 @@ export function StatStrip(props: { children: JSX.Element }) {
   );
 }
 
+/** Num cartão estreito: duas colunas, com o número junto do rótulo. */
+export function CompactStats(props: { children: JSX.Element }) {
+  return (
+    <dl class="grid w-full grid-cols-2 gap-x-3 gap-y-1 rounded-lg border border-hairline px-3 py-2">{props.children}</dl>
+  );
+}
+
+export function CompactStat(props: { label: string; value: string | number }) {
+  return (
+    <div class="flex min-w-0 flex-row-reverse items-baseline justify-end gap-1.5">
+      <dt class="min-w-0 text-xs wrap-anywhere text-muted-foreground">{props.label}</dt>
+      <dd class="shrink-0 text-sm font-semibold tabular-nums">{props.value}</dd>
+    </div>
+  );
+}
+
 export function StatCell(props: { label: string; mono?: boolean; sub?: string; value: string | number }) {
   return (
     <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-hairline p-4 not-last:border-r @max-[48rem]/app:not-last:border-r-0 @max-[48rem]/app:not-last:border-b">

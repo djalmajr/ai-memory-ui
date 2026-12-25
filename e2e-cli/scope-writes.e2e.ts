@@ -14,6 +14,8 @@ import {
   waitForOpenHandoff,
   writeTestPage,
 } from "./helpers.js";
+import type { Browser } from "@e2e-dev/web";
+import type { Screen } from "e2e";
 
 // Ações de escrita nas telas de escopo, sempre no engine descartável do
 // harness (porta própria) e em projetos criados pelo próprio teste dentro de
@@ -101,6 +103,202 @@ describe("scope-page-edit-delete-restore", { session: "root" }, () => {
     } finally {
       await purgeTestProject(api, project);
     }
+  });
+});
+
+describe("scope-page-save-over-read-version", { session: "root" }, () => {
+  const PATH = "notes/prazo.md";
+  const CHANGED = "Esta página mudou desde que você a abriu. Seu texto continua aqui.";
+  const source = (browser: Browser) => browser.locator('[data-testid="markdown-source"] .cm-content');
+  const text = (line: string) => `# Prazo\n\n${line}\n`;
+
+  async function openSource(screen: Screen): Promise<void> {
+    await screen.getByTestId("page-editor").waitFor();
+    await screen.getByRole("tab", "Markdown").tap();
+  }
+
+  async function withPage(
+    run: (at: { address: string; project: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wver-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, text("ORIGINAL"));
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, project, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-save-over-read-version: two tabs edit the page, the second is told and neither text is lost", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      const first = browser.tabs()[0]!;
+      const second = await browser.newTab();
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      await source(browser).fill(text("DA SEGUNDA ABA"));
+
+      await first.activate();
+      await source(browser).fill(text("DA PRIMEIRA ABA"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+
+      await second.activate();
+      await screen.getByRole("button", "Salvar").tap();
+      const alert = screen.getByTestId("page-editor").getByRole("alert");
+      await expect(alert).toContainText(CHANGED);
+      await expect(source(browser)).toContainText("DA SEGUNDA ABA");
+      expect(await stored()).toContain("DA PRIMEIRA ABA");
+
+      // O link mostra a versão atual sem tirar o texto da tela.
+      await browser.waitForPopup(() => alert.getByRole("link", "Abrir a página atual em outra aba").tap());
+      await expect(screen.getByText("DA PRIMEIRA ABA")).toBeVisible();
+      await second.activate();
+      await expect(source(browser)).toContainText("DA SEGUNDA ABA");
+    });
+  });
+
+  /** Segura a resposta da próxima gravação, já feita (ou recusada) pelo engine. */
+  async function holdAnswer(browser: Browser): Promise<() => void> {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await browser.route({ method: "POST", url: /\/admin\/write-page$/ }, async (intercepted) => {
+      const done = await intercepted.fetch();
+      await held;
+      await intercepted.fulfill({ status: done.status, body: await done.text() });
+    });
+    return answer;
+  }
+
+  test("scope-page-save-over-read-version: leaving waits for the save, and coming back opens the saved text", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      const { workspace } = seededCredentials();
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      const answer = await holdAnswer(browser);
+      try {
+        await source(browser).fill(text("SALVO AO SAIR"));
+        await screen.getByRole("button", "Salvar").tap();
+        await expect.poll(stored).toContain("SALVO AO SAIR");
+        await screen.getByRole("link", workspace).first().tap();
+        await expect(screen.getByRole("button", "Salvar")).toBeDisabled();
+        await expect(source(browser)).toContainText("SALVO AO SAIR");
+        await expect(browser).toHaveURL(new RegExp(`${address}${PATH}`));
+        answer();
+        await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace}`));
+        // O endereço muda antes da tela: sem esperar, o Voltar acharia o mesmo editor.
+        await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+
+        await browser.back();
+        await openSource(screen);
+        await expect(source(browser)).toContainText("SALVO AO SAIR");
+        await source(browser).fill(text("SALVO AO SAIR E DEPOIS"));
+        await screen.getByRole("button", "Salvar").tap();
+        await expect(screen.getByRole("button", "Ações")).toBeVisible();
+        expect(await stored()).toContain("SALVO AO SAIR E DEPOIS");
+      } finally {
+        answer();
+      }
+    });
+  });
+
+  test("scope-page-save-over-read-version: after a refusal, editing again opens the current version and saves", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, project, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      await source(browser).fill(text("MEU TEXTO"));
+      await writeTestPage(await rootApi(), project, PATH, text("DE OUTRA PESSOA"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
+      await expect(source(browser)).toContainText("MEU TEXTO");
+
+      await screen.getByRole("button", "Cancelar").tap();
+      await expect(screen.getByText("DE OUTRA PESSOA")).toBeVisible();
+      await screen.getByRole("button", "Editar").tap();
+      await openSource(screen);
+      await expect(source(browser)).toContainText("DE OUTRA PESSOA");
+      await source(browser).fill(text("DE OUTRA PESSOA E MEU"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      expect(await stored()).toContain("DE OUTRA PESSOA E MEU");
+    });
+  });
+
+  for (const way of ["a link", "the browser Back"] as const) {
+    test(`scope-page-save-over-read-version: leaving by ${way} during a save that is refused keeps the text and says so`, async ({
+      app,
+      screen,
+      browser,
+    }) => {
+      await withPage(async ({ address, project, stored }) => {
+        const { workspace } = seededCredentials();
+        await app.open(`${address}${PATH}`);
+        await screen.getByRole("button", "Editar").tap();
+        await openSource(screen);
+        await source(browser).fill(text("MEU TEXTO"));
+        await writeTestPage(await rootApi(), project, PATH, text("DE OUTRA PESSOA"));
+        const answer = await holdAnswer(browser);
+        try {
+          await screen.getByRole("button", "Salvar").tap();
+          if (way === "a link") await screen.getByRole("link", workspace).first().tap();
+          else await browser.back();
+          await expect(source(browser)).toContainText("MEU TEXTO");
+          answer();
+          await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
+          await expect(source(browser)).toContainText("MEU TEXTO");
+          await expect(browser).toHaveURL(new RegExp(`${address}${PATH}\\?mode=edit$`));
+          expect(await stored()).toContain("DE OUTRA PESSOA");
+
+          // Sem gravação em curso, sair é livre.
+          await screen.getByRole("link", workspace).first().tap();
+          await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+        } finally {
+          answer();
+        }
+      });
+    });
+  }
+
+  test("scope-page-save-over-read-version: a new page is not written over one that exists", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}?mode=edit`);
+      await openSource(screen);
+      await screen.getByRole("textbox", "Caminho").fill(PATH);
+      await source(browser).fill(text("PÁGINA NOVA"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(
+        "Já existe uma página neste caminho. Nada foi salvo",
+      );
+      expect(await stored()).toContain("ORIGINAL");
+
+      await screen.getByRole("textbox", "Caminho").fill("notes/outra.md");
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(browser).toHaveURL(new RegExp(`${address}notes/outra.md$`));
+      await expect(screen.getByText("PÁGINA NOVA")).toBeVisible();
+    });
   });
 });
 
