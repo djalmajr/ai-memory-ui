@@ -1,8 +1,8 @@
-import { useNavigate } from "@tanstack/solid-router";
+import { Link, useNavigate } from "@tanstack/solid-router";
 import { useInvalidate, useQuery } from "~/lib/query";
 import { Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
-import { Show, createMemo, createSignal, onSettled, untrack } from "solid-js";
+import { Show, createMemo, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { ConfirmDialog } from "~/components/confirm-dialog";
@@ -28,11 +28,14 @@ import { EmptyState } from "~/components/ui-bits";
 import { EngineError } from "~/components/engine-error";
 import { adminCheckpoints, adminDeletePage, adminPendingWrites, adminRestorePage, adminWritePage } from "~/lib/admin-api";
 import type { Checkpoint } from "~/lib/admin-types";
-import { ApiError, readPage } from "~/lib/api";
+import { ApiError, readPage, recentPages } from "~/lib/api";
+import type { ProjectAddress, ProjectMove } from "~/lib/assistant-refresh";
 import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
+import { afterMove, isSameProject } from "~/lib/follow-project";
 import { t } from "~/lib/i18n";
+import { changesEnd, changesRevision, isChanging, isDoubtful, onProjectMoved } from "~/lib/project-changes";
 import * as m from "~/paraglide/messages";
 
 // Leitor de página do escopo. `ApiPage.supersedes` é ponteiro de linhagem
@@ -76,20 +79,32 @@ export function ScopePageScreen(props: {
     });
   };
 
-  const closeEdit = () => {
+  /** Sai do editor para a página `path` de `at`: o projeto pode ter mudado de
+   * endereço com o editor aberto, e o antigo sai do histórico. */
+  const leaveEdit = (path: string, at: ProjectAddress) => {
     void navigate({
-      params: pageParams(),
+      params: { _splat: path, ...at },
+      replace: !isSameProject(at, scope()),
       search: {},
       to: "/s/$workspace/$project/pages/$",
     });
   };
 
-  const openWritten = (path: string) => {
-    void navigate({
-      params: { ...pageParams(), _splat: path },
-      search: {},
-      to: "/s/$workspace/$project/pages/$",
-    });
+  const closeEdit = async (at: ProjectAddress) => {
+    const { path } = props;
+    if (isDoubtful(at) && (await isMissing(at).catch(() => false))) {
+      void navigate({ params: { workspace: at.workspace }, replace: true, to: "/workspaces/$workspace" });
+      return;
+    }
+    leaveEdit(path, at);
+  };
+
+  const saved = (path: string, at: ProjectAddress) => {
+    const here = isSameProject(at, scope());
+    leaveEdit(path, at);
+    if (!here) invalidate(["page", at.workspace, at.project, path]);
+    else if (props.path) void page$.refetch();
+    invalidate(["pages", at.workspace, at.project]);
   };
 
   const openRestore = () => {
@@ -267,11 +282,8 @@ export function ScopePageScreen(props: {
           tierName="semantic"
           title=""
           workspace={props.workspace}
-          onBack={closeEdit}
-          onSaved={(path) => {
-            openWritten(path);
-            invalidate(pagesKey);
-          }}
+          onBack={(at) => void closeEdit(at)}
+          onSaved={saved}
         />
       </Show>
 
@@ -365,12 +377,8 @@ export function ScopePageScreen(props: {
               tierName={page().tier}
               title={page().title}
               workspace={props.workspace}
-              onBack={closeEdit}
-              onSaved={(path) => {
-                openWritten(path);
-                void page$.refetch();
-                invalidate(pagesKey);
-              }}
+              onBack={(at) => void closeEdit(at)}
+              onSaved={saved}
             />
           </Show>
         )}
@@ -421,11 +429,43 @@ function titleFromMarkdown(body: string, fallback: string): string | undefined {
   return title || undefined;
 }
 
+const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+
+/** O engine não tem este projeto. Outra falha é erro: não se sabe. */
+async function isMissing(at: ProjectAddress): Promise<boolean> {
+  try {
+    await recentPages(at, 1);
+    return false;
+  } catch (error) {
+    if (isNotFound(error)) return true;
+    throw error;
+  }
+}
+
+/** Por que nada foi gravado. */
+interface Refusal extends ProjectAddress {
+  path: string;
+  reason: "changed" | "missing";
+}
+
+/** Se gravar em `at` recriaria o projeto ou apagaria um texto que o editor não
+ * carregou; `null` quando não. `loaded` é `null` numa página nova. */
+async function refusalAt(at: ProjectAddress, path: string, loaded: string | null): Promise<Refusal | null> {
+  if (await isMissing(at)) return { ...at, path, reason: "missing" };
+  let current: string | null = null;
+  try {
+    current = (await readPage(at, path)).body_markdown;
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
+  return current === null || current === loaded ? null : { ...at, path, reason: "changed" };
+}
+
 function PageEditor(props: {
   body: string;
   kind: string;
-  onBack: () => void;
-  onSaved: (path: string) => void;
+  onBack: (at: ProjectAddress) => void;
+  onSaved: (path: string, at: ProjectAddress) => void;
   path: string;
   pinned: boolean;
   project: string;
@@ -444,7 +484,26 @@ function PageEditor(props: {
   const [markdown, setMarkdown] = createSignal(stripFrontmatter(initial.body));
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  const [refusal, setRefusal] = createSignal<Refusal | null>(null);
   const [actionSlot, setActionSlot] = createSignal<HTMLElement>();
+
+  // Os cartões do assistente que mudaram projetos com o editor aberto.
+  const moves: ProjectMove[] = [];
+  onCleanup(onProjectMoved((move) => void moves.push(move)));
+  let closed = false;
+  onCleanup(() => {
+    closed = true;
+  });
+  /** Onde a página está agora, e se um cartão mexeu no projeto dela. */
+  const destination = () => {
+    let at: ProjectAddress = untrack(() => ({ project: props.project, workspace: props.workspace }));
+    let moved = false;
+    for (const move of moves) {
+      at = afterMove(at, move);
+      moved ||= isSameProject(at, move.kept);
+    }
+    return { at, moved };
+  };
 
   onSettled(() => {
     const slot = document.getElementById("page-body-actions");
@@ -460,19 +519,36 @@ function PageEditor(props: {
     const body = front ? `${front}${nextMarkdown}\n` : `${nextMarkdown}\n`;
     setPending(true);
     setError(null);
+    setRefusal(null);
     try {
+      let { at, moved } = destination();
+      while (moved || isChanging(at) || isDoubtful(at)) {
+        await changesEnd(at);
+        const seen = changesRevision();
+        ({ at, moved } = destination());
+        const found = moved || isDoubtful(at) ? await refusalAt(at, nextPath, initial.path ? initial.body : null) : null;
+        // A pessoa cancelou enquanto a operação rodava.
+        if (closed) return;
+        // Outra operação começou ou acabou durante a conferência: ela não vale mais.
+        if (seen !== changesRevision()) continue;
+        if (found) {
+          setRefusal(found);
+          return;
+        }
+        break;
+      }
       const written = await adminWritePage({
         body,
         kind: props.kind || undefined,
         path: nextPath,
         pinned: props.pinned,
-        project: props.project,
+        project: at.project,
         tags: props.tags,
         tier: props.tierName || "semantic",
         title: titleFromMarkdown(nextMarkdown, initial.title),
-        workspace: props.workspace,
+        workspace: at.workspace,
       });
-      props.onSaved(written.path);
+      props.onSaved(written.path, destination().at);
     } catch (caught) {
       // r12-F13: a recusa do engine ("admin operation is root-only…") não
       // pode vazar em inglês cru.
@@ -503,7 +579,7 @@ function PageEditor(props: {
                 size="icon"
                 type="button"
                 variant="ghost"
-                onClick={props.onBack}
+                onClick={() => props.onBack(destination().at)}
               >
                 <X class="size-3.5" size={14} />
               </Button>
@@ -524,6 +600,27 @@ function PageEditor(props: {
         )}
       </Show>
       <MarkdownEditor initial={stripFrontmatter(initial.body)} onChange={setMarkdown} />
+      <Show when={refusal()}>
+        {(why) => (
+          <p class="text-sm wrap-anywhere text-destructive" role="alert">
+            {why().reason === "missing"
+              ? t(() => m.page_write_project_missing({ project: why().project }))
+              : t(() => m.page_write_changed({ project: why().project }))}{" "}
+            <Show when={why().reason === "changed"}>
+              <Link
+                class="underline underline-offset-2 hover:no-underline"
+                params={{ _splat: why().path, project: why().project, workspace: why().workspace }}
+                rel="noreferrer"
+                search={{}}
+                target="_blank"
+                to="/s/$workspace/$project/pages/$"
+              >
+                {t(() => m.page_write_open_current())}
+              </Link>
+            </Show>
+          </p>
+        )}
+      </Show>
       <Show when={error()}>
         {(message) => (
           <p class="text-sm text-destructive" role="alert">

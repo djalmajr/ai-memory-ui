@@ -1,5 +1,5 @@
-import { Outlet, createFileRoute } from "@tanstack/solid-router";
-import { Show } from "solid-js";
+import { Outlet, createFileRoute, useLocation } from "@tanstack/solid-router";
+import { Show, createMemo } from "solid-js";
 
 import { Skeleton } from "~/components/ui/skeleton";
 import { ApiError, recentPages } from "~/lib/api";
@@ -28,14 +28,25 @@ import { NotFoundScreen } from "~/screens/not-found";
  * `/handoffs`, `/messages`, `/sessions`, `/ops` e `/overview` esperava a
  * lista inteira antes de montar qualquer tela, mesmo as que não usam a
  * lista. O não encontrado não espera o retry do client (`retry: false`).
+ *
+ * Com uma página no editor, o projeto que some depois de a tela abrir (um cartão
+ * do assistente o renomeou, e a consulta se refez ao voltar para esta aba) não
+ * troca a tela: o texto ainda não salvo se perderia.
  */
-export function ScopeExistsGuard(props: { project: string; workspace: string }) {
+export function ScopeExistsGuard(props: { editing?: boolean; project: string; workspace: string }) {
   const existsQ = useQuery(() => ({
     queryFn: () => recentPages({ project: props.project, workspace: props.workspace }, 1),
     queryKey: ["recent", props.workspace, props.project, 1],
     retry: false,
   }));
-  const missing = () => existsQ.error instanceof ApiError && existsQ.error.status === 404;
+  const refused = () => existsQ.error instanceof ApiError && existsQ.error.status === 404;
+  /** O endereço que esta tela já abriu, enquanto há um editor nele. */
+  const opened = createMemo<string | undefined>((previous) => {
+    const address = JSON.stringify([props.workspace, props.project]);
+    if (existsQ.data !== undefined) return address;
+    return refused() && props.editing && previous === address ? previous : undefined;
+  });
+  const missing = () => refused() && opened() === undefined;
   return (
     <Show fallback={<NotFoundScreen />} when={!missing()}>
       <Show fallback={<Skeleton class="h-24 w-full rounded-md" />} when={!existsQ.isPending}>
@@ -48,6 +59,13 @@ export function ScopeExistsGuard(props: { project: string; workspace: string }) 
 export const Route = createFileRoute("/s/$workspace/$project")({
   component: () => {
     const params = Route.useParams();
-    return <ScopeExistsGuard project={params().project} workspace={params().workspace} />;
+    const location = useLocation();
+    return (
+      <ScopeExistsGuard
+        editing={(location().search as { mode?: string }).mode === "edit"}
+        project={params().project}
+        workspace={params().workspace}
+      />
+    );
   },
 });

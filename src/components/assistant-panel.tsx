@@ -99,11 +99,11 @@ import {
   canBranch,
   canRedo,
   isSecretComing,
-  onProjectMoved,
   releaseImages,
   useAssistantThread,
 } from "~/lib/assistant-thread";
 import { createDictation, type DictationEvent } from "~/lib/dictation";
+import { onProjectMoved } from "~/lib/project-changes";
 import type { Markdown } from "~/components/markdown";
 import * as m from "~/paraglide/messages";
 

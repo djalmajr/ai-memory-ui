@@ -24,6 +24,8 @@ import {
   writeTestPage,
 } from "./helpers.js";
 import type { RootApi } from "./helpers.js";
+import type { Browser } from "@e2e-dev/web";
+import type { Screen } from "e2e";
 
 // O que o assistente propõe e a pessoa decide: páginas, operações e os limites
 // de cada conta. Toda afirmação sobre dado é lida de volta do engine com a conta
@@ -468,6 +470,173 @@ describe("assistant-merge-projects", { session: "root" }, () => {
         await chat.editor.fill(next);
         await chat.editor.press("Enter");
         await expect(chat.answer).toContainText("Sim, o projeto tem o nome novo.");
+      } finally {
+        await purgeTestProject(api, renamed);
+      }
+    });
+  });
+});
+
+/** Todos os `workspace/projeto` cujo nome começa com `prefix`. */
+async function addresses(api: RootApi, prefix: string): Promise<string[]> {
+  const rows = await api.call<Array<{ project_name: string; workspace_name: string }>>("GET", "/api/v1/projects");
+  return rows
+    .filter((row) => row.project_name.startsWith(prefix))
+    .map((row) => `${row.workspace_name}/${row.project_name}`)
+    .sort();
+}
+
+describe("assistant-save-while-project-changes", { session: "root" }, () => {
+  test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
+
+  const MINE = "# Prazo de entrega\n\nTexto que eu estava escrevendo.\n";
+  const save = (screen: Screen) => screen.getByRole("button", "Salvar").tap();
+
+  /** Abre a página no editor, troca o texto e pede a operação ao assistente. */
+  async function editing(
+    { app, browser, screen }: { app: { open: (path: string) => Promise<void> }; browser: Browser; screen: Screen },
+    project: string,
+    operation: string,
+    params: Record<string, unknown>,
+  ) {
+    const question = `Mude o projeto ${project}: ${operation}.`;
+    await script(question, {
+      plan: [step("propose_operation", { operation, params, summary: "Mudar o projeto" })],
+      text: "Preparei a operação.",
+    });
+    await app.open(`/s/${workspace()}/${project}/pages/${DECISAO}?mode=edit`);
+    await screen.getByTestId("page-editor").waitFor();
+    await screen.getByRole("tab", "Markdown").tap();
+    await browser.locator('[data-testid="markdown-source"] .cm-content').fill(MINE);
+    const chat = assistantPanel(screen, browser);
+    await chat.open();
+    await chat.ask(question);
+    await chat.settled();
+    return chat;
+  }
+  const written = (browser: Browser) => browser.locator('[data-testid="markdown-source"] .cm-content');
+
+  test("assistant-save-while-project-changes: after a rename the text goes to the new name and the old one does not come back", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const renamed = `${project}-novo`;
+      try {
+        const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
+        await chat.card.getByRole("button", "Executar").tap();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
+        await save(screen);
+        await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${renamed}/pages/${DECISAO}$`));
+        expect(await storedPage(api, renamed, DECISAO)).toContain("Texto que eu estava escrevendo.");
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
+      } finally {
+        await purgeTestProject(api, renamed);
+      }
+    });
+  });
+
+  test("assistant-save-while-project-changes: after a move the text goes to the new workspace", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const other = `ws-${project}`;
+      try {
+        const chat = await editing({ app, browser, screen }, project, "move_project", { to_workspace: other });
+        await chat.card.getByRole("button", "Executar").tap();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await save(screen);
+        await expect(browser).toHaveURL(new RegExp(`/s/${other}/${project}/pages/${DECISAO}$`));
+        const page = await api.call("GET", `/api/v1/workspaces/${other}/projects/${project}/pages/${DECISAO}`);
+        expect(JSON.stringify(page)).toContain("Texto que eu estava escrevendo.");
+        expect(await addresses(api, project)).toEqual([`${other}/${project}`]);
+      } finally {
+        await api.call("POST", "/admin/delete-workspace", { workspace: other, force: true }).catch((error: unknown) => {
+          if (!/ 404 /.test(String(error))) throw error;
+        });
+      }
+    });
+  });
+
+  test("assistant-save-while-project-changes: after a merge the text goes to the project that stayed, unless the page was joined", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    for (const joined of [false, true]) {
+      await withProject(async (project, api) => {
+        const kept = `${project}-fica`;
+        try {
+          await writeTestPage(api, kept, "notes/outra.md", "# Outra\n\nDo projeto que fica.\n");
+          if (joined) await writeTestPage(api, kept, DECISAO, "# Prazo de entrega\n\nTexto do projeto que fica.\n");
+          const chat = await editing({ app, browser, screen }, project, "merge_project", {
+            workspace: workspace(),
+            from: project,
+            into: kept,
+          });
+          await chat.card.getByRole("button", "Prévia").tap();
+          await expect(chat.card).toContainText("Nada mudou ainda.");
+          await chat.card.getByRole("textbox", `Digite ${project} para confirmar`).fill(project);
+          await chat.card.getByRole("button", "Executar").tap();
+          await expect(chat.card.getByRole("status")).toHaveText("concluído");
+          await save(screen);
+          if (joined) {
+            const alert = screen.getByTestId("page-editor").getByRole("alert");
+            await expect(alert).toContainText(`A página mudou no projeto “${kept}”. Nada foi salvo`);
+            await expect(alert.getByRole("link", "Abrir a página atual em outra aba")).toBeVisible();
+            await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
+            const stored = await storedPage(api, kept, DECISAO);
+            expect(stored).toContain("Texto do projeto que fica.");
+            expect(stored).toContain("O prazo é de 5 dias.");
+            expect(stored).not.toContain("Texto que eu estava escrevendo.");
+          } else {
+            await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${kept}/pages/${DECISAO}$`));
+            expect(await storedPage(api, kept, DECISAO)).toContain("Texto que eu estava escrevendo.");
+          }
+          expect(await addresses(api, project)).toEqual([`${workspace()}/${kept}`]);
+        } finally {
+          await purgeTestProject(api, kept);
+        }
+      });
+    }
+  });
+
+  test("assistant-save-while-project-changes: with the answer lost nothing is saved until the new name is known", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const renamed = `${project}-novo`;
+      try {
+        const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
+        // O engine renomeia de verdade; só a resposta se perde no caminho.
+        const route = { method: "POST", url: /\/admin\/rename-project$/ };
+        await browser.route(route, async (intercepted) => {
+          expect((await intercepted.fetch()).status).toBe(200);
+          await intercepted.fulfill({ status: 504, body: "" });
+        });
+        await chat.card.getByRole("button", "Executar").tap();
+        await expect(chat.card.getByRole("alert")).toContainText("A operação pode ter sido feita");
+        await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
+        await save(screen);
+        const alert = screen.getByTestId("page-editor").getByRole("alert");
+        await expect(alert).toContainText(`O projeto “${project}” não foi encontrado`);
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
+        expect(await storedPage(api, renamed, DECISAO)).not.toContain("Texto que eu estava escrevendo.");
+
+        await browser.unroute(route);
+        await chat.card.getByRole("button", "Tentar de novo").tap();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
+        await save(screen);
+        await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${renamed}/pages/${DECISAO}$`));
+        expect(await storedPage(api, renamed, DECISAO)).toContain("Texto que eu estava escrevendo.");
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
       } finally {
         await purgeTestProject(api, renamed);
       }

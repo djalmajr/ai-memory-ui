@@ -2,6 +2,7 @@ import { useQueryClient, type Query } from "@tanstack/solid-query";
 import { flush } from "solid-js";
 
 import { refreshAttentionRow } from "~/lib/attention";
+import { shownProjects } from "~/lib/follow-project";
 
 export interface RefreshTarget {
   workspace: string;
@@ -54,7 +55,9 @@ const PAGE_LISTS = ["pages", "recent", "briefing", "project-overview"];
  *   resultado as refaz. Decidir uma proposta refaz a linha do projeto dela, e
  *   só o reorg muda as sessões de cada projeto. Unir, renomear e mover mudam a
  *   própria lista de projetos, então refazem todas;
- * - uma operação de desfecho incerto: também refaz as listas de projetos;
+ * - uma operação de desfecho incerto: também refaz as listas de projetos, mas não
+ *   o que é dos projetos do cartão, que podem não estar mais lá: a tela deles
+ *   viraria "não encontrado", com o texto de quem está no editor;
  * - o projeto que deixou de existir: as consultas dele responderiam 404 na tela
  *   de onde a pessoa está saindo.
  */
@@ -98,6 +101,7 @@ function changedBy({ moved, operation, target, uncertain }: AssistantAction, que
   const [root, workspace, project, path] = queryKey;
   if (root === "assistant") return false;
   if (moved) return !isAbout(moved.gone, query) && (root !== "page" || isAbout([moved.kept], query));
+  if (uncertain && target && isAbout(shownProjects({ ...target }), query)) return false;
   if (meta?.fanOut !== undefined && uncertain) return true;
   if (meta?.fanOut !== undefined) return meta.fanOut === "sessions" && operation === "reorg";
   const inTarget =

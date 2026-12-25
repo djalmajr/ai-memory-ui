@@ -30,6 +30,7 @@ import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-i
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { ProjectMove } from "~/lib/assistant-refresh";
 import { afterMove } from "~/lib/follow-project";
+import { announceMove } from "~/lib/project-changes";
 import type { OperationResult } from "~/lib/operation-actions";
 import { queryClient } from "~/lib/query-client";
 
@@ -367,13 +368,6 @@ export function isSecretComing(history: readonly ThreadMessage[]): boolean {
 /** Projetos que mudaram de endereço, na ordem: uma pergunta que ainda espera a
  * conferência da sessão aplica os que vieram depois dela. */
 const projectMoves: ProjectMove[] = [];
-const moveListeners = new Set<(move: ProjectMove) => void>();
-
-/** Avisa quem guarda perguntas fora da conversa, como os rascunhos do painel. */
-export function onProjectMoved(listener: (move: ProjectMove) => void): () => void {
-  moveListeners.add(listener);
-  return () => void moveListeners.delete(listener);
-}
 
 function moveQuestion(message: ThreadMessage, move: ProjectMove): ThreadMessage {
   return {
@@ -395,7 +389,7 @@ function moveProject(move: ProjectMove): void {
       return question.versions ? { ...question, versions: question.versions.map(moved) } : question;
     });
   writeMessages(moved(latestMessages));
-  for (const listener of [...moveListeners]) listener(move);
+  announceMove(move);
 }
 
 /** Texto da resposta em curso. O primeiro que não é só espaço dispensa a
