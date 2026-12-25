@@ -169,44 +169,114 @@ describe("scope-page-save-over-read-version", { session: "root" }, () => {
     });
   });
 
-  test("scope-page-save-over-read-version: saving, leaving and coming back does not overwrite what was saved", async ({
+  /** Segura a resposta da próxima gravação, já feita (ou recusada) pelo engine. */
+  async function holdAnswer(browser: Browser): Promise<() => void> {
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await browser.route({ method: "POST", url: /\/admin\/write-page$/ }, async (intercepted) => {
+      const done = await intercepted.fetch();
+      await held;
+      await intercepted.fulfill({ status: done.status, body: await done.text() });
+    });
+    return answer;
+  }
+
+  test("scope-page-save-over-read-version: leaving waits for the save, and coming back opens the saved text", async ({
     app,
     screen,
     browser,
   }) => {
     await withPage(async ({ address, stored }) => {
       const { workspace } = seededCredentials();
-      let answer!: () => void;
-      const held = new Promise<void>((resolve) => (answer = resolve));
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      const answer = await holdAnswer(browser);
       try {
-        await app.open(`${address}${PATH}?mode=edit`);
-        await openSource(screen);
-        await browser.route({ method: "POST", url: /\/admin\/write-page$/ }, async (intercepted) => {
-          const done = await intercepted.fetch();
-          await held;
-          await intercepted.fulfill({ status: done.status, body: await done.text() });
-        });
         await source(browser).fill(text("SALVO AO SAIR"));
         await screen.getByRole("button", "Salvar").tap();
+        await expect.poll(stored).toContain("SALVO AO SAIR");
         await screen.getByRole("link", workspace).first().tap();
+        await expect(screen.getByRole("button", "Salvar")).toBeDisabled();
+        await expect(source(browser)).toContainText("SALVO AO SAIR");
+        await expect(browser).toHaveURL(new RegExp(`${address}${PATH}`));
+        answer();
         await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace}`));
         // O endereço muda antes da tela: sem esperar, o Voltar acharia o mesmo editor.
         await expect(screen.getByTestId("page-editor")).toHaveCount(0);
-        await expect.poll(stored).toContain("SALVO AO SAIR");
-        answer();
 
         await browser.back();
         await openSource(screen);
-        await source(browser).fill(text("ESCRITO DEPOIS"));
+        await expect(source(browser)).toContainText("SALVO AO SAIR");
+        await source(browser).fill(text("SALVO AO SAIR E DEPOIS"));
         await screen.getByRole("button", "Salvar").tap();
-        await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
-        await expect(source(browser)).toContainText("ESCRITO DEPOIS");
-        expect(await stored()).toContain("SALVO AO SAIR");
+        await expect(screen.getByRole("button", "Ações")).toBeVisible();
+        expect(await stored()).toContain("SALVO AO SAIR E DEPOIS");
       } finally {
         answer();
       }
     });
   });
+
+  test("scope-page-save-over-read-version: after a refusal, editing again opens the current version and saves", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, project, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      await source(browser).fill(text("MEU TEXTO"));
+      await writeTestPage(await rootApi(), project, PATH, text("DE OUTRA PESSOA"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
+      await expect(source(browser)).toContainText("MEU TEXTO");
+
+      await screen.getByRole("button", "Cancelar").tap();
+      await expect(screen.getByText("DE OUTRA PESSOA")).toBeVisible();
+      await screen.getByRole("button", "Editar").tap();
+      await openSource(screen);
+      await expect(source(browser)).toContainText("DE OUTRA PESSOA");
+      await source(browser).fill(text("DE OUTRA PESSOA E MEU"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      expect(await stored()).toContain("DE OUTRA PESSOA E MEU");
+    });
+  });
+
+  for (const way of ["a link", "the browser Back"] as const) {
+    test(`scope-page-save-over-read-version: leaving by ${way} during a save that is refused keeps the text and says so`, async ({
+      app,
+      screen,
+      browser,
+    }) => {
+      await withPage(async ({ address, project, stored }) => {
+        const { workspace } = seededCredentials();
+        await app.open(`${address}${PATH}`);
+        await screen.getByRole("button", "Editar").tap();
+        await openSource(screen);
+        await source(browser).fill(text("MEU TEXTO"));
+        await writeTestPage(await rootApi(), project, PATH, text("DE OUTRA PESSOA"));
+        const answer = await holdAnswer(browser);
+        try {
+          await screen.getByRole("button", "Salvar").tap();
+          if (way === "a link") await screen.getByRole("link", workspace).first().tap();
+          else await browser.back();
+          await expect(source(browser)).toContainText("MEU TEXTO");
+          answer();
+          await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
+          await expect(source(browser)).toContainText("MEU TEXTO");
+          await expect(browser).toHaveURL(new RegExp(`${address}${PATH}\\?mode=edit$`));
+          expect(await stored()).toContain("DE OUTRA PESSOA");
+
+          // Sem gravação em curso, sair é livre.
+          await screen.getByRole("link", workspace).first().tap();
+          await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+        } finally {
+          answer();
+        }
+      });
+    });
+  }
 
   test("scope-page-save-over-read-version: a new page is not written over one that exists", async ({
     app,

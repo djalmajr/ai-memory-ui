@@ -745,6 +745,9 @@ export function adminReviveUser(username: string): Promise<AdminUser> {
   }).then((r) => r.user);
 }
 
+/** Teto da gravação de uma página: quem sai do editor espera por ela. */
+export const WRITE_PAGE_TIMEOUT_MS = 15_000;
+
 export function adminWritePage(input: {
   workspace: string;
   project: string;
@@ -761,7 +764,10 @@ export function adminWritePage(input: {
   /** Grava só se não houver página no caminho. */
   create_only?: true;
 }): Promise<{ page_id: string; path: string }> {
-  return adminRequest<{ page_id: string; path: string }>("/write-page", json(input));
+  return adminRequest<{ page_id: string; path: string }>("/write-page", {
+    ...json(input),
+    signal: AbortSignal.timeout(WRITE_PAGE_TIMEOUT_MS),
+  });
 }
 
 export function adminDeletePage(

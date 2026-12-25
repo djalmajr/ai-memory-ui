@@ -17,14 +17,20 @@ Editar uma página sem apagar o que outra pessoa, outra aba ou um salvamento ant
 2. (primeira aba) **clica em "Salvar"** → a tela passa para a página, com o texto.
 3. (segunda aba) **clica em "Salvar"** → nada é salvo; o editor diz "Esta página mudou desde que você a abriu. Seu texto continua aqui." e mantém o texto.
 4. (segunda aba) **clica em "Abrir a página atual em outra aba"** → a versão da primeira aba abre em outra aba, e o texto da segunda continua no editor.
-5. **Clica em "Salvar" e vai a outra tela antes da resposta; depois usa o Voltar do navegador, escreve e salva** → o mesmo aviso; o que foi salvo ao sair continua no servidor.
-6. **Cria uma página com o caminho de uma que já existe** → "Já existe uma página neste caminho. Nada foi salvo"; com outro caminho, a página é criada.
+5. (segunda aba) **clica em "Cancelar" e depois em "Editar"** → o editor abre com a versão atual, e "Salvar" grava.
+6. **Clica em "Salvar" e, antes da resposta, vai a outra tela** (link, Voltar do navegador, paleta de comandos, cartão ou menção do assistente, "Cancelar") → o botão mostra que está gravando, e a tela só troca quando o texto está salvo. O Voltar abre o editor com o texto salvo.
+7. **Repete o passo 6 com a página mudada por outra pessoa** → a tela não troca; o editor continua com o texto e o aviso do passo 3. Outra tentativa de sair funciona.
+8. **Cria uma página com o caminho de uma que já existe** → "Já existe uma página neste caminho. Nada foi salvo"; com outro caminho, a página é criada.
 
 ## Expected result
 Uma gravação só acontece por cima da versão que o editor leu ou gravou. Nos outros casos nada
-muda no servidor e o texto fica na tela.
+muda no servidor e o texto fica na tela, também para quem já estava saindo.
+
+A gravação desiste depois de 15 s com "O servidor não respondeu. Seu texto continua aqui.", e
+a pessoa fica no editor. Fechar a aba ou recarregar durante a gravação mostra o aviso padrão do
+navegador. Sair da conta não espera.
 
 ## Known limits
 - Não há botão para sobrescrever: a pessoa abre a versão atual em outra aba e junta os textos.
-- No Voltar do passo 5, o editor pode abrir com o texto de antes do salvamento.
 - Se a gravação é feita e a resposta se perde, o próximo "Salvar" também diz que a página mudou.
+- Se a gravação é recusada depois de um Avançar do navegador, ou de um salto de várias páginas no histórico, o editor fica, mas o endereço na barra pode ficar errado: o roteador só sabe desfazer o Voltar.

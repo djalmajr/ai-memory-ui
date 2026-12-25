@@ -36,6 +36,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock("@tanstack/solid-router", () => ({
+  useBlocker: () => undefined,
   useNavigate: () => vi.fn(),
 }));
 
@@ -91,6 +92,7 @@ vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   canAdminWrite: () => true,
   isAdminTier: () => true,
+  onIdentityChange: () => () => undefined,
   tier: () => "root",
 }));
 

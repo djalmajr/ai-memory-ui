@@ -54,6 +54,7 @@ vi.mock("@tanstack/solid-router", async (importOriginal) => {
   return {
     ...actual,
     Link: (props: { children?: JSX.Element }) => <a>{props.children}</a>,
+    useBlocker: () => undefined,
     useNavigate: () => vi.fn(),
   };
 });
@@ -170,6 +171,7 @@ vi.mock("~/lib/auth", () => ({
   canMutate: () => true,
   ensureTier: vi.fn(async () => "anonymous"),
   isAdminTier: () => true,
+  onIdentityChange: () => () => undefined,
   tier: () => h.auth.tier,
   tierResolved: () => true,
 }));

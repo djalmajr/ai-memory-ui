@@ -799,6 +799,7 @@
   "page_write_project_missing": "El proyecto puede haber cambiado de nombre. No se guardó nada.",
   "page_write_save": "Guardar",
   "page_write_saved": "Guardada {path}",
+  "page_write_timeout": "El servidor no respondió. Tu texto sigue aquí.",
   "page_write_unread": "No se pudo comprobar la versión de esta página. No se guardó nada, y tu texto sigue aquí.",
   "page_delete": "Borrar página",
   "page_delete_hint": "Escribe la ruta para confirmar.",

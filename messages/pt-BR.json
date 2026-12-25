@@ -799,6 +799,7 @@
   "page_write_project_missing": "O projeto pode ter mudado de nome. Nada foi salvo.",
   "page_write_save": "Salvar",
   "page_write_saved": "Salva {path}",
+  "page_write_timeout": "O servidor não respondeu. Seu texto continua aqui.",
   "page_write_unread": "Não foi possível conferir a versão desta página. Nada foi salvo, e seu texto continua aqui.",
   "page_delete": "Apagar página",
   "page_delete_hint": "Digite o caminho para confirmar.",

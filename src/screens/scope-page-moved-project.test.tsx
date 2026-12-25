@@ -1,7 +1,9 @@
+import { createBrowserHistory } from "@tanstack/solid-router";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  A,
   ask,
   bob,
   button,
@@ -10,6 +12,7 @@ import {
   json,
   net,
   open,
+  panel,
   router,
   setUpApp,
   settle,
@@ -17,7 +20,8 @@ import {
   tearDownApp,
 } from "~/components/assistant-app.testkit";
 import { mergeProposal, mergeReport, moveProposal, renameProposal } from "~/lib/assistant-operations.testkit";
-import { applyServerIdentity } from "~/lib/auth";
+import { useAssistantThread } from "~/lib/assistant-thread";
+import { applyServerIdentity, refreshTier, signOut } from "~/lib/auth";
 import { queryClient } from "~/lib/query-client";
 
 // O editor de página: grava só por cima da versão que leu, também quando um cartão
@@ -279,9 +283,11 @@ function stall(matches: RegExp, what: "answer" | "request" = "answer"): () => vo
   net.route = (url, init) => {
     if (caught || !matches.test(url)) return route(url, init);
     caught = true;
-    if (what === "request") return wait.then(() => route(url, init)!);
-    const answer = Promise.resolve(route(url, init)!);
-    return wait.then(() => answer);
+    const limit = new Promise<never>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    });
+    const answer = what === "request" ? wait.then(() => route(url, init)!) : Promise.resolve(route(url, init)!);
+    return Promise.race([wait.then(() => answer), limit]);
   };
   return release;
 }
@@ -291,6 +297,8 @@ async function back(): Promise<void> {
   router.history.back();
   await settle(40);
 }
+/** Pede outra tela sem esperar por ela: o editor pode segurar a navegação. */
+const leaveTo = (to: string) => void router.navigate({ to } as never);
 async function elsewhere(): Promise<void> {
   await router.navigate({ to: "/s/default/alpha" } as never);
   await settle();
@@ -422,6 +430,395 @@ describe("saving when it is not known how the operation ended", () => {
   });
 });
 
+describe("leaving while the text is being written", () => {
+  const HIT = { kind: "note", path: "notes/other.md", project: "alpha", rank: 1, snippet: "x", title: "Other", workspace: "default" };
+  const OTHER = `${A}/pages/notes/other.md`;
+  const ways: Array<[string, string, () => Promise<unknown> | void, () => Promise<unknown> | void]> = [
+    ["a link of the screen", "/workspaces", () => {}, () => host.querySelector<HTMLElement>('a[href="/workspaces"]')!.click()],
+    [
+      "a mention in a question",
+      A,
+      async () => {
+        useAssistantThread().send("see @alpha", null, [{ label: "alpha", project: "alpha", start: 4, workspace: "default" }]);
+        await settle();
+      },
+      () => panel()!.querySelector<HTMLElement>(`a[href="${A}"]`)!.click(),
+    ],
+    [
+      "the link of a finished card",
+      "/s/default/omega",
+      async () => {
+        run["/admin/rename-project"] = () => ({ ...change("default/alpha", "default/omega"), from: "alpha", to: "omega" });
+        const { body, target } = renameProposal;
+        const other = { ...renameProposal, body: { ...body, to: "omega" }, target: { ...target, project: "alpha", to: "omega" } };
+        await execute(other);
+      },
+      () => card().querySelector<HTMLElement>('a[href="/s/default/omega"]')!.click(),
+    ],
+    [
+      "the command palette",
+      OTHER,
+      () => {},
+      async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { cancelable: true, ctrlKey: true, key: "k" }));
+        await settle();
+        const field = document.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
+        field.value = "other";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle(20);
+        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((one) => one.textContent!.includes("Other"))!.click();
+      },
+    ],
+  ];
+  const withSearch = () => {
+    const route = net.route!;
+    net.route = (url, init) => (url.includes("/search?") ? json([HIT]) : route(url, init));
+  };
+
+  it.each(ways)("by %s: it waits, and goes when the text is saved", async (_name, to, prepare, leave) => {
+    withSearch();
+    await edit();
+    await prepare();
+    await typeText(" MINE");
+    const release = stall(WRITE);
+    await save();
+    await leave();
+    await settle(20);
+    expect(path()).toBe(`/s/default/beta/pages/${PAGE}`);
+    expect(editor()!.textContent).toContain("MINE");
+    expect(icon("Save").querySelector(".animate-spin"), "it says that it is saving").not.toBeNull();
+    release();
+    await settle(40);
+    expect(path()).toBe(to);
+    expect(editor()).toBeNull();
+    expect(bodyAt("default/beta")).toContain("MINE");
+  });
+
+  it.each(ways)("by %s: refused, the person stays with the text and the notice", async (_name, to, prepare, leave) => {
+    withSearch();
+    await edit();
+    await prepare();
+    await typeText(" MINE");
+    put("default/beta", PAGE, "# Theirs");
+    const release = stall(WRITE);
+    await save();
+    await leave();
+    await settle(20);
+    release();
+    await settle(40);
+    expect(path()).toBe(`/s/default/beta/pages/${PAGE}`);
+    expect(editor()!.textContent).toContain("MINE");
+    expect(said()).toContain(CHANGED);
+    expect(icon("Save").querySelector(".animate-spin")).toBeNull();
+    // Sem gravação em curso, sair é livre.
+    leaveTo(to);
+    await settle(20);
+    expect(path()).toBe(to);
+  });
+
+  it.each([
+    ["the server fails", () => json({ error: "disk" }, 500)],
+    ["the network fails", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("%s: the person stays with the text and can leave after", async (_name, answer) => {
+    await edit();
+    await typeText(" MINE");
+    const route = net.route!;
+    net.route = (url, init) => (WRITE.test(url) ? answer() : route(url, init));
+    const release = stall(WRITE, "request");
+    await save();
+    leaveTo(A);
+    release();
+    await settle(40);
+    expect(editor()!.textContent).toContain("MINE");
+    expect(said()).not.toBeNull();
+    leaveTo(A);
+    await settle(20);
+    expect(path()).toBe(A);
+  });
+
+  it("Cancel waits too: saved, it shows the page; refused, the text stays", async () => {
+    await edit();
+    await typeText(" MINE");
+    put("default/beta", PAGE, "# Theirs");
+    let release = stall(WRITE);
+    await save();
+    icon("Cancel").click();
+    await settle(20);
+    release();
+    await settle(40);
+    expect(editor()!.textContent).toContain("MINE");
+    icon("Cancel").click();
+    await settle();
+    icon("Edit").click();
+    await settle();
+    await typeText(" AGAIN");
+    release = stall(WRITE);
+    await save();
+    icon("Cancel").click();
+    await settle(20);
+    expect(editor()).not.toBeNull();
+    release();
+    await settle(40);
+    expect(editor()).toBeNull();
+    expect(host.textContent).toContain("AGAIN");
+  });
+
+  it("two attempts: only the last place is opened", async () => {
+    await edit();
+    await typeText(" MINE");
+    const release = stall(WRITE);
+    await save();
+    const seen: string[] = [];
+    router.history.subscribe(({ location }) => seen.push(location.pathname));
+    leaveTo(A);
+    await settle();
+    leaveTo("/workspaces");
+    await settle();
+    release();
+    await settle(40);
+    expect(seen).toEqual(["/workspaces"]);
+    expect(path()).toBe("/workspaces");
+  });
+
+  it("who goes on writing while waiting stays, with the new text", async () => {
+    await edit();
+    await typeText(" FIRST");
+    const release = stall(WRITE);
+    await save();
+    leaveTo(A);
+    await settle();
+    await typeText(" SECOND");
+    release();
+    await settle(40);
+    expect(editor()!.textContent).toContain("FIRST SECOND");
+    expect(path()).toBe(`/s/default/beta/pages/${PAGE}`);
+    await save();
+    expect(answers()).toEqual([["beta", 200], ["beta", 200]]);
+  });
+
+  it("a card renames the project during the wait: Cancel goes to the page in the new name", async () => {
+    await edit();
+    await typeText(" MINE");
+    await propose(renameProposal);
+    const release = stall(WRITE);
+    await save();
+    icon("Cancel").click();
+    await settle();
+    button("Execute", card())!.click();
+    await settle(40);
+    expect(status()).toBe("done");
+    expect(editor()).not.toBeNull();
+    release();
+    await settle(40);
+    expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
+    expect(editor()).toBeNull();
+    expect(host.textContent).toContain("MINE");
+    expect(names()).toEqual(["default/alpha", "default/gamma"]);
+  });
+
+  it("no answer in 15 seconds: the person stays, and the late save does not go over the next one", async () => {
+    const limits: AbortController[] = [];
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => {
+      limits.push(new AbortController());
+      return limits.at(-1)!.signal;
+    });
+    await edit();
+    await typeText(" OLDER");
+    const arrive = stall(WRITE, "request");
+    await save();
+    expect(timeout).toHaveBeenLastCalledWith(15_000);
+    leaveTo(A);
+    await settle();
+    limits.at(-1)!.abort(new DOMException("timed out", "TimeoutError"));
+    await settle(20);
+    expect(path()).toBe(`/s/default/beta/pages/${PAGE}`);
+    expect(said()).toBe("The server did not answer. Your text is still here.");
+    expect(editor()!.textContent).toContain("OLDER");
+    expect(icon("Save").disabled).toBe(false);
+    leaveTo(A);
+    await settle();
+    expect(path(), "the wait is over").toBe(A);
+    await back();
+    await typeText(" NEWER");
+    await save();
+    arrive();
+    await settle(20);
+    expect(answers()).toEqual([["beta", 200], ["beta", 409]]);
+    expect(bodyAt("default/beta")).toContain("NEWER");
+  });
+
+  it("saved, but without an answer: the next save gets the usual notice", async () => {
+    const limit = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+    await edit();
+    await typeText(" MINE");
+    stall(WRITE);
+    await save();
+    limit.abort(new DOMException("timed out", "TimeoutError"));
+    await settle(20);
+    await save();
+    expect(answers()).toEqual([["beta", 200], ["beta", 409]]);
+    expect(said()).toContain(CHANGED);
+  });
+
+  it("the answer together with the limit: only one of them counts", async () => {
+    const limit = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(limit.signal);
+    await edit();
+    await typeText(" MINE");
+    const release = stall(WRITE);
+    await save();
+    leaveTo(A);
+    await settle();
+    release();
+    limit.abort(new DOMException("timed out", "TimeoutError"));
+    await settle(40);
+    const left = editor() === null;
+    expect(left ? path() : said()).toBe(left ? A : "The server did not answer. Your text is still here.");
+    expect(bodyAt("default/beta")).toContain("MINE");
+    leaveTo("/workspaces");
+    await settle(20);
+    expect(path(), "nobody is held").toBe("/workspaces");
+  });
+
+  it("signing out does not wait, and the place the person was going to is not opened", async () => {
+    await edit();
+    await typeText(" MINE");
+    const release = stall(WRITE);
+    await save();
+    leaveTo(A);
+    await settle();
+    net.me = null;
+    await signOut();
+    leaveTo("/login");
+    await settle(20);
+    expect(path()).toBe("/login");
+    release();
+    await settle(40);
+    expect(path()).toBe("/login");
+    expect(host.textContent).not.toContain("MINE");
+  });
+
+  it("another person during the wait does not go where the first one was going", async () => {
+    await edit();
+    await typeText(" MINE");
+    const release = stall(WRITE);
+    await save();
+    leaveTo(A);
+    await settle();
+    net.me = bob;
+    applyServerIdentity(net.me);
+    await settle(40);
+    release();
+    await settle(40);
+    expect(path()).toBe(`/s/default/beta/pages/${PAGE}`);
+  });
+
+  it.each([
+    ["the server says so", () => void applyServerIdentity(null)],
+    [
+      "checking it fails",
+      async () => {
+        const route = net.route!;
+        net.route = (url, init) =>
+          url.endsWith("/auth/me") ? Promise.reject(new TypeError("Failed to fetch")) : route(url, init);
+        await refreshTier();
+      },
+    ],
+  ])("the session is lost, %s: the login opens at once", async (_name, lose) => {
+    await edit();
+    await typeText(" MINE");
+    stall(WRITE);
+    await save();
+    net.me = null;
+    await lose();
+    await settle(40);
+    expect(path()).toBe("/login");
+    expect(editor()).toBeNull();
+  });
+
+  describe("with the history of the browser", () => {
+    let history: ReturnType<typeof createBrowserHistory>;
+    beforeEach(() => window.history.pushState(null, "", A));
+    afterEach(() => history.destroy());
+    const address = () => window.location.pathname;
+    const pops = async (steps: number) => {
+      for (let step = 0; step < steps; step += 1) {
+        window.history.back();
+        await settle(20);
+      }
+    };
+
+    async function editFrom(): Promise<void> {
+      history = createBrowserHistory();
+      await start(A, history);
+      await router.navigate({ to: "/workspaces" } as never);
+      await settle();
+      leaveTo(EDIT);
+      await vi.waitFor(() => {
+        flush();
+        expect(editor()).not.toBeNull();
+      }, { timeout: 5000 });
+      await typeText(" MINE");
+    }
+
+    it.each([[1, "/workspaces"], [2, A]])("Back pressed %i time(s): it waits, and goes when the text is saved", async (steps, to) => {
+      await editFrom();
+      const release = stall(WRITE);
+      await save();
+      await pops(steps);
+      expect(editor()!.textContent).toContain("MINE");
+      release();
+      await settle(40);
+      expect(editor()).toBeNull();
+      expect([address(), path()]).toEqual([to, to]);
+    });
+
+    it.each([1, 2])("Back pressed %i time(s): refused, the editor and its address stay", async (steps) => {
+      await editFrom();
+      put("default/beta", PAGE, "# Theirs");
+      const before = editor();
+      const release = stall(WRITE);
+      await save();
+      await pops(steps);
+      release();
+      await settle(60);
+      expect(editor()).toBe(before);
+      expect(said()).toContain(CHANGED);
+      expect([address(), path()]).toEqual([`/s/default/beta/pages/${PAGE}`, `/s/default/beta/pages/${PAGE}`]);
+      await pops(1);
+      await settle(20);
+      expect([address(), path()]).toEqual(["/workspaces", "/workspaces"]);
+    });
+
+    it("Back and then a link: the link wins", async () => {
+      await editFrom();
+      const release = stall(WRITE);
+      await save();
+      await pops(1);
+      leaveTo(A);
+      await settle();
+      release();
+      await settle(60);
+      expect([address(), path()]).toEqual([A, A]);
+    });
+
+    it("closing the tab asks first only while the text is being written", async () => {
+      await editFrom();
+      const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+      expect(asks()).toBe(false);
+      const release = stall(WRITE);
+      await save();
+      expect(asks()).toBe(true);
+      await typeText(" MORE");
+      release();
+      await settle(40);
+      expect(editor()).not.toBeNull();
+      expect(asks()).toBe(false);
+    });
+  });
+});
+
 describe("saving at the same time as the operation", () => {
   it("before the server changes the project: the text is saved and goes along", async () => {
     await edit();
@@ -506,53 +903,63 @@ describe("saving over the version that was read", () => {
     expect(editor()).toBeNull();
   });
 
-  it("[rev3-back-plain] saving, leaving and coming back after the answer: what was saved is not overwritten", async () => {
+  it("[rev3-back-plain] saving, leaving and coming back: the saved text opens, and the next save writes over it", async () => {
     await edit();
     await typeText(" SAVED");
     const release = stall(WRITE);
     await save();
-    await elsewhere();
+    leaveTo(A);
     release();
     await settle(40);
-    expect(path()).toBe("/s/default/alpha");
+    expect(path()).toBe(A);
     await back();
+    expect(editor()!.textContent).toContain("SAVED");
     await typeText(" MORE");
     await save();
-    expect(bodyAt("default/beta")).toContain("SAVED");
-    expect(editor()!.textContent).toContain("MORE");
-    expect(said()).toContain(CHANGED);
+    expect(answers()).toEqual([["beta", 200], ["beta", 200]]);
+    expect(bodyAt("default/beta")).toMatch(/SAVED.* MORE/);
   });
 
-  it("coming back before the answer: what was saved is not overwritten either", async () => {
+  it("[refused-again] after a refusal, editing again opens the current version, and it saves", async () => {
     await edit();
-    await typeText(" SAVED");
-    const release = stall(WRITE);
+    await typeText(" MINE");
+    put("default/beta", PAGE, "# Theirs");
     await save();
-    await elsewhere();
-    await back();
-    await typeText(" MORE");
-    await save();
-    release();
-    await settle(40);
-    expect(bodyAt("default/beta")).toContain("SAVED");
-    expect(editor()!.textContent).toContain("MORE");
+    await settle();
+    expect(editor()!.textContent, "the open text does not change").toContain("MINE");
     expect(said()).toContain(CHANGED);
+    icon("Cancel").click();
+    await settle();
+    expect(host.textContent).toContain("Theirs");
+    icon("Edit").click();
+    await settle();
+    expect(editor()!.textContent).toContain("Theirs");
+    expect(editor()!.textContent).not.toContain("MINE");
+    await typeText(" MERGED");
+    await save();
+    expect(answers()).toEqual([["beta", 409], ["beta", 200]]);
+    expect(bodyAt("default/beta")).toMatch(/Theirs.* MERGED/);
   });
 
-  it("an old save that reaches the server after a newer one is refused", async () => {
+  it("a refusal at the new name: the version of the new name opens, not the one read there before", async () => {
     await edit();
-    await typeText(" OLDER");
-    const release = stall(WRITE, "request");
+    await typeText(" MINE");
+    await execute(renameProposal);
+    const page = queryClient.getQueryData<object>(["page", "default", "beta", PAGE]);
+    queryClient.setQueryData(["page", "default", "gamma", PAGE], page);
+    put("default/gamma", PAGE, "# Theirs");
     await save();
-    await elsewhere();
-    await back();
-    await typeText(" NEWER");
-    await save();
-    expect(answers()).toEqual([["beta", 200]]);
+    expect(answers()).toEqual([["gamma", 409]]);
+    const release = stall(/\/projects\/gamma\/pages\/notes/);
+    icon("Cancel").click();
+    await settle();
+    expect(icon("Edit"), "nothing to edit until the current version is read").toBeNull();
     release();
-    await settle(40);
-    expect(answers()).toEqual([["beta", 200], ["beta", 409]]);
-    expect(bodyAt("default/beta")).toContain("NEWER");
+    await settle(20);
+    expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
+    icon("Edit").click();
+    await settle();
+    expect(editor()!.textContent).toContain("Theirs");
   });
 
   it("another person during the write: they stay where they are, and nothing else is saved", async () => {

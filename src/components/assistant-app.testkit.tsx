@@ -1,6 +1,7 @@
 import { render } from "@solidjs/web";
 import { QueryClientProvider } from "@tanstack/solid-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/solid-router";
+import type { RouterHistory } from "@tanstack/solid-router";
 import { flush } from "solid-js";
 import { expect, vi } from "vitest";
 
@@ -148,9 +149,9 @@ export let router: AppRouter;
 export let host: HTMLElement;
 let dispose: () => void;
 
-export async function start(path: string): Promise<void> {
+export async function start(path: string, history: RouterHistory = createMemoryHistory({ initialEntries: [path] })): Promise<void> {
   queryClient.mount();
-  router = createAppRouter({ history: createMemoryHistory({ initialEntries: [path] }) });
+  router = createAppRouter({ history });
   await router.load();
   host = document.createElement("div");
   document.body.appendChild(host);

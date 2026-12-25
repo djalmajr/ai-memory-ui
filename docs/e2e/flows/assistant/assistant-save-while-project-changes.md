@@ -28,7 +28,3 @@ esse texto no lugar certo.
 O texto do editor não se perde nem apaga outro. Salvar grava no projeto que ficou, ou não
 grava e diz por quê; nunca cria de novo o que mudou de nome, de lugar ou foi unido. Quem
 decide é o servidor: ver [`docs/engine.md`](../../../engine.md).
-
-## Known limits
-Quem sai da tela antes de a gravação responder não vê a recusa, se houver, e o texto dessa
-tentativa se perde.

@@ -799,6 +799,7 @@
   "page_write_project_missing": "The project may have changed its name. Nothing was saved.",
   "page_write_save": "Save",
   "page_write_saved": "Saved {path}",
+  "page_write_timeout": "The server did not answer. Your text is still here.",
   "page_write_unread": "The version of this page could not be checked. Nothing was saved, and your text is still here.",
   "page_delete": "Delete page",
   "page_delete_hint": "Type the path to confirm.",

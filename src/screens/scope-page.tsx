@@ -1,6 +1,6 @@
-import { Link, useNavigate } from "@tanstack/solid-router";
+import { Link, useBlocker, useNavigate } from "@tanstack/solid-router";
 import { useInvalidate, useQuery } from "~/lib/query";
-import { Ellipsis, History, Pencil, Save, Trash2, X } from "~/components/icons";
+import { Ellipsis, History, Loader2, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
 import { Show, createMemo, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 
@@ -30,7 +30,7 @@ import { adminCheckpoints, adminDeletePage, adminPendingWrites, adminRestorePage
 import type { Checkpoint } from "~/lib/admin-types";
 import { ApiError, readPage } from "~/lib/api";
 import type { ProjectAddress } from "~/lib/assistant-refresh";
-import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
+import { canAdminWrite, isAdminTier, onIdentityChange, tier } from "~/lib/auth";
 import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { afterMove, isSameProject } from "~/lib/follow-project";
@@ -90,9 +90,12 @@ export function ScopePageScreen(props: {
     });
   };
 
+  const readAgain = (path: string, at: ProjectAddress) =>
+    invalidate(["page", at.workspace, at.project, path], { dropUnused: true });
+
   const saved = (path: string, at: ProjectAddress, stays: boolean) => {
     if (!stays) closeEdit(path, at);
-    invalidate(["page", at.workspace, at.project, path]);
+    readAgain(path, at);
     invalidate(["pages", at.workspace, at.project]);
   };
 
@@ -272,6 +275,7 @@ export function ScopePageScreen(props: {
           title=""
           workspace={props.workspace}
           onBack={(at) => closeEdit(props.path, at)}
+          onReload={readAgain}
           onSaved={saved}
         />
       </Show>
@@ -368,7 +372,7 @@ export function ScopePageScreen(props: {
               version={page().id}
               workspace={props.workspace}
               onBack={(at) => closeEdit(props.path, at)}
-              onReload={() => void page$.refetch()}
+              onReload={readAgain}
               onSaved={saved}
             />
           </Show>
@@ -436,8 +440,8 @@ function PageEditor(props: {
   body: string;
   kind: string;
   onBack: (at: ProjectAddress) => void;
-  onReload?: () => void;
-  /** `stays`: o editor tem texto mais novo, ou a pessoa já saiu dele. */
+  onReload: (path: string, at: ProjectAddress) => void;
+  /** `stays`: o editor tem texto mais novo, ou a pessoa já está indo a outra tela. */
   onSaved: (path: string, at: ProjectAddress, stays: boolean) => void;
   path: string;
   pinned: boolean;
@@ -472,6 +476,36 @@ function PageEditor(props: {
   onCleanup(() => {
     closed = true;
   });
+  /** A gravação em curso: quem quer sair espera por ela. */
+  let writing: Promise<"dropped" | "refused" | "saved"> | undefined;
+  let endWriting: (how: "dropped" | "refused" | "saved") => void = () => {};
+  /** Quantas vezes a pessoa tentou sair durante ela: só a última vale. */
+  let leaving = 0;
+  onCleanup(onIdentityChange(() => endWriting("dropped")));
+  const navigate = useNavigate();
+  useBlocker({
+    enableBeforeUnload: () => writing !== undefined,
+    shouldBlockFn: async ({ action, next }) => {
+      if (!writing || next.fullPath === "/login") return false;
+      const attempt = (leaving += 1);
+      const text = markdown();
+      const moves = projectMoves.length;
+      const how = await writing;
+      // O Voltar e o Avançar já mudaram o endereço: só uma recusa os desfaz.
+      const link = action === "PUSH" || action === "REPLACE";
+      if (how === "dropped") return link;
+      // Quem voltou a escrever enquanto esperava desistiu de sair.
+      if (how === "refused" || markdown() !== text) return true;
+      if (!link) return false;
+      if (attempt !== leaving) return true;
+      const params = next.params as unknown as ProjectAddress;
+      const moved = projectMoves.slice(moves).reduce(afterMove, params);
+      if (moved === params) return false;
+      // Um cartão mudou o projeto durante a espera: o endereço antigo não existe mais.
+      void navigate({ params: moved, search: next.search, to: next.fullPath } as never);
+      return true;
+    },
+  });
   /** Onde a página está agora: um cartão pode ter mudado o projeto dela. */
   const destination = () =>
     projectMoves
@@ -498,10 +532,17 @@ function PageEditor(props: {
     // Sem o id, o servidor gravaria por cima de qualquer versão.
     if (known && !known.id) {
       refuse("unread");
-      props.onReload?.();
+      props.onReload(nextPath, at);
       return;
     }
     setPending(true);
+    leaving = 0;
+    writing = new Promise((resolve) => {
+      endWriting = (how) => {
+        writing = undefined;
+        resolve(how);
+      };
+    });
     try {
       const written = await adminWritePage({
         body: front ? `${front}${nextMarkdown}\n` : `${nextMarkdown}\n`,
@@ -516,16 +557,22 @@ function PageEditor(props: {
         ...(known ? { expected_page_id: known.id } : { create_only: true }),
       });
       stored = { id: written.page_id, path: nextPath };
-      const stays = closed || markdown() !== text || path().trim() !== nextPath;
+      const stays = closed || leaving > 0 || markdown() !== text || path().trim() !== nextPath;
+      endWriting("saved");
       props.onSaved(written.path, destination(), stays);
     } catch (caught) {
       const status = caught instanceof ApiError ? caught.status : undefined;
+      const unanswered = caught instanceof DOMException && caught.name === "TimeoutError";
+      // "Editar" de novo abre a versão atual; o texto deste editor não muda.
+      if (status === 409 || unanswered) props.onReload(nextPath, at);
       if (status === 409) refuse(known ? "changed" : "exists");
+      else if (unanswered) setError(t(() => m.page_write_timeout()));
       else if (status === 404) refuse("missing");
       // r12-F13: a recusa do engine ("admin operation is root-only…") não
       // pode vazar em inglês cru.
       else setError(engineErrorText(caught));
     } finally {
+      endWriting("refused");
       setPending(false);
     }
   });
@@ -565,7 +612,9 @@ function PageEditor(props: {
                 variant="ghost"
                 onClick={() => void save()}
               >
-                <Save class="size-3.5" size={14} />
+                <Show when={pending()} fallback={<Save class="size-3.5" size={14} />}>
+                  <Loader2 class="size-3.5 animate-spin" size={14} />
+                </Show>
               </Button>
             </Tooltip>
           </Portal>
