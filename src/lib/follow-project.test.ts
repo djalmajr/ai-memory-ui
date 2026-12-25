@@ -1,15 +1,15 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/solid-router";
 import { expect, it } from "vitest";
 
-import { followProject } from "~/lib/follow-project";
+import { afterMove, followProject } from "~/lib/follow-project";
 
 const move = {
-  gone: { project: "beta", workspace: "default" },
+  gone: [{ project: "beta", workspace: "default" }],
   kept: { project: "gamma", workspace: "default" },
 };
 
 /** Um roteador de verdade cujas telas só abrem quando o teste solta. */
-async function onBeta() {
+async function onBeta(path = "/s/default/beta") {
   let hold: Promise<void> | undefined;
   let release!: () => void;
   const rootRoute = createRootRoute();
@@ -19,7 +19,7 @@ async function onBeta() {
     path: "/s/$workspace/$project",
   });
   const router = createRouter({
-    history: createMemoryHistory({ initialEntries: ["/s/default/beta"] }),
+    history: createMemoryHistory({ initialEntries: [path] }),
     routeTree: rootRoute.addChildren([project]),
   });
   await router.load();
@@ -47,4 +47,20 @@ it("a person on the way to the project that is gone arrives at the one that stay
   release();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(router.latestLocation.pathname).toBe("/s/default/gamma");
+});
+
+it("the project of the same name in another workspace is another project", async () => {
+  const { release, router } = await onBeta("/s/archive/beta");
+  followProject(router, move);
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(router.latestLocation.pathname).toBe("/s/archive/beta");
+});
+
+it("only what was in the project that changed gets the new address", () => {
+  const page = { path: "a.md", project: "beta", workspace: "default" };
+  expect(afterMove(page, move)).toEqual({ ...page, project: "gamma" });
+  for (const other of [{ ...page, workspace: "archive" }, { ...page, project: "alpha" }]) {
+    expect(afterMove(other, move)).toEqual(other);
+  }
 });

@@ -7,8 +7,10 @@ import {
   button,
   card,
   commit,
+  composer,
   go,
   json,
+  key,
   net,
   open,
   panel,
@@ -788,6 +790,33 @@ describe("the conversation follows a project that changed its address", () => {
     expect(scope).toEqual({ project: "alpha", workspace: "default" });
   });
 
+  it("a mention in a question not yet sent follows too", async () => {
+    net.status = { available: true, mentions: true, reason: "ok" };
+    net.route = (url) => {
+      const { pathname } = new URL(url, "http://localhost");
+      if (pathname.endsWith("/admin/rename-project")) return json({ from: "beta", to: "gamma" });
+      if (!pathname.endsWith("/api/v1/projects")) return undefined;
+      return json([{ last_updated: "2026-12-01T00:00:00Z", page_count: 1, project_name: "beta", workspace_name: "default" }]);
+    };
+    await mount(renameProposal);
+    panel()!.querySelector<HTMLButtonElement>('button[aria-label="Mention a project or page"]')!.click();
+    const option = () =>
+      [...panel()!.querySelectorAll<HTMLElement>('[role="option"]')].find((one) => one.textContent!.includes("beta"));
+    await vi.waitFor(() => {
+      flush();
+      expect(option()).toBeDefined();
+    }, { timeout: 5000 });
+    option()!.click();
+    await settle();
+    expect(composer().value).toContain("@beta");
+    await press("Execute");
+    key(composer(), "Enter");
+    await settle();
+    const last = net.turns.at(-1)!.body.messages.at(-1) as { mentions: unknown; text: string };
+    expect(last.text).toContain("@beta");
+    expect(last.mentions).toEqual([GAMMA]);
+  });
+
   it("a question still waiting for the session check leaves with the new name", async () => {
     await start(BETA);
     await open();
@@ -797,7 +826,7 @@ describe("the conversation follows a project that changed its address", () => {
     thread.send("now", { project: "beta", workspace: "default" });
     await settle();
     expect(net.turns).toHaveLength(0);
-    thread.moveProject({ gone: { project: "beta", workspace: "default" }, kept: GAMMA });
+    thread.moveProject({ gone: [{ project: "beta", workspace: "default" }], kept: GAMMA });
     held.release();
     await settle();
     expect(net.turns.at(-1)!.body.scope).toEqual(GAMMA);
@@ -813,7 +842,7 @@ describe("the conversation follows a project that changed its address", () => {
     const confirm = [...card().querySelectorAll("button")].at(-1)!;
     confirm.click();
     await settle(30);
-    useAssistantThread().moveProject({ gone: { project: "beta", workspace: "default" }, kept: GAMMA });
+    useAssistantThread().moveProject({ gone: [{ project: "beta", workspace: "default" }], kept: GAMMA });
     await settle();
     button("Ask the assistant again", card())!.click();
     await settle();
@@ -853,6 +882,67 @@ describe("what the card says when it does not know", () => {
     expect(plain()).toContain("does not match what the server accepts");
     expect(button("Execute", card())).toBeUndefined();
     expect(sent()).toEqual([]);
+  });
+});
+
+describe("a project whose name changed between the proposal and the answer", () => {
+  const LISTS = ["shell", "projects"];
+  const stale = () => queryClient.getQueryState(LISTS)?.isInvalidated;
+  const scopes = () => useAssistantThread().messages().map(({ role, scope }) => [role, scope?.workspace, scope?.project]);
+
+  it("a rename whose answer was lost refreshes the lists, and trying again takes the person to the new name", async () => {
+    let lost = true;
+    net.route = (url) => {
+      if (!url.endsWith("/admin/rename-project")) return undefined;
+      return lost ? json({}, 504) : json({ from: "gamma", to: "gamma" });
+    };
+    await mount(renameProposal, BETA);
+    queryClient.setQueryData(LISTS, []);
+    // Uma lista com uma ida por projeto, que as outras operações não refazem.
+    const perProject = ["test", "per-project"];
+    await queryClient.fetchQuery({ meta: { fanOut: "attention" }, queryFn: () => [], queryKey: perProject });
+    await press("Execute");
+    expect(status()).toBe("failed");
+    expect(stale(), "the card asks the person to check: the lists show what there is").toBe(true);
+    expect(queryClient.getQueryState(perProject)?.isInvalidated).toBe(true);
+    expect(router.state.location.pathname, "nothing is known yet").toBe(BETA);
+    lost = false;
+    await press("Try again");
+    expect(status()).toBe("done");
+    expect(router.state.location.pathname).toBe("/s/default/gamma");
+    expect(scopes()[0]).toEqual(["user", "default", "gamma"]);
+  });
+
+  it("a definite refusal does not refresh the lists", async () => {
+    net.route = (url) => (url.endsWith("/admin/rename-project") ? json({ error: "no" }, 409) : undefined);
+    await mount(renameProposal, BETA);
+    queryClient.setQueryData(LISTS, []);
+    await press("Execute");
+    expect(status()).toBe("failed");
+    expect(stale()).toBe(false);
+  });
+
+  it.each([
+    ["renamed meanwhile", { ...mergeReport, from: "default/beta-2" }, BETA, ALPHA, "alpha"],
+    ["whose destination was renamed meanwhile", { ...mergeReport, into: "default/alpha-2" }, ALPHA, "/s/default/alpha-2", "alpha-2"],
+  ])("a merge of a project %s leaves nobody on the old name", async (_name, report, from, to, kept) => {
+    merging({ preview: () => json(report), run: () => json({ ...report, dry_run: false }) });
+    await mount(mergeProposal, from);
+    await press("Preview");
+    type("beta");
+    await press("Execute");
+    expect(status()).toBe("done");
+    expect(router.state.location.pathname).toBe(to);
+    expect(scopes()[0]).toEqual(["user", "default", kept]);
+  });
+
+  it("a move of a project renamed meanwhile leaves nobody on the old name", async () => {
+    net.route = (url) =>
+      url.endsWith("/admin/move-project") ? json({ from: "default/beta-2", to: "archive/beta-2" }) : undefined;
+    await mount(moveProposal, BETA);
+    await press("Execute");
+    expect(router.state.location.pathname).toBe("/s/archive/beta-2");
+    expect(scopes()[0]).toEqual(["user", "archive", "beta-2"]);
   });
 });
 

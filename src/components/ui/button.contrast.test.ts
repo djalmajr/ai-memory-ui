@@ -61,6 +61,11 @@ describe("the text of the destructive button can be read", () => {
     [".dark", "dark:hover:", "background"],
     [".dark", "dark:", "card"],
     [".dark", "dark:hover:", "card"],
+    // A caixa de conflito das escritas pendentes (`bg-active-item`).
+    [":root", "", "sidebar-accent"],
+    [":root", "hover:", "sidebar-accent"],
+    [".dark", "dark:", "sidebar-accent"],
+    [".dark", "dark:hover:", "sidebar-accent"],
   ] as const)("%s %s on %s", (theme, state, paper) => {
     const red = token(theme, "destructive");
     const text = toSrgb(blend(red, token(theme, "foreground"), Number(mixed?.[1] ?? 0) / 100));

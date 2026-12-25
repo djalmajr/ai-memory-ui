@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
+import { CATALOG } from "../src/lib/assistant-operations.testkit.js";
 import {
   NO_ASSISTANT,
   assistantPanel,
@@ -13,7 +14,15 @@ import {
   storedPage,
   stubCalls,
 } from "./assistant-helpers.js";
-import { purgeTestProject, rootApi, seededCredentials, signIn, writeTestPage } from "./helpers.js";
+import {
+  createHookSessionIn,
+  purgeTestProject,
+  rootApi,
+  seededCredentials,
+  signIn,
+  waitForOpenHandoff,
+  writeTestPage,
+} from "./helpers.js";
 import type { RootApi } from "./helpers.js";
 
 // O que o assistente propõe e a pessoa decide: páginas, operações e os limites
@@ -291,6 +300,177 @@ describe("assistant-run-operation", { session: "root" }, () => {
       await chat.ask(next);
       await expect(chat.answer).toContainText("Não, você descartou.");
       expect(await storedPage(api, project, REPORT)).toBeNull();
+    });
+  });
+});
+
+/** Projetos do workspace, como o engine os lista: o id de cada nome. */
+async function projectIds(api: RootApi): Promise<Map<string, string>> {
+  const rows = await api.call<Array<{ project_id: string; project_name: string; workspace_name: string }>>(
+    "GET",
+    "/api/v1/projects",
+  );
+  const own = rows.filter((row) => row.workspace_name === workspace());
+  return new Map(own.map((row) => [row.project_name, row.project_id]));
+}
+const projectNames = async (api: RootApi): Promise<string[]> => [...(await projectIds(api)).keys()];
+
+describe("assistant-merge-projects", { session: "root" }, () => {
+  test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
+
+  test("assistant-merge-projects: the catalog of the unit tests is the one the engine sends", async () => {
+    const api = await rootApi();
+    expect(await api.call("GET", "/api/v1/assistant/operations")).toEqual(CATALOG);
+  });
+
+  test("assistant-merge-projects: from the request to the project that stayed, with the other out of the lists", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const own = "notes/so-no-antigo.md";
+    await withProject(async (kept, api) => {
+      const gone = `${kept}-antigo`;
+      try {
+        await writeTestPage(api, gone, DECISAO, "# Prazo de entrega\n\nEram 9 dias.\n");
+        await writeTestPage(api, gone, own, "# Só no antigo\n\nEsta página muda de projeto.\n");
+        const cwd = `/tmp/e2e-merge-${kept}`;
+        await createHookSessionIn(gone, "Uma sessão do projeto antigo.", cwd);
+        await waitForOpenHandoff(api, gone, cwd);
+        const question = `Una ${gone} com ${kept}.`;
+        await script(question, {
+          plan: [
+            step("propose_operation", {
+              operation: "merge_project",
+              params: { workspace: workspace(), from: gone, into: kept },
+              summary: "Juntar os dois projetos",
+            }),
+          ],
+          text: "Preparei a união; veja a prévia antes de confirmar.",
+        });
+        const chat = assistantPanel(screen, browser);
+        const rows = screen.getByRole("row");
+        // A lista de projetos entra no cache antes: depois ela tem de mudar sozinha.
+        await app.open(`/workspaces/${workspace()}`);
+        await rows.filter({ hasText: gone }).getByRole("link").first().tap();
+        await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${gone}$`));
+        // Um reload do documento apagaria a marca.
+        await browser.evaluate(() => {
+          (globalThis as Record<string, unknown>).__mergeMarker = "vivo";
+          return "ok";
+        });
+        await chat.open();
+        await chat.ask(question);
+        await expect(chat.card).toContainText("Unir projetos");
+        await expect(chat.card).toContainText("Sem volta");
+        await chat.settled();
+        const execute = chat.card.getByRole("button", "Executar");
+        const typed = chat.card.getByRole("textbox", `Digite ${gone} para confirmar`);
+        await typed.fill(gone);
+        await expect(execute).toBeDisabled();
+
+        await chat.card.getByRole("button", "Prévia").tap();
+        const counts = browser.locator("[data-proposal-id] [data-operation-result] dl > div");
+        await expect(counts).toHaveCount(4);
+        const ids = await projectIds(api);
+        const said = await api.call<Record<string, unknown>>("POST", "/admin/merge-project", {
+          workspace: workspace(),
+          from_project_id: ids.get(gone),
+          into_project_id: ids.get(kept),
+          confirm: false,
+        });
+        expect(said).toMatchObject({ dry_run: true, handoffs: 1, page_conflicts: 1, sessions: 1 });
+        for (const [label, value] of [
+          ["Sessões", said.sessions],
+          ["Handoffs", said.handoffs],
+          ["Páginas nos dois projetos", said.page_conflicts],
+          ["Versões de página", said.page_versions],
+        ]) {
+          await expect(counts.filter({ hasText: String(label) })).toHaveText(new RegExp(`^${label}\\s*${value}$`));
+        }
+        await expect(chat.card).toContainText("Nada mudou ainda.");
+        expect(await projectNames(api)).toContain(gone);
+        await typed.fill(kept);
+        await expect(execute).toBeDisabled();
+        await typed.fill(gone);
+        await execute.tap();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await expect(chat.card).toContainText("Páginas nos dois projetos: 1");
+
+        // A pessoa estava no projeto que sumiu: está no que ficou, com as páginas dos dois.
+        await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${kept}$`));
+        await expect(rows.filter({ hasText: own })).toBeVisible();
+        const joined = await storedPage(api, kept, DECISAO);
+        expect(joined!.indexOf("O prazo é de 5 dias.")).toBeGreaterThan(-1);
+        expect(joined!.indexOf("Eram 9 dias.")).toBeGreaterThan(joined!.indexOf("O prazo é de 5 dias."));
+        expect(await projectNames(api)).toContain(kept);
+        expect(await projectNames(api)).not.toContain(gone);
+
+        // Sem recarregar: a lista já aberta antes não tem mais o que sumiu.
+        await screen.getByRole("link", workspace()).first().tap();
+        await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace()}`));
+        await expect(rows.filter({ hasText: kept })).toHaveCount(1);
+        await expect(rows.filter({ hasText: gone })).toHaveCount(0);
+        expect(
+          await browser.evaluate(() => String((globalThis as Record<string, unknown>).__mergeMarker)),
+        ).toBe("vivo");
+      } finally {
+        await purgeTestProject(api, gone);
+      }
+    });
+  });
+
+  test("assistant-merge-projects: a rename whose answer was lost is found again on the next try", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const renamed = `${project}-novo`;
+      try {
+        const question = `Renomeie ${project} para ${renamed}.`;
+        const next = `Renomeei ${project}?`;
+        await script(question, {
+          plan: [
+            step("propose_operation", {
+              operation: "rename_project",
+              params: { to: renamed },
+              summary: "Trocar o nome",
+            }),
+          ],
+          text: "Preparei o novo nome.",
+        });
+        await script(next, { text: "Sim, o projeto tem o nome novo." });
+        const chat = assistantPanel(screen, browser);
+        await app.open(`/s/${workspace()}/${project}`);
+        await chat.open();
+        await chat.ask(question);
+        await chat.settled();
+
+        // O engine renomeia de verdade; só a resposta se perde no caminho.
+        const route = { method: "POST", url: /\/admin\/rename-project$/ };
+        await browser.route(route, async (intercepted) => {
+          expect((await intercepted.fetch()).status).toBe(200);
+          await intercepted.fulfill({ status: 504, body: "" });
+        });
+        await chat.card.getByRole("button", "Executar").tap();
+        await expect(chat.card.getByRole("alert")).toContainText("A operação pode ter sido feita");
+        expect(await projectNames(api)).toContain(renamed);
+        await browser.unroute(route);
+
+        await chat.card.getByRole("button", "Tentar de novo").tap();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${renamed}$`));
+        await expect(screen.getByRole("row").filter({ hasText: DECISAO })).toBeVisible();
+
+        // Uma pergunta antiga, editada, vai para o nome novo: o engine a aceita.
+        await browser.locator('#assistant-panel [data-role="user"] [data-action="edit"]').first().tap();
+        await chat.editor.fill(next);
+        await chat.editor.press("Enter");
+        await expect(chat.answer).toContainText("Sim, o projeto tem o nome novo.");
+      } finally {
+        await purgeTestProject(api, renamed);
+      }
     });
   });
 });

@@ -33,6 +33,7 @@ import {
   typedValue,
 } from "~/lib/assistant-operations";
 import {
+  type ProjectAddress,
   type ProjectMove,
   type RefreshTarget,
   useRefreshAfterAssistant,
@@ -60,6 +61,7 @@ import {
 import { useQuery } from "~/lib/query";
 import {
   confirmSession,
+  isUncertain,
   useAssistantThread,
   type OperationThreadProposal,
   type ProposalFailure,
@@ -270,25 +272,30 @@ function SecretResult(props: { value: string | null }) {
 const address = (value: string, workspace: string) =>
   value.startsWith(`${workspace}/`) ? value.slice(workspace.length + 1) : value;
 
-/** O que mudou de endereço, com os nomes que o servidor usou: o projeto pode ter
- * sido renomeado depois da proposta. */
+/** O que mudou de endereço. O projeto que ficou tem o nome que o servidor usou.
+ * O antigo tem dois: o do servidor, primeiro, e o que a proposta mostrava, que é
+ * o da tela e das perguntas quando o projeto mudou de nome no meio. */
 function projectMove(result: KnownResult | null, target: OperationThreadProposal["target"]): ProjectMove | undefined {
   const workspace = String(target.workspace);
+  const shown = (key: string) => ({ project: String(target[key]), workspace });
+  const move = (kept: ProjectAddress, ...old: ProjectAddress[]): ProjectMove => ({
+    gone: old.filter((one) => one.project !== kept.project || one.workspace !== kept.workspace),
+    kept,
+  });
   switch (result?.operation) {
     case "merge_project":
-      return {
-        gone: { project: address(result.value.from, workspace), workspace },
-        kept: { project: address(result.value.into, workspace), workspace },
-      };
+      return move(
+        { project: address(result.value.into, workspace), workspace },
+        { project: address(result.value.from, workspace), workspace },
+        shown("from"),
+        shown("into"),
+      );
     case "move_project": {
       const project = address(result.value.from, workspace);
-      return { gone: { project, workspace }, kept: { project, workspace: String(target.to_workspace) } };
+      return move({ project, workspace: String(target.to_workspace) }, { project, workspace }, shown("project"));
     }
     case "rename_project":
-      return {
-        gone: { project: result.value.from, workspace },
-        kept: { project: result.value.to, workspace },
-      };
+      return move({ project: result.value.to, workspace }, { project: result.value.from, workspace }, shown("project"));
     default:
       return undefined;
   }
@@ -318,7 +325,8 @@ function ProjectResult(props: { move: ProjectMove; operation: string; result: Op
   const sentence = () => {
     const { gone, kept } = props.move;
     if (props.operation === "merge_project") {
-      return t(() => m.assistant_operation_result_merge({ from: quoted(gone.project), into: quoted(kept.project) }));
+      const from = quoted(gone[0]?.project ?? "");
+      return t(() => m.assistant_operation_result_merge({ from, into: quoted(kept.project) }));
     }
     return props.operation === "move_project"
       ? t(() => m.assistant_operation_result_move({ to: quoted(kept.workspace) }))
@@ -635,6 +643,8 @@ export function AssistantOperation(props: AssistantOperationProps) {
     return secretAnswer ? { ...found, message: undefined, code: found.status === 0 ? found.code : undefined } : found;
   };
 
+  const shownPage = () => ("workspace" in target ? (target as unknown as RefreshTarget) : undefined);
+
   const run = exclusive(async (mode: "preview" | "execute") => {
     const entry = offered();
     const request = entry && buildRequest(entry, props.proposal, mode === "preview");
@@ -691,7 +701,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       refresh({
         moved,
         operation: entry.id,
-        target: "workspace" in target ? (target as unknown as RefreshTarget) : undefined,
+        target: shownPage(),
       });
     } catch (caught) {
       if (mode === "preview" ? over() : isAbort(caught) || identityKey(authMe()) !== person) return;
@@ -700,6 +710,11 @@ export function AssistantOperation(props: AssistantOperationProps) {
       else {
         if (!disposed && needsPreview()) setPreviewResult(null);
         changeStatus("failed", nextFailure);
+        // A resposta se perdeu, e o cartão manda conferir: as listas dizem o que há.
+        // Um trabalho que o servidor deu por falho (`operation`) não é o caso.
+        if (isUncertain(nextFailure) && nextFailure.code !== "operation") {
+          refresh({ operation: entry.id, target: shownPage(), uncertain: true });
+        }
       }
     } finally {
       if (!disposed) setPreviewing(false);
@@ -746,7 +761,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     const now = current && projectMove(knownResult(current), props.proposal.target);
     if (!now) return undefined;
     const pairs = [
-      [String(props.proposal.target.from), now.gone.project],
+      [String(props.proposal.target.from), now.gone[0]?.project ?? ""],
       [String(props.proposal.target.into), now.kept.project],
     ] as const;
     return pairs.find(([old, name]) => old !== name);
@@ -937,7 +952,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
             <p class="text-xs wrap-anywhere text-muted-foreground">
               {t(() =>
                 m.assistant_operation_both_explains({
-                  from: quoted(move().gone.project),
+                  from: quoted(move().gone[0]?.project ?? ""),
                   into: quoted(move().kept.project),
                 }),
               )}

@@ -568,7 +568,8 @@ function mayHaveRun({ status, uncertain }: AnyThreadProposal): boolean {
   return status === "running" || status === "done" || uncertain === true;
 }
 
-function isUncertain(error: ProposalFailure | null): boolean {
+/** Não se sabe se a execução aconteceu. */
+export function isUncertain(error: ProposalFailure | null): boolean {
   return error === null || error.status === 0 || error.status >= 500;
 }
 

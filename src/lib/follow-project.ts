@@ -1,10 +1,13 @@
 import type { AnyRouter } from "@tanstack/solid-router";
 
-import type { ProjectMove } from "~/lib/assistant-refresh";
+import type { ProjectAddress, ProjectMove } from "~/lib/assistant-refresh";
+
+const isGone = (gone: readonly ProjectAddress[], at: Partial<ProjectAddress> | undefined): boolean =>
+  gone.some(({ project, workspace }) => at?.project === project && at.workspace === workspace);
 
 /** O mesmo item no endereço novo, se ele estava no projeto que mudou. */
-export function afterMove<T extends ProjectMove["gone"]>(item: T, { gone, kept }: ProjectMove): T {
-  return item.project === gone.project && item.workspace === gone.workspace ? { ...item, ...kept } : item;
+export function afterMove<T extends ProjectAddress>(item: T, { gone, kept }: ProjectMove): T {
+  return isGone(gone, item) ? { ...item, ...kept } : item;
 }
 
 /**
@@ -16,8 +19,8 @@ export function afterMove<T extends ProjectMove["gone"]>(item: T, { gone, kept }
  */
 export function followProject(router: AnyRouter | undefined, { gone, kept }: ProjectMove): void {
   const screen = router?.matchRoutes(router.latestLocation).at(-1);
-  const params = screen?.params as Partial<ProjectMove["gone"]> | undefined;
-  if (!screen || params?.project !== gone.project || params.workspace !== gone.workspace) return;
+  const params = screen?.params as Partial<ProjectAddress> | undefined;
+  if (!screen || !isGone(gone, params)) return;
   if ((screen.search as { mode?: string }).mode === "edit") return;
   void router!.navigate({
     params: { ...params, ...kept },
