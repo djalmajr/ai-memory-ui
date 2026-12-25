@@ -16,12 +16,13 @@ deixar de conversar.
 ## Steps (each step is a UI ACTION + the expected result)
 1. No projeto, **pede para renomeá-lo** → a resposta termina e o cartão "Renomear projeto" aparece entre a conversa e o campo, fora do que rola; a conversa continua mostrando o fim.
 2. (cartão) **clica em "Recolher"** → vira uma linha com o título e o alvo; clicar nela abre de novo, com o que já estava digitado.
-3. **Rola a conversa para cima e recolhe, abre ou ignora o cartão** → a conversa não sai do lugar.
-4. (cartão) **clica em "Ignorar" (×)** → o cartão sai, a conversa guarda a linha "ignorada" e o foco vai para o campo.
+3. **Rola a conversa para cima e recolhe, abre ou cancela o cartão** → a conversa não sai do lugar.
+4. (cartão) **clica em "Cancelar"** → o cartão sai, a conversa guarda a linha "cancelada" e o foco vai para o campo.
 5. **Pede duas notas numa pergunta só** → aparece uma ação por vez, com "1/2" e setas. Confirmar age na que está à vista; a outra ocupa o lugar.
 6. Com um cartão esperando, **envia outra pergunta** → o cartão só recolhe; Enter no campo nunca executa.
 7. **Pede outra ação** → a nova toma o lugar, e a anterior fica na conversa como "substituída por outra proposta". Nada dela foi executado.
-8. (cartão, janela de 320 px) **executa uma ação que o servidor recusa** → o cartão fica, com o motivo, até a pessoa ignorar.
+8. (cartão, janela de 320 px) **executa uma ação que o servidor recusa** → o cartão fica, com o motivo e só "Cancelar" no rodapé.
+9. (cartão, com uma e com duas ações, em 1280 e 320 px) **recolhe e abre** → a seta fica no mesmo ponto: mesma distância da borda, mesmo tamanho e mesma altura de linha.
 
 ## Expected result
 Uma ação só sai do lugar decidida pela pessoa ou substituída por outra que ainda

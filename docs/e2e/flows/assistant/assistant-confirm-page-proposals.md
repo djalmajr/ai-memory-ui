@@ -20,11 +20,11 @@ realmente entra.
 3. Com a página do prazo aberta, **pede "Acrescente que feriado soma um dia ao prazo."** e **confirma** → a página ao lado mostra a frase nova sem recarregar e mantém "O prazo é de 5 dias.".
 4. **Pede "Apague a decisão do prazo de entrega."** → o cartão "Apagar página" pede o caminho digitado; "Apagar" só habilita com o caminho exato, e Enter com o texto incompleto não apaga.
 5. (cartão) **digita o caminho completo e clica em "Apagar"** → "feito"; a página sai da lista e do engine.
-6. Noutro pedido, **clica em "Ignorar" (×)** → o cartão sai, e a conversa guarda "ignorada"; a página fica idêntica e a resposta seguinte sabe disso.
+6. Noutro pedido, **clica em "Cancelar"** → o cartão sai, e a conversa guarda "cancelada"; a página fica idêntica e a resposta seguinte sabe disso.
 7. **Pede um acréscimo e, antes de confirmar, outra pessoa muda a página** → ao confirmar, o cartão diz "a página mudou desde a proposta"; o texto da outra pessoa fica intacto.
 8. (cartão) **clica em "Pedir de novo ao assistente" e confirma o cartão novo** → a página fica com o texto da outra pessoa e o acréscimo.
 
 ## Expected result
-Nada é gravado antes de "Confirmar" nem depois de "Ignorar"; confirmar grava
+Nada é gravado antes de "Confirmar" nem depois de "Cancelar"; confirmar grava
 exatamente o que o cartão mostrou; e ninguém sobrescreve a mudança de outra
 pessoa sem saber.

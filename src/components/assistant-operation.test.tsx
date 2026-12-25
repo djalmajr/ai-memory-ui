@@ -421,7 +421,7 @@ describe("assistant operation cards in the mounted panel", () => {
       (label) => buttonByText(host, label) !== undefined,
     );
     expect(shown).toEqual(expected);
-    expect(buttonByText(host, "Ignore")).toBeDefined();
+    expect(buttonByText(host, "Close"), "it may have run").toBeDefined();
     dispose();
   });
 
@@ -449,7 +449,7 @@ describe("assistant operation cards in the mounted panel", () => {
     const item = operationCases[0]!;
     h.adminReply = { body: item.response, status: 200 };
     const discarded = await mountProposal({ ...item.payload, id: "discard-operation" });
-    const discard = buttonByText(discarded, "Ignore")!;
+    const discard = buttonByText(discarded, "Cancel")!;
     discard.focus();
     discard.click();
     await settle();
@@ -499,11 +499,14 @@ describe("assistant operation cards in the mounted panel", () => {
     const card = await mountProposal({ ...item.payload, id: "shrink-operation" });
     expect(card.querySelector('[data-slot="item-media"] svg')).not.toBeNull();
     const actions = [...card.querySelectorAll<HTMLElement>('[data-slot="item-actions"] button')];
-    expect(actions.map((action) => [action.textContent, action.dataset.variant])).toEqual([["Execute", "default"]]);
+    expect(actions.map((action) => [action.textContent, action.dataset.variant])).toEqual([
+      ["Cancel", "outline"],
+      ["Execute", "default"],
+    ]);
     const header = [...card.querySelectorAll<HTMLElement>('[data-slot="action-header"] button')];
-    expect(header.map((action) => action.getAttribute("aria-label"))).toEqual(["Collapse", "Ignore"]);
+    expect(header.map((action) => action.getAttribute("aria-label"))).toEqual(["Collapse"]);
     h.adminReply = { body: item.response, status: 200 };
-    actions[0]!.click();
+    actions[1]!.click();
     await settle();
     expect(card.isConnected).toBe(false);
     expect(now(card).getAttribute("data-status")).toBe("done");
@@ -865,7 +868,7 @@ describe("assistant operation cards in the mounted panel", () => {
       buttonByText(card, "Execute")!.click();
       await settleFake();
       expect(card.getAttribute("data-status")).toBe("running");
-      expect(document.activeElement).toBe(card);
+      expect(document.activeElement).toBe(buttonByText(card, "Execute"));
       expect(h.adminCalls).toHaveLength(1);
       buttonByText(document, "Clear conversation")!.click();
       await settleFake();

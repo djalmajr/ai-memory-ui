@@ -484,8 +484,8 @@ describe("[C3] actions under a message", () => {
 
 describe("redo after an action that may have run", () => {
   const cards = {
-    operation: { discard: "Ignore", execute: "Execute", proposal: commit, retry: "Try again" },
-    page: { discard: "Ignore", execute: "Confirm", proposal: writeInAlpha, retry: "Try again" },
+    operation: { discard: "Close", execute: "Execute", proposal: commit, retry: "Try again" },
+    page: { discard: "Close", execute: "Confirm", proposal: writeInAlpha, retry: "Try again" },
   };
   const writesAnswer = (answer: () => Response) => {
     net.route = (url) => (/\/admin\/commit$|\/management\/v1\/pages\//.test(url) ? answer() : undefined);
@@ -540,7 +540,7 @@ describe("redo after an action that may have run", () => {
 
     it("comes back when a refused card is discarded: nothing changed", async () => {
       await run(() => json({ error: "conflict" }, 409));
-      button(discard, card())!.click();
+      button("Cancel", card())!.click();
       await settle();
       expect(action("Redo answer")).not.toBeNull();
     });

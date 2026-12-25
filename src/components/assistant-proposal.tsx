@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/solid-router";
-import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 
 import {
   ActionCard,
-  ActionOutcome,
+  ActionButton, ActionOutcome, catchLostFocus,
   type ActionFrame,
   keepFocusInCard,
 } from "~/components/assistant-action-card";
@@ -29,6 +29,7 @@ import {
   type ProposalStatus,
   confirmSession,
   useAssistantThread,
+  isUncertain,
 } from "~/lib/assistant-thread";
 import { exclusive } from "~/lib/exclusive";
 import { operationTitle } from "~/lib/operation-text";
@@ -168,8 +169,9 @@ function PageTarget(props: { proposal: PageThreadProposal }) {
 function PageRecord(props: { proposal: PageThreadProposal }) {
   const label = () => {
     if (props.proposal.status === "done") return t(() => m.assistant_proposal_done());
-    return props.proposal.status === "replaced"
-      ? t(() => m.assistant_action_replaced())
+    if (props.proposal.status === "replaced") return t(() => m.assistant_action_replaced());
+    return props.proposal.uncertain
+      ? t(() => m.assistant_action_maybe_done())
       : t(() => m.assistant_proposal_dismissed());
   };
   return (
@@ -191,6 +193,7 @@ export function decisionText(proposal: AnyThreadProposal): string | null {
     return said(t(() => (operation ? m.assistant_operation_done() : m.assistant_proposal_done())));
   }
   if (proposal.status !== "dismissed") return null;
+  if (proposal.uncertain) return said(t(() => m.assistant_action_maybe_done()));
   return said(t(() => (operation ? m.assistant_operation_dismissed() : m.assistant_proposal_dismissed())));
 }
 
@@ -244,6 +247,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
   const changeStatus = (next: ProposalStatus, error: ProposalFailure | null = null) => {
     if (!disposed) {
       if (next === "done") keepFocusInCard(card);
+      else catchLostFocus(card);
       setStatus(next);
       setFailure(error);
     }
@@ -272,9 +276,6 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
     if (!canConfirm() || !thread.isUndecided(props.proposal.id)) return;
     const before = { error: failure(), status: status() };
     changeStatus("running");
-    // O botão clicado desabilita: sem isto o foco cai no body e o painel
-    // deixa de ouvir Esc.
-    focusCard();
     const { path, project, workspace } = props.proposal;
     const target = { path, project, workspace };
     if (!(await confirmSession())) {
@@ -340,40 +341,38 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
     props.proposal.action === "write_page" && props.proposal.body.create_only === true;
 
   const running = () => (status() === "running" ? t(() => m.assistant_proposal_running()) : "");
-  const state = () => (status() === "failed" ? t(() => m.assistant_action_failed()) : running());
+  const state = () => (status() === "failed" ? t(() => m.assistant_action_failed()) : "");
+  /** O rótulo do clique vale até a resposta. */
+  const retrying = createMemo<boolean>((before) => (status() === "running" ? before === true : status() === "failed"));
 
   return (
     <ActionCard
       actions={
         <>
-          <Show when={running()}>
-            <span class="me-auto text-xs text-muted-foreground" role="status">
-              {running()}
-            </span>
-          </Show>
           <Show when={status() === "failed" && canAskAgain()}>
             <Button onClick={askAgain} size="sm" type="button">
               {t(() => m.assistant_proposal_ask_again())}
             </Button>
           </Show>
           <Show when={status() !== "failed" || canRetry()}>
-            <Button
+            <ActionButton
+              busy={status() === "running"}
+              destructive={destructiveDelete()}
               disabled={!canConfirm()}
+              label={
+                retrying()
+                  ? t(() => m.assistant_proposal_retry())
+                  : destructiveDelete()
+                    ? t(() => m.page_delete_confirm())
+                    : t(() => m.assistant_proposal_confirm())
+              }
               onClick={() => void run()}
-              size="sm"
-              type="button"
-              variant={destructiveDelete() ? "destructive" : "default"}
-            >
-              {status() === "failed"
-                ? t(() => m.assistant_proposal_retry())
-                : destructiveDelete()
-                  ? t(() => m.page_delete_confirm())
-                  : t(() => m.assistant_proposal_confirm())}
-            </Button>
+            />
           </Show>
         </>
       }
       answered={<PageRecord proposal={{ ...props.proposal, error: failure(), status: status() }} />}
+      busy={running()}
       frame={props.frame}
       icon={
         <Show fallback={<Trash2 />} when={!destructiveDelete()}>
@@ -383,7 +382,13 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
         </Show>
       }
       id={props.proposal.id}
-      onIgnore={dismiss}
+      maybeDone={props.proposal.uncertain === true || (status() === "failed" && isUncertain(failure()))}
+      note={
+        <span class="sr-only" role="status">
+          {running()}
+        </span>
+      }
+      onCancel={dismiss}
       ref={(element) => {
         card = element;
       }}
@@ -433,7 +438,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
           <Input
             aria-label={t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
             autocomplete="off"
-            disabled={status() === "running"}
+            readonly={status() === "running"}
             value={typedPath()}
             onValueChange={(value) => setTypedPath(value)}
             onKeyDown={(event) => {

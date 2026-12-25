@@ -182,8 +182,8 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       await chat.open();
       await chat.ask(question);
       await chat.settled();
-      await chat.card.getByRole("button", "Ignorar").tap();
-      await expect(chat.card.getByRole("status")).toHaveText("ignorada");
+      await chat.card.getByRole("button", "Cancelar").tap();
+      await expect(chat.card.getByRole("status")).toHaveText("cancelada");
       await expect(chat.card.getByRole("button")).toHaveCount(0);
 
       // Um turno inteiro depois, a página é a mesma e o modelo soube do descarte.
@@ -224,7 +224,8 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       await expect(chat.card.getByRole("alert")).toHaveText("a página mudou desde a proposta");
       expect(await storedPage(api, project, DECISAO)).toBe(theirs);
 
-      await chat.card.getByRole("button", "Pedir de novo ao assistente").tap();
+      // Pelo teclado: ele entrou no lugar de "Confirmar", e um clique já seria o segundo de um duplo.
+      await chat.card.getByRole("button", "Pedir de novo ao assistente").press("Enter");
       await expect(chat.answers.first().getByRole("status")).toHaveText("substituída por outra proposta");
       await chat.settled();
       // Pelo teclado: o cartão acabou de trocar, e um clique nesse instante seria do anterior.
@@ -298,8 +299,8 @@ describe("assistant-run-operation", { session: "root" }, () => {
       await chat.open();
       await chat.ask(question);
       await chat.settled();
-      await chat.card.getByRole("button", "Ignorar").tap();
-      await expect(chat.card.getByRole("status")).toHaveText("ignorada");
+      await chat.card.getByRole("button", "Cancelar").tap();
+      await expect(chat.card.getByRole("status")).toHaveText("cancelada");
       await chat.ask(next);
       await expect(chat.answer).toContainText("Não, você descartou.");
       expect(await storedPage(api, project, REPORT)).toBeNull();

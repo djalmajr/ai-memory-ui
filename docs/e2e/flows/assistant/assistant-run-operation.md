@@ -17,7 +17,7 @@ de verdade.
 1. No projeto, como root, **pede "Rode o lint deste projeto."** → surge o cartão "Lint do projeto" com o projeto alvo, "Prévia" e "Executar" no rodapé, e recolher e ignorar no cabeçalho.
 2. (cartão) **clica em "Prévia"** → o número de problemas aparece no cartão; nenhum relatório é gravado.
 3. (cartão) **clica em "Executar"**, com ou sem a prévia → o cartão sai, e a conversa guarda "Lint do projeto · <projeto> · concluído" com o resultado; `_lint/report.md` passa a existir no projeto.
-4. **Pede de novo e clica em "Ignorar" (×)** → "ignorada"; nada roda.
+4. **Pede de novo e clica em "Cancelar"** → "cancelada"; nada roda.
 
 ## Expected result
 A prévia não escreve, executar escreve o relatório no projeto certo e ignorar

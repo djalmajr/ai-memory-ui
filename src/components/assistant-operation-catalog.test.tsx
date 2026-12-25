@@ -137,7 +137,7 @@ describe("merging two projects, from the proposal to the lists", () => {
       "When a page exists in both projects, the text of the page in “beta” goes at the end of the page in “alpha”.",
     );
     expect(live()).toBe("Preview ready");
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(button("Preview", card()));
     expect(button("Execute", card())!.disabled, "the preview alone is not enough").toBe(true);
 
     for (const wrong of ["bet", "Beta", "beta ", " beta", "alpha", "default/beta"]) {
@@ -314,7 +314,7 @@ describe("merging two projects, from the proposal to the lists", () => {
     await press("Execute");
     expect(status()).toBe("failed");
     expect(alert()).toBe("There is an open session in this project. Finish it and try again.");
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(button("Try again", card()));
     expect(button("Preview", card())!.disabled).toBe(false);
     type("bet");
     expect(button("Try again", card())!.disabled, "the name is still checked").toBe(true);
@@ -447,7 +447,7 @@ describe("renaming and moving", () => {
     const name = `${"long-".repeat(30)}end`;
     await mount({ ...proposal, target: { ...proposal.target, [key]: name } });
     expect([...card().querySelectorAll("dd")].map((value) => value.textContent)).toContain(name);
-    await press("Ignore");
+    await press("Cancel");
     expect(card().textContent).toContain(name);
   });
 
@@ -472,8 +472,8 @@ describe("the catalog behind the card", () => {
       url.endsWith("/assistant/operations") ? held.wait.then(() => json(CATALOG)) : undefined;
     await mount(commit);
     expect(live()).toBe("Loading the operation…");
-    expect(button("Execute", card())).toBeUndefined();
-    expect(button("Ignore", card())).toBeDefined();
+    expect(button("Execute", card())!.disabled, "in its place from the start").toBe(true);
+    expect(button("Cancel", card())).toBeDefined();
     held.release();
     await settle();
     expect(button("Execute", card())!.disabled).toBe(false);
@@ -517,12 +517,12 @@ describe("the catalog behind the card", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("an operation the server does not have is explained, and can be ignored", async () => {
+  it("an operation the server does not have is explained, and can be cancelled", async () => {
     await mount({ ...commit, operation: "launch_rocket" });
     expect(card().textContent).toContain("Server operation: launch_rocket");
     expect(card().textContent).toContain("This server does not offer this operation");
     expect(button("Execute", card())).toBeUndefined();
-    await press("Ignore");
+    await press("Cancel");
     expect(status()).toBe("dismissed");
     expect(document.activeElement).toBe(composer());
   });
@@ -634,14 +634,14 @@ describe("clicks, people and cards that change in the middle", () => {
     await mount(mergeProposal);
     await press("Preview");
     expect(live()).toBe("Previewing…");
-    expect(button("Preview", card())).toBeUndefined();
-    await press("Ignore");
+    expect(button("Preview", card())!.getAttribute("aria-busy")).toBe("true");
+    await press("Cancel");
     expect(status()).toBe("dismissed");
     held.release();
     await settle(30);
     expect(status()).toBe("dismissed");
     expect(card().querySelector("[data-operation-result]")).toBeNull();
-    expect(live()).toBe("ignored");
+    expect(live()).toBe("cancelled");
     expect(sent()).toHaveLength(1);
   });
 
@@ -938,7 +938,7 @@ describe("what the card says when it does not know", () => {
     expect(plain()).toContain("This screen cannot run this operation yet.");
     expect(plain()).not.toContain("does not offer this operation");
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Ignore", card())).toBeDefined();
+    expect(button("Cancel", card())).toBeDefined();
   });
 
   it("a card that does not show the project the body names cannot run", async () => {
@@ -1036,7 +1036,7 @@ describe("an attempt whose end is not known", () => {
     expect(alert()).toBe("This proposal was already decided.");
     expect(button("Try again", card())).toBeUndefined();
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Ignore", card())).toBeDefined();
+    expect(button("Cancel", card())).toBeDefined();
   });
 
   it("a move that timed out may have been done, and the next refusal does not say the project is gone", async () => {

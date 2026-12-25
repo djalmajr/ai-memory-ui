@@ -1,5 +1,5 @@
 import { flush } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   A,
@@ -109,7 +109,7 @@ describe("[E1] the card stays above the question field", () => {
     type("beta");
     await press("Execute");
     expect(shown().dataset.status).toBe("running");
-    expect(button("Ignore", shown())!.getAttribute("aria-disabled")).toBe("true");
+    expect(button("Cancel", shown())!.disabled).toBe(true);
     expect(record("merge")).toBeNull();
     held.release();
     await settle(30);
@@ -200,11 +200,11 @@ describe("[E2] the conversation keeps the outcome", () => {
     ["operation", mergeProposal, "Merge projects"],
   ])("%s ignored: a line, nothing sent, and the assistant is told the same as before", async (_kind, proposal, title) => {
     await answered(await asking(), proposal);
-    await press("Ignore");
+    await press("Cancel");
     expect(dock()).toBeNull();
-    expect(outcome(proposal.id)).toBe("ignored");
+    expect(outcome(proposal.id)).toBe("cancelled");
     expect(plain(record(proposal.id)!)).toContain(title);
-    expect(announced()).toBe(`${title}: ignored`);
+    expect(announced()).toBe(`${title}: cancelled`);
     expect(document.activeElement).toBe(composer());
     expect(executed()).toEqual([]);
     const next = await ask("and now?");
@@ -216,11 +216,11 @@ describe("[E2] the conversation keeps the outcome", () => {
     net.route = (url) => (url.endsWith("/admin/merge-project") ? held.wait.then(() => json(mergeReport)) : undefined);
     await answered(await asking(), mergeProposal);
     await press("Preview");
-    await press("Ignore");
+    await press("Cancel");
     held.release();
     await settle(30);
     expect(dock()).toBeNull();
-    expect(outcome("merge")).toBe("ignored");
+    expect(outcome("merge")).toBe("cancelled");
     expect(executed()).toHaveLength(1);
   });
 
@@ -238,7 +238,7 @@ describe("[E2] the conversation keeps the outcome", () => {
     expect(ids()).toEqual(["op", "write-alpha"]);
     button("Previous action", shown())!.click();
     await settle();
-    await press("Close card");
+    await press("Close");
     expect(ids()).toEqual(["write-alpha"]);
     expect(panel()!.textContent).not.toContain("s3cr3t");
     expect(record("op")!.textContent).toContain("once");
@@ -267,7 +267,7 @@ describe("[E3] one action at a time", () => {
     expect(ids()).toEqual(["write-alpha", "op"]);
     expect(shown().dataset.proposalId).toBe("op");
     expect(pager()).toBe("2/2");
-    await press("Ignore");
+    await press("Cancel");
     expect(pager(), "a single action has no arrows").toBeUndefined();
     expect(shown().dataset.proposalId).toBe("write-alpha");
   });
@@ -276,16 +276,16 @@ describe("[E3] one action at a time", () => {
     await answered(await asking(), writeInAlpha, pageB);
     const click = (label: string) =>
       button(label, shown())!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
-    click("Ignore");
+    click("Cancel");
     await settle();
     expect(ids()).toEqual(["write-b"]);
-    click("Ignore");
+    click("Cancel");
     click("Confirm");
     await settle();
     expect(ids()).toEqual(["write-b"]);
     expect(executed()).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 520));
-    click("Ignore");
+    click("Cancel");
     await settle();
     expect(dock()).toBeNull();
   });
@@ -352,7 +352,7 @@ describe("[E4] collapsing", () => {
     await answered(await asking(), writeInAlpha, pageB);
     await press("Confirm");
     await press("Collapse");
-    expect(plain(row()!)).toBe("Create page · notes/new.mdRunning…2 actions");
+    expect(plain(row()!)).toBe("Create page · notes/new.md2 actionsRunning…");
     net.writeStatus = 500;
     held.release();
     await settle(30);
@@ -437,7 +437,7 @@ describe("a newer answer that brings another action", () => {
     expect(ids()).toEqual(["op"]);
   });
 
-  it("does not replace what may have run, until the person ignores it", async () => {
+  it("does not replace what may have run, until the person closes it", async () => {
     net.writeStatus = 500;
     await answered(await asking(), writeInAlpha);
     await press("Confirm");
@@ -445,8 +445,11 @@ describe("a newer answer that brings another action", () => {
     expect(ids()).toEqual(["write-alpha", "op"]);
     button("Previous action", shown())!.click();
     await settle();
-    await press("Ignore");
+    expect(button("Cancel", shown()), "cancelling would not undo it").toBeUndefined();
+    await press("Close");
     expect(ids()).toEqual(["op"]);
+    expect(outcome("write-alpha")).toBe("may have run");
+    expect(announced()).toBe("Create page: may have run");
   });
 
   it.each([
@@ -518,12 +521,12 @@ describe("what changes around it", () => {
     expect(panel()?.querySelector("[data-proposal-id]") ?? null).toBeNull();
   });
 
-  it("an operation the server does not offer can still be ignored", async () => {
+  it("an operation the server does not offer can still be cancelled", async () => {
     net.operations = [];
     await answered(await asking(), mergeProposal);
     expect(button("Execute", shown())).toBeUndefined();
-    await press("Ignore");
-    expect(outcome("merge")).toBe("ignored");
+    await press("Cancel");
+    expect(outcome("merge")).toBe("cancelled");
   });
 });
 
@@ -548,5 +551,155 @@ describe("what the screen reader hears when the card shows", () => {
   it("nothing about actions when there is none", async () => {
     await answered(await asking());
     expect(announced()).toBe("All of it.");
+  });
+});
+
+describe("the footer", () => {
+  const footer = () =>
+    [...shown().querySelectorAll<HTMLElement>('[data-testid="assistant-action-footer"] button')].map((one) => one.textContent);
+  const header = () =>
+    [...shown().querySelectorAll('[data-slot="action-header"] button')].map((one) => one.getAttribute("aria-label"));
+  const click = (label: string) =>
+    button(label, shown())!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+  const spinners = () => [...shown().querySelectorAll("[data-spinner]")].filter((one) => one.closest("[hidden]") === null);
+  /** O texto de andamento que se vê: fora do que é só do leitor de tela. */
+  const visibleProgress = () =>
+    [...shown().querySelectorAll('[role="status"]')].filter((one) => one.textContent && !one.classList.contains("sr-only"));
+  const refuseMerge = (error: string, status: number) => merging(() => json({ error }, status));
+
+  it("has Cancel first, in every state, and the header has no way to close", async () => {
+    refuseMerge("project not found in workspace", 404);
+    await answered(await asking(), mergeProposal, writeInAlpha);
+    expect(footer()).toEqual(["Cancel", "Preview", "Execute"]);
+    expect(header()).toEqual(["Previous action", "Next action", "Collapse"]);
+    button("Next action", shown())!.click();
+    await settle();
+    expect(footer()).toEqual(["Cancel", "Confirm"]);
+    expect(header()).toEqual(["Previous action", "Next action", "Collapse"]);
+    await press("Cancel");
+    expect(outcome("write-alpha"), "the one on screen, not the other").toBe("cancelled");
+    expect(ids()).toEqual(["merge"]);
+    type("beta");
+    await press("Execute");
+    expect(shown().dataset.status).toBe("failed");
+    expect(footer()[0]).toBe("Cancel");
+    expect(header()).toEqual(["Collapse"]);
+  });
+
+  it.each([
+    ["page", writeInAlpha, "Confirm"],
+    ["operation", commit, "Execute"],
+  ])("%s: a failure that cannot be repeated leaves only Cancel", async (_kind, proposal, label) => {
+    net.route = (url) => (/\/admin\/commit$|\/management\/v1\/pages\//.test(url) ? json({ error: "x" }, 404) : undefined);
+    await answered(await asking(), proposal);
+    await press(label);
+    expect(shown().dataset.status).toBe("failed");
+    expect(footer()).toEqual(["Cancel"]);
+    expect(document.activeElement, "the button left with the focus").toBe(shown());
+    await press("Cancel");
+    expect(outcome(proposal.id)).toBe("cancelled");
+  });
+
+  it.each([
+    ["the reason of a failure", () => json({ error: "x" }, 404), commit, "Cancel"],
+    ["a secret", () => json({ api_key: "s3cr3t" }), { ...commit, operation: "rotate_key" }, "Close"],
+  ])("the second click of a double click on Execute does not take away %s", async (_name, reply, proposal, left) => {
+    net.operations = [entry("commit"), entry("commit", { id: "rotate_key", path: "/admin/rotate", secret: true })];
+    net.route = (url) => (url.includes("/admin/") && !url.endsWith("/operations") ? reply() : undefined);
+    await answered(await asking(), proposal);
+    click("Execute");
+    await settle(30);
+    expect(footer()).toEqual([left]);
+    click(left);
+    await settle();
+    expect(ids()).toEqual(["op"]);
+    await new Promise((resolve) => setTimeout(resolve, 520));
+    click(left);
+    await settle();
+    expect(dock()).toBeNull();
+  });
+
+  it("the destructive button is solid when it can run and grey when it cannot", async () => {
+    await answered(await asking(), mergeProposal);
+    const classes = () => button("Execute", shown())!.className.split(" ");
+    expect(classes()).toEqual(expect.arrayContaining(["bg-muted", "text-muted-foreground"]));
+    expect(classes()).not.toContain("bg-destructive");
+    type("beta");
+    expect(classes()).toEqual(expect.arrayContaining(["bg-destructive", "text-background", "dark:bg-destructive"]));
+    expect(classes()).not.toContain("bg-destructive/10");
+    expect(classes()).not.toContain("bg-muted");
+  });
+
+  it.each([
+    ["Execute", mergeProposal],
+    ["Preview", mergeProposal],
+    ["Confirm", writeInAlpha],
+  ])("%s: one spinner, on the button clicked, only after a while, and the focus stays there", async (label, proposal) => {
+    const held = gate();
+    net.gate = held.wait;
+    net.route = (url) => (url.endsWith("/admin/merge-project") ? held.wait.then(() => json(mergeReport)) : undefined);
+    await answered(await asking(), proposal);
+    if (proposal === mergeProposal) type("beta");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const clicked = button(label, shown())!;
+      clicked.click();
+      await vi.advanceTimersByTimeAsync(290);
+      flush();
+      expect(spinners(), "a quick answer does not blink").toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(20);
+      flush();
+      expect(spinners()).toHaveLength(1);
+      expect(clicked.contains(spinners()[0]!)).toBe(true);
+      expect(clicked.isConnected).toBe(true);
+      expect(clicked.textContent, "the label keeps the name and the width").toBe(label);
+      expect(clicked.getAttribute("aria-disabled")).toBe("true");
+      expect(clicked.disabled).toBe(false);
+      expect(document.activeElement).toBe(clicked);
+      expect(visibleProgress()).toHaveLength(0);
+      expect(shown().querySelector('[role="status"]')!.textContent).toBe(label === "Preview" ? "Previewing…" : "Running…");
+      button("Collapse", shown())!.click();
+      await vi.advanceTimersByTimeAsync(310);
+      flush();
+      expect(spinners(), "collapsed: one, beside the arrow").toHaveLength(1);
+      expect(row()!.contains(spinners()[0]!)).toBe(true);
+      expect(row()!.querySelector("[data-action-arrow]")).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+      held.release();
+    }
+    await settle(30);
+  });
+
+  it("trying again keeps the same button, with the focus, until the answer", async () => {
+    const held = gate();
+    let calls = 0;
+    merging(() => (++calls === 1 ? json({ error: "project has 1 open session(s); finish them" }, 409) : held.wait.then(() => json(mergeReport))));
+    await answered(await asking(), mergeProposal);
+    type("beta");
+    await press("Execute");
+    const retry = button("Try again", shown())!;
+    await press("Try again");
+    expect(shown().dataset.status).toBe("running");
+    expect(button("Try again", shown())).toBe(retry);
+    expect(document.activeElement).toBe(retry);
+    held.release();
+    await settle(30);
+  });
+
+  it("Enter in the name field keeps the focus in it while the action runs", async () => {
+    const held = gate();
+    merging(() => held.wait.then(() => json(mergeReport)));
+    await answered(await asking(), mergeProposal);
+    type("beta");
+    const field = shown().querySelector("input")!;
+    field.focus();
+    key(field, "Enter");
+    await settle(30);
+    expect(shown().dataset.status).toBe("running");
+    expect(document.activeElement).toBe(field);
+    expect(field.readOnly).toBe(true);
+    held.release();
+    await settle(30);
   });
 });

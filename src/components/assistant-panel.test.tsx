@@ -539,7 +539,7 @@ describe("assistant-panel: streaming da resposta", () => {
     expect(input.value).toBe(payload.path);
   });
 
-  it("F7: Ignorar em pending e em failed leva o foco ao campo de pergunta", async () => {
+  it("F7: Cancelar em pending e em failed leva o foco ao campo de pergunta", async () => {
     const m = mountPanel();
     await settle();
     const base = {
@@ -551,8 +551,8 @@ describe("assistant-panel: streaming da resposta", () => {
       body: { content: "# Hello", create_only: true },
     };
     const pending = await mountProposal(m, { ...base, id: "f7-dismiss-pending" });
-    buttonByText(pending, "Ignore")!.focus();
-    buttonByText(pending, "Ignore")!.click();
+    buttonByText(pending, "Cancel")!.focus();
+    buttonByText(pending, "Cancel")!.click();
     await settle();
     const status = (id: string) => m.host.querySelector(`[data-proposal-id="${id}"]`)!.getAttribute("data-status");
     expect(status("f7-dismiss-pending")).toBe("dismissed");
@@ -563,8 +563,8 @@ describe("assistant-panel: streaming da resposta", () => {
     buttonByText(failed, "Confirm")!.click();
     await settle();
     expect(failed.getAttribute("data-status")).toBe("failed");
-    buttonByText(failed, "Ignore")!.focus();
-    buttonByText(failed, "Ignore")!.click();
+    buttonByText(failed, "Close")!.focus();
+    buttonByText(failed, "Close")!.click();
     await settle();
     expect(status("f7-dismiss-failed")).toBe("dismissed");
     expect(document.activeElement).toBe(m.host.querySelector("textarea"));
@@ -627,9 +627,9 @@ describe("assistant-panel: streaming da resposta", () => {
     useAssistantThread().setProposalStatus(payload.id, "running");
     await settle();
     const confirm = buttonByText(card, "Confirm")!;
-    const discard = buttonByText(card, "Ignore")!;
-    expect(confirm.disabled).toBe(true);
-    expect(discard.getAttribute("aria-disabled")).toBe("true");
+    const discard = buttonByText(card, "Cancel")!;
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
+    expect(discard.disabled).toBe(true);
     confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     discard.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     confirm.click();

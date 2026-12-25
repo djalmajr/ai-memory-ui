@@ -213,7 +213,10 @@ export const ui = browser<void, Ui, Snap>({
           }
           for (const click of action.clicks) {
             const card = dock()?.querySelector(`[data-proposal-id="${action.id}"]`) ?? null;
-            if (click === "discard") press("Ignore", card);
+            if (click === "discard") {
+              press("Cancel", card);
+              press("Close", card);
+            }
             else if (card?.getAttribute("data-status") === "failed") press("Try again", card);
             else press("Confirm", card);
             await tick();
@@ -338,7 +341,7 @@ export default test<Act, State, { ui: typeof ui }>({
           act({ clicks: ["confirm", "confirm"], id, op: "card" }, 2);
           act({ clicks: ["confirm", "discard"], id, op: "card" }, 2);
           act({ clicks: ["discard", "confirm"], id, op: "card" });
-        } else if (buttons.includes("Ignore")) {
+        } else if (buttons.includes("Cancel") || buttons.includes("Close")) {
           act({ clicks: ["discard"], id, op: "card" });
         }
       }

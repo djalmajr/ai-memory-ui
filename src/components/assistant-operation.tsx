@@ -1,9 +1,9 @@
 import { Link, useRouter } from "@tanstack/solid-router";
-import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 
 import {
   ActionCard,
-  ActionOutcome,
+  ActionButton, ActionOutcome, catchLostFocus, createLasting,
   type ActionFrame,
   keepFocusInCard,
 } from "~/components/assistant-action-card";
@@ -456,8 +456,9 @@ export function OperationRecord(props: { proposal: OperationThreadProposal }) {
   };
   const label = () => {
     if (done()) return t(() => m.assistant_operation_done());
-    return props.proposal.status === "replaced"
-      ? t(() => m.assistant_action_replaced())
+    if (props.proposal.status === "replaced") return t(() => m.assistant_action_replaced());
+    return props.proposal.uncertain
+      ? t(() => m.assistant_action_maybe_done())
       : t(() => m.assistant_operation_dismissed());
   };
   return (
@@ -585,6 +586,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
   const changeStatus = (next: ProposalStatus, error: ProposalFailure | null = null) => {
     if (!disposed) {
       if (next === "done") keepFocusInCard(card);
+      else catchLostFocus(card);
       setStatus(next);
       setFailure(error);
     }
@@ -616,9 +618,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     if (!previewUnlocks()) return false;
     if (previewFailure()?.code === "unreadable") return true;
     if (status() !== "failed") return false;
-    const maybeSwept =
-      props.proposal.operation === SWEEP && (props.proposal.uncertain === true || isUncertain(failure()));
-    return !canRetry() || maybeSwept;
+    return !canRetry() || (props.proposal.operation === SWEEP && maybeDone());
   };
   const previewReady = () => !needsPreview() || previewResult() !== null;
   const canExecute = () => {
@@ -626,8 +626,22 @@ export function AssistantOperation(props: AssistantOperationProps) {
     if (expected() !== null && typed() !== expected()) return false;
     return status() === "pending" || (status() === "failed" && (canRetry() || previewUnlocks()));
   };
-  const executeVariant = () =>
-    expected() !== null || DESTRUCTIVE.includes(props.proposal.operation) ? "destructive" : "default";
+  const destructive = () => expected() !== null || DESTRUCTIVE.includes(props.proposal.operation);
+  /** A resposta se perdeu: não dá para dizer que cancelar evitou a ação. */
+  const maybeDone = () => props.proposal.uncertain === true || (status() === "failed" && isUncertain(failure()));
+  /** Os botões da ação. Congelados enquanto ela corre: o clicado fica no lugar,
+   * com o foco. */
+  const offers = createMemo<{ execute: "execute" | "retry" | null; preview: boolean }>((before) => {
+    if (before && status() === "running") return before;
+    const entry = offered();
+    if (!entry) return { execute: blocked() === "loading" ? "execute" : null, preview: false };
+    if (status() !== "failed") return { execute: "execute", preview: entry.preview != null };
+    const execute = canRetry() && previewReady() ? "retry" : "execute";
+    return {
+      execute: previewUnlocks() || canRetry() ? execute : null,
+      preview: previewUnlocks() && previewResult() === null,
+    };
+  });
 
   /** Uma recusa de permissão ou de rota diz que o catálogo desta tela envelheceu. */
   const fail = (caught: unknown, secretAnswer: boolean): ProposalFailure => {
@@ -657,7 +671,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
       changeStatus("running");
       if (entry.secret) thread.markProposalSecret(id);
     }
-    focusCard();
     let person: string | undefined;
     try {
       // A prévia também roda no servidor, com a sessão de quem estiver nela.
@@ -710,7 +723,10 @@ export function AssistantOperation(props: AssistantOperationProps) {
         }
       }
     } finally {
-      if (!disposed) setPreviewing(false);
+      if (!disposed) {
+        setPreviewing(false);
+        catchLostFocus(card);
+      }
       if (activeController === controller) activeController = undefined;
     }
   });
@@ -776,7 +792,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
   const state = () => {
     if (status() === "failed" && !previewing()) return t(() => m.assistant_action_failed());
     // "Prévia pronta" não: tiraria o lugar do alvo, e a prévia está no cartão aberto.
-    return status() === "running" || previewing() || showsSecret() ? progress() : "";
+    return showsSecret() ? progress() : "";
   };
   const obstacle = () => {
     switch (blocked()) {
@@ -794,82 +810,40 @@ export function AssistantOperation(props: AssistantOperationProps) {
     }
   };
 
-  const PreviewButton = () => (
-    <Button
-      disabled={previewing() || status() === "running"}
-      onClick={() => void run("preview")}
-      size="sm"
-      type="button"
-      variant="outline"
-    >
-      {previewing()
-        ? t(() => m.assistant_operation_previewing())
-        : t(() => m.assistant_operation_preview())}
-    </Button>
-  );
-  const ExecuteButton = (own: { label: string }) => (
-    <Button
-      disabled={!canExecute()}
-      onClick={() => void run("execute")}
-      size="sm"
-      type="button"
-      variant={executeVariant()}
-    >
-      {own.label}
-    </Button>
-  );
+  const loading = createLasting(() => blocked() === "loading" && status() !== "running");
 
   return (
     <ActionCard
       actions={
         <Show when={!showsSecret()}>
-          <span
-            class={
-              status() === "running" || blocked() === "loading"
-                ? "me-auto text-xs text-muted-foreground"
-                : "sr-only"
-            }
-            role="status"
-          >
-            {progress()}
-          </span>
           <Show when={blocked() === "unavailable"}>
             <Button onClick={reload} size="sm" type="button">
               {t(() => m.assistant_operation_retry())}
             </Button>
           </Show>
-          <Show when={offered()}>
-            {(entry) => (
-              <Show
-                fallback={
-                  <>
-                    <Show when={entry().preview}>
-                      <PreviewButton />
-                    </Show>
-                    <ExecuteButton
-                      label={
-                        status() === "running"
-                          ? t(() => m.assistant_operation_running())
-                          : t(() => m.assistant_operation_execute())
-                      }
-                    />
-                  </>
+          <Show when={offers().preview}>
+            <ActionButton
+              busy={previewing()}
+              disabled={status() === "running"}
+              label={t(() => m.assistant_operation_preview())}
+              onClick={() => void run("preview")}
+              outline
+            />
+          </Show>
+          {/* Já no lugar com o catálogo a caminho: depois, não surge onde estava "Cancelar". */}
+          <Show when={offers().execute}>
+            {(kind) => (
+              <ActionButton
+                busy={status() === "running"}
+                destructive={destructive()}
+                disabled={!canExecute()}
+                label={
+                  kind() === "retry"
+                    ? t(() => m.assistant_operation_retry())
+                    : t(() => m.assistant_operation_execute())
                 }
-                when={status() === "failed"}
-              >
-                <Show when={previewUnlocks() && previewResult() === null}>
-                  <PreviewButton />
-                </Show>
-                <Show when={previewUnlocks() || canRetry()}>
-                  <ExecuteButton
-                    label={
-                      canRetry() && previewReady()
-                        ? t(() => m.assistant_operation_retry())
-                        : t(() => m.assistant_operation_execute())
-                    }
-                  />
-                </Show>
-              </Show>
+                onClick={() => void run("execute")}
+              />
             )}
           </Show>
         </Show>
@@ -877,12 +851,24 @@ export function AssistantOperation(props: AssistantOperationProps) {
       answered={
         <OperationRecord proposal={{ ...props.proposal, error: failure(), result: result(), status: status() }} />
       }
+      busy={status() === "running" || previewing() ? progress() : ""}
       describedBy={sameName().length > 0 && !answered() ? sameNameNotice : undefined}
       frame={props.frame}
       icon={<Settings2 />}
       id={props.proposal.id}
       keeping={showsSecret()}
-      onIgnore={dismiss}
+      maybeDone={maybeDone()}
+      note={
+        <Show when={!showsSecret()}>
+          <span
+            class={loading() ? "me-auto text-xs text-muted-foreground" : "sr-only"}
+            role="status"
+          >
+            {progress()}
+          </span>
+        </Show>
+      }
+      onCancel={dismiss}
       operation={props.proposal.operation}
       ref={(element) => {
         card = element;
@@ -1036,7 +1022,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
               <Input
                 aria-label={t(() => m.workspaces_confirm_name({ name: value() }))}
                 autocomplete="off"
-                disabled={status() === "running"}
+                readonly={status() === "running"}
                 value={typed()}
                 onValueChange={(next) => setTyped(next)}
                 onKeyDown={(event) => {

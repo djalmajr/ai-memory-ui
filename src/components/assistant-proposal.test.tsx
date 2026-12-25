@@ -248,8 +248,8 @@ describe("assistant proposal cards", () => {
     buttonByText(mounted.host, "Confirm")!.click();
     await settle();
     expect(mounted.host.querySelector("[data-status]")?.getAttribute("data-status")).toBe("running");
-    expect(buttonByText(mounted.host, "Confirm")?.disabled).toBe(true);
-    expect(buttonByText(mounted.host, "Ignore")?.getAttribute("aria-disabled")).toBe("true");
+    expect(buttonByText(mounted.host, "Confirm")?.getAttribute("aria-disabled")).toBe("true");
+    expect(buttonByText(mounted.host, "Cancel")?.disabled).toBe(true);
     expect(mounted.host.querySelector('[role="status"]')?.textContent).toContain("Running");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     resolveFetch(response({ page_id: "page-1" }));
@@ -321,7 +321,7 @@ describe("assistant proposal cards", () => {
 
     const other = mount(proposal("delete_page", "discarded"));
     await settle();
-    buttonByText(other.host, "Ignore")!.click();
+    buttonByText(other.host, "Cancel")!.click();
     await settle();
     expect(other.host.querySelector("input")).toBeNull();
   });
@@ -349,7 +349,7 @@ describe("assistant proposal cards", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("confirm moves the focus to the card, and a late result does not take it from elsewhere", async () => {
+  it("confirm keeps the focus on the button, and a late result does not take it from elsewhere", async () => {
     let resolveFetch: (value: Response) => void = () => undefined;
     fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
     const mounted = mount(proposal("write_page", "focus"));
@@ -360,7 +360,7 @@ describe("assistant proposal cards", () => {
     confirm.focus();
     confirm.click();
     await settle();
-    expect(document.activeElement).toBe(mounted.host.querySelector("[data-proposal-id]"));
+    expect(document.activeElement).toBe(confirm);
     elsewhere.focus();
     resolveFetch(response({ page_id: "page-1" }));
     await settle();
@@ -376,8 +376,9 @@ describe("assistant proposal cards", () => {
     buttonByText(mounted.host, "Confirm")!.click();
     await settle();
     const card = mounted.host.querySelector<HTMLElement>("[data-proposal-id]")!;
-    expect(document.activeElement).toBe(card);
-    card.blur();
+    const confirm = buttonByText(mounted.host, "Confirm")!;
+    expect(document.activeElement).toBe(confirm);
+    confirm.blur();
     expect(document.activeElement).toBe(document.body);
     resolveFetch(response({ page_id: "page-1" }));
     await settle();
@@ -385,7 +386,7 @@ describe("assistant proposal cards", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
-  it("[3] a pending card is an Item with ignore in the header and confirm in the footer; deletion confirms in destructive", async () => {
+  it("[3] a pending card is an Item with cancel, then confirm, in the footer; deletion confirms in destructive", async () => {
     const icons = new Set<string>();
     for (const [action, confirm] of [
       ["write_page", ["Confirm", "default"]],
@@ -398,10 +399,10 @@ describe("assistant proposal cards", () => {
       icons.add(item.querySelector('[data-slot="item-media"] svg')!.innerHTML);
       const header = item.querySelector(':scope > [data-slot="action-header"]')!;
       expect(header.querySelector('[data-slot="item-title"]')).not.toBeNull();
-      expect([...header.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Ignore"]);
+      expect([...header.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([]);
       expect(item.querySelector('[data-slot="item-content"] [data-slot="item-description"]')).not.toBeNull();
       const actions = [...item.querySelectorAll<HTMLElement>(':scope > [data-slot="item-actions"] button')];
-      expect(actions.map((button) => [button.textContent, button.dataset.variant])).toEqual([[...confirm]]);
+      expect(actions.map((button) => [button.textContent, button.dataset.variant])).toEqual([["Cancel", "outline"], [...confirm]]);
       for (const button of actions) expect(button.dataset.size).toBe("sm");
     }
     expect(icons.size).toBe(3);
@@ -413,11 +414,11 @@ describe("assistant proposal cards", () => {
     const dismissed = mount(proposal("patch_page", "shrink-dismissed"));
     await settle();
     buttonByText(done.host, "Confirm")!.click();
-    buttonByText(dismissed.host, "Ignore")!.click();
+    buttonByText(dismissed.host, "Cancel")!.click();
     await settle();
     for (const [host, action, outcome, icon] of [
       [done.host, "Create page", "done", "M20 6 9 17l-5-5"],
-      [dismissed.host, "Append to page", "ignored", "M18 6 6 18"],
+      [dismissed.host, "Append to page", "cancelled", "M18 6 6 18"],
     ] as const) {
       expect(host.querySelector("[data-status]")!.getAttribute("data-status")).toBe(
         outcome === "done" ? "done" : "dismissed",
@@ -464,7 +465,7 @@ describe("assistant proposal cards", () => {
   it("[M7] discard does not POST and leaves focus on the card", async () => {
     const mounted = mount(proposal("write_page"));
     await settle();
-    const discard = buttonByText(mounted.host, "Ignore")!;
+    const discard = buttonByText(mounted.host, "Cancel")!;
     discard.focus();
     discard.click();
     await settle();

@@ -3,15 +3,22 @@
 // "Cartão de ação do assistente".
 
 import type { JSX } from "@solidjs/web";
-import { Show, createUniqueId } from "solid-js";
+import { Show, createEffect, createSignal, createUniqueId, onSettled } from "solid-js";
 
 import { IconAction } from "~/components/assistant-icon-action";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X } from "~/components/icons";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2, X } from "~/components/icons";
+import { Button } from "~/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "~/components/ui/item";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "~/components/ui/trace";
 import { type ProposalStatus, isAnswered } from "~/lib/assistant-thread";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
+
+/** Tempo em que um clique de ponteiro ainda é o segundo de um clique duplo. */
+export const DOUBLE_CLICK_MS = 500;
+/** Um andamento só aparece depois disto. */
+export const BUSY_AFTER_MS = 300;
 
 export type ActionStep = "previous" | "next";
 
@@ -58,13 +65,80 @@ function Pager(props: { frame: ActionFrame }) {
   );
 }
 
+/** Verdadeiro só depois de `active` durar `BUSY_AFTER_MS`: o que é rápido não pisca. */
+export function createLasting(active: () => boolean): () => boolean {
+  const [lasting, setLasting] = createSignal(false);
+  createEffect(active, (now) => {
+    if (!now) {
+      setLasting(false);
+      return;
+    }
+    const timer = setTimeout(() => setLasting(true), BUSY_AFTER_MS);
+    return () => clearTimeout(timer);
+  });
+  return () => active() && lasting();
+}
+
+function Spinner() {
+  return <Loader2 class="animate-spin motion-reduce:animate-none" data-spinner />;
+}
+
+/** Um botão do rodapé. Enquanto o pedido dele corre, ele é o único indicador: o
+ * giro entra no lugar do rótulo, sem mudar a largura, e o foco fica nele. */
+export function ActionButton(props: {
+  busy: boolean;
+  /** O que destrói é vermelho cheio quando liberado e cinza quando não: o
+   * vermelho claro dos diálogos parecia desativado. */
+  destructive?: boolean;
+  disabled: boolean;
+  label: string;
+  onClick: () => void;
+  outline?: boolean;
+}) {
+  const spinning = createLasting(() => props.busy);
+  return (
+    <Button
+      aria-busy={props.busy ? "true" : undefined}
+      class={cn(
+        props.busy && "pointer-events-none disabled:opacity-100 data-disabled:opacity-100",
+        props.destructive &&
+          (props.disabled && !props.busy
+            ? "bg-muted text-muted-foreground disabled:opacity-100 data-disabled:opacity-100 dark:bg-muted"
+            : "bg-destructive text-background hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"),
+      )}
+      disabled={props.disabled || props.busy}
+      focusableWhenDisabled={props.busy}
+      onClick={(event: MouseEvent & { currentTarget: HTMLElement }) => {
+        // O Safari não dá o foco ao botão clicado.
+        event.currentTarget.focus({ preventScroll: true });
+        props.onClick();
+      }}
+      size="sm"
+      type="button"
+      variant={props.destructive ? "destructive" : props.outline ? "outline" : "default"}
+    >
+      <span class="grid place-items-center">
+        {/* Transparente, não escondido: segue sendo o nome do botão. */}
+        <span class={cn("[grid-area:1/1]", spinning() && "opacity-0")}>{props.label}</span>
+        <Show when={spinning()}>
+          <span aria-hidden="true" class="[grid-area:1/1]">
+            <Spinner />
+          </span>
+        </Show>
+      </span>
+    </Button>
+  );
+}
+
 /**
  * Cabeçalho, miolo que rola e rodapé. O elemento de fora é quem recebe o foco e
  * fica o mesmo em todos os estados: aberto, recolhido, em execução, com falha.
  */
 export function ActionCard(props: {
-  /** Os botões do rodapé. */
+  /** Os botões do rodapé, depois de "Cancelar". */
   actions?: JSX.Element;
+  /** O que está correndo, em palavras; vazio quando nada corre. */
+  busy: string;
   /** O que fica no lugar do cartão respondido, quando ele não está no painel. */
   answered: JSX.Element;
   children: JSX.Element;
@@ -73,12 +147,16 @@ export function ActionCard(props: {
   frame?: ActionFrame;
   icon: JSX.Element;
   id: string;
-  /** Fechar no lugar de ignorar: a ação já terminou e o cartão mostra um segredo. */
+  /** O cartão fica depois de executar, com o segredo à vista. */
   keeping?: boolean;
-  onIgnore: () => void;
+  /** "Fechar" no lugar de "Cancelar": a ação pode ter sido executada. */
+  maybeDone?: boolean;
+  /** O estado, à esquerda dos botões. */
+  note?: JSX.Element;
+  onCancel: () => void;
   operation?: string;
   ref: (element: HTMLDivElement) => void;
-  /** O estado em palavras; o recolhido também o mostra. */
+  /** O estado em palavras, na linha do cartão recolhido. */
   state?: string;
   status: ProposalStatus;
   /** O alvo, na linha do cartão recolhido. */
@@ -87,6 +165,54 @@ export function ActionCard(props: {
 }) {
   const heading = createUniqueId();
   const collapsed = () => props.frame?.collapsed === true;
+  const spinning = createLasting(() => props.busy !== "" && collapsed());
+  let card: HTMLDivElement | undefined;
+  let footer: HTMLDivElement | undefined;
+  // Quando "Executar" sai do rodapé, "Cancelar" ocupa o lugar dele: o segundo
+  // clique de um clique duplo não pode levar o motivo da falha nem o segredo.
+  onSettled(() => {
+    const [root, element] = [card, footer];
+    if (!root || !element) return;
+    let clickedAt = Number.NEGATIVE_INFINITY;
+    let moved = false;
+    let focused: Node | undefined;
+    const observer = new MutationObserver((changes) => {
+      if (changes.some(({ target }) => target === element)) moved = true;
+      // O controle com o foco saiu: o teclado continua no cartão.
+      const took = changes.some(({ removedNodes }) => [...removedNodes].some((node) => focused && node.contains(focused)));
+      if (took && root.isConnected && document.activeElement === document.body) root.focus({ preventScroll: true });
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    const track = (event: FocusEvent) => {
+      focused = event.target as Node;
+    };
+    const blur = (event: FocusEvent) => {
+      const target = event.target as Node;
+      queueMicrotask(() => {
+        if (focused === target && target.isConnected && document.activeElement !== target) focused = undefined;
+      });
+    };
+    root.addEventListener("focusin", track);
+    root.addEventListener("focusout", blur);
+    const guard = (event: MouseEvent) => {
+      if (event.detail === 0) return;
+      const now = performance.now();
+      if (moved && now - clickedAt < DOUBLE_CLICK_MS) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      clickedAt = now;
+      moved = false;
+    };
+    element.addEventListener("click", guard, true);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("focusin", track);
+      root.removeEventListener("focusout", blur);
+      element.removeEventListener("click", guard, true);
+    };
+  });
   return (
     <div
       aria-busy={props.status === "running" ? "true" : "false"}
@@ -105,7 +231,10 @@ export function ActionCard(props: {
         event.stopPropagation();
         props.frame.onCollapse();
       }}
-      ref={props.ref}
+      ref={(element) => {
+        card = element;
+        props.ref(element);
+      }}
       role="group"
       tabindex="-1"
     >
@@ -113,7 +242,7 @@ export function ActionCard(props: {
         <Show when={collapsed()}>
           <button
             aria-expanded="false"
-            class="flex w-full min-w-0 items-center gap-2 rounded-xl border border-hairline bg-card px-3 py-2 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 [&_svg]:size-4 [&_svg]:shrink-0"
+            class="flex w-full min-w-0 items-center gap-2 rounded-xl border border-hairline bg-card p-2 ps-3 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:size-4 [&>svg]:shrink-0"
             data-testid="assistant-action-expand"
             onClick={() => props.frame?.onExpand()}
             type="button"
@@ -130,7 +259,18 @@ export function ActionCard(props: {
                 {t(() => m.assistant_action_count({ count: props.frame?.count ?? 1 }))}
               </span>
             </Show>
-            <ChevronUp />
+            <Show when={props.busy}>
+              <span class="sr-only">{props.busy}</span>
+            </Show>
+            <Show when={spinning()}>
+              <span aria-hidden="true" class="shrink-0 text-muted-foreground [&_svg]:size-3.5">
+                <Spinner />
+              </span>
+            </Show>
+            {/* A mesma caixa da seta do cabeçalho: ela não anda ao abrir e recolher. */}
+            <span class="grid size-6 shrink-0 place-items-center [&_svg]:size-3" data-action-arrow>
+              <ChevronUp />
+            </span>
           </button>
         </Show>
         <Item
@@ -139,36 +279,46 @@ export function ActionCard(props: {
           size="sm"
           variant="outline"
         >
-          <div class="flex shrink-0 items-start gap-2 p-2 ps-3" data-slot="action-header">
+          <div class="flex shrink-0 items-center gap-2 p-2 ps-3" data-slot="action-header">
             <ItemMedia class="h-6 translate-y-0! self-start!" variant="icon">
               {props.icon}
             </ItemMedia>
-            <ItemTitle class="line-clamp-none min-w-0 flex-1 py-0.5 wrap-anywhere" id={heading}>
+            <ItemTitle class="block min-w-0 flex-1 truncate" id={heading} title={props.title}>
               {props.title}
             </ItemTitle>
             <Show when={(props.frame?.count ?? 1) > 1 && props.frame}>{(frame) => <Pager frame={frame()} />}</Show>
             <Show when={props.frame}>
               {(frame) => (
-                <span class="contents" data-action-collapse>
+                <span class="contents" data-action-arrow data-action-collapse>
                   <IconAction label={t(() => m.assistant_action_collapse())} onClick={() => frame().onCollapse()} size="icon-xs">
                     <ChevronDown />
                   </IconAction>
                 </span>
               )}
             </Show>
-            <IconAction
-              disabled={props.status === "running"}
-              label={props.keeping ? t(() => m.assistant_action_close_secret()) : t(() => m.assistant_action_ignore())}
-              onClick={() => props.onIgnore()}
-              size="icon-xs"
-            >
-              <X />
-            </IconAction>
           </div>
           <ItemContent class="min-h-0 min-w-0 gap-2 overflow-y-auto overscroll-contain px-3 py-1" data-testid="assistant-action-body">
             {props.children}
           </ItemContent>
-          <ItemActions class="shrink-0 flex-wrap justify-end p-3 pt-2 empty:hidden">{props.actions}</ItemActions>
+          <ItemActions
+            class="shrink-0 flex-wrap justify-end p-3 pt-2"
+            data-testid="assistant-action-footer"
+            ref={(element: HTMLDivElement) => {
+              footer = element;
+            }}
+          >
+            {props.note}
+            <Button
+              disabled={props.status === "running"}
+              onClick={() => props.onCancel()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {props.keeping || props.maybeDone ? t(() => m.assistant_action_close()) : t(() => m.assistant_action_cancel())}
+            </Button>
+            {props.actions}
+          </ItemActions>
         </Item>
       </Show>
     </div>
@@ -201,4 +351,15 @@ export function ActionOutcome(props: { done: boolean; label: string; target: JSX
 export function keepFocusInCard(card: HTMLElement | undefined): void {
   const active = document.activeElement;
   if (card && active !== card && card.contains(active)) card.focus({ preventScroll: true });
+}
+
+/** O controle com o foco pode desabilitar com a resposta: aí o foco passa para o
+ * cartão. O que sai do cartão, ele mesmo percebe. */
+export function catchLostFocus(card: HTMLElement | undefined): void {
+  const active = document.activeElement;
+  if (!card || !active || active === card || !card.contains(active)) return;
+  queueMicrotask(() => {
+    const now = document.activeElement;
+    if (active.matches(":disabled") && card.isConnected && (now === active || now === document.body)) card.focus({ preventScroll: true });
+  });
 }

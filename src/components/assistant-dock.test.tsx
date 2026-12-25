@@ -419,8 +419,8 @@ describe("[D6] focus", () => {
     net.gate = new Promise((resolve) => (release = resolve));
     button("Execute", card())!.click();
     await settle();
-    expect(document.activeElement, "the person's own action").toBe(card());
-    card().blur();
+    expect(document.activeElement, "the person's own action").toBe(button("Execute", card()));
+    button("Execute", card())!.blur();
     release();
     await settle();
     expect(card().getAttribute("data-status")).toBe("done");

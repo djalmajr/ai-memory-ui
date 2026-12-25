@@ -60,6 +60,26 @@ const layout = (browser: Browser, scrollTo?: number) =>
     };
   }, scrollTo ?? null);
 
+/** A seta que abre e recolhe: tamanho e distância até a borda e o topo do cartão. */
+const arrow = (browser: Browser) =>
+  browser.evaluate(async () => {
+    await new Promise((done) => setTimeout(done, 300));
+    const card = document.querySelector('[data-testid="assistant-actions"] [data-proposal-id]:not([hidden])')!;
+    const seen = [...card.querySelectorAll("[data-action-arrow] svg")].filter((one) => one.getBoundingClientRect().width > 0);
+    const box = card.getBoundingClientRect();
+    const at = seen[0]!.getBoundingClientRect();
+    const row = seen[0]!.closest('[data-testid="assistant-action-expand"], [data-slot="action-header"]')!;
+    const round = (value: number) => Math.round(value * 10) / 10;
+    return {
+      arrows: seen.length,
+      fromRight: round(box.right - at.right),
+      fromTop: round(at.top - box.top),
+      row: row.clientHeight,
+      width: round(at.width),
+      x: round(at.x),
+    };
+  });
+
 describe("assistant-decide-an-action", { session: "root" }, () => {
   test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
 
@@ -99,10 +119,10 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       await chat.card.getByRole("button", "Recolher").tap();
       expect((await layout(browser)).scrollTop).toBe(up.scrollTop);
       await row.tap();
-      await chat.card.getByRole("button", "Ignorar").tap();
+      await chat.card.getByRole("button", "Cancelar").tap();
       await expect(browser.locator('[data-testid="assistant-actions"]')).toHaveCount(0);
       expect((await layout(browser)).scrollTop).toBe(up.scrollTop);
-      await expect(chat.card.getByRole("status")).toHaveText("ignorada");
+      await expect(chat.card.getByRole("status")).toHaveText("cancelada");
       await expect(chat.field).toBeFocused();
       expect(await storedPage(api, project, DECISAO)).toContain("O prazo é de 5 dias.");
     });
@@ -138,11 +158,11 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       expect(await storedPage(api, project, second)).toContain("Texto novo.");
       expect(await storedPage(api, project, first)).toBeNull();
 
-      await card.getByRole("button", "Ignorar").press("Enter");
+      await card.getByRole("button", "Cancelar").press("Enter");
       await expect(dock).toHaveCount(0);
       const records = chat.answer.getByRole("status");
       await expect(records).toHaveCount(2);
-      await expect(records.first()).toHaveText("ignorada");
+      await expect(records.first()).toHaveText("cancelada");
       await expect(records.last()).toHaveText("feito");
       expect(await storedPage(api, project, first)).toBeNull();
       await chat.ask(next);
@@ -211,7 +231,7 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
     });
   });
 
-  test("assistant-decide-an-action: a refused action stays with the reason until the person ignores it", async ({
+  test("assistant-decide-an-action: a refused action stays with the reason until the person cancels it", async ({
     app,
     screen,
     browser,
@@ -235,12 +255,52 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
         const dock = browser.locator('[data-testid="assistant-actions"]');
         await expect(dock).toHaveCount(1);
         await expect(chat.answer.getByRole("status")).toHaveCount(0);
-        await chat.card.getByRole("button", "Ignorar").tap();
+        // Só resta cancelar. O clique logo depois do outro seria o segundo de um duplo.
+        await expect(browser.locator('[data-testid="assistant-action-footer"] button')).toHaveCount(1);
+        await new Promise((done) => setTimeout(done, 600));
+        await chat.card.getByRole("button", "Cancelar").tap();
         await expect(dock).toHaveCount(0);
-        await expect(chat.answer.getByRole("status")).toHaveText("ignorada");
+        await expect(chat.answer.getByRole("status")).toHaveText("cancelada");
         expect(await storedPage(api, project, DECISAO)).toContain("O prazo é de 5 dias.");
       } finally {
         await purgeTestProject(api, taken);
+      }
+    });
+  });
+
+  test("assistant-decide-an-action: the arrow stays in the same place, open or collapsed, with and without the pager", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project) => {
+      const one = `Troque o nome de ${project}, só isso.`;
+      const two = `Crie duas notas em ${project}, por favor.`;
+      await script(one, { plan: [rename(`${project}-novo`)], text: "Preparei o novo nome." });
+      await script(two, { plan: [create("notes/a.md"), create("notes/b.md")], text: "Duas notas." });
+      const chat = assistantPanel(screen, browser);
+      await app.open(`/s/${workspace()}/${project}`);
+      await chat.open();
+      const card = browser.locator('[data-testid="assistant-actions"] [data-proposal-id]:not([hidden])');
+      const row = browser.locator('[data-testid="assistant-actions"] [data-proposal-id]:not([hidden]) [data-testid="assistant-action-expand"]');
+      for (const [question, pager] of [[one, 0], [two, 1]] as const) {
+        await browser.setViewport({ width: 1280, height: 720 });
+        await chat.ask(question);
+        await chat.settled();
+        await expect(browser.locator('[data-testid="assistant-actions"] [data-proposal-id]:not([hidden]) [data-testid="assistant-action-pager"]')).toHaveCount(pager);
+        // Cartão recém-trocado não aceita ponteiro por meio segundo.
+        await new Promise((done) => setTimeout(done, 600));
+        for (const width of [1280, 320]) {
+          await browser.setViewport({ width, height: 720 });
+          const open = await arrow(browser);
+          expect(open).toMatchObject({ arrows: 1 });
+          await card.getByRole("button", "Recolher").tap();
+          await expect(row).toBeVisible();
+          expect(await arrow(browser)).toEqual(open);
+          await row.tap();
+          await expect(row).toHaveCount(0);
+          expect(await arrow(browser)).toEqual(open);
+        }
       }
     });
   });

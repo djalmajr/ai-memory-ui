@@ -94,7 +94,7 @@ describe("another project with the same name", () => {
 
   it("goes away when the card is discarded", async () => {
     await propose(withSameName(renameProposal, [other("zommehq")]));
-    await press("Ignore");
+    await press("Cancel");
     expect(card().hasAttribute("aria-describedby")).toBe(false);
     expect(card().textContent).not.toContain("another project");
   });

@@ -5,14 +5,11 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
-import type { ActionStep } from "~/components/assistant-action-card";
+import { type ActionStep, DOUBLE_CLICK_MS } from "~/components/assistant-action-card";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { type AnyThreadProposal, isOpenProposal, type ThreadMessage } from "~/lib/assistant-thread";
 import { t } from "~/lib/i18n";
 import * as m from "~/paraglide/messages";
-
-/** Tempo em que um clique de ponteiro ainda é o segundo de um clique duplo. */
-const DOUBLE_CLICK_MS = 500;
 
 /** As ações à espera nesta versão da conversa. As da resposta que ainda está
  * sendo escrita esperam o fim dela. */
@@ -28,7 +25,7 @@ export function AssistantActions(props: {
   onCollapsed: (collapsed: boolean) => void;
   /** Ações que saíram daqui, para o leitor de tela saber do desfecho. */
   onGone: (ids: string[]) => void;
-  /** O cartão saiu com o foco dentro, ou a pessoa o ignorou. */
+  /** O cartão saiu com o foco dentro, ou a pessoa o cancelou. */
   onLeave: () => void;
 }) {
   let dock: HTMLDivElement | undefined;
@@ -123,7 +120,7 @@ export function AssistantActions(props: {
         data-testid="assistant-actions"
         ref={(element) => {
           dock = element;
-          // Ignorar ou executar põe a ação seguinte sob o ponteiro: o segundo
+          // Cancelar ou executar põe a ação seguinte sob o ponteiro: o segundo
           // clique de um clique duplo não decide por ela.
           element.addEventListener(
             "click",
