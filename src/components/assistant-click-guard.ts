@@ -23,6 +23,8 @@ function changesDecision(dock: HTMLElement, { attributeName, target, type }: Mut
   return element.closest(FOOTER) !== null && element.closest('[role="status"]') === null;
 }
 
+const isRelease = (attribute: string | null): boolean => attribute === "disabled" || attribute === "aria-disabled";
+
 export function createClickGuard(): ClickGuard {
   let dock: HTMLElement | undefined;
   let changedAt = Number.NEGATIVE_INFINITY;
@@ -30,6 +32,7 @@ export function createClickGuard(): ClickGuard {
   let pressedAt: number | undefined;
   let place: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let typing = false;
 
   const mark = () => {
     changedAt = performance.now();
@@ -41,7 +44,10 @@ export function createClickGuard(): ClickGuard {
 
   const mutations = new MutationObserver((changes) => {
     const element = dock;
-    if (element && changes.some((change) => changesDecision(element, change))) mark();
+    // Quem libera o botão digitando o nome já olha para ele: não é mudança que a
+    // pessoa não viu, e o clique logo depois é o que ela quer.
+    const seen = typing ? changes.filter(({ attributeName }) => !isRelease(attributeName)) : changes;
+    if (element && seen.some((change) => changesDecision(element, change))) mark();
   });
   // Um anexo que sai ou a janela que muda também levam os botões a outro ponto.
   const sizes =
@@ -94,6 +100,13 @@ export function createClickGuard(): ClickGuard {
     event.preventDefault();
     event.stopPropagation();
   };
+  const type = (event: Event) => {
+    if (!dock?.contains(event.target as Node)) return;
+    typing = true;
+    setTimeout(() => {
+      typing = false;
+    });
+  };
   /** A tecla presa repetiria a decisão no que tomou o lugar. */
   const hold = (event: KeyboardEvent) => {
     if (!event.repeat || event.key !== "Enter" || !dock?.contains(event.target as Node)) return;
@@ -106,10 +119,12 @@ export function createClickGuard(): ClickGuard {
       document.addEventListener("pointerdown", press, true);
       document.addEventListener("click", click, true);
       document.addEventListener("keydown", hold, true);
+      document.addEventListener("input", type, true);
       return () => {
         document.removeEventListener("pointerdown", press, true);
         document.removeEventListener("click", click, true);
         document.removeEventListener("keydown", hold, true);
+        document.removeEventListener("input", type, true);
         mutations.disconnect();
         sizes?.disconnect();
         clearTimeout(timer);

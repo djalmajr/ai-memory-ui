@@ -783,18 +783,60 @@ describe("[F1] a click runs only what was under the pointer before it", () => {
     expect(runs()).toBe(0);
   });
 
-  it("a button that has just been released takes no pointer, and Enter runs it at once", async () => {
+  it("the button the person releases by typing the name takes the pointer at once", async () => {
     merging();
     await answered(await asking(), mergeProposal);
     await still();
     type("beta");
     await settle();
     expect(decide("Execute").disabled).toBe(false);
+    expect(dock()!.hasAttribute("data-settling")).toBe(false);
     point(decide("Execute"));
     await settle(30);
-    expect(runs()).toBe(0);
-    await press("Execute");
     expect(runs()).toBe(1);
+  });
+
+  it("a button released by anything else takes no pointer, and Enter runs it at once", async () => {
+    merging();
+    const run = net.route!;
+    const held = gate();
+    let previews = 0;
+    net.route = (url, init) => {
+      const preview = url.endsWith("/admin/merge-project") && JSON.parse(String(init?.body)).confirm !== true;
+      if (preview) previews += 1;
+      return preview ? held.wait.then(() => json(mergeReport)) : run(url, init);
+    };
+    await answered(await asking(), mergeProposal);
+    type("beta");
+    await press("Preview");
+    expect(previews).toBe(1);
+    await still();
+    held.release();
+    await settle(30);
+    expect(decide("Execute").disabled).toBe(false);
+    point(decide("Execute"));
+    await settle(30);
+    expect(executed().filter(({ body }) => JSON.parse(body).confirm === true)).toHaveLength(0);
+    await press("Execute");
+    expect(executed().filter(({ body }) => JSON.parse(body).confirm === true)).toHaveLength(1);
+  });
+
+  it("typing does not open the way to a card that arrives right after", async () => {
+    net.route = (url) => (url.endsWith("/admin/merge-project") ? json({}, 500) : undefined);
+    await answered(await asking(), mergeProposal);
+    type("beta");
+    await press("Execute");
+    const turn = await ask("another one");
+    await still();
+    row()!.click();
+    await settle();
+    await still();
+    type("beta");
+    await answered(turn, writeInAlpha);
+    net.calls = [];
+    point(decide("Confirm"));
+    await settle(30);
+    expect(runs()).toBe(0);
   });
 
   it("a press that began before the change does not run what came after", async () => {
