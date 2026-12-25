@@ -14,6 +14,8 @@ import {
   waitForOpenHandoff,
   writeTestPage,
 } from "./helpers.js";
+import type { Browser } from "@e2e-dev/web";
+import type { Screen } from "e2e";
 
 // Ações de escrita nas telas de escopo, sempre no engine descartável do
 // harness (porta própria) e em projetos criados pelo próprio teste dentro de
@@ -101,6 +103,132 @@ describe("scope-page-edit-delete-restore", { session: "root" }, () => {
     } finally {
       await purgeTestProject(api, project);
     }
+  });
+});
+
+describe("scope-page-save-over-read-version", { session: "root" }, () => {
+  const PATH = "notes/prazo.md";
+  const CHANGED = "Esta página mudou desde que você a abriu. Seu texto continua aqui.";
+  const source = (browser: Browser) => browser.locator('[data-testid="markdown-source"] .cm-content');
+  const text = (line: string) => `# Prazo\n\n${line}\n`;
+
+  async function openSource(screen: Screen): Promise<void> {
+    await screen.getByTestId("page-editor").waitFor();
+    await screen.getByRole("tab", "Markdown").tap();
+  }
+
+  async function withPage(
+    run: (at: { address: string; project: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wver-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, text("ORIGINAL"));
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, project, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-save-over-read-version: two tabs edit the page, the second is told and neither text is lost", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      const first = browser.tabs()[0]!;
+      const second = await browser.newTab();
+      await app.open(`${address}${PATH}?mode=edit`);
+      await openSource(screen);
+      await source(browser).fill(text("DA SEGUNDA ABA"));
+
+      await first.activate();
+      await source(browser).fill(text("DA PRIMEIRA ABA"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+
+      await second.activate();
+      await screen.getByRole("button", "Salvar").tap();
+      const alert = screen.getByTestId("page-editor").getByRole("alert");
+      await expect(alert).toContainText(CHANGED);
+      await expect(source(browser)).toContainText("DA SEGUNDA ABA");
+      expect(await stored()).toContain("DA PRIMEIRA ABA");
+
+      // O link mostra a versão atual sem tirar o texto da tela.
+      await browser.waitForPopup(() => alert.getByRole("link", "Abrir a página atual em outra aba").tap());
+      await expect(screen.getByText("DA PRIMEIRA ABA")).toBeVisible();
+      await second.activate();
+      await expect(source(browser)).toContainText("DA SEGUNDA ABA");
+    });
+  });
+
+  test("scope-page-save-over-read-version: saving, leaving and coming back does not overwrite what was saved", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      const { workspace } = seededCredentials();
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      try {
+        await app.open(`${address}${PATH}?mode=edit`);
+        await openSource(screen);
+        await browser.route({ method: "POST", url: /\/admin\/write-page$/ }, async (intercepted) => {
+          const done = await intercepted.fetch();
+          await held;
+          await intercepted.fulfill({ status: done.status, body: await done.text() });
+        });
+        await source(browser).fill(text("SALVO AO SAIR"));
+        await screen.getByRole("button", "Salvar").tap();
+        await screen.getByRole("link", workspace).first().tap();
+        await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace}`));
+        // O endereço muda antes da tela: sem esperar, o Voltar acharia o mesmo editor.
+        await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+        await expect.poll(stored).toContain("SALVO AO SAIR");
+        answer();
+
+        await browser.back();
+        await openSource(screen);
+        await source(browser).fill(text("ESCRITO DEPOIS"));
+        await screen.getByRole("button", "Salvar").tap();
+        await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
+        await expect(source(browser)).toContainText("ESCRITO DEPOIS");
+        expect(await stored()).toContain("SALVO AO SAIR");
+      } finally {
+        answer();
+      }
+    });
+  });
+
+  test("scope-page-save-over-read-version: a new page is not written over one that exists", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}?mode=edit`);
+      await openSource(screen);
+      await screen.getByRole("textbox", "Caminho").fill(PATH);
+      await source(browser).fill(text("PÁGINA NOVA"));
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(
+        "Já existe uma página neste caminho. Nada foi salvo",
+      );
+      expect(await stored()).toContain("ORIGINAL");
+
+      await screen.getByRole("textbox", "Caminho").fill("notes/outra.md");
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(browser).toHaveURL(new RegExp(`${address}notes/outra.md$`));
+      await expect(screen.getByText("PÁGINA NOVA")).toBeVisible();
+    });
   });
 });
 

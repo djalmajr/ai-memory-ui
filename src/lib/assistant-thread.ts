@@ -30,7 +30,7 @@ import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-i
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { ProjectMove } from "~/lib/assistant-refresh";
 import { afterMove } from "~/lib/follow-project";
-import { announceMove, forgetRunning, projectMoves } from "~/lib/project-changes";
+import { announceMove, projectMoves } from "~/lib/project-changes";
 import type { OperationResult } from "~/lib/operation-actions";
 import { queryClient } from "~/lib/query-client";
 
@@ -791,10 +791,7 @@ let identityHookRegistered = false;
 function ensureIdentityHook(): void {
   if (identityHookRegistered) return;
   identityHookRegistered = true;
-  onIdentityChange(() => {
-    forgetRunning();
-    resetConversation();
-  });
+  onIdentityChange(resetConversation);
 }
 
 export interface AssistantThread {

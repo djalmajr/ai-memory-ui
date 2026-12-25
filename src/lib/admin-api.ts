@@ -755,6 +755,11 @@ export function adminWritePage(input: {
   tier?: string;
   tags?: string[];
   pinned?: boolean;
+  /** Grava só se esta ainda for a versão atual; senão, 409. Com um destes dois
+   * campos o engine também não cria o projeto que falta: responde 404. */
+  expected_page_id?: string;
+  /** Grava só se não houver página no caminho. */
+  create_only?: true;
 }): Promise<{ page_id: string; path: string }> {
   return adminRequest<{ page_id: string; path: string }>("/write-page", json(input));
 }

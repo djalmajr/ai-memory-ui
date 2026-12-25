@@ -41,6 +41,7 @@ function page(links: RelatedPage[], backlinks: RelatedPage[]): ApiPage {
     body_markdown: "# A\n\ncorpo com [[e2e-other:notes/e2e-link-target.md]].\n",
     created_at: "2026-01-01T00:00:00Z",
     frontmatter: {},
+    id: "p1",
     kind: "note",
     links,
     path: "notes/e2e-link.md",

@@ -199,6 +199,7 @@ export function fixtureReadPage(key: ProjectKey, path: string): ApiPage {
     body_markdown: page.body_markdown,
     created_at: "2026-05-01T09:00:00Z",
     frontmatter: { kind: page.kind, tier: page.tier },
+    id: page.path,
     kind: page.kind,
     links: others.slice(0, 2).map(toRelated),
     path: page.path,

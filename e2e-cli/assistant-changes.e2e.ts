@@ -490,6 +490,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
   test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
 
   const MINE = "# Prazo de entrega\n\nTexto que eu estava escrevendo.\n";
+  const MISSING = "O projeto pode ter mudado de nome. Nada foi salvo.";
   const save = (screen: Screen) => screen.getByRole("button", "Salvar").tap();
 
   /** Abre a página no editor, troca o texto e pede a operação ao assistente. */
@@ -586,7 +587,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
           await save(screen);
           if (joined) {
             const alert = screen.getByTestId("page-editor").getByRole("alert");
-            await expect(alert).toContainText(`A página mudou no projeto “${kept}”. Nada foi salvo`);
+            await expect(alert).toContainText("Esta página mudou desde que você a abriu. Seu texto continua aqui.");
             await expect(alert.getByRole("link", "Abrir a página atual em outra aba")).toBeVisible();
             await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
             const stored = await storedPage(api, kept, DECISAO);
@@ -605,7 +606,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
     }
   });
 
-  test("assistant-save-while-project-changes: while the rename runs nothing is saved, and what was typed after is not lost", async ({
+  test("assistant-save-while-project-changes: while the card waits for the rename nothing is saved, and what was typed after is not lost", async ({
     app,
     screen,
     browser,
@@ -618,20 +619,21 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
       const writing = new Promise<void>((resolve) => (stored = resolve));
       try {
         const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
+        // O engine já renomeou, e o cartão ainda não sabe.
         await browser.route({ method: "POST", url: /\/admin\/rename-project$/ }, async (intercepted) => {
+          const done = await intercepted.fetch();
           await held;
-          await intercepted.continue();
+          await intercepted.fulfill({ status: done.status, body: await done.text() });
         });
         await chat.card.getByRole("button", "Executar").tap();
+        await expect.poll(() => addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
         await save(screen);
-        const alert = screen.getByTestId("page-editor").getByRole("alert");
-        await expect(alert).toHaveText("O projeto está mudando. Salve de novo quando a operação terminar.");
+        await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(MISSING);
         await written(browser).fill(`${MINE}\nEscrito durante a operação.\n`);
-        expect(await addresses(api, project)).toEqual([`${workspace()}/${project}`]);
-        expect(await storedPage(api, project, DECISAO)).not.toContain("Texto que eu estava escrevendo.");
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
+        expect(await storedPage(api, renamed, DECISAO)).not.toContain("Texto que eu estava escrevendo.");
         answer();
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
-        await expect(alert).toHaveCount(0);
 
         // A gravação demora a responder, e a pessoa continua escrevendo.
         const route = { method: "POST", url: /\/admin\/write-page$/ };
@@ -679,7 +681,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
         await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
         await save(screen);
         const alert = screen.getByTestId("page-editor").getByRole("alert");
-        await expect(alert).toContainText(`O projeto “${project}” não foi encontrado`);
+        await expect(alert).toContainText(MISSING);
         expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
         expect(await storedPage(api, renamed, DECISAO)).not.toContain("Texto que eu estava escrevendo.");
 
@@ -691,6 +693,37 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
         await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${renamed}/pages/${DECISAO}$`));
         expect(await storedPage(api, renamed, DECISAO)).toContain("Texto que eu estava escrevendo.");
         expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
+      } finally {
+        await purgeTestProject(api, renamed);
+      }
+    });
+  });
+
+  test("assistant-save-while-project-changes: back to the editor of the old name, saving does not bring the old project back", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const renamed = `${project}-novo`;
+      try {
+        const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
+        await chat.card.getByRole("button", "Executar").tap();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await screen.getByRole("link", workspace()).first().tap();
+        await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace()}`));
+        // O endereço muda antes da tela: sem esperar, o Voltar acharia o mesmo editor.
+        await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+
+        await browser.back();
+        await screen.getByTestId("page-editor").waitFor();
+        await screen.getByRole("tab", "Markdown").tap();
+        await written(browser).fill(MINE);
+        await save(screen);
+        await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(MISSING);
+        await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
+        expect(await storedPage(api, renamed, DECISAO)).toContain("O prazo é de 5 dias.");
       } finally {
         await purgeTestProject(api, renamed);
       }

@@ -18,23 +18,17 @@ esse texto no lugar certo.
 2. **Pede ao assistente para renomear o projeto e clica em "Executar"** → "concluído"; o editor continua aberto, com o texto.
 3. **Clica em "Salvar"** → a tela passa para a página no nome novo, com o texto; o nome antigo não volta a existir.
 4. **Repete com mover e com unir** → o texto vai para o projeto que ficou.
-5. **Repete com unir, quando os dois projetos têm a página** → nada é salvo; o editor diz que a página mudou, mantém o texto e oferece abrir a página atual em outra aba.
-6. **Repete com renomear e perde a resposta** → o texto continua no editor, e "Salvar" diz que o projeto não foi encontrado. Depois de "Tentar de novo" no cartão, "Salvar" grava no nome novo.
-7. **Repete com renomear e clica em "Salvar" antes de a operação terminar** → nada é salvo; o editor diz que o projeto está mudando e continua aberto. Quando a operação termina, o aviso some, e "Salvar" grava no nome novo o que está no editor, também o que foi escrito nesse meio-tempo.
+5. **Repete com unir, quando os dois projetos têm a página** → nada é salvo; o editor diz "Esta página mudou desde que você a abriu", mantém o texto e oferece abrir a página atual em outra aba.
+6. **Repete com renomear e perde a resposta** → o texto continua no editor, e "Salvar" diz que o projeto pode ter mudado de nome e que nada foi salvo. Depois de "Tentar de novo" no cartão, "Salvar" grava no nome novo.
+7. **Repete com renomear e clica em "Salvar" quando o servidor já renomeou e o cartão ainda espera a resposta** → o mesmo aviso, com o editor aberto. Quando o cartão termina, "Salvar" grava no nome novo o que está no editor, também o que foi escrito nesse meio-tempo.
 8. **Continua escrevendo enquanto a gravação não responde** → o editor fica aberto com o texto novo; "Salvar" de novo grava esse texto.
+9. **Renomeia, vai a outra tela e usa o Voltar do navegador** → o editor abre com o nome antigo; "Salvar" diz que o projeto pode ter mudado de nome, e o projeto antigo não volta a existir.
 
 ## Expected result
-Com o cartão respondido, o texto do editor não se perde nem apaga outro, e salvar grava no
-projeto que ficou, sem criar de novo o que mudou de nome, de lugar ou foi unido.
+O texto do editor não se perde nem apaga outro. Salvar grava no projeto que ficou, ou não
+grava e diz por quê; nunca cria de novo o que mudou de nome, de lugar ou foi unido. Quem
+decide é o servidor: ver [`docs/engine.md`](../../../engine.md).
 
 ## Known limits
-Salvar ainda pode criar de novo o projeto antigo, com o texto dentro dele, quando a
-resposta da operação se perde e o servidor termina a mudança depois:
-- **sem recarregar a página:** só se o servidor terminar entre a conferência e a gravação,
-  que são pedidos curtos;
-- **depois de recarregar a página, ou em outra aba:** a tela não sabe da operação e não
-  confere nada. O risco vai até o servidor terminar e, se o editor já estava aberto nesse
-  momento, até ele ser fechado.
-
-Quem sai da tela durante a conferência não vê a recusa, se houver: o texto só é gravado se
-a conferência passar.
+Quem sai da tela antes de a gravação responder não vê a recusa, se houver, e o texto dessa
+tentativa se perde.

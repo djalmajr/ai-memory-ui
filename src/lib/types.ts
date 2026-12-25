@@ -43,6 +43,8 @@ export interface RelatedPage {
 }
 
 export interface ApiPage {
+  /** Muda a cada versão da página. */
+  id: string;
   workspace: string;
   project: string;
   path: string;

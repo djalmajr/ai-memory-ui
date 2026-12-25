@@ -28,14 +28,14 @@ import { EmptyState } from "~/components/ui-bits";
 import { EngineError } from "~/components/engine-error";
 import { adminCheckpoints, adminDeletePage, adminPendingWrites, adminRestorePage, adminWritePage } from "~/lib/admin-api";
 import type { Checkpoint } from "~/lib/admin-types";
-import { ApiError, readPage, recentPages } from "~/lib/api";
+import { ApiError, readPage } from "~/lib/api";
 import type { ProjectAddress } from "~/lib/assistant-refresh";
-import { authMe, canAdminWrite, identityKey, isAdminTier, tier } from "~/lib/auth";
+import { canAdminWrite, isAdminTier, tier } from "~/lib/auth";
 import { engineErrorText } from "~/lib/engine-errors";
 import { formatDateTime, fromUnixSeconds } from "~/lib/datetime";
 import { afterMove, isSameProject } from "~/lib/follow-project";
 import { t } from "~/lib/i18n";
-import { changesRevision, isChanging, isDoubtful, onChangeEnd, projectMoves } from "~/lib/project-changes";
+import { projectMoves } from "~/lib/project-changes";
 import * as m from "~/paraglide/messages";
 
 // Leitor de página do escopo. `ApiPage.supersedes` é ponteiro de linhagem
@@ -81,7 +81,7 @@ export function ScopePageScreen(props: {
 
   /** Sai do editor para a página `path` de `at`: o projeto pode ter mudado de
    * endereço com o editor aberto, e o antigo sai do histórico. */
-  const leaveEdit = (path: string, at: ProjectAddress) => {
+  const closeEdit = (path: string, at: ProjectAddress) => {
     void navigate({
       params: { _splat: path, ...at },
       replace: !isSameProject(at, scope()),
@@ -90,17 +90,8 @@ export function ScopePageScreen(props: {
     });
   };
 
-  const closeEdit = async (at: ProjectAddress) => {
-    const { path } = props;
-    if (isDoubtful(at) && (await isMissing(at).catch(() => false))) {
-      void navigate({ params: { workspace: at.workspace }, replace: true, to: "/workspaces/$workspace" });
-      return;
-    }
-    leaveEdit(path, at);
-  };
-
   const saved = (path: string, at: ProjectAddress, stays: boolean) => {
-    if (!stays) leaveEdit(path, at);
+    if (!stays) closeEdit(path, at);
     invalidate(["page", at.workspace, at.project, path]);
     invalidate(["pages", at.workspace, at.project]);
   };
@@ -280,7 +271,7 @@ export function ScopePageScreen(props: {
           tierName="semantic"
           title=""
           workspace={props.workspace}
-          onBack={(at) => void closeEdit(at)}
+          onBack={(at) => closeEdit(props.path, at)}
           onSaved={saved}
         />
       </Show>
@@ -374,8 +365,10 @@ export function ScopePageScreen(props: {
               tags={stringTags(page().frontmatter)}
               tierName={page().tier}
               title={page().title}
+              version={page().id}
               workspace={props.workspace}
-              onBack={(at) => void closeEdit(at)}
+              onBack={(at) => closeEdit(props.path, at)}
+              onReload={() => void page$.refetch()}
               onSaved={saved}
             />
           </Show>
@@ -427,42 +420,23 @@ function titleFromMarkdown(body: string, fallback: string): string | undefined {
   return title || undefined;
 }
 
-const isNotFound = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
-
-/** O engine não tem este projeto. Outra falha é erro: não se sabe. */
-async function isMissing(at: ProjectAddress): Promise<boolean> {
-  try {
-    await recentPages(at, 1);
-    return false;
-  } catch (error) {
-    if (isNotFound(error)) return true;
-    throw error;
-  }
-}
-
-/** Por que nada foi gravado. */
+/** Por que nada foi gravado, com o texto ainda no editor. */
+const REFUSALS = {
+  changed: () => m.page_write_changed(),
+  exists: () => m.page_write_exists(),
+  missing: () => m.page_write_project_missing(),
+  unread: () => m.page_write_unread(),
+};
 interface Refusal extends ProjectAddress {
   path: string;
-  reason: "changed" | "changing" | "missing";
-}
-
-/** Se gravar em `at` recriaria o projeto ou apagaria um texto que o editor não
- * carregou; `null` quando não. `loaded` é `null` numa página nova. */
-async function refusalAt(at: ProjectAddress, path: string, loaded: string | null): Promise<Refusal | null> {
-  if (await isMissing(at)) return { ...at, path, reason: "missing" };
-  let current: string | null = null;
-  try {
-    current = (await readPage(at, path)).body_markdown;
-  } catch (error) {
-    if (!isNotFound(error)) throw error;
-  }
-  return current === null || current === loaded ? null : { ...at, path, reason: "changed" };
+  reason: keyof typeof REFUSALS;
 }
 
 function PageEditor(props: {
   body: string;
   kind: string;
   onBack: (at: ProjectAddress) => void;
+  onReload?: () => void;
   /** `stays`: o editor tem texto mais novo, ou a pessoa já saiu dele. */
   onSaved: (path: string, at: ProjectAddress, stays: boolean) => void;
   path: string;
@@ -471,6 +445,8 @@ function PageEditor(props: {
   tags: string[];
   tierName: string;
   title: string;
+  /** O id da versão em `body`; uma página nova não tem. */
+  version?: string;
   workspace: string;
 }) {
   const initial = untrack(() => ({
@@ -478,6 +454,7 @@ function PageEditor(props: {
     path: props.path,
     project: props.project,
     title: props.title,
+    version: props.version,
     workspace: props.workspace,
   }));
   const front = frontmatterBlock(initial.body);
@@ -488,27 +465,18 @@ function PageEditor(props: {
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);
   const [actionSlot, setActionSlot] = createSignal<HTMLElement>();
 
-  /** O que o servidor tem, pelo que esta tela leu ou gravou. */
-  let stored = initial.path ? { body: initial.body, path: initial.path } : null;
+  /** A versão que esta tela leu ou gravou: o servidor só grava por cima dela. */
+  let stored = initial.path ? { id: initial.version, path: initial.path } : null;
   const movesBefore = projectMoves.length;
-  let cancelled = false;
   let closed = false;
   onCleanup(() => {
     closed = true;
   });
-  onCleanup(
-    onChangeEnd(() => setRefusal((why) => (why?.reason === "changing" && !isChanging(why) ? null : why))),
-  );
-  /** Onde a página está agora, e se um cartão mexeu no projeto dela. */
-  const destination = () => {
-    let at: ProjectAddress = { project: initial.project, workspace: initial.workspace };
-    let moved = false;
-    for (const move of projectMoves.slice(movesBefore)) {
-      at = afterMove(at, move);
-      moved ||= isSameProject(at, move.kept);
-    }
-    return { at, moved };
-  };
+  /** Onde a página está agora: um cartão pode ter mudado o projeto dela. */
+  const destination = () =>
+    projectMoves
+      .slice(movesBefore)
+      .reduce<ProjectAddress>(afterMove, { project: initial.project, workspace: initial.workspace });
 
   onSettled(() => {
     const slot = document.getElementById("page-body-actions");
@@ -519,50 +487,44 @@ function PageEditor(props: {
   // `exclusive` fecha a janela de um segundo clique no mesmo tick.
   const save = exclusive(async () => {
     const nextPath = path().trim();
-    if (!nextPath || !markdown().trim()) return;
-    // Lidos agora: a pessoa pode sair da tela durante a conferência.
-    const { kind, pinned, tags, tierName } = props;
-    setPending(true);
+    const text = markdown();
+    const nextMarkdown = text.trim();
+    if (!nextPath || !nextMarkdown) return;
+    const at = destination();
+    const known = stored?.path === nextPath ? stored : null;
+    const refuse = (reason: Refusal["reason"]) => setRefusal({ ...at, path: nextPath, reason });
     setError(null);
     setRefusal(null);
+    // Sem o id, o servidor gravaria por cima de qualquer versão.
+    if (known && !known.id) {
+      refuse("unread");
+      props.onReload?.();
+      return;
+    }
+    setPending(true);
     try {
-      const { at, moved } = destination();
-      const seen = changesRevision();
-      let found: Refusal | null = null;
-      if (!isChanging(at) && (moved || isDoubtful(at))) {
-        const person = identityKey(authMe());
-        found = await refusalAt(at, nextPath, stored?.path === nextPath ? stored.body : null);
-        // Sair da tela não desiste de salvar; cancelar e trocar de pessoa, sim.
-        if (cancelled || identityKey(authMe()) !== person) return;
-      }
-      // A conferência não vale se uma operação começou ou acabou durante ela.
-      if (isChanging(at) || seen !== changesRevision()) found = { ...at, path: nextPath, reason: "changing" };
-      if (found) {
-        setRefusal(found);
-        return;
-      }
-      const text = markdown();
-      const nextMarkdown = text.trim();
-      if (!nextMarkdown) return;
-      const body = front ? `${front}${nextMarkdown}\n` : `${nextMarkdown}\n`;
       const written = await adminWritePage({
-        body,
-        kind: kind || undefined,
+        body: front ? `${front}${nextMarkdown}\n` : `${nextMarkdown}\n`,
+        kind: props.kind || undefined,
         path: nextPath,
-        pinned,
+        pinned: props.pinned,
         project: at.project,
-        tags,
-        tier: tierName || "semantic",
+        tags: props.tags,
+        tier: props.tierName || "semantic",
         title: titleFromMarkdown(nextMarkdown, initial.title),
         workspace: at.workspace,
+        ...(known ? { expected_page_id: known.id } : { create_only: true }),
       });
-      stored = { body, path: nextPath };
-      const stays = cancelled || closed || markdown() !== text || path().trim() !== nextPath;
-      props.onSaved(written.path, destination().at, stays);
+      stored = { id: written.page_id, path: nextPath };
+      const stays = closed || markdown() !== text || path().trim() !== nextPath;
+      props.onSaved(written.path, destination(), stays);
     } catch (caught) {
+      const status = caught instanceof ApiError ? caught.status : undefined;
+      if (status === 409) refuse(known ? "changed" : "exists");
+      else if (status === 404) refuse("missing");
       // r12-F13: a recusa do engine ("admin operation is root-only…") não
       // pode vazar em inglês cru.
-      setError(engineErrorText(caught));
+      else setError(engineErrorText(caught));
     } finally {
       setPending(false);
     }
@@ -589,10 +551,7 @@ function PageEditor(props: {
                 size="icon"
                 type="button"
                 variant="ghost"
-                onClick={() => {
-                  cancelled = true;
-                  props.onBack(destination().at);
-                }}
+                onClick={() => props.onBack(destination())}
               >
                 <X class="size-3.5" size={14} />
               </Button>
@@ -616,12 +575,8 @@ function PageEditor(props: {
       <Show when={refusal()}>
         {(why) => (
           <p class="text-sm wrap-anywhere text-destructive" role="alert">
-            {why().reason === "changing"
-              ? t(() => m.page_write_project_changing())
-              : why().reason === "missing"
-                ? t(() => m.page_write_project_missing({ project: why().project }))
-                : t(() => m.page_write_changed({ project: why().project }))}{" "}
-            <Show when={why().reason === "changed"}>
+            {t(() => REFUSALS[why().reason]())}{" "}
+            <Show when={why().reason !== "missing"}>
               <Link
                 class="underline underline-offset-2 hover:no-underline"
                 params={{ _splat: why().path, project: why().project, workspace: why().workspace }}

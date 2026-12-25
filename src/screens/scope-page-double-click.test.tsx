@@ -55,6 +55,7 @@ vi.mock("~/lib/query", () => ({
         data: {
           body_markdown: `# Título\n\nconteúdo de ${PATH}.`,
           frontmatter: {},
+          id: "p1",
           kind: "semantic",
           path: PATH,
           pinned: false,

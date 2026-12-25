@@ -17,31 +17,49 @@ import {
   tearDownApp,
 } from "~/components/assistant-app.testkit";
 import { mergeProposal, mergeReport, moveProposal, renameProposal } from "~/lib/assistant-operations.testkit";
-import { useAssistantThread } from "~/lib/assistant-thread";
 import { applyServerIdentity } from "~/lib/auth";
-import { announceMove } from "~/lib/project-changes";
 import { queryClient } from "~/lib/query-client";
 
-// O editor de página aberto enquanto um cartão do assistente muda o projeto dela.
-// O app é o real; o servidor falso guarda projetos e páginas e, como o engine,
-// cria o projeto que não existe quando recebe uma página.
+// O editor de página: grava só por cima da versão que leu, também quando um cartão
+// do assistente muda o projeto dela. O app é o real; o servidor falso guarda projetos
+// e páginas e responde à gravação pelo contrato do engine (`docs/frontend-api.md`).
 
 const PAGE = "notes/old.md";
 const EDIT = `/s/default/beta/pages/${PAGE}?mode=edit`;
-type Pages = Record<string, string>;
+interface Stored {
+  body: string;
+  id: string;
+}
+type Pages = Record<string, Stored>;
+interface Sent {
+  body: string;
+  create_only?: boolean;
+  expected_page_id?: string | null;
+  path: string;
+  project: string;
+  workspace: string;
+}
 let server: Map<string, Pages>;
 /** Como a próxima operação termina para quem pediu. */
 let ends: "lost" | "network" | "ok" | "refused";
-let held: Promise<void> | undefined;
-let writes: Array<{ body: string; project: string; workspace: string }>;
-/** Roda uma vez, depois que o servidor respondeu à conferência da página. */
-let afterCheck: (() => void) | undefined;
+/** O que chegou à rota de gravação, e o que o servidor respondeu. */
+let sent: Array<Sent & { status: number }>;
+let versions: number;
+
+const version = (body: string): Stored => ({ body, id: `v${(versions += 1)}` });
+const put = (at: string, path: string, body: string) => {
+  server.set(at, { ...server.get(at), [path]: version(body) });
+};
+const bodyAt = (at: string, path = PAGE) => server.get(at)?.[path]?.body;
 
 const run: Record<string, () => unknown> = {
   "/admin/merge-project": () => {
     const from = server.get("default/beta")!;
     const into = server.get("default/alpha")!;
-    for (const [path, body] of Object.entries(from)) into[path] = into[path] ? `${into[path]}\n${body}` : body;
+    // Só a página que os dois tinham ganha uma versão nova.
+    for (const [path, page] of Object.entries(from)) {
+      into[path] = into[path] ? version(`${into[path].body}\n${page.body}`) : page;
+    }
     server.delete("default/beta");
     return { ...mergeReport, dry_run: false };
   },
@@ -55,54 +73,62 @@ function change(from: string, to: string) {
   return { from, to };
 }
 
+/** A gravação, como o engine a decide. */
+function write(request: Sent): Response {
+  const at = `${request.workspace}/${request.project}`;
+  const answer = (status: number, body: object) => {
+    sent.push({ ...request, status });
+    return json(body, status);
+  };
+  const conditional = request.expected_page_id != null || request.create_only === true;
+  const pages = server.get(at);
+  if (conditional && !pages) return answer(404, { error: `project '${request.project}' not found` });
+  const current = pages?.[request.path]?.id;
+  if (conditional && current !== (request.create_only ? undefined : request.expected_page_id)) {
+    return answer(409, { code: "precondition_failed", error: "precondition failed" });
+  }
+  put(at, request.path, request.body);
+  return answer(200, { page_id: server.get(at)![request.path]!.id, path: request.path });
+}
+
 beforeEach(() => {
   setUpApp();
-  // A dúvida de um teste vive no módulo: um projeto que mudou a encerra.
-  announceMove({ gone: [{ project: "beta", workspace: "default" }], kept: { project: "alpha", workspace: "default" } });
   run["/admin/rename-project"] = rename;
-  server = new Map<string, Pages>([
-    ["default/alpha", { "notes/other.md": "# Other" }],
-    ["default/beta", { [PAGE]: "# Old" }],
-  ]);
+  versions = 0;
+  server = new Map();
+  put("default/alpha", "notes/other.md", "# Other");
+  put("default/beta", PAGE, "# Old");
   ends = "ok";
-  held = undefined;
-  writes = [];
-  afterCheck = undefined;
+  sent = [];
   net.route = async (url, init) => {
     const { pathname } = new URL(url, "http://localhost");
     const operation = run[pathname];
     if (operation) {
       if (JSON.parse(String(init?.body)).confirm === false) return json(mergeReport);
       if (ends === "refused") return json({ error: "no" }, 409);
-      await held;
       const answer = operation();
       if (ends === "network") throw new TypeError("Failed to fetch");
       return ends === "ok" ? json(answer) : json({}, 504);
     }
-    if (pathname === "/admin/write-page") {
-      const sent = JSON.parse(String(init?.body)) as { body: string; path: string; project: string; workspace: string };
-      writes.push({ body: sent.body, project: sent.project, workspace: sent.workspace });
-      const at = `${sent.workspace}/${sent.project}`;
-      server.set(at, { ...server.get(at), [sent.path]: sent.body });
-      return json({ page_id: "p", path: sent.path });
-    }
+    if (pathname === "/admin/write-page") return write(JSON.parse(String(init?.body)) as Sent);
     const [, workspace, project, rest = ""] = /\/workspaces\/([^/]+)\/projects\/([^/]+)\/?(.*)$/.exec(pathname) ?? [];
     if (!project) return fallback(pathname);
     const pages = server.get(`${workspace}/${project}`);
     if (!pages) return json({ error: `project '${project}' not found in workspace '${workspace}'` }, 404);
     if (rest.startsWith("pages/")) {
       const path = rest.slice("pages/".length);
-      const body = pages[path];
-      const then = afterCheck;
-      afterCheck = undefined;
-      then?.();
-      if (body === undefined) return json({ error: "page not found" }, 404);
-      return json({ ...meta(path), backlinks: [], body_markdown: body, frontmatter: {}, links: [], pinned: false, project, workspace });
+      const page = pages[path];
+      if (!page) return json({ error: "page not found" }, 404);
+      return json({ ...meta(path), backlinks: [], body_markdown: page.body, frontmatter: {}, id: page.id, links: [], pinned: false, project, workspace });
     }
     return json(rest === "pages" || rest === "recent" ? Object.keys(pages).map(meta) : rest === "handoffs" ? { handoffs: [] } : []);
   };
 });
 afterEach(async () => {
+  // Toda gravação leva uma pré-condição, e só uma.
+  for (const { create_only, expected_page_id } of sent) {
+    expect([create_only === true, typeof expected_page_id === "string"].filter(Boolean)).toHaveLength(1);
+  }
   vi.restoreAllMocks();
   await tearDownApp();
 });
@@ -116,6 +142,9 @@ function fallback(pathname: string): Response {
   return json([]);
 }
 
+const CHANGED = "This page changed since you opened it. Your text is still here.";
+const MISSING = "The project may have changed its name. Nothing was saved.";
+const answers = () => sent.map(({ project, status }) => [project, status]);
 const editor = () => host.querySelector<HTMLElement>('[data-testid="page-editor"]');
 const said = () => editor()!.querySelector('[role="alert"]')?.textContent ?? null;
 const status = () => card().dataset.status;
@@ -228,6 +257,46 @@ it("who only reads and has `?mode=edit` in the address sees that the project is 
   expect(host.textContent).toContain("Path not found");
 });
 
+/** Escreve no fim do texto e espera a tela. */
+async function typeText(text: string): Promise<void> {
+  type(text);
+  await settle();
+}
+
+function namePage(value: string): void {
+  const field = editor()!.querySelector("input")!;
+  field.value = value;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flush();
+}
+
+/** Prende o próximo pedido que `matches`: antes de chegar ao servidor, ou só a resposta. */
+function stall(matches: RegExp, what: "answer" | "request" = "answer"): () => void {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  const route = net.route!;
+  let caught = false;
+  net.route = (url, init) => {
+    if (caught || !matches.test(url)) return route(url, init);
+    caught = true;
+    if (what === "request") return wait.then(() => route(url, init)!);
+    const answer = Promise.resolve(route(url, init)!);
+    return wait.then(() => answer);
+  };
+  return release;
+}
+const WRITE = /\/admin\/write-page$/;
+
+async function back(): Promise<void> {
+  router.history.back();
+  await settle(40);
+}
+async function elsewhere(): Promise<void> {
+  await router.navigate({ to: "/s/default/alpha" } as never);
+  await settle();
+  expect(editor()).toBeNull();
+}
+
 describe("saving after a card changed the project", () => {
   it.each([
     ["rename", renameProposal, "default", "gamma"],
@@ -235,12 +304,12 @@ describe("saving after a card changed the project", () => {
     ["merge", mergeProposal, "default", "alpha"],
   ])("a %s: the text goes to the project that stayed, and the old one does not come back", async (_name, proposal, workspace, project) => {
     await edit();
-    type(" MINE");
-    await settle();
+    await typeText(" MINE");
     await execute(proposal);
     const before = names();
     await save();
-    expect(writes).toEqual([{ body: expect.stringContaining("MINE"), project, workspace }]);
+    expect(sent).toEqual([expect.objectContaining({ expected_page_id: "v2", project, status: 200, workspace })]);
+    expect(bodyAt(`${workspace}/${project}`)).toContain("MINE");
     expect(names()).toEqual(before);
     expect(names()).not.toContain("default/beta");
     expect(path()).toBe(`/s/${workspace}/${project}/pages/${PAGE}`);
@@ -249,8 +318,7 @@ describe("saving after a card changed the project", () => {
 
   it("two operations in a row: the text goes to the last address", async () => {
     await edit();
-    type(" MINE");
-    await settle();
+    await typeText(" MINE");
     await execute(renameProposal);
     run["/admin/rename-project"] = () => ({ ...change("default/gamma", "default/delta"), from: "gamma", to: "delta" });
     const again = { ...renameProposal, body: { ...renameProposal.body, to: "delta" }, id: "again" };
@@ -258,7 +326,7 @@ describe("saving after a card changed the project", () => {
     button("Execute", [...host.querySelectorAll("[data-proposal-id]")].at(-1)!)!.click();
     await settle(40);
     await save();
-    expect(writes.map(({ project }) => project)).toEqual(["delta"]);
+    expect(answers()).toEqual([["delta", 200]]);
     expect(names()).toEqual(["default/alpha", "default/delta"]);
   });
 
@@ -266,15 +334,14 @@ describe("saving after a card changed the project", () => {
     ["the project that went away", EDIT],
     ["the project that stayed", `/s/default/alpha/pages/${PAGE}?mode=edit`],
   ])("a page joined by the merge is not overwritten from %s", async (_name, at) => {
-    server.get("default/alpha")![PAGE] = "# Theirs";
+    put("default/alpha", PAGE, "# Theirs");
     await edit(at);
-    type(" MINE");
-    await settle();
+    await typeText(" MINE");
     await execute(mergeProposal);
     await save();
-    expect(writes).toEqual([]);
-    expect(server.get("default/alpha")![PAGE]).toBe("# Theirs\n# Old");
-    expect(said()).toContain("The page changed in the project “alpha”. Nothing was saved");
+    expect(answers()).toEqual([["alpha", 409]]);
+    expect(bodyAt("default/alpha")).toBe("# Theirs\n# Old");
+    expect(said()).toContain(CHANGED);
     expect(editor()!.textContent).toContain("MINE");
     const link = editor()!.querySelector("a")!;
     expect([link.getAttribute("href"), link.target]).toEqual([`/s/default/alpha/pages/${PAGE}`, "_blank"]);
@@ -282,22 +349,17 @@ describe("saving after a card changed the project", () => {
 
   it("a new page goes to the new name, but not over one that is already there", async () => {
     await edit("/s/default/beta/pages/?mode=edit");
-    const name = (value: string) => {
-      const field = editor()!.querySelector("input")!;
-      field.value = value;
-      field.dispatchEvent(new Event("input", { bubbles: true }));
-      flush();
-    };
-    name(PAGE);
-    type("MINE");
-    await settle();
+    namePage(PAGE);
+    await typeText("MINE");
     await execute(renameProposal);
     await save();
-    expect(writes).toEqual([]);
-    expect(said()).toContain("The page changed in the project “gamma”");
-    name("notes/new.md");
+    expect(sent).toEqual([expect.objectContaining({ create_only: true, project: "gamma", status: 409 })]);
+    expect(bodyAt("default/gamma")).toBe("# Old");
+    expect(said()).toContain("There is already a page at this path. Nothing was saved");
+    expect(editor()!.querySelector("a")!.getAttribute("href")).toBe(`/s/default/gamma/pages/${PAGE}`);
+    namePage("notes/new.md");
     await save();
-    expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
+    expect(answers().at(-1)).toEqual(["gamma", 200]);
     expect(names()).toEqual(["default/alpha", "default/gamma"]);
     expect(path()).toBe("/s/default/gamma/pages/notes/new.md");
   });
@@ -311,20 +373,33 @@ describe("saving after a card changed the project", () => {
     expect(editor()).toBeNull();
     expect(host.textContent).not.toContain("Path not found");
   });
+
+  it("[rev3-again] back to the editor of the old name: nothing is saved, and the old project stays gone", async () => {
+    await edit();
+    await elsewhere();
+    await execute(renameProposal);
+    await back();
+    await typeText(" AFTER");
+    await save();
+    expect(answers()).toEqual([["beta", 404]]);
+    expect(said()).toContain(MISSING);
+    expect(editor()!.textContent).toContain("AFTER");
+    expect(names()).toEqual(["default/alpha", "default/gamma"]);
+  });
 });
 
 describe("saving when it is not known how the operation ended", () => {
   it("the project is gone: nothing is saved, and the text stays", async () => {
     ends = "lost";
     await edit();
-    type(" MINE");
-    await settle();
+    await typeText(" MINE");
     await execute(renameProposal);
     await save();
-    expect(writes).toEqual([]);
+    expect(answers()).toEqual([["beta", 404]]);
     expect(names()).toEqual(["default/alpha", "default/gamma"]);
-    expect(said()).toContain("The project “beta” was not found");
+    expect(said()).toContain(MISSING);
     expect(editor()!.textContent).toContain("MINE");
+    expect(editor()!.querySelector("a")).toBeNull();
 
     // Tentar de novo no cartão diz para onde o projeto foi: agora dá para salvar.
     ends = "ok";
@@ -332,22 +407,7 @@ describe("saving when it is not known how the operation ended", () => {
     await settle(40);
     expect(status()).toBe("done");
     await save();
-    expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
-    expect(names()).toEqual(["default/alpha", "default/gamma"]);
-  });
-
-  it("an editor opened only after the lost answer does not bring the project back either", async () => {
-    ends = "lost";
-    await edit();
-    icon("Cancel").click();
-    await settle();
-    await execute(renameProposal);
-    icon("Edit").click();
-    await settle();
-    type(" MINE");
-    await settle();
-    await save();
-    expect(writes).toEqual([]);
+    expect(answers().at(-1)).toEqual(["gamma", 200]);
     expect(names()).toEqual(["default/alpha", "default/gamma"]);
   });
 
@@ -355,280 +415,187 @@ describe("saving when it is not known how the operation ended", () => {
     run["/admin/rename-project"] = () => ({});
     ends = "lost";
     await edit();
-    type(" MINE");
-    await settle();
+    await typeText(" MINE");
     await execute(renameProposal);
     await save();
-    expect(writes.map(({ project }) => project)).toEqual(["beta"]);
-  });
-
-  it("the check itself fails: nothing is saved", async () => {
-    ends = "lost";
-    await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    const route = net.route!;
-    net.route = (url, init) => (url.includes("/projects/beta/") ? json({ error: "disk" }, 500) : route(url, init));
-    await save();
-    expect(writes).toEqual([]);
-    expect(said()).not.toBeNull();
-    expect(editor()!.textContent).toContain("MINE");
-  });
-
-  it("cancelling goes to the workspace when the project is gone", async () => {
-    ends = "lost";
-    await edit();
-    await execute(renameProposal);
-    icon("Cancel").click();
-    await settle(30);
-    expect(path()).toBe("/workspaces/default");
+    expect(answers()).toEqual([["beta", 200]]);
   });
 });
 
-/** Deixa a operação em curso até a função devolvida ser chamada. */
-function hold(): () => void {
-  let release!: () => void;
-  held = new Promise((resolve) => (release = resolve));
-  return release;
-}
-
-/** Prende o próximo pedido que `matches`, já respondido pelo servidor. */
-function stall(matches: RegExp): () => void {
-  let release!: () => void;
-  const wait = new Promise<void>((resolve) => (release = resolve));
-  const route = net.route!;
-  net.route = (url, init) => {
-    if (!matches.test(url)) return route(url, init);
-    const answer = Promise.resolve(route(url, init)!);
-    return wait.then(() => answer);
-  };
-  return release;
-}
-const CHECK = /\/projects\/gamma\/pages\/notes/;
-const CHANGING = "The project is changing. Save again when the operation ends.";
-
 describe("saving at the same time as the operation", () => {
-  it("[rev3-typing] says so and saves nothing; when it ends, the notice goes and what was typed after is saved", async () => {
-    const release = hold();
+  it("before the server changes the project: the text is saved and goes along", async () => {
     await edit();
-    const before = editor();
-    type(" FIRST");
-    await settle();
+    await typeText(" MINE");
+    const release = stall(/rename-project$/, "request");
     await execute(renameProposal);
     expect(status()).toBe("running");
     await save();
-    expect(writes).toEqual([]);
-    expect(said()).toContain(CHANGING);
-    expect(icon("Save").disabled, "it does not wait").toBe(false);
-    type(" SECOND");
-    await settle();
+    expect(answers()).toEqual([["beta", 200]]);
     release();
     await settle(40);
-    expect(writes, "nothing is saved without a new click").toEqual([]);
-    expect(said()).toBeNull();
-    expect(editor()).toBe(before);
+    expect(bodyAt("default/gamma")).toContain("MINE");
+    expect(names()).toEqual(["default/alpha", "default/gamma"]);
+  });
+
+  it("after the server changed it, before the card knows: nothing is saved, and the next click goes to the new name", async () => {
+    await edit();
+    await typeText(" FIRST");
+    const release = stall(/rename-project$/);
+    await execute(renameProposal);
+    expect(status()).toBe("running");
+    await save();
+    expect(answers()).toEqual([["beta", 404]]);
+    expect(said()).toContain(MISSING);
+    await typeText(" SECOND");
+    release();
+    await settle(40);
     expect(editor()!.textContent).toContain("FIRST SECOND");
     await save();
-    expect(writes).toEqual([{ body: expect.stringContaining("FIRST SECOND"), project: "gamma", workspace: "default" }]);
+    expect(bodyAt("default/gamma")).toContain("FIRST SECOND");
     expect(names()).toEqual(["default/alpha", "default/gamma"]);
     expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
   });
+});
 
-  it("an operation that never answers, also after the conversation is cleared: the text stays and nothing is saved", async () => {
-    hold();
+describe("saving over the version that was read", () => {
+  it("another version was saved meanwhile: both texts stay, and saving again does not force it", async () => {
     await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
+    await typeText(" MINE");
+    put("default/beta", PAGE, "# Theirs");
+    const before = editor();
     await save();
-    useAssistantThread().clear();
-    await settle();
     await save();
-    expect(writes).toEqual([]);
-    expect(said()).toContain(CHANGING);
+    expect(sent.map(({ expected_page_id, status }) => [expected_page_id, status])).toEqual([["v2", 409], ["v2", 409]]);
+    expect(bodyAt("default/beta")).toBe("# Theirs");
+    expect(said()).toContain(CHANGED);
+    expect(editor()).toBe(before);
     expect(editor()!.textContent).toContain("MINE");
   });
 
-  it("a cleared conversation does not hold the notice after the answer arrives", async () => {
-    const release = hold();
+  it("the page read again while the editor is open does not make the old text current", async () => {
     await edit();
-    type(" MINE");
+    await typeText(" MINE");
+    put("default/beta", PAGE, "# Theirs");
+    await queryClient.refetchQueries({ queryKey: ["page", "default", "beta", PAGE] });
     await settle();
-    await execute(renameProposal);
     await save();
-    useAssistantThread().clear();
-    release();
-    await settle(40);
-    expect(said()).toBeNull();
-    await save();
-    expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
+    expect(answers()).toEqual([["beta", 409]]);
+    expect(bodyAt("default/beta")).toBe("# Theirs");
   });
 
-  it("another person sees neither the notice nor the text, and nothing is saved", async () => {
-    const release = hold();
-    await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    await save();
-    net.me = bob;
-    applyServerIdentity(net.me);
-    await settle(40);
-    expect(host.textContent).not.toContain("MINE");
-    expect(host.textContent).not.toContain(CHANGING);
-    release();
-    await settle(40);
-    expect(writes).toEqual([]);
-    // O projeto pode ter mudado também para esta pessoa: salvar confere antes.
-    type(" THEIRS");
-    await settle();
-    await save();
-    expect(writes).toEqual([]);
-    expect(said()).toContain("The project “beta” was not found");
-    expect(names()).toEqual(["default/alpha", "default/gamma"]);
-  });
-
-  it("another person during the check: nothing is saved in their name", async () => {
-    await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    const release = stall(CHECK);
-    await save();
-    net.me = bob;
-    applyServerIdentity(net.me);
-    await settle(20);
-    release();
-    await settle(40);
-    expect(writes).toEqual([]);
-  });
-
-  it("the text sent is the one in the editor when it is written", async () => {
-    await edit();
-    type(" FIRST");
-    await settle();
-    await execute(renameProposal);
-    const release = stall(CHECK);
-    await save();
-    type(" SECOND");
-    await settle();
-    release();
-    await settle(40);
-    expect(writes.map(({ body }) => body)).toEqual([expect.stringContaining("FIRST SECOND")]);
-    expect(editor()).toBeNull();
-  });
-
-  it("text typed while it is being written keeps the editor open, and saves next", async () => {
-    await edit();
+  it.each([
+    ["an existing page", EDIT, { expected_page_id: "v2" }],
+    ["a new page", "/s/default/beta/pages/?mode=edit", { create_only: true }],
+  ])("%s, text typed while it is being written: the editor stays, and the next save uses the id that came back", async (_name, at, first) => {
+    await edit(at);
     const before = editor();
-    type(" FIRST");
-    await settle();
-    await execute(renameProposal);
-    const release = stall(/write-page$/);
+    if (at !== EDIT) namePage(PAGE.replace("old", "new"));
+    await typeText(" FIRST");
+    const release = stall(WRITE);
     await save();
-    expect(writes).toHaveLength(1);
-    type(" SECOND");
-    await settle();
+    await typeText(" SECOND");
     release();
     await settle(40);
     expect(editor()).toBe(before);
     expect(editor()!.textContent).toContain("FIRST SECOND");
     await save();
-    expect(writes.map(({ body }) => body)).toEqual([
-      expect.not.stringContaining("SECOND"),
-      expect.stringContaining("FIRST SECOND"),
+    expect(sent).toEqual([
+      expect.objectContaining({ ...first, body: expect.not.stringContaining("SECOND"), status: 200 }),
+      expect.objectContaining({ body: expect.stringContaining("FIRST SECOND"), expected_page_id: "v3", status: 200 }),
     ]);
-    expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
-  });
-
-  it("[leaving] another screen during the check: the text is saved and the person stays there", async () => {
-    await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    const release = stall(CHECK);
-    await save();
-    await router.navigate({ to: "/s/default/alpha" } as never);
-    await settle();
     expect(editor()).toBeNull();
-    expect(writes).toEqual([]);
+  });
+
+  it("[rev3-back-plain] saving, leaving and coming back after the answer: what was saved is not overwritten", async () => {
+    await edit();
+    await typeText(" SAVED");
+    const release = stall(WRITE);
+    await save();
+    await elsewhere();
     release();
     await settle(40);
-    expect(writes).toEqual([{ body: expect.stringContaining("MINE"), project: "gamma", workspace: "default" }]);
-    expect(names()).toEqual(["default/alpha", "default/gamma"]);
     expect(path()).toBe("/s/default/alpha");
+    await back();
+    await typeText(" MORE");
+    await save();
+    expect(bodyAt("default/beta")).toContain("SAVED");
+    expect(editor()!.textContent).toContain("MORE");
+    expect(said()).toContain(CHANGED);
   });
 
-  it("cancelling during the check saves nothing", async () => {
+  it("coming back before the answer: what was saved is not overwritten either", async () => {
     await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    const release = stall(CHECK);
+    await typeText(" SAVED");
+    const release = stall(WRITE);
     await save();
-    icon("Cancel").click();
-    await settle();
+    await elsewhere();
+    await back();
+    await typeText(" MORE");
+    await save();
     release();
     await settle(40);
-    expect(writes).toEqual([]);
+    expect(bodyAt("default/beta")).toContain("SAVED");
+    expect(editor()!.textContent).toContain("MORE");
+    expect(said()).toContain(CHANGED);
   });
 
-  it("an operation that starts between the check and the write: says so and saves nothing", async () => {
-    run["/admin/rename-project"] = () => ({});
-    ends = "lost";
+  it("an old save that reaches the server after a newer one is refused", async () => {
     await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    const release = hold();
-    afterCheck = () => button("Try again", card())!.click();
+    await typeText(" OLDER");
+    const release = stall(WRITE, "request");
     await save();
-    await settle(20);
-    expect(status()).toBe("running");
-    expect(writes).toEqual([]);
-    expect(said()).toContain(CHANGING);
-    expect(editor()!.textContent).toContain("MINE");
-    release();
-    await settle(20);
-  });
-
-  it("an operation that starts and ends during the check: nothing is saved, and the next click goes to the new name", async () => {
-    run["/admin/rename-project"] = () => ({});
-    ends = "lost";
-    await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    run["/admin/rename-project"] = rename;
-    ends = "ok";
-    const release = stall(/\/projects\/beta\/pages\/notes/);
+    await elsewhere();
+    await back();
+    await typeText(" NEWER");
     await save();
-    button("Try again", card())!.click();
-    await settle(40);
-    expect(status()).toBe("done");
-    expect(writes).toEqual([]);
+    expect(answers()).toEqual([["beta", 200]]);
     release();
     await settle(40);
-    expect(writes).toEqual([]);
-    expect(said()).toContain(CHANGING);
-    await save();
-    expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
-    expect(names()).toEqual(["default/alpha", "default/gamma"]);
+    expect(answers()).toEqual([["beta", 200], ["beta", 409]]);
+    expect(bodyAt("default/beta")).toContain("NEWER");
   });
 
-  it("an operation the server refused changes nothing: the text is saved where it was, with no check", async () => {
-    ends = "refused";
+  it("another person during the write: they stay where they are, and nothing else is saved", async () => {
     await edit();
-    type(" MINE");
-    await settle();
-    await execute(renameProposal);
-    expect(status()).toBe("failed");
+    await typeText(" MINE");
+    const release = stall(WRITE);
+    await save();
+    net.me = bob;
+    applyServerIdentity(net.me);
+    await settle(40);
+    const at = router.latestLocation.href;
+    release();
+    await settle(40);
+    expect(router.latestLocation.href).toBe(at);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("the page came without its id: nothing is sent, it is read again, and the text stays", async () => {
+    const route = net.route!;
+    net.route = async (url, init) => {
+      const response = await route(url, init)!;
+      if (!url.includes("/projects/beta/pages/")) return response;
+      return json({ ...((await response.json()) as object), id: undefined });
+    };
+    await edit();
+    await typeText(" MINE");
     net.calls = [];
-    icon("Save").click();
-    await vi.waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]!.project).toBe("beta");
-    const first = net.calls.findIndex(({ url }) => url.endsWith("/admin/write-page"));
-    expect(net.calls.slice(0, first).filter(({ url }) => url.includes("/projects/beta/"))).toEqual([]);
+    await save();
+    expect(sent).toEqual([]);
+    expect(net.calls.filter(({ url }) => url.includes("/projects/beta/pages/notes"))).toHaveLength(1);
+    expect(said()).toContain("The version of this page could not be checked. Nothing was saved");
+    expect(editor()!.textContent).toContain("MINE");
+  });
+
+  it("a refusal by permission is a message, and the text stays", async () => {
+    await edit();
+    await typeText(" MINE");
+    const route = net.route!;
+    net.route = (url, init) =>
+      WRITE.test(url) ? json({ error: "admin operation is root-only in multi-user mode" }, 403) : route(url, init);
+    await save();
+    expect(said()).toContain("root");
+    expect(editor()!.textContent).toContain("MINE");
+    expect(icon("Save").disabled).toBe(false);
   });
 });
