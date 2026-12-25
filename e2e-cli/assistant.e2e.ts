@@ -616,11 +616,38 @@ describe("assistant-unavailable-or-failing", { session: "common" }, () => {
   }) => {
     const question = "O que há na caixa azul?";
     await script(question, { fail: 400 }, { text: "O contrato está lá." });
+    const usual = "O que há na caixa verde?";
+    await script(usual, { text: "Um caderno." });
     const chat = assistantPanel(screen, browser);
     await app.open("/help");
     await chat.open();
+    /** A caixa da última resposta, e a distância dela às ações. */
+    const box = () =>
+      browser.evaluate(() => {
+        const answer = [...document.querySelectorAll('#assistant-panel [data-role="assistant"]')].at(-1)!;
+        const bubbles = [...answer.querySelectorAll('[data-slot="bubble-content"]')];
+        const alert = answer.querySelector('[role="alert"]');
+        const { backgroundColor, borderTopColor, borderTopWidth, borderRadius, padding } = getComputedStyle(bubbles[0]!);
+        const place = bubbles[0]!.getBoundingClientRect();
+        const redo = answer.querySelector('button[aria-label="Refazer resposta"]')!.getBoundingClientRect();
+        return {
+          alertInside: alert !== null && bubbles[0]!.contains(alert),
+          count: bubbles.length,
+          look: [backgroundColor, borderTopColor, borderTopWidth, borderRadius, padding].join(" "),
+          toActions: Math.round(redo.top - place.bottom),
+          width: Math.round(place.width),
+          x: Math.round(place.x),
+        };
+      });
+    await chat.ask(usual);
+    await chat.settled();
+    await expect(chat.answer).toContainText("Um caderno.");
+    const normal = await box();
     await chat.ask(question);
     await expect(chat.answer.getByRole("alert")).toBeVisible();
+    await expect(chat.answer.getByRole("button", "Refazer resposta")).toBeVisible();
+    // Na mesma caixa de uma resposta, com as ações logo abaixo dela.
+    expect(await box()).toEqual({ ...normal, alertInside: true });
     await expect(chat.field).toBeEnabled();
     await chat.button("Refazer resposta").tap();
     await expect(chat.answer).toContainText("O contrato está lá.");

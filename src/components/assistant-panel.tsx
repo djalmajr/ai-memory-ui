@@ -119,10 +119,8 @@ const PANEL_ID = "assistant-panel";
 
 /** O campo principal entre os campos com imagens; os outros são o id da pergunta. */
 const COMPOSER = "composer";
-/** Uma rolagem até este tempo depois do gesto ainda é da pessoa. */
-const GESTURE_MS = 1_000;
-/** Tempo em que uma rolagem ainda pode ser efeito da mudança de altura. */
-const RESIZE_MS = 200;
+/** Tempo em que chegar ao fim ainda não desfaz o gesto de subir. */
+const GESTURE_MS = 300;
 
 /** 404 em `/assistant/status` = engine sem a rota: o botão do cabeçalho some. */
 export function assistantRouteMissing(error: unknown): boolean {
@@ -927,14 +925,13 @@ export function AssistantPanel(props: {
   // conversa rolaria até ele e levaria embora a pergunta e o seletor.
   const [follow, setFollow] = createSignal(true);
   const scroller = createMessageScrollerController();
-  /** A pessoa rolou para longe do fim. A biblioteca também o solta quando a
-   * altura muda de repente, e aí ninguém pediu para sair dele. */
-  let away = false;
+  /** A pessoa rolou para longe do fim: nada a puxa de volta. A biblioteca também
+   * solta o fim quando a altura muda de repente, e aí ninguém pediu para sair. */
+  const [away, setAway] = createSignal(false, { ownedWrite: true });
   let holding = false;
-  let gestureAt = Number.NEGATIVE_INFINITY;
   const stayAtEnd = () =>
     requestAnimationFrame(() => {
-      if (away || holding || !follow() || listing() || scroller.isSticking()) return;
+      if (away() || holding || !follow() || listing() || scroller.isSticking()) return;
       scroller.scrollToEnd({ behavior: "instant" });
     });
   createEffect(thread.streaming, (streaming) => {
@@ -942,40 +939,104 @@ export function AssistantPanel(props: {
     setFollow(true);
     stayAtEnd();
   });
+  // A conversa limpa começa de novo, sem nenhuma rolagem que avise.
+  createEffect(
+    () => thread.messages().length === 0,
+    (empty) => {
+      if (empty) setAway(false);
+    },
+  );
   createEffect(asideEl, (panel) => {
     const log = panel?.querySelector<HTMLElement>('[role="log"]');
     const area = log?.parentElement;
     if (!log || !area) return;
-    const gesture = () => {
-      gestureAt = performance.now();
+    const end = () => log.scrollHeight - log.clientHeight;
+    let top = log.scrollTop;
+    /** O menor fim desde a última rolagem: é nele que uma altura menor corta. */
+    let lowest = end();
+    /** O tamanho da conversa na tela. Texto que chega não o muda; a janela e o
+     * cartão, sim. */
+    const box = () => `${log.clientWidth}/${log.clientHeight}`;
+    let shape = box();
+    /** Uma linha saiu da conversa, como "Pensando…" ao chegar a resposta. O texto
+     * que entra no mesmo quadro esconde o corte: só se vê a altura já maior. O
+     * corte não passa da altura da linha; subir mais do que isso é da pessoa. */
+    let lost = 0;
+    const tall = new WeakMap<Node, number>();
+    const measureLast = () => {
+      const last = log.firstElementChild?.lastElementChild;
+      if (!(last instanceof HTMLElement)) return;
+      const gap = Number.parseFloat(getComputedStyle(last.parentElement!).rowGap) || 0;
+      tall.set(last, last.offsetHeight + gap);
+    };
+    let upAt = Number.NEGATIVE_INFINITY;
+    const scrolled = () => {
+      if (log.clientHeight === 0) return;
+      const before = top;
+      top = log.scrollTop;
+      const cut = Math.min(lowest, end());
+      lowest = end();
+      const reshaped = shape !== box() || before - top <= lost;
+      shape = box();
+      lost = 0;
+      const rising = performance.now() - upAt < GESTURE_MS;
+      if (end() - top < 2) {
+        // Um pedaço da resposta pode levar ao fim no meio do gesto de subir.
+        if (!rising) setAway(false);
+        return;
+      }
+      if (top >= before) return;
+      // Só uma altura menor sobe a posição sozinha, e para exatamente no corte. Ao
+      // mudar de tamanho, ou de linhas, o corte pode ser numa altura de passagem.
+      // Qualquer outra subida é da pessoa: roda, busca na página, leitor de tela.
+      if (!rising && (reshaped || (cut < before && top >= cut - 2))) stayAtEnd();
+      else setAway(true);
+    };
+    /** A subida começou, mesmo que a resposta que chega ainda não a deixe andar. */
+    const up = (target: EventTarget | null) => {
+      for (let one = target as Element | null; one && one !== log; one = one.parentElement) {
+        if (one.scrollTop > 0) return;
+      }
+      if (log.scrollTop <= 0) return;
+      upAt = performance.now();
+      setAway(true);
+    };
+    const down = () => {
+      upAt = Number.NEGATIVE_INFINITY;
+    };
+    const wheel = (event: WheelEvent) => {
+      // Com Ctrl é o zoom da página.
+      if (event.ctrlKey || event.deltaY === 0) return;
+      if (event.deltaY < 0) up(event.target);
+      else down();
+    };
+    let touchY: number | undefined;
+    const touch = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY;
+      if (event.type === "touchmove" && y !== undefined && touchY !== undefined && y !== touchY) {
+        if (y > touchY) up(event.target);
+        else down();
+      }
+      touchY = y;
+    };
+    const press = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event.defaultPrevented || target.closest("input, textarea, [contenteditable]")) return;
+      if (["ArrowUp", "Home", "PageUp"].includes(event.key) || (event.key === " " && event.shiftKey && target === log)) {
+        up(target);
+      } else if (["ArrowDown", "End", "PageDown", " "].includes(event.key)) down();
     };
     const hold = () => {
       holding = true;
     };
     const drop = () => {
-      if (holding) gesture();
       holding = false;
     };
-    let sizes = "";
-    let sizedAt = Number.NEGATIVE_INFINITY;
-    /** A altura mudou há pouco: a rolagem que vem junto não é de ninguém. */
-    const resized = () => {
-      const now = `${log.clientHeight}/${log.scrollHeight}`;
-      if (now !== sizes) sizedAt = performance.now();
-      sizes = now;
-      return performance.now() - sizedAt < RESIZE_MS;
-    };
-    // Sem mudança de altura, quem rolou foi a pessoa, mesmo sem roda nem tecla: a
-    // busca na página e o leitor de tela também rolam.
-    const scrolled = () => {
-      const byLayout = resized();
-      if (log.scrollHeight - log.scrollTop - log.clientHeight < 2) away = false;
-      else if (!byLayout || holding || performance.now() - gestureAt < GESTURE_MS) away = true;
-    };
     const passive = { passive: true };
-    area.addEventListener("wheel", gesture, passive);
-    area.addEventListener("touchmove", gesture, passive);
-    area.addEventListener("keydown", gesture);
+    log.addEventListener("wheel", wheel, passive);
+    log.addEventListener("touchstart", touch, passive);
+    log.addEventListener("touchmove", touch, passive);
+    log.addEventListener("keydown", press);
     area.addEventListener("pointerdown", hold);
     window.addEventListener("pointerup", drop, true);
     window.addEventListener("pointercancel", drop, true);
@@ -984,15 +1045,25 @@ export function AssistantPanel(props: {
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver(() => {
-            resized();
+            lowest = Math.min(lowest, end());
+            measureLast();
             stayAtEnd();
           });
     for (const one of [log, ...log.children]) observer?.observe(one);
+    const lines = new MutationObserver((changes) => {
+      for (const { removedNodes } of changes) for (const node of removedNodes) lost += tall.get(node) ?? 0;
+      if (lost === 0) return;
+      // Sem corte, a próxima rolagem já é de outra coisa.
+      requestAnimationFrame(() => requestAnimationFrame(() => (lost = 0)));
+    });
+    for (const one of log.children) lines.observe(one, { childList: true });
     return () => {
       observer?.disconnect();
-      area.removeEventListener("wheel", gesture);
-      area.removeEventListener("touchmove", gesture);
-      area.removeEventListener("keydown", gesture);
+      lines.disconnect();
+      log.removeEventListener("wheel", wheel);
+      log.removeEventListener("touchstart", touch);
+      log.removeEventListener("touchmove", touch);
+      log.removeEventListener("keydown", press);
       area.removeEventListener("pointerdown", hold);
       window.removeEventListener("pointerup", drop, true);
       window.removeEventListener("pointercancel", drop, true);
@@ -1165,7 +1236,7 @@ export function AssistantPanel(props: {
           </Show>
 
           {/* A lista de avisos começa pelo primeiro: não há fim a seguir. */}
-          <MessageScroller class="min-h-0 flex-1" controller={scroller} stickToEnd={!listing() && follow()}>
+          <MessageScroller class="min-h-0 flex-1" controller={scroller} stickToEnd={!listing() && follow() && !away()}>
             <MessageScrollerViewport
               aria-label={t(() => m.assistant_conversation())}
               aria-live="off"
@@ -1271,7 +1342,7 @@ export function AssistantPanel(props: {
                             </Bubble>
                           </Show>
                           <Show when={message().role === "assistant"}>
-                            {/* Só o texto vai no balão; consultas, desfechos, fontes e erro
+                            {/* Só o texto e o erro vão no balão; consultas, desfechos e fontes
                                 usam a largura toda, e o balão também, com tabela ou código. */}
                             <div class="flex w-full min-w-0 flex-col gap-2.5">
                                 <Show when={(message().steps ?? []).length > 0}>
@@ -1280,11 +1351,29 @@ export function AssistantPanel(props: {
                                 <For each={records()} keyed={(proposal) => proposal.id}>
                                   {(proposal) => <ActionRecord proposal={proposal()} />}
                                 </For>
-                                <Show when={message().text !== ""}>
+                                <Show when={message().text !== "" || message().error}>
                                   {/* No fundo da página, o markdown sai igual ao da página, código incluído. */}
                                   <Bubble class="w-full max-w-full" variant="outline">
                                     <BubbleContent class="w-full bg-content-bg! [&_pre.hljs]:my-1! [&_table]:my-1!">
-                                      <AssistantMarkdown scope={asked()} source={message().text} />
+                                      <Show when={message().text !== ""}>
+                                        <AssistantMarkdown scope={asked()} source={message().text} />
+                                      </Show>
+                                      {/* Na caixa, como uma resposta: sem texto, as ações
+                                          de baixo não ficam soltas. */}
+                                      <Show when={message().error}>
+                                        {(text) => (
+                                          <Trace class={cn(message().text !== "" && "mt-2.5")} role="alert">
+                                            <TraceLine class="items-start" status="error">
+                                              <TraceIcon class="mt-0.5">
+                                                <AlertTriangle />
+                                              </TraceIcon>
+                                              <TraceTitle class="text-clip wrap-anywhere">
+                                                {turnErrorText(message().errorCode, text())}
+                                              </TraceTitle>
+                                            </TraceLine>
+                                          </Trace>
+                                        )}
+                                      </Show>
                                     </BubbleContent>
                                   </Bubble>
                                 </Show>
@@ -1300,20 +1389,6 @@ export function AssistantPanel(props: {
                                       <TraceTitle>{t(() => m.assistant_stopped())}</TraceTitle>
                                     </TraceLine>
                                   </Trace>
-                                </Show>
-                                <Show when={message().error}>
-                                  {(text) => (
-                                    <Trace role="alert">
-                                      <TraceLine class="items-start" status="error">
-                                        <TraceIcon class="mt-0.5">
-                                          <AlertTriangle />
-                                        </TraceIcon>
-                                        <TraceTitle class="text-clip wrap-anywhere">
-                                          {turnErrorText(message().errorCode, text())}
-                                        </TraceTitle>
-                                      </TraceLine>
-                                    </Trace>
-                                  )}
                                 </Show>
                             </div>
                           </Show>

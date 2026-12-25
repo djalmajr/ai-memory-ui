@@ -26,6 +26,7 @@ deixar de conversar.
 10. (cartão recolhido, com `commit`, varredura, união e página) **clica duas vezes na seta** → o cartão abre e nada executa, mesmo com "Executar" debaixo do ponteiro.
 11. (1280×720, 1280×500, 320×700 e 320×568, com quatro avisos e nome repetido) **abre o cartão, abre a lista de avisos e volta** → um fecha o outro; o campo de pergunta, os botões, "Sem volta" e o nome a digitar ficam sempre à vista, também com o motivo de uma falha.
 12. **Muda a altura da janela e pergunta de novo** → a conversa segue mostrando o fim; depois de rolar para cima com a roda, ela fica onde a pessoa a deixou.
+13. Com uma resposta longa chegando, **rola para cima** por programa (como a busca na página), pela roda ou com PageUp → a conversa fica ali até o fim da resposta; "Ir para o fim" volta a segui-la.
 
 ## Expected result
 Uma ação só sai do lugar decidida pela pessoa ou substituída por outra que ainda

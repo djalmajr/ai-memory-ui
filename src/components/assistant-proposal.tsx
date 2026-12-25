@@ -386,7 +386,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
       needs={
         <>
           <Show when={status() === "failed"}>
-            <p class="text-sm text-destructive" role="alert">
+            <p class="text-sm text-(--asking-destructive)" role="alert">
               {errorMessage()}
             </p>
           </Show>
@@ -396,6 +396,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
                 {t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
               </span>
               <Input
+                class="bg-background dark:bg-background"
                 aria-label={t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
                 autocomplete="off"
                 readonly={status() === "running"}
@@ -451,7 +452,7 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
             <div class="flex flex-col gap-2">
               <For each={edits()}>
                 {(edit) => (
-                  <div class="rounded-md bg-muted p-2">
+                  <div class="rounded-md bg-muted p-2 in-[[data-action-card]]:bg-background">
                     <span class="text-xs text-muted-foreground">{describeEdit(edit).where}</span>
                     <pre class="mt-1 whitespace-pre-wrap font-mono text-xs">{describeEdit(edit).text}</pre>
                   </div>

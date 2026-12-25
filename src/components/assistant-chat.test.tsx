@@ -645,6 +645,42 @@ describe("redo takes the old answer away, and brings it back if the new one has 
     expect(conversation()).not.toContain("it broke");
   });
 
+  it.each([
+    ["the model fails", 200, ""],
+    ["the model fails halfway", 200, "half an answer"],
+    ["the time runs out", 504, ""],
+    ["the question is refused", 422, ""],
+    ["there is no connection", 0, ""],
+  ])("an answer that ends in error sits in the box of the answers when %s", async (_name, status, text) => {
+    await start(A);
+    await open();
+    await answered("the long answer");
+    const box = (answer: Element) => answer.querySelectorAll('[data-slot="bubble-content"]');
+    const usual = box(messages("assistant")[0]!)[0]!.className;
+    if (status === 200) {
+      const turn = await ask("and now?");
+      if (text) turn.push("delta", { text });
+      turn.push("error", { code: "provider_error", message: "it broke" });
+      turn.push("done");
+    } else {
+      net.route = (url) => {
+        if (!url.endsWith("/assistant/turn")) return undefined;
+        if (status === 0) throw new TypeError("it broke");
+        return json({ error: "it broke" }, status);
+      };
+      draft("and now?");
+      key(composer(), "Enter");
+    }
+    await settle(30);
+    const answer = messages("assistant").at(-1)!;
+    expect(box(answer)).toHaveLength(1);
+    expect(box(answer)[0]!.className).toBe(usual);
+    expect(box(answer)[0]!.textContent).toContain(text);
+    expect(answer.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(box(answer)[0]!.querySelector('[role="alert"] svg')).not.toBeNull();
+    expect(box(answer)[0]!.contains(action("Redo answer"))).toBe(false);
+  });
+
   it("names the last failure, not the one before it, when redone twice", async () => {
     await start(A);
     await open();
@@ -1832,7 +1868,7 @@ describe("editing a question in place", () => {
     net.turns.at(-1)!.push("error", { code: "x", message: "it broke" });
     net.turns.at(-1)!.push("done");
     await settle();
-    expect(bubbles()).toEqual(["first", "one", "second, better"]);
+    expect(bubbles()).toEqual(["first", "one", "second, better", expect.stringContaining("it broke")]);
     expect(messages("assistant").at(-1)!.querySelector('[role="alert"]')!.textContent).toContain("it broke");
     action("Previous version", picker(1)!)!.click();
     await settle(3);

@@ -81,7 +81,7 @@ longa (200 rodadas, sob demanda).
   - commit, reorg, embed, sweep, compact, aprovar, rejeitar e mover projeto: a
     tela delas é unit (`assistant-operation.test.tsx` e
     `assistant-operation-catalog.test.tsx`); aqui o lint prova prévia, execução e
-    ignorar no engine, e `assistant-merge-projects` prova a união inteira e o
+    cancelar no engine, e `assistant-merge-projects` prova a união inteira e o
     renomear com a resposta perdida. O catálogo transcrito nos testes unit
     (`assistant-operations.testkit.ts`) é comparado com o do engine nessa jornada.
     O cartão depende de

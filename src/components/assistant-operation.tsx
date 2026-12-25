@@ -189,7 +189,7 @@ function SecretResult(props: { value: string | null }) {
       {(value) => (
         <div class="flex flex-col gap-2" data-operation-secret>
           <p class="text-sm">{t(() => m.assistant_operation_secret_notice())}</p>
-          <pre class="rounded-md bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{value()}</pre>
+          <pre class="rounded-md bg-muted p-2 in-[[data-action-card]]:bg-background font-mono text-xs whitespace-pre-wrap wrap-anywhere">{value()}</pre>
           <CopyButton
             copiedLabel={t(() => m.help_copied())}
             errorLabel={t(() => m.copy_failed())}
@@ -358,7 +358,7 @@ function OperationResultView(props: { result: OperationResult }) {
               <ul class="flex flex-col gap-2 text-sm">
                 <For each={current().value.findings}>
                   {(finding) => (
-                    <li class="rounded-md border border-hairline p-2">
+                    <li class="rounded-md border border-hairline p-2 in-[[data-action-card]]:bg-background">
                       <div class="text-xs text-muted-foreground">
                         {finding.severity} · {finding.kind}
                       </div>
@@ -893,7 +893,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
         <Show when={!showsSecret()}>
           <Show when={irreversible()}>
             {(entry) => (
-              <p class="flex items-center gap-1.5 text-sm font-medium text-destructive" data-operation-undo={entry().undo}>
+              <p class="flex items-center gap-1.5 text-sm font-medium text-(--asking-destructive)" data-operation-undo={entry().undo}>
                 <AlertTriangle class="size-4 shrink-0" />
                 {undoText(entry().undo)}
               </p>
@@ -903,20 +903,20 @@ export function AssistantOperation(props: AssistantOperationProps) {
             <p class="text-sm text-muted-foreground">{obstacle()}</p>
           </Show>
           <Show when={blocked() === "unavailable"}>
-            <p class="text-sm text-destructive" role="alert">
+            <p class="text-sm text-(--asking-destructive)" role="alert">
               {t(() => m.assistant_operation_unavailable())}
             </p>
           </Show>
           <Show when={status() === "failed" && failure()}>
             {(current) => (
-              <p class="text-sm wrap-anywhere text-destructive" role="alert">
+              <p class="text-sm wrap-anywhere text-(--asking-destructive)" role="alert">
                 {failureText(current(), true)}
               </p>
             )}
           </Show>
           <Show when={previewFailure()}>
             {(error) => (
-              <p class="text-sm wrap-anywhere text-destructive" role="alert">
+              <p class="text-sm wrap-anywhere text-(--asking-destructive)" role="alert">
                 {failureText(error(), false)}
               </p>
             )}
@@ -928,6 +928,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
                   {t(() => m.workspaces_confirm_name({ name: value() }))}
                 </span>
                 <Input
+                  class="bg-background dark:bg-background"
                   aria-label={t(() => m.workspaces_confirm_name({ name: value() }))}
                   autocomplete="off"
                   readonly={status() === "running"}

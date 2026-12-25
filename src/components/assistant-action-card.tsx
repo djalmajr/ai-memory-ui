@@ -6,6 +6,7 @@ import type { JSX } from "@solidjs/web";
 import { Show, createEffect, createSignal, createUniqueId, onSettled } from "solid-js";
 
 import { IconAction } from "~/components/assistant-icon-action";
+import { ASKING_SURFACE } from "~/components/assistant-surface";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2, X } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "~/components/ui/item";
@@ -14,6 +15,9 @@ import { type ProposalStatus, isAnswered } from "~/lib/assistant-thread";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
+
+/** O realce comum dos botões é `muted`, que some sobre o cartão. */
+const HOVER = "hover:bg-foreground/10 dark:hover:bg-foreground/10";
 
 /** Um andamento só aparece depois disto. */
 export const BUSY_AFTER_MS = 300;
@@ -52,6 +56,7 @@ function Pager(props: { frame: ActionFrame }) {
   const arrow = (step: ActionStep) => (
     <span class="contents" data-action-step={step}>
       <IconAction
+        class={HOVER}
         disabled={step === "previous" ? props.frame.index === 0 : props.frame.index === props.frame.count - 1}
         label={step === "previous" ? t(() => m.assistant_action_previous()) : t(() => m.assistant_action_next())}
         onClick={() => props.frame.onStep(step)}
@@ -116,10 +121,12 @@ export function ActionButton(props: {
       aria-busy={props.busy ? "true" : undefined}
       class={cn(
         props.busy && "pointer-events-none disabled:opacity-100 data-disabled:opacity-100",
-        props.destructive &&
-          (props.disabled && !props.busy
-            ? "bg-muted text-muted-foreground disabled:opacity-100 data-disabled:opacity-100 dark:bg-muted"
-            : "bg-destructive text-background hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90"),
+        props.outline && HOVER,
+        // Desativado, com borda e fundo próprios: o cartão já é cinza.
+        props.disabled && !props.busy && !props.outline
+          ? "border-foreground/15 bg-foreground/5 text-muted-foreground disabled:opacity-100 data-disabled:opacity-100 dark:bg-foreground/5"
+          : props.destructive &&
+              "bg-destructive text-background hover:bg-destructive/90 dark:bg-destructive dark:hover:bg-destructive/90",
       )}
       disabled={props.disabled || props.busy}
       focusableWhenDisabled={props.busy}
@@ -236,7 +243,10 @@ export function ActionCard(props: {
       aria-busy={props.status === "running" ? "true" : "false"}
       aria-describedby={props.describedBy}
       aria-labelledby={heading}
-      class="flex min-h-0 w-full min-w-0 flex-col rounded-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      // Sobre `muted`, o texto secundário e o vermelho dos avisos escurecem um pouco
+      // para continuar legíveis. O vermelho do botão é outro, e não muda.
+      class="flex min-h-0 w-full min-w-0 flex-col rounded-xl outline-none [--muted-foreground:var(--asking-muted-foreground)] focus-visible:ring-3 focus-visible:ring-ring/50"
+      data-action-card
       data-operation={props.operation}
       data-proposal-id={props.id}
       data-status={props.status}
@@ -260,7 +270,10 @@ export function ActionCard(props: {
         <Show when={collapsed()}>
           <button
             aria-expanded="false"
-            class="flex w-full min-w-0 items-center gap-2 rounded-xl border border-hairline bg-card p-2 ps-3 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:size-4 [&>svg]:shrink-0"
+            class={cn(
+              "flex w-full min-w-0 items-center gap-2 rounded-xl border p-2 ps-3 text-left text-sm outline-none hover:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_6%)] dark:hover:bg-[color-mix(in_oklab,var(--muted),var(--foreground)_6%)] focus-visible:ring-3 focus-visible:ring-ring/50 [&>svg]:size-4 [&>svg]:shrink-0",
+              ASKING_SURFACE,
+            )}
             data-testid="assistant-action-expand"
             onClick={() => props.frame?.onExpand()}
             type="button"
@@ -295,7 +308,7 @@ export function ActionCard(props: {
           </button>
         </Show>
         <Item
-          class="min-h-0 flex-col flex-nowrap items-stretch gap-0 rounded-xl border-hairline bg-card p-0"
+          class={cn("min-h-0 flex-col flex-nowrap items-stretch gap-0 rounded-xl p-0", ASKING_SURFACE)}
           hidden={collapsed()}
           size="sm"
           variant="outline"
@@ -311,7 +324,12 @@ export function ActionCard(props: {
             <Show when={props.frame}>
               {(frame) => (
                 <span class="contents" data-action-arrow data-action-collapse>
-                  <IconAction label={t(() => m.assistant_action_collapse())} onClick={() => frame().onCollapse()} size="icon-xs">
+                  <IconAction
+                    class={HOVER}
+                    label={t(() => m.assistant_action_collapse())}
+                    onClick={() => frame().onCollapse()}
+                    size="icon-xs"
+                  >
                     <ChevronDown />
                   </IconAction>
                 </span>
@@ -347,7 +365,7 @@ export function ActionCard(props: {
             <Show when={more()}>
               <span
                 aria-hidden="true"
-                class="pointer-events-none absolute inset-x-0 bottom-0 h-6 max-h-full bg-linear-to-t from-card to-transparent"
+                class="pointer-events-none absolute inset-x-0 bottom-0 h-6 max-h-full bg-linear-to-t from-muted to-transparent"
               />
             </Show>
           </div>
@@ -363,6 +381,7 @@ export function ActionCard(props: {
           >
             {props.note}
             <Button
+              class={HOVER}
               disabled={props.status === "running"}
               onClick={() => props.onCancel()}
               size="sm"

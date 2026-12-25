@@ -57,12 +57,15 @@ async function press(label: string): Promise<void> {
   button(label, shown())!.click();
   await settle(30);
 }
-function type(value: string): void {
+/** Texto que entra no campo; sem `key`, veio do ponteiro ou do sistema. */
+function enter(value: string, how: InputEventInit & { key?: string }): void {
   const field = shown().querySelector("input")!;
+  if (how.key) field.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: how.key }));
   field.value = value;
-  field.dispatchEvent(new Event("input", { bubbles: true }));
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, ...how }));
   flush();
 }
+const type = (value: string) => enter(value, { inputType: "insertText", key: value.at(-1) });
 /** A trava do ponteiro passou: o cartão está parado há tempo bastante. */
 const still = () => vi.waitFor(() => expect(dock()!.hasAttribute("data-settling")).toBe(false), { timeout: 2_000 });
 /** Um clique de ponteiro; `detail` 2 é o segundo de um duplo. */
@@ -629,12 +632,12 @@ describe("the footer", () => {
   it("the destructive button is solid when it can run and grey when it cannot", async () => {
     await answered(await asking(), mergeProposal);
     const classes = () => button("Execute", shown())!.className.split(" ");
-    expect(classes()).toEqual(expect.arrayContaining(["bg-muted", "text-muted-foreground"]));
+    expect(classes()).toEqual(expect.arrayContaining(["border-foreground/15", "bg-foreground/5", "text-muted-foreground"]));
     expect(classes()).not.toContain("bg-destructive");
     type("beta");
     expect(classes()).toEqual(expect.arrayContaining(["bg-destructive", "text-background", "dark:bg-destructive"]));
     expect(classes()).not.toContain("bg-destructive/10");
-    expect(classes()).not.toContain("bg-muted");
+    expect(classes()).not.toContain("bg-foreground/5");
   });
 
   it.each([
@@ -819,6 +822,97 @@ describe("[F1] a click runs only what was under the pointer before it", () => {
     expect(executed().filter(({ body }) => JSON.parse(body).confirm === true)).toHaveLength(0);
     await press("Execute");
     expect(executed().filter(({ body }) => JSON.parse(body).confirm === true)).toHaveLength(1);
+  });
+
+  it.each([
+    ["typing", { inputType: "insertText", key: "a" }, true],
+    ["pasting with the keyboard", { inputType: "insertFromPaste", key: "v" }, true],
+    ["composing", { inputType: "insertCompositionText", isComposing: true }, true],
+    ["pasting from the menu", { inputType: "insertFromPaste" }, false],
+    ["dropping text", { inputType: "insertFromDrop", key: "a" }, false],
+    ["an automatic replacement", { inputType: "insertReplacementText", key: "a" }, false],
+  ])("%s in the name field: the click right after it", async (_name, how, runsIt) => {
+    merging();
+    await answered(await asking(), mergeProposal);
+    await still();
+    enter("beta", how);
+    await settle();
+    expect(decide("Execute").disabled).toBe(false);
+    point(decide("Execute"));
+    await settle(30);
+    expect(runs()).toBe(runsIt ? 1 : 0);
+  });
+
+  it("the catalog that arrives late releases Execute, which takes no pointer yet", async () => {
+    const held = gate();
+    net.route = (url) =>
+      url.endsWith("/assistant/operations") ? held.wait.then(() => json({ operations: net.operations })) : undefined;
+    await answered(await asking(), commit);
+    await still();
+    expect(decide("Execute").disabled).toBe(true);
+    held.release();
+    await vi.waitFor(() => expect(decide("Execute").disabled).toBe(false));
+    await Promise.resolve();
+    point(decide("Execute"));
+    await settle(30);
+    expect(runs()).toBe(0);
+    expect(shown().dataset.status).toBe("pending");
+    await still();
+    point(decide("Execute"));
+    await settle(30);
+    expect(runs()).toBe(1);
+  });
+
+  it.each([
+    ["at once", 0],
+    ["when the spinner has just come in", 310],
+  ])("Cancel answers right after Preview, %s", async (_name, wait) => {
+    const held = gate();
+    net.route = (url) => (url.endsWith("/admin/merge-project") ? held.wait.then(() => json(mergeReport)) : undefined);
+    await answered(await asking(), mergeProposal);
+    await still();
+    point(decide("Preview"));
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    if (wait > 0) await vi.waitFor(() => expect(shown().querySelector("[data-spinner]")).not.toBeNull());
+    await settle();
+    point(decide("Cancel"));
+    await settle();
+    expect(outcome("merge")).toBe("cancelled");
+    held.release();
+  });
+
+  it("the preview that ends locks Execute, which it released, and not Cancel", async () => {
+    const held = gate();
+    net.route = (url) => (url.endsWith("/admin/merge-project") ? held.wait.then(() => json(mergeReport)) : undefined);
+    await answered(await asking(), mergeProposal);
+    type("beta");
+    await press("Preview");
+    await still();
+    held.release();
+    await settle(30);
+    expect(decide("Execute").disabled).toBe(false);
+    point(decide("Execute"));
+    await settle(30);
+    expect(shown().dataset.status).toBe("pending");
+    point(decide("Cancel"));
+    await settle();
+    expect(outcome("merge")).toBe("cancelled");
+  });
+
+  it("the version selector takes quick clicks, with a card in each version", async () => {
+    await answered(await asking(), writeInAlpha);
+    const thread = useAssistantThread();
+    for (const id of ["v2", "v3", "v4"]) {
+      thread.edit(thread.messages()[0]!.id!, `question ${id}`);
+      await settle();
+      await answered(net.turns.at(-1)!, { ...writeInAlpha, id });
+    }
+    await still();
+    for (const detail of [1, 2, 3]) {
+      point(panel()!.querySelector('[data-version-step="previous"]')!, detail);
+      await settle();
+    }
+    expect(ids()).toEqual(["write-alpha"]);
   });
 
   it("typing does not open the way to a card that arrives right after", async () => {

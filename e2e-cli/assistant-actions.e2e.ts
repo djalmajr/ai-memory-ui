@@ -102,6 +102,30 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       expect(open).toMatchObject({ ...placed, atEnd: true });
       expect(open.share).toBeLessThan(0.61);
 
+      // O mesmo fundo e a mesma borda do campo de pergunta, nos dois temas.
+      const surfaces = () =>
+        browser.evaluate(async () => {
+          const look = (element: Element) => {
+            const { backgroundColor, borderTopColor, borderTopWidth } = getComputedStyle(element);
+            return [backgroundColor, borderTopColor, borderTopWidth].join(" ");
+          };
+          const card = document.querySelector('[data-testid="assistant-actions"] [data-proposal-id]:not([hidden])')!;
+          const shown = [...card.children].find((one) => one.getBoundingClientRect().height > 0)!;
+          const field = document.querySelector("#assistant-panel textarea")!.closest('[data-slot="input-group"]')!;
+          (document.activeElement as HTMLElement | null)?.blur();
+          const root = document.documentElement;
+          const before = root.classList.contains("dark");
+          const pairs = [];
+          for (const dark of [false, true]) {
+            root.classList.toggle("dark", dark);
+            await new Promise((done) => setTimeout(done, 250));
+            pairs.push({ card: look(shown), dark, field: look(field) });
+          }
+          root.classList.toggle("dark", before);
+          return pairs;
+        });
+      for (const { card, dark, field } of await surfaces()) expect({ card, dark }).toEqual({ card: field, dark });
+
       await chat.card.getByRole("button", "Recolher").tap();
       const row = chat.card.getByRole("button", new RegExp(`Renomear projeto · .*${project}`));
       await expect(row).toBeVisible();
@@ -109,6 +133,7 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       const collapsed = await layout(browser);
       expect(collapsed).toMatchObject({ ...placed, atEnd: true });
       expect(collapsed.share).toBeLessThan(open.share);
+      for (const { card, dark, field } of await surfaces()) expect({ card, dark }).toEqual({ card: field, dark });
       await row.tap();
       await expect(chat.card.getByRole("button", "Executar")).toBeVisible();
       expect(await layout(browser)).toMatchObject({ ...placed, atEnd: true });
@@ -535,6 +560,118 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       await chat.ask(third);
       await chat.settled();
       expect(await layout(browser)).toMatchObject({ atEnd: false });
+    });
+  });
+
+  test("assistant-decide-an-action: while a long answer arrives, who scrolls up stays there, and going back to the end follows it again", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project) => {
+      const chat = assistantPanel(screen, browser);
+      await app.open(`/s/${workspace()}/${project}`);
+      await chat.open();
+      // O stub entrega o texto em dois pedaços. Aqui a resposta cresce a cada 50 ms,
+      // até o teste mandar parar.
+      await browser.evaluate(() => {
+        const page = window as unknown as { finish: boolean; sent: number };
+        const real = window.fetch.bind(window);
+        window.fetch = (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (!url.endsWith("/assistant/turn")) return real(input, init);
+          page.finish = false;
+          page.sent = 0;
+          const encoder = new TextEncoder();
+          let all = "";
+          const body = new ReadableStream({
+            start(stream) {
+              const put = (event: string, data: unknown) =>
+                stream.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+              const add = (text: string) => {
+                all += text;
+                put("delta", { text });
+                page.sent += 1;
+              };
+              add("O começo da resposta, com bastante texto para rolar.\n\n".repeat(30));
+              const timer = setInterval(() => {
+                add("Mais uma frase que chega e aumenta a altura da conversa. ");
+                if (!page.finish) return;
+                clearInterval(timer);
+                put("answer", { citations: [], text: all });
+                put("done", {});
+                stream.close();
+              }, 50);
+            },
+          });
+          return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
+        };
+      });
+      const sent = () => browser.evaluate(() => (window as unknown as { sent: number }).sent);
+      const more = async (count: number) => {
+        const from = await sent();
+        await expect.poll(async () => (await sent()) - from >= count).toBe(true);
+      };
+      /** Quanto falta para o fim, em px. */
+      const left = () =>
+        browser.evaluate(() => {
+          const log = document.querySelector('#assistant-panel [role="log"]')!;
+          return Math.round(log.scrollHeight - log.scrollTop - log.clientHeight);
+        });
+      const finish = async () => {
+        await browser.evaluate(() => {
+          (window as unknown as { finish: boolean }).finish = true;
+        });
+        await chat.settled();
+      };
+      const ways: Array<[string, () => Promise<unknown>]> = [
+        ["por programa", () => browser.evaluate(() => document.querySelector('#assistant-panel [role="log"]')!.scrollTo(0, 0))],
+        [
+          "roda",
+          async () => {
+            const over = await browser.evaluate(() => {
+              const box = document.querySelector('#assistant-panel [role="log"]')!.getBoundingClientRect();
+              return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+            });
+            await browser.mouse.move(over.x, over.y);
+            await browser.mouse.wheel(0, -500);
+          },
+        ],
+        [
+          "PageUp",
+          async () => {
+            // Só rola com o foco dentro da conversa; no WebKit ela mesma não o recebe.
+            await browser.evaluate(() =>
+              document.querySelector<HTMLElement>('#assistant-panel [role="log"] [data-role="user"] button')!.focus({ preventScroll: true }),
+            );
+            await browser.keyboard.press("PageUp");
+          },
+        ],
+      ];
+      for (const [way, scroll] of ways) {
+        await chat.ask(`Escreva bastante, ${way}.`);
+        await more(8);
+        await expect.poll(async () => (await left()) < 60).toBe(true);
+        await scroll();
+        await more(12);
+        expect({ away: (await left()) > 200, way }).toEqual({ away: true, way });
+        await finish();
+        expect({ away: (await left()) > 200, way }).toEqual({ away: true, way });
+        await chat.button("Ir para o fim").tap();
+        await expect.poll(async () => (await left()) < 2).toBe(true);
+      }
+      // De volta ao fim no meio de uma resposta, a conversa segue de novo.
+      await chat.ask("Escreva mais um pouco.");
+      await more(4);
+      await ways[0]![1]();
+      await more(4);
+      await chat.button("Ir para o fim").tap();
+      await expect.poll(async () => (await left()) < 60).toBe(true);
+      await more(12);
+      // Sem seguir, a distância só cresceria: cada pedaço põe mais texto embaixo.
+      await expect.poll(async () => (await left()) < 60).toBe(true);
+      await finish();
+      await expect.poll(async () => (await left()) < 2).toBe(true);
     });
   });
 });

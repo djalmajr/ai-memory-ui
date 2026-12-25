@@ -41,6 +41,10 @@
   --warning-foreground: oklch(0.666 0.179 58.318);
   --error: oklch(0.577 0.245 27.325 / 10%);
   --error-foreground: oklch(0.577 0.245 27.325);
+  /* Texto secundário e de perigo sobre `muted`, no cartão de ação: os tokens de
+     sempre ficam abaixo de 4,5 ali no tema claro. */
+  --asking-muted-foreground: color-mix(in oklab, var(--muted-foreground), var(--foreground) 25%);
+  --asking-destructive: color-mix(in oklab, var(--destructive), var(--foreground) 15%);
 }
 
 .dark {
