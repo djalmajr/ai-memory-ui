@@ -3,8 +3,11 @@ import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCl
 
 import {
   ActionCard,
-  ActionButton, ActionOutcome, catchLostFocus, createLasting,
+  ActionButton,
   type ActionFrame,
+  ActionOutcome,
+  catchLostFocus,
+  createLasting,
   keepFocusInCard,
 } from "~/components/assistant-action-card";
 import { AlertTriangle, Settings2 } from "~/components/icons";
@@ -513,7 +516,11 @@ export function AssistantOperation(props: AssistantOperationProps) {
   const [secret, setSecret] = createSignal<string | null>(null);
   const [previewing, setPreviewing] = createSignal(false);
   const [previewResult, setPreviewResult] = createSignal<OperationResult | null>(null);
-  const [previewFailure, setPreviewFailure] = createSignal<ProposalFailure | null>(null);
+  const [previewFailure, setPreviewFailure] = createSignal<ProposalFailure | null>(
+    props.proposal.previewError ?? null,
+  );
+  /** Uma prévia ilegível pode ter executado: só uma que deu para ler tira a dúvida. */
+  const [previewDoubt, setPreviewDoubt] = createSignal(props.proposal.previewDoubt === true);
   const [typed, setTyped] = createSignal("");
   const sameNameNotice = createUniqueId();
   let card: HTMLDivElement | undefined;
@@ -599,6 +606,21 @@ export function AssistantOperation(props: AssistantOperationProps) {
     else thread.setProposalResult(id, next);
   };
 
+  const changePreviewFailure = (next: ProposalFailure | null, doubt: boolean) => {
+    if (!disposed) {
+      setPreviewFailure(next);
+      setPreviewDoubt(doubt);
+    }
+    thread.setPreviewError(id, next, doubt);
+  };
+  /** Numa janela baixa o resultado cairia fora do que se vê do miolo. */
+  const showPreview = () =>
+    queueMicrotask(() => {
+      const found = card?.querySelector<HTMLElement>("[data-operation-result]");
+      const body = found?.closest('[data-testid="assistant-action-body"]');
+      if (found && body) body.scrollTop = found.offsetTop;
+    });
+
   const brief = () => operationBrief(props.proposal);
   const sameName = () => props.proposal.sameName ?? [];
   const sameNameLeft = () => sameName().length - SAME_NAME_SHOWN;
@@ -616,7 +638,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
    * repetir, a varredura pode ter apagado, ou a própria prévia pode ter executado. */
   const needsPreview = () => {
     if (!previewUnlocks()) return false;
-    if (previewFailure()?.code === "unreadable") return true;
+    if (previewDoubt()) return true;
     if (status() !== "failed") return false;
     return !canRetry() || (props.proposal.operation === SWEEP && maybeDone());
   };
@@ -662,7 +684,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     activeController = controller;
     /** O cartão saiu da tela ou foi dispensado enquanto o pedido estava fora. */
     const over = () => disposed || controller.signal.aborted;
-    setPreviewFailure(null);
+    changePreviewFailure(null, previewDoubt());
     const before = { error: failure(), status: status() };
     if (mode === "preview") {
       setPreviewing(true);
@@ -684,7 +706,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
       if (mode === "preview") {
         if (over()) return;
         if (entry.id === "merge_project" && !isMergePreview(outcome)) throw new SyntaxError("preview");
+        changePreviewFailure(null, false);
         setPreviewResult(outcome);
+        showPreview();
         return;
       }
       // Daqui em diante vale mesmo sem o cartão na tela: o servidor já mudou. Só
@@ -712,7 +736,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     } catch (caught) {
       if (mode === "preview" ? over() : isAbort(caught) || identityKey(authMe()) !== person) return;
       const nextFailure = fail(caught, entry.secret);
-      if (mode === "preview") setPreviewFailure(nextFailure);
+      if (mode === "preview") changePreviewFailure(nextFailure, previewDoubt() || nextFailure.code === "unreadable");
       else {
         if (!disposed && previewUnlocks()) setPreviewResult(null);
         changeStatus("failed", nextFailure);
@@ -762,6 +786,11 @@ export function AssistantOperation(props: AssistantOperationProps) {
   };
   /** A operação oferecida, quando há o que dizer sobre voltar atrás. */
   const withUndo = () => (undoText(offered()?.undo) === null ? undefined : offered());
+  /** A que não tem volta: o aviso fica junto da confirmação, sempre à vista. */
+  const irreversible = () => {
+    const entry = withUndo();
+    return entry && entry.typedField !== null && entry.undo === "none" ? entry : undefined;
+  };
   const failureText = (error: ProposalFailure, ran: boolean) =>
     operationFailureText(error, {
       maybeDone: props.proposal.uncertain === true,
@@ -790,7 +819,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
   };
   /** No recolhido, a falha também aparece: o motivo está no cartão aberto. */
   const state = () => {
-    if (status() === "failed" && !previewing()) return t(() => m.assistant_action_failed());
+    if (previewing()) return "";
+    if (status() === "failed") return t(() => m.assistant_action_failed());
+    if (previewFailure() && status() === "pending") return t(() => m.assistant_action_preview_failed());
     // "Prévia pronta" não: tiraria o lugar do alvo, e a prévia está no cartão aberto.
     return showsSecret() ? progress() : "";
   };
@@ -858,6 +889,63 @@ export function AssistantOperation(props: AssistantOperationProps) {
       id={props.proposal.id}
       keeping={showsSecret()}
       maybeDone={maybeDone()}
+      needs={
+        <Show when={!showsSecret()}>
+          <Show when={irreversible()}>
+            {(entry) => (
+              <p class="flex items-center gap-1.5 text-sm font-medium text-destructive" data-operation-undo={entry().undo}>
+                <AlertTriangle class="size-4 shrink-0" />
+                {undoText(entry().undo)}
+              </p>
+            )}
+          </Show>
+          <Show when={obstacle()}>
+            <p class="text-sm text-muted-foreground">{obstacle()}</p>
+          </Show>
+          <Show when={blocked() === "unavailable"}>
+            <p class="text-sm text-destructive" role="alert">
+              {t(() => m.assistant_operation_unavailable())}
+            </p>
+          </Show>
+          <Show when={status() === "failed" && failure()}>
+            {(current) => (
+              <p class="text-sm wrap-anywhere text-destructive" role="alert">
+                {failureText(current(), true)}
+              </p>
+            )}
+          </Show>
+          <Show when={previewFailure()}>
+            {(error) => (
+              <p class="text-sm wrap-anywhere text-destructive" role="alert">
+                {failureText(error(), false)}
+              </p>
+            )}
+          </Show>
+          <Show when={expected()}>
+            {(value) => (
+              <label class="flex flex-col gap-1.5">
+                <span class="text-sm font-medium wrap-anywhere">
+                  {t(() => m.workspaces_confirm_name({ name: value() }))}
+                </span>
+                <Input
+                  aria-label={t(() => m.workspaces_confirm_name({ name: value() }))}
+                  autocomplete="off"
+                  readonly={status() === "running"}
+                  value={typed()}
+                  onValueChange={(next) => setTyped(next)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+                      event.preventDefault();
+                      void run("execute");
+                    }
+                  }}
+                />
+              </label>
+            )}
+          </Show>
+        </Show>
+      }
+      news={state() === "" ? "" : `${operationTitle(props.proposal.operation)}: ${state()}`}
       note={
         <Show when={!showsSecret()}>
           <span
@@ -940,19 +1028,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
             </div>
           </div>
         </Show>
-        <Show when={withUndo()}>
+        <Show when={!irreversible() && withUndo()}>
           {(entry) => (
-            <p
-              class={
-                entry().typedField !== null && entry().undo === "none"
-                  ? "flex items-center gap-1.5 text-sm font-medium text-destructive"
-                  : "text-xs text-muted-foreground"
-              }
-              data-operation-undo={entry().undo}
-            >
-              <Show when={entry().typedField !== null && entry().undo === "none"}>
-                <AlertTriangle class="size-4 shrink-0" />
-              </Show>
+            <p class="text-xs text-muted-foreground" data-operation-undo={entry().undo}>
               {undoText(entry().undo)}
             </p>
           )}
@@ -976,14 +1054,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
             </For>
           </TraceCollapsibleContent>
         </TraceCollapsible>
-        <Show when={obstacle()}>
-          <p class="text-sm text-muted-foreground">{obstacle()}</p>
-        </Show>
-        <Show when={blocked() === "unavailable"}>
-          <p class="text-sm text-destructive" role="alert">
-            {t(() => m.assistant_operation_unavailable())}
-          </p>
-        </Show>
         <Show when={previewResult()}>
           {(current) => <OperationResultView result={current()} />}
         </Show>
@@ -1010,42 +1080,6 @@ export function AssistantOperation(props: AssistantOperationProps) {
               {t(() =>
                 m.assistant_operation_renamed_since({ name: quoted(names()[1]), old: quoted(names()[0]) }),
               )}
-            </p>
-          )}
-        </Show>
-        <Show when={expected()}>
-          {(value) => (
-            <label class="flex flex-col gap-1.5">
-              <span class="text-sm font-medium wrap-anywhere">
-                {t(() => m.workspaces_confirm_name({ name: value() }))}
-              </span>
-              <Input
-                aria-label={t(() => m.workspaces_confirm_name({ name: value() }))}
-                autocomplete="off"
-                readonly={status() === "running"}
-                value={typed()}
-                onValueChange={(next) => setTyped(next)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
-                    event.preventDefault();
-                    void run("execute");
-                  }
-                }}
-              />
-            </label>
-          )}
-        </Show>
-        <Show when={status() === "failed" && failure()}>
-          {(current) => (
-            <p class="text-sm wrap-anywhere text-destructive" role="alert">
-              {failureText(current(), true)}
-            </p>
-          )}
-        </Show>
-        <Show when={previewFailure()}>
-          {(error) => (
-            <p class="text-sm wrap-anywhere text-destructive" role="alert">
-              {failureText(error(), false)}
             </p>
           )}
         </Show>

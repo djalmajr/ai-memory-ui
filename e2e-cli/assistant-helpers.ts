@@ -87,6 +87,13 @@ export function assistantPanel(screen: Screen, browser: Browser) {
     /** O cartão da proposta, em qualquer estado. */
     card: cards.last(),
     cards,
+    /** Clica num botão que decide. O cartão que acabou de mudar não aceita o
+     * ponteiro por meio segundo; a pessoa também leva esse tempo para mirar. */
+    decide: async (name: string | RegExp, card: Locator = cards.last()): Promise<void> => {
+      await expect(card.getByRole("button", name)).toBeEnabled();
+      await expect(browser.locator('[data-testid="assistant-actions"][data-settling]')).toHaveCount(0);
+      await card.getByRole("button", name).tap();
+    },
     /** O campo que toma o lugar do balão da pergunta em edição. */
     editor: panel.getByRole("textbox", "Editar pergunta"),
     field,

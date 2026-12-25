@@ -68,6 +68,11 @@ export type PageThreadProposal = ThreadProposal;
 export type OperationThreadProposal = AssistantOperationProposal &
   ProposalState & {
     result?: OperationResult | null;
+    /** A última prévia falhou. */
+    previewError?: ProposalFailure | null;
+    /** Uma prévia ilegível pode ter executado. Fica na proposta: trocar de versão
+     * desmonta o cartão, e isso não desfaz a dúvida. */
+    previewDoubt?: boolean;
     /** A resposta traz um segredo, que só o cartão na tela guarda. */
     secret?: true;
     /** A pessoa fechou o cartão que mostrava o segredo. */
@@ -405,6 +410,12 @@ function setProposalResult(id: string, result: OperationResult | null): void {
     if (proposal.action !== "operation") return proposal;
     return { ...proposal, result };
   });
+}
+
+function setPreviewError(id: string, previewError: ProposalFailure | null, previewDoubt: boolean): void {
+  updateProposal(id, (proposal) =>
+    proposal.action === "operation" ? { ...proposal, previewDoubt, previewError } : proposal,
+  );
 }
 
 function markProposalSecret(id: string): void {
@@ -879,6 +890,7 @@ export interface AssistantThread {
   setProposalStatus: (id: string, status: ProposalStatus, error?: ProposalFailure | null) => void;
   setProposalResult: (id: string, result: OperationResult | null) => void;
   markProposalSecret: (id: string) => void;
+  setPreviewError: (id: string, previewError: ProposalFailure | null, previewDoubt: boolean) => void;
   dismissProposal: (id: string) => void;
   closeProposalSecret: (id: string) => void;
   /** `false`: já respondido ou substituído; não execute. */
@@ -903,6 +915,7 @@ export function useAssistantThread(): AssistantThread {
     setProposalStatus,
     setProposalResult,
     markProposalSecret,
+    setPreviewError,
     dismissProposal,
     closeProposalSecret,
     isUndecided,

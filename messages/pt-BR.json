@@ -1007,6 +1007,8 @@
   "assistant_action_position": "Ação {current} de {total}",
   "assistant_action_count": "{count} ações",
   "assistant_action_failed": "falhou",
+  "assistant_action_preview_failed": "prévia falhou",
+  "assistant_action_other_failed": "Outra ação falhou",
   "assistant_action_replaced": "substituída por outra proposta",
   "assistant_action_maybe_done": "pode ter sido executada",
   "assistant_action_close": "Fechar",

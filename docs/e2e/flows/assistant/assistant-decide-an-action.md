@@ -23,6 +23,9 @@ deixar de conversar.
 7. **Pede outra ação** → a nova toma o lugar, e a anterior fica na conversa como "substituída por outra proposta". Nada dela foi executado.
 8. (cartão, janela de 320 px) **executa uma ação que o servidor recusa** → o cartão fica, com o motivo e só "Cancelar" no rodapé.
 9. (cartão, com uma e com duas ações, em 1280 e 320 px) **recolhe e abre** → a seta fica no mesmo ponto: mesma distância da borda, mesmo tamanho e mesma altura de linha.
+10. (cartão recolhido, com `commit`, varredura, união e página) **clica duas vezes na seta** → o cartão abre e nada executa, mesmo com "Executar" debaixo do ponteiro.
+11. (1280×720, 1280×500, 320×700 e 320×568, com quatro avisos e nome repetido) **abre o cartão, abre a lista de avisos e volta** → um fecha o outro; o campo de pergunta, os botões, "Sem volta" e o nome a digitar ficam sempre à vista, também com o motivo de uma falha.
+12. **Muda a altura da janela e pergunta de novo** → a conversa segue mostrando o fim; depois de rolar para cima com a roda, ela fica onde a pessoa a deixou.
 
 ## Expected result
 Uma ação só sai do lugar decidida pela pessoa ou substituída por outra que ainda

@@ -6,7 +6,7 @@ import type { JSX } from "@solidjs/web";
 import { Show, createEffect, createSignal, createUniqueId, onSettled } from "solid-js";
 
 import { IconAction } from "~/components/assistant-icon-action";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2, X } from "~/components/icons";
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2, X } from "~/components/icons";
 import { Button } from "~/components/ui/button";
 import { Item, ItemActions, ItemContent, ItemMedia, ItemTitle } from "~/components/ui/item";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "~/components/ui/trace";
@@ -15,8 +15,6 @@ import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
-/** Tempo em que um clique de ponteiro ainda é o segundo de um clique duplo. */
-export const DOUBLE_CLICK_MS = 500;
 /** Um andamento só aparece depois disto. */
 export const BUSY_AFTER_MS = 300;
 
@@ -26,6 +24,8 @@ export type ActionStep = "previous" | "next";
 export interface ActionFrame {
   collapsed: boolean;
   count: number;
+  /** Uma ação que não está à vista falhou. */
+  failedElsewhere: boolean;
   /** Outra ação está à vista. O cartão segue montado, com o que foi digitado. */
   hidden: boolean;
   index: number;
@@ -33,7 +33,19 @@ export interface ActionFrame {
   onExpand: () => void;
   /** A pessoa tirou o cartão dali: o foco vai para o campo de pergunta. */
   onLeave: () => void;
+  /** Algo mudou neste cartão; quem não o vê precisa ouvir. */
+  onNews: (text: string) => void;
   onStep: (step: ActionStep) => void;
+}
+
+/** O aviso de que uma ação fora da vista falhou, no paginador e no recolhido. */
+function FailedElsewhere() {
+  return (
+    <span class="flex shrink-0 items-center text-destructive" data-testid="assistant-action-failed-elsewhere">
+      <AlertTriangle class="size-3.5!" />
+      <span class="sr-only">{t(() => m.assistant_action_other_failed())}</span>
+    </span>
+  );
 }
 
 function Pager(props: { frame: ActionFrame }) {
@@ -53,6 +65,9 @@ function Pager(props: { frame: ActionFrame }) {
   );
   return (
     <div class="flex shrink-0 items-center text-xs text-muted-foreground" data-testid="assistant-action-pager">
+      <Show when={props.frame.failedElsewhere}>
+        <FailedElsewhere />
+      </Show>
       {arrow("previous")}
       <span class="tabular-nums">
         <span aria-hidden="true">{`${props.frame.index + 1}/${props.frame.count}`}</span>
@@ -151,6 +166,10 @@ export function ActionCard(props: {
   keeping?: boolean;
   /** "Fechar" no lugar de "Cancelar": a ação pode ter sido executada. */
   maybeDone?: boolean;
+  /** O que falta para executar e por quê: fica fora do miolo que rola. */
+  needs?: JSX.Element;
+  /** O que o leitor de tela ouve se o cartão mudar fora da vista. */
+  news?: string;
   /** O estado, à esquerda dos botões. */
   note?: JSX.Element;
   onCancel: () => void;
@@ -167,20 +186,24 @@ export function ActionCard(props: {
   const collapsed = () => props.frame?.collapsed === true;
   const spinning = createLasting(() => props.busy !== "" && collapsed());
   let card: HTMLDivElement | undefined;
-  let footer: HTMLDivElement | undefined;
-  // Quando "Executar" sai do rodapé, "Cancelar" ocupa o lugar dele: o segundo
-  // clique de um clique duplo não pode levar o motivo da falha nem o segredo.
+  let body: HTMLDivElement | undefined;
+  let inner: HTMLDivElement | undefined;
+  /** O miolo tem mais embaixo do que se vê. */
+  const [more, setMore] = createSignal(false);
+  const measure = () => {
+    if (body) setMore(body.scrollHeight - body.scrollTop - body.clientHeight > 1);
+  };
   onSettled(() => {
-    const [root, element] = [card, footer];
-    if (!root || !element) return;
-    let clickedAt = Number.NEGATIVE_INFINITY;
-    let moved = false;
+    const root = card;
+    if (!root) return;
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    if (body) sizes?.observe(body);
+    if (inner) sizes?.observe(inner);
+    // O controle com o foco saiu: o teclado continua no cartão.
     let focused: Node | undefined;
     const observer = new MutationObserver((changes) => {
-      if (changes.some(({ target }) => target === element)) moved = true;
-      // O controle com o foco saiu: o teclado continua no cartão.
       const took = changes.some(({ removedNodes }) => [...removedNodes].some((node) => focused && node.contains(focused)));
-      if (took && root.isConnected && document.activeElement === document.body) root.focus({ preventScroll: true });
+      if (took && root.isConnected && !root.hidden && document.activeElement === document.body) root.focus({ preventScroll: true });
     });
     observer.observe(root, { childList: true, subtree: true });
     const track = (event: FocusEvent) => {
@@ -194,25 +217,20 @@ export function ActionCard(props: {
     };
     root.addEventListener("focusin", track);
     root.addEventListener("focusout", blur);
-    const guard = (event: MouseEvent) => {
-      if (event.detail === 0) return;
-      const now = performance.now();
-      if (moved && now - clickedAt < DOUBLE_CLICK_MS) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      clickedAt = now;
-      moved = false;
-    };
-    element.addEventListener("click", guard, true);
     return () => {
+      sizes?.disconnect();
       observer.disconnect();
       root.removeEventListener("focusin", track);
       root.removeEventListener("focusout", blur);
-      element.removeEventListener("click", guard, true);
     };
   });
+  // Só o que muda com o cartão montado é novidade.
+  createEffect(
+    () => props.news ?? "",
+    (text, before) => {
+      if (text !== "" && before !== undefined && text !== before) props.frame?.onNews(text);
+    },
+  );
   return (
     <div
       aria-busy={props.status === "running" ? "true" : "false"}
@@ -259,6 +277,9 @@ export function ActionCard(props: {
                 {t(() => m.assistant_action_count({ count: props.frame?.count ?? 1 }))}
               </span>
             </Show>
+            <Show when={props.frame?.failedElsewhere}>
+              <FailedElsewhere />
+            </Show>
             <Show when={props.busy}>
               <span class="sr-only">{props.busy}</span>
             </Show>
@@ -297,15 +318,48 @@ export function ActionCard(props: {
               )}
             </Show>
           </div>
-          <ItemContent class="min-h-0 min-w-0 gap-2 overflow-y-auto overscroll-contain px-3 py-1" data-testid="assistant-action-body">
-            {props.children}
-          </ItemContent>
+          {/* Falta altura: o miolo encolhe primeiro, até sumir. Só depois rola o que
+              falta decidir; os botões nunca saem da vista. */}
+          <div
+            class={cn(
+              "relative flex min-h-0 shrink-[9999] flex-col border-b",
+              more() ? "border-hairline" : "border-transparent",
+            )}
+          >
+            <ItemContent
+              class="min-h-0 min-w-0 overflow-y-auto overscroll-contain px-3 py-1"
+              data-more={more() ? "" : undefined}
+              data-testid="assistant-action-body"
+              onScroll={measure}
+              ref={(element: HTMLDivElement) => {
+                body = element;
+              }}
+            >
+              <div
+                class="flex flex-col gap-2"
+                ref={(element) => {
+                  inner = element;
+                }}
+              >
+                {props.children}
+              </div>
+            </ItemContent>
+            <Show when={more()}>
+              <span
+                aria-hidden="true"
+                class="pointer-events-none absolute inset-x-0 bottom-0 h-6 max-h-full bg-linear-to-t from-card to-transparent"
+              />
+            </Show>
+          </div>
+          <div
+            class="flex min-h-0 shrink flex-col gap-2 overflow-y-auto px-3 pt-2 pb-1 empty:hidden"
+            data-testid="assistant-action-needs"
+          >
+            {props.needs}
+          </div>
           <ItemActions
             class="shrink-0 flex-wrap justify-end p-3 pt-2"
             data-testid="assistant-action-footer"
-            ref={(element: HTMLDivElement) => {
-              footer = element;
-            }}
           >
             {props.note}
             <Button

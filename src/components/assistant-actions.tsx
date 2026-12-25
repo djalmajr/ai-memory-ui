@@ -5,10 +5,12 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
 
-import { type ActionStep, DOUBLE_CLICK_MS } from "~/components/assistant-action-card";
+import type { ActionStep } from "~/components/assistant-action-card";
+import { createClickGuard } from "~/components/assistant-click-guard";
 import { AssistantProposal } from "~/components/assistant-proposal";
 import { type AnyThreadProposal, isOpenProposal, type ThreadMessage } from "~/lib/assistant-thread";
 import { t } from "~/lib/i18n";
+import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 /** As ações à espera nesta versão da conversa. As da resposta que ainda está
@@ -16,6 +18,11 @@ import * as m from "~/paraglide/messages";
 export function openActions(messages: readonly ThreadMessage[], writing: boolean): AnyThreadProposal[] {
   const ready = writing ? messages.slice(0, -1) : messages;
   return ready.flatMap((message) => message.proposals ?? []).filter(isOpenProposal);
+}
+
+/** A execução ou a prévia falhou, e a pessoa ainda não resolveu. */
+function hasFailed(proposal: AnyThreadProposal): boolean {
+  return proposal.status === "failed" || (proposal.action === "operation" && proposal.previewError != null);
 }
 
 export function AssistantActions(props: {
@@ -27,6 +34,8 @@ export function AssistantActions(props: {
   onGone: (ids: string[]) => void;
   /** O cartão saiu com o foco dentro, ou a pessoa o cancelou. */
   onLeave: () => void;
+  /** Mudou uma ação que a pessoa não está vendo. */
+  onNews: (text: string) => void;
 }) {
   let dock: HTMLDivElement | undefined;
   const ids = createMemo(() => props.actions.map(({ id }) => id).join("\n"));
@@ -40,7 +49,7 @@ export function AssistantActions(props: {
   };
 
   let known: string[] = [];
-  let changedAt = Number.NEGATIVE_INFINITY;
+  const guard = createClickGuard();
   let focused: Element | undefined;
   createEffect(
     () => ({ at: index(), now: list() }),
@@ -49,10 +58,7 @@ export function AssistantActions(props: {
       const gone = known.filter((id) => !now.includes(id));
       const left = gone.length > 0;
       known = now;
-      if (left) {
-        changedAt = performance.now();
-        props.onGone(gone);
-      }
+      if (left) props.onGone(gone);
       if (added !== undefined) {
         setPicked(added);
         setPlace(now.indexOf(added));
@@ -69,7 +75,24 @@ export function AssistantActions(props: {
     },
   );
 
+  /** O cartão recolheu ou trocou com o foco dentro: ele segue no que ficou à vista. */
+  createEffect(
+    () => ({ collapsed: props.collapsed, id: list()[index()] }),
+    ({ collapsed, id }) => {
+      const before = focused;
+      if (!before || id === undefined) return;
+      queueMicrotask(() => {
+        const cover = before.closest("[hidden]");
+        const out = !before.isConnected || (cover !== null && dock?.contains(cover) === true);
+        const now = document.activeElement;
+        const adrift = now === document.body || now === before || now?.closest("[data-proposal-id][hidden]") != null;
+        if (out && adrift && dock?.isConnected) focusIn(id, focusPoint(collapsed));
+      });
+    },
+  );
+
   onSettled(() => {
+    const stop = guard.start();
     const track = (event: FocusEvent) => {
       const target = event.target as Element;
       focused = dock?.contains(target) ? target : undefined;
@@ -86,11 +109,14 @@ export function AssistantActions(props: {
     document.addEventListener("focusin", track);
     document.addEventListener("focusout", blur);
     return () => {
+      stop();
       document.removeEventListener("focusin", track);
       document.removeEventListener("focusout", blur);
     };
   });
 
+  const focusPoint = (collapsed: boolean) =>
+    collapsed ? '[data-testid="assistant-action-expand"]' : "[data-action-collapse] button";
   const focusIn = (id: string, selector: string) =>
     queueMicrotask(() => {
       const card = [...(dock?.querySelectorAll<HTMLElement>("[data-proposal-id]") ?? [])].find(
@@ -109,28 +135,19 @@ export function AssistantActions(props: {
   };
   const collapse = (id: string, collapsed: boolean) => {
     props.onCollapsed(collapsed);
-    focusIn(id, collapsed ? '[data-testid="assistant-action-expand"]' : "[data-action-collapse] button");
+    focusIn(id, focusPoint(collapsed));
   };
 
   return (
     <Show when={props.actions.length > 0}>
       <div
         aria-label={t(() => m.assistant_actions())}
-        class="flex max-h-[60%] min-h-0 shrink-0 flex-col px-3 pt-3"
+        // Sem altura para tudo, o cartão aberto cede antes do campo de pergunta.
+        class={cn("flex max-h-[max(60%,15rem)] min-h-0 flex-col px-3 pt-3", props.collapsed ? "shrink-0" : "shrink")}
         data-testid="assistant-actions"
         ref={(element) => {
           dock = element;
-          // Cancelar ou executar põe a ação seguinte sob o ponteiro: o segundo
-          // clique de um clique duplo não decide por ela.
-          element.addEventListener(
-            "click",
-            (event) => {
-              if (event.detail === 0 || performance.now() - changedAt >= DOUBLE_CLICK_MS) return;
-              event.preventDefault();
-              event.stopPropagation();
-            },
-            true,
-          );
+          guard.watch(element);
         }}
         role="region"
       >
@@ -144,6 +161,9 @@ export function AssistantActions(props: {
                 get count() {
                   return props.actions.length;
                 },
+                get failedElsewhere() {
+                  return props.actions.some((one, other) => other !== index() && hasFailed(one));
+                },
                 get hidden() {
                   return at() !== index();
                 },
@@ -153,6 +173,9 @@ export function AssistantActions(props: {
                 onCollapse: () => collapse(action().id, true),
                 onExpand: () => collapse(action().id, false),
                 onLeave: () => props.onLeave(),
+                onNews: (text) => {
+                  if (props.collapsed || at() !== index()) props.onNews(text);
+                },
                 onStep: step,
               }}
               onAskAgain={() => props.onAskAgain(action())}

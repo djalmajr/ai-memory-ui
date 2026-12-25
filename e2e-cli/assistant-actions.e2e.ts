@@ -119,7 +119,7 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       await chat.card.getByRole("button", "Recolher").tap();
       expect((await layout(browser)).scrollTop).toBe(up.scrollTop);
       await row.tap();
-      await chat.card.getByRole("button", "Cancelar").tap();
+      await chat.decide("Cancelar");
       await expect(browser.locator('[data-testid="assistant-actions"]')).toHaveCount(0);
       expect((await layout(browser)).scrollTop).toBe(up.scrollTop);
       await expect(chat.card.getByRole("status")).toHaveText("cancelada");
@@ -152,7 +152,7 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
       await card.getByRole("button", "Próxima ação").tap();
       await expect(card).toContainText("2/2");
       await expect(card).toContainText(second);
-      await card.getByRole("button", "Confirmar").tap();
+      await chat.decide("Confirmar", card);
       await expect(card).toContainText(first);
       await expect(card.getByRole("button", "Próxima ação")).toHaveCount(0);
       expect(await storedPage(api, project, second)).toContain("Texto novo.");
@@ -250,15 +250,14 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
         expect(await layout(browser)).toMatchObject({ aboveField: true, belowConversation: true, sideways: false });
         // Outra pessoa usa o nome antes de esta decidir.
         await writeTestPage(api, taken, DECISAO, "# Outro\n\nDe outra pessoa.\n");
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("alert")).toContainText("Já existe um projeto com esse nome");
         const dock = browser.locator('[data-testid="assistant-actions"]');
         await expect(dock).toHaveCount(1);
         await expect(chat.answer.getByRole("status")).toHaveCount(0);
-        // Só resta cancelar. O clique logo depois do outro seria o segundo de um duplo.
+        // Só resta cancelar.
         await expect(browser.locator('[data-testid="assistant-action-footer"] button')).toHaveCount(1);
-        await new Promise((done) => setTimeout(done, 600));
-        await chat.card.getByRole("button", "Cancelar").tap();
+        await chat.decide("Cancelar");
         await expect(dock).toHaveCount(0);
         await expect(chat.answer.getByRole("status")).toHaveText("cancelada");
         expect(await storedPage(api, project, DECISAO)).toContain("O prazo é de 5 dias.");
@@ -288,8 +287,6 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
         await chat.ask(question);
         await chat.settled();
         await expect(browser.locator('[data-testid="assistant-actions"] [data-proposal-id]:not([hidden]) [data-testid="assistant-action-pager"]')).toHaveCount(pager);
-        // Cartão recém-trocado não aceita ponteiro por meio segundo.
-        await new Promise((done) => setTimeout(done, 600));
         for (const width of [1280, 320]) {
           await browser.setViewport({ width, height: 720 });
           const open = await arrow(browser);
@@ -302,6 +299,242 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
           expect(await arrow(browser)).toEqual(open);
         }
       }
+    });
+  });
+
+  test("assistant-decide-an-action: a double click on the arrow of the collapsed card opens it and runs nothing", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const gone = `${project}-x`;
+      try {
+        await writeTestPage(api, gone, DECISAO, "# Prazo de entrega\n\nEram 9 dias.\n");
+        const operation = (id: string, params: Record<string, unknown>) =>
+          step("propose_operation", { operation: id, params, summary: "Motivo" });
+        const cases = [
+          ["Executar", operation("commit", { message: `Ponto de ${project}` })],
+          ["Executar", operation("forget_sweep", {})],
+          ["Executar", operation("merge_project", { workspace: workspace(), from: gone, into: project })],
+          ["Confirmar", create("notes/nova.md")],
+        ] as const;
+        const chat = assistantPanel(screen, browser);
+        await app.open(`/s/${workspace()}/${project}`);
+        await chat.open();
+        const dock = browser.locator('[data-testid="assistant-actions"]');
+        const row = browser.locator('[data-testid="assistant-action-expand"]');
+        for (const [label, proposal] of cases) {
+          const question = `Prepare ${proposal.args.operation ?? "a nota"} em ${project}.`;
+          await script(question, { plan: [proposal], text: "Preparei." });
+          await chat.ask(question);
+          await chat.settled();
+          await expect(dock.getByRole("button", label)).toBeVisible();
+          if (proposal.args.operation === "merge_project") {
+            await dock.getByRole("textbox", `Digite ${gone} para confirmar`).fill(gone);
+          }
+          await dock.getByRole("button", "Recolher").tap();
+          await expect(row).toBeVisible();
+          await expect(browser.locator('[data-testid="assistant-actions"][data-settling]')).toHaveCount(0);
+          const at = await browser.evaluate(() => {
+            const box = document.querySelector('[data-testid="assistant-action-expand"] [data-action-arrow]')!.getBoundingClientRect();
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+          });
+          await browser.mouse.move(at.x, at.y);
+          await browser.mouse.down();
+          await browser.mouse.up();
+          await browser.mouse.down();
+          await browser.mouse.up();
+          await expect(row).toHaveCount(0);
+          await expect(browser.locator('[data-testid="assistant-actions"][data-settling]')).toHaveCount(0);
+          // Era mesmo o botão que estava ali: sem isto a jornada passaria à toa.
+          const under = await browser.evaluate(
+            ({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid="assistant-action-footer"] button')?.textContent ?? null,
+            at,
+          );
+          expect(under).toBe(label);
+          await expect(browser.locator('[data-testid="assistant-actions"] [data-status="pending"]')).toHaveCount(1);
+        }
+        const sent = await browser.evaluate(() =>
+          performance
+            .getEntriesByType("resource")
+            .map(({ name }) => new URL(name).pathname)
+            .filter((path) => /\/admin\/(commit|forget-sweep|merge-project)$|\/management\/v1\/pages\//.test(path)),
+        );
+        expect(sent).toEqual([]);
+        expect(await storedPage(api, project, "notes/nova.md")).toBeNull();
+        expect(await storedPage(api, gone, DECISAO)).toContain("Eram 9 dias.");
+        // Um clique só, com o cartão parado, decide.
+        await chat.decide("Confirmar");
+        await expect(dock).toHaveCount(0);
+        expect(await storedPage(api, project, "notes/nova.md")).toContain("Texto novo.");
+      } finally {
+        await purgeTestProject(api, gone);
+      }
+    });
+  });
+
+  test("assistant-decide-an-action: the field, the buttons and what is missing stay on screen in any height, with the notices", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const gone = `${project}-x`;
+      const other = `${project}-outro`;
+      try {
+        await writeTestPage(api, gone, DECISAO, "# Prazo de entrega\n\nEram 9 dias.\n");
+        // O mesmo nome noutro workspace: o cartão ganha o aviso, e fica mais alto.
+        await api.call("POST", "/admin/write-page", { body: "# Outro\n", path: DECISAO, project: gone, tier: "semantic", workspace: other });
+        const notice = (id: string) => ({
+          count: 3,
+          id,
+          kind: "waiting_messages",
+          operation: null,
+          params: { days: 7 },
+          project,
+          severity: "warning",
+          since: "2026-12-10T10:00:00Z",
+          workspace: workspace(),
+        });
+        await browser.route({ method: "GET", url: /\/assistant\/notices/ }, (route) =>
+          route.fulfill({
+            body: JSON.stringify({ more: 0, notices: ["a", "b", "c", "d"].map(notice) }),
+            headers: { "content-type": "application/json" },
+            status: 200,
+          }),
+        );
+        const question = `Una ${gone} com ${project}, com avisos.`;
+        await script(question, {
+          plan: [
+            step("propose_operation", {
+              operation: "merge_project",
+              params: { workspace: workspace(), from: gone, into: project },
+              summary: "Juntar",
+            }),
+          ],
+          text: "Preparei a união.",
+        });
+        const chat = assistantPanel(screen, browser);
+        await app.open(`/s/${workspace()}/${project}`);
+        await chat.open();
+        await chat.ask(question);
+        await chat.settled();
+        const dock = browser.locator('[data-testid="assistant-actions"]');
+        await expect(dock).toContainText("Há outro projeto");
+        const line = browser.locator('[data-testid="assistant-notice-bar"] button').first();
+        const row = browser.locator('[data-testid="assistant-action-expand"]');
+        /** O que não se vê por inteiro no ponto em que deveria estar. */
+        const covered = (selectors: string[]) =>
+          browser.evaluate(async (wanted) => {
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            return wanted.flatMap((selector) => {
+              const all = [...document.querySelectorAll(selector)];
+              if (all.length === 0) return [`${selector}: ausente`];
+              return all.flatMap((one) => {
+                const box = one.getBoundingClientRect();
+                const points = [box.top + 2, box.top + box.height / 2, box.bottom - 2];
+                const seen = points.every((y) => {
+                  const hit = document.elementFromPoint(box.left + box.width / 2, y);
+                  return hit !== null && (one.contains(hit) || hit.contains(one));
+                });
+                return seen && box.height > 0 ? [] : [`${selector}: ${Math.round(box.top)}-${Math.round(box.bottom)}`];
+              });
+            });
+          }, selectors);
+        const composer = "#assistant-panel textarea";
+        for (const [width, height] of [[1280, 720], [1280, 500], [320, 700], [320, 568]] as const) {
+          await browser.setViewport({ width, height });
+          await expect(row).toHaveCount(0);
+          const card = [
+            composer,
+            '[data-testid="assistant-action-footer"] button',
+            '[data-testid="assistant-action-needs"] input',
+            '[data-testid="assistant-action-needs"] [data-operation-undo]',
+          ];
+          expect({ height, width, covered: await covered(card) }).toEqual({ height, width, covered: [] });
+          // O miolo com mais coisa embaixo diz isso.
+          const hidden = await browser.evaluate(() => {
+            const body = document.querySelector('[data-testid="assistant-action-body"]')!;
+            return { more: body.scrollHeight - body.scrollTop - body.clientHeight > 1, said: body.hasAttribute("data-more") };
+          });
+          expect(hidden.said).toBe(hidden.more);
+          await line.tap();
+          await expect(row).toBeVisible();
+          await expect(line).toHaveAttribute("aria-expanded", "true");
+          const list = await covered([composer, '[data-testid="assistant-action-expand"]', '[data-testid="assistant-notice-bar"] > button']);
+          expect({ height, width, covered: list }).toEqual({ height, width, covered: [] });
+          await row.tap();
+          await expect(line).toHaveAttribute("aria-expanded", "false");
+        }
+        // Na menor janela, com o motivo de uma falha a mais na parte fixa.
+        await browser.route({ method: "POST", url: /\/admin\/merge-project$/ }, (route) =>
+          route.fulfill({
+            body: JSON.stringify({ error: "project has 1 open session(s); finish them before merging the project" }),
+            headers: { "content-type": "application/json" },
+            status: 409,
+          }),
+        );
+        await dock.getByRole("textbox", `Digite ${gone} para confirmar`).fill(gone);
+        await chat.decide("Executar");
+        await expect(dock.getByRole("alert")).toBeVisible();
+        const failed = await covered([
+          composer,
+          '[data-testid="assistant-action-footer"] button',
+          '[data-testid="assistant-action-needs"] input',
+          '[data-testid="assistant-action-needs"] [role="alert"]',
+        ]);
+        expect(failed).toEqual([]);
+      } finally {
+        // O workspace inteiro: vazio, ele ficaria na lista das outras jornadas.
+        await api.call("POST", "/admin/delete-workspace", { force: true, workspace: other }).catch((error: unknown) => {
+          if (!/\b404\b/.test(String(error))) throw error;
+        });
+        await purgeTestProject(api, gone);
+      }
+    });
+  });
+
+  test("assistant-decide-an-action: the conversation follows its end when the window changes, unless the person scrolled up", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project) => {
+      const first = `Troque o nome de ${project}, com calma.`;
+      const second = `E o que muda em ${project}?`;
+      const third = `Mais alguma coisa em ${project}?`;
+      const text = `${LONG_START}\n\n`.repeat(4);
+      await script(first, { plan: [rename(`${project}-novo`)], text });
+      await script(second, { text });
+      await script(third, { text });
+      const chat = assistantPanel(screen, browser);
+      await app.open(`/s/${workspace()}/${project}`);
+      await chat.open();
+      await chat.ask(first);
+      await chat.settled();
+      for (const [width, height] of [[1280, 560], [320, 640], [1280, 720]] as const) {
+        await browser.setViewport({ width, height });
+        await expect.poll(async () => (await layout(browser)).atEnd).toBe(true);
+      }
+      await browser.setViewport({ width: 1280, height: 560 });
+      await chat.ask(second);
+      await chat.settled();
+      await expect.poll(async () => (await layout(browser)).atEnd).toBe(true);
+
+      // A roda é da pessoa: daí em diante a janela não a traz de volta.
+      const over = await browser.evaluate(() => {
+        const box = document.querySelector('#assistant-panel [role="log"]')!.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      });
+      await browser.mouse.move(over.x, over.y);
+      await browser.mouse.wheel(0, -600);
+      await expect.poll(async () => (await layout(browser)).atEnd).toBe(false);
+      await browser.setViewport({ width: 1280, height: 640 });
+      expect(await layout(browser)).toMatchObject({ atEnd: false });
+      await chat.ask(third);
+      await chat.settled();
+      expect(await layout(browser)).toMatchObject({ atEnd: false });
     });
   });
 });

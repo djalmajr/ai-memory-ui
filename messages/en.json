@@ -1007,6 +1007,8 @@
   "assistant_action_position": "Action {current} of {total}",
   "assistant_action_count": "{count} actions",
   "assistant_action_failed": "failed",
+  "assistant_action_preview_failed": "preview failed",
+  "assistant_action_other_failed": "Another action failed",
   "assistant_action_replaced": "replaced by another proposal",
   "assistant_action_maybe_done": "may have run",
   "assistant_action_close": "Close",

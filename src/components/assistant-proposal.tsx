@@ -383,6 +383,40 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
       }
       id={props.proposal.id}
       maybeDone={props.proposal.uncertain === true || (status() === "failed" && isUncertain(failure()))}
+      needs={
+        <>
+          <Show when={status() === "failed"}>
+            <p class="text-sm text-destructive" role="alert">
+              {errorMessage()}
+            </p>
+          </Show>
+          <Show when={destructiveDelete()}>
+            <label class="flex flex-col gap-1.5">
+              <span class="text-sm font-medium wrap-anywhere">
+                {t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
+              </span>
+              <Input
+                aria-label={t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
+                autocomplete="off"
+                readonly={status() === "running"}
+                value={typedPath()}
+                onValueChange={(value) => setTypedPath(value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key === "Enter" &&
+                    !event.isComposing &&
+                    event.keyCode !== 229
+                  ) {
+                    event.preventDefault();
+                    void run();
+                  }
+                }}
+              />
+            </label>
+          </Show>
+        </>
+      }
+      news={state() === "" ? "" : `${pageActionTitle(props.proposal)}: ${state()}`}
       note={
         <span class="sr-only" role="status">
           {running()}
@@ -430,35 +464,6 @@ function PageAssistantProposal(props: PageAssistantProposalProps) {
           </Show>
         </TraceCollapsibleContent>
       </TraceCollapsible>
-      <Show when={destructiveDelete()}>
-        <label class="flex flex-col gap-1.5">
-          <span class="text-sm font-medium wrap-anywhere">
-            {t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
-          </span>
-          <Input
-            aria-label={t(() => m.workspaces_confirm_name({ name: props.proposal.path }))}
-            autocomplete="off"
-            readonly={status() === "running"}
-            value={typedPath()}
-            onValueChange={(value) => setTypedPath(value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === "Enter" &&
-                !event.isComposing &&
-                event.keyCode !== 229
-              ) {
-                event.preventDefault();
-                void run();
-              }
-            }}
-          />
-        </label>
-      </Show>
-      <Show when={status() === "failed"}>
-        <p class="text-sm text-destructive" role="alert">
-          {errorMessage()}
-        </p>
-      </Show>
     </ActionCard>
   );
 }

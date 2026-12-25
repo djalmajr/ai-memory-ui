@@ -113,10 +113,10 @@ describe("assistant-resolve-a-notice", { session: "root" }, () => {
         expect(asked.slice(asked.lastIndexOf("Os projetos"))).not.toContain(id);
       }
 
-      await chat.card.getByRole("button", "Prévia").tap();
+      await chat.decide("Prévia");
       await expect(chat.card).toContainText("Nada mudou ainda.");
       await chat.card.getByRole("textbox", `Digite ${old} para confirmar`).fill(old);
-      await chat.card.getByRole("button", "Executar").tap();
+      await chat.decide("Executar");
       await expect(chat.card.getByRole("status")).toHaveText("concluído");
 
       const left = (await read(api)).filter(({ severity }) => severity !== "suggestion");

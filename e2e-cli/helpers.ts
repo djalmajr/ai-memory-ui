@@ -60,6 +60,8 @@ async function findSession(
         `/sessions?include_open=true&limit=${SESSION_PAGE_SIZE}&offset=${offset}`,
       { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } },
     );
+    // O engine cria o projeto do hook em segundo plano: antes disso, 404 é "ainda não".
+    if (response.status === 404) return null;
     if (!response.ok) {
       throw new Error(
         `consulta de sessões falhou: ${response.status} ao procurar a sessão ${id}`,
@@ -436,6 +438,8 @@ async function findSessionIn(
         `/sessions?include_open=true&limit=${SESSION_PAGE_SIZE}&offset=${offset}`,
       { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } },
     );
+    // O engine cria o projeto do hook em segundo plano: antes disso, 404 é "ainda não".
+    if (response.status === 404) return null;
     if (!response.ok) {
       throw new Error(
         `consulta de sessões falhou: ${response.status} ao procurar a sessão ${id}`,

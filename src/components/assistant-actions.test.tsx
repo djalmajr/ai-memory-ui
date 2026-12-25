@@ -63,6 +63,11 @@ function type(value: string): void {
   field.dispatchEvent(new Event("input", { bubbles: true }));
   flush();
 }
+/** A trava do ponteiro passou: o cartão está parado há tempo bastante. */
+const still = () => vi.waitFor(() => expect(dock()!.hasAttribute("data-settling")).toBe(false), { timeout: 2_000 });
+/** Um clique de ponteiro; `detail` 2 é o segundo de um duplo. */
+const point = (target: Element, detail = 1) =>
+  target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
 async function asking(path = A): Promise<Turn> {
   await start(path);
   await open();
@@ -276,6 +281,7 @@ describe("[E3] one action at a time", () => {
     await answered(await asking(), writeInAlpha, pageB);
     const click = (label: string) =>
       button(label, shown())!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    await still();
     click("Cancel");
     await settle();
     expect(ids()).toEqual(["write-b"]);
@@ -284,7 +290,7 @@ describe("[E3] one action at a time", () => {
     await settle();
     expect(ids()).toEqual(["write-b"]);
     expect(executed()).toEqual([]);
-    await new Promise((resolve) => setTimeout(resolve, 520));
+    await still();
     click("Cancel");
     await settle();
     expect(dock()).toBeNull();
@@ -607,13 +613,14 @@ describe("the footer", () => {
     net.operations = [entry("commit"), entry("commit", { id: "rotate_key", path: "/admin/rotate", secret: true })];
     net.route = (url) => (url.includes("/admin/") && !url.endsWith("/operations") ? reply() : undefined);
     await answered(await asking(), proposal);
+    await still();
     click("Execute");
     await settle(30);
     expect(footer()).toEqual([left]);
     click(left);
     await settle();
     expect(ids()).toEqual(["op"]);
-    await new Promise((resolve) => setTimeout(resolve, 520));
+    await still();
     click(left);
     await settle();
     expect(dock()).toBeNull();
@@ -701,5 +708,265 @@ describe("the footer", () => {
     expect(field.readOnly).toBe(true);
     held.release();
     await settle(30);
+  });
+});
+
+describe("[F1] a click runs only what was under the pointer before it", () => {
+  const decide = (label: string) => button(label, shown())!;
+  const runs = () => executed().length;
+
+  it.each([
+    // A página não espera o catálogo: só a chegada muda o que está sob o ponteiro.
+    ["page", writeInAlpha, "Confirm"],
+    ["operation", commit, "Execute"],
+  ])("a %s card that has just arrived takes no pointer, and then it does", async (_kind, proposal, label) => {
+    await answered(await asking(), proposal);
+    point(decide(label));
+    point(decide("Cancel"));
+    await settle(30);
+    expect(runs()).toBe(0);
+    expect(ids()).toEqual([proposal.id]);
+    await still();
+    point(decide(label));
+    await settle(30);
+    expect(runs()).toBe(1);
+  });
+
+  it("a card that has just opened takes no pointer", async () => {
+    await answered(await asking(), commit);
+    await press("Collapse");
+    await still();
+    point(row()!);
+    await settle();
+    expect(row()).toBeNull();
+    point(decide("Execute"), 2);
+    await settle(30);
+    expect(runs()).toBe(0);
+    expect(shown().dataset.status).toBe("pending");
+  });
+
+  it("another action that arrives without any leaving takes no pointer", async () => {
+    net.route = (url) => (url.endsWith("/admin/commit") ? json({}, 500) : undefined);
+    await answered(await asking(), commit);
+    await press("Execute");
+    const turn = await ask("another one");
+    await still();
+    await answered(turn, writeInAlpha);
+    expect(ids()).toEqual(["op", "write-alpha"]);
+    net.calls = [];
+    point(decide("Confirm"));
+    await settle(30);
+    expect(runs()).toBe(0);
+  });
+
+  it("the focus on the collapsed line goes to the action that arrives", async () => {
+    net.writeStatus = 500;
+    await answered(await asking(), writeInAlpha);
+    await press("Confirm");
+    const turn = await ask("another one");
+    row()!.focus();
+    await answered(turn, commit);
+    expect(shown().dataset.proposalId).toBe("op");
+    expect(document.activeElement).toBe(button("Collapse", shown()));
+  });
+
+  it("the arrows of the pager take quick clicks, and what they bring takes none", async () => {
+    await answered(await asking(), writeInAlpha, pageB, commit);
+    await still();
+    point(decide("Next action"));
+    await settle();
+    point(decide("Next action"), 2);
+    await settle();
+    expect(pager()).toBe("3/3");
+    point(decide("Execute"), 3);
+    await settle(30);
+    expect(runs()).toBe(0);
+  });
+
+  it("a button that has just been released takes no pointer, and Enter runs it at once", async () => {
+    merging();
+    await answered(await asking(), mergeProposal);
+    await still();
+    type("beta");
+    await settle();
+    expect(decide("Execute").disabled).toBe(false);
+    point(decide("Execute"));
+    await settle(30);
+    expect(runs()).toBe(0);
+    await press("Execute");
+    expect(runs()).toBe(1);
+  });
+
+  it("a press that began before the change does not run what came after", async () => {
+    await answered(await asking(), commit);
+    await press("Collapse");
+    await still();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    row()!.click();
+    await settle();
+    await still();
+    point(decide("Execute"));
+    await settle(30);
+    expect(runs()).toBe(0);
+  });
+
+  it("a held Enter does not decide, and a new press does", async () => {
+    await answered(await asking(), commit);
+    const held = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter", repeat: true });
+    decide("Execute").dispatchEvent(held);
+    expect(held.defaultPrevented).toBe(true);
+    expect(key(decide("Execute"), "Enter").defaultPrevented).toBe(false);
+  });
+});
+
+describe("[F2] the notices and the open card do not share the height", () => {
+  const line = () => panel()!.querySelector<HTMLElement>('[data-testid="assistant-notice-bar"] button')!;
+  const notice = (id: string) => ({
+    count: 3,
+    id,
+    kind: "waiting_messages",
+    operation: null,
+    params: { days: 7 },
+    project: "alpha",
+    severity: "warning",
+    since: "2026-12-10T10:00:00Z",
+    workspace: "default",
+  });
+  const listed = () => line().getAttribute("aria-expanded");
+
+  it("opening one puts the other away, and the focus is not lost", async () => {
+    net.route = (url) => (url.includes("/assistant/notices") ? json({ more: 0, notices: [notice("a"), notice("b")] }) : undefined);
+    await answered(await asking(), mergeProposal);
+    type("bet");
+    line().focus();
+    line().click();
+    await settle();
+    expect(listed()).toBe("true");
+    expect(row()).not.toBeNull();
+    expect(document.activeElement).toBe(line());
+    row()!.click();
+    await settle();
+    expect(listed()).toBe("false");
+    expect(shown().querySelector("input")!.value).toBe("bet");
+    // Uma ação que chega com a lista aberta também a fecha.
+    line().click();
+    await settle();
+    panel()!.querySelector<HTMLElement>("[data-notice-hide]")!.focus();
+    await answered(await ask("another one"), commit);
+    expect(listed()).toBe("false");
+    expect(row()).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
+describe("[F3] what is missing is always in sight", () => {
+  const needs = () => shown().querySelector('[data-testid="assistant-action-needs"]')!;
+  const body = () => shown().querySelector('[data-testid="assistant-action-body"]')!;
+
+  it("the warning, the name and the reason of a failure are outside what scrolls", async () => {
+    merging(() => json({ error: "project has 1 open session(s); finish them" }, 409));
+    await answered(await asking(), mergeProposal);
+    expect(needs().querySelector("input")).not.toBeNull();
+    expect(needs().querySelector("[data-operation-undo]")!.textContent).toContain("Cannot be undone");
+    expect(body().querySelector("input, [data-operation-undo]")).toBeNull();
+    type("beta");
+    await press("Execute");
+    expect(needs().querySelector('[role="alert"]')!.textContent).toContain("open session");
+    expect(body().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("the path of a page to delete is too", async () => {
+    await answered(await asking(), { ...writeInAlpha, action: "delete_page", body: { expected_page_id: "v1" } });
+    expect(needs().querySelector("input")).not.toBeNull();
+    expect(body().querySelector("input")).toBeNull();
+  });
+});
+
+describe("[F5] to [F8]", () => {
+  const mark = () => shown().querySelector('[data-testid="assistant-action-failed-elsewhere"]');
+
+  it("the outcome said while another answer is written is not erased by its text", async () => {
+    const held = gate();
+    net.gate = held.wait;
+    await answered(await asking(), writeInAlpha);
+    await press("Confirm");
+    const turn = await ask("and now?");
+    turn.push("delta", { text: "One " });
+    held.release();
+    await settle(30);
+    expect(announced()).toBe("Create page: done");
+    turn.push("delta", { text: "two." });
+    await settle();
+    expect(announced()).toBe("Create page: done");
+  });
+
+  it("an action that fails behind another is announced, and the pager says so until it is on screen", async () => {
+    const held = gate();
+    net.gate = held.wait;
+    await answered(await asking(), writeInAlpha);
+    await press("Confirm");
+    await answered(await ask("another one"), pageB);
+    expect(shown().dataset.proposalId).toBe("write-b");
+    expect(mark()).toBeNull();
+    net.writeStatus = 500;
+    held.release();
+    await settle(30);
+    expect(announced()).toBe("Create page: failed");
+    expect(mark()!.textContent).toBe("Another action failed");
+    await press("Previous action");
+    expect(mark()).toBeNull();
+    expect(shown().querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it.each([
+    ["the run", "Execute", "failed"],
+    ["the preview", "Preview", "preview failed"],
+  ])("collapsed, the failure of %s is announced and stays on the line", async (_name, label, said) => {
+    const held = gate();
+    net.route = (url) => (url.endsWith("/admin/merge-project") ? held.wait.then(() => json({ error: "x" }, 409)) : undefined);
+    await answered(await asking(), mergeProposal);
+    type("beta");
+    await press(label);
+    await press("Collapse");
+    held.release();
+    await settle(30);
+    expect(announced()).toBe(`Merge projects: ${said}`);
+    expect(plain(row()!)).toContain(said);
+  });
+
+  it("asking the assistant again does not leave the focus on the page", async () => {
+    net.writeStatus = 409;
+    await answered(await asking(), writeInAlpha);
+    await press("Confirm");
+    const again = button("Ask the assistant again", shown())!;
+    again.focus();
+    again.click();
+    await settle();
+    expect(panel()!.contains(document.activeElement)).toBe(true);
+    expect(dock()?.contains(document.activeElement) ?? false, "not on the card that collapsed").toBe(false);
+  });
+
+  it("a preview that could not be read still blocks the run after the card leaves the screen and comes back", async () => {
+    let reply = () => json({ unexpected: true });
+    net.route = (url) => (url.endsWith("/admin/merge-project") ? reply() : undefined);
+    await answered(await asking(), mergeProposal);
+    await press("Preview");
+    type("beta");
+    expect(button("Execute", shown())!.disabled).toBe(true);
+    // Outra falha, que se entende, não tira a dúvida.
+    reply = () => json({ error: "x" }, 409);
+    await press("Preview");
+    expect(button("Execute", shown())!.disabled).toBe(true);
+    const thread = useAssistantThread();
+    thread.edit(thread.messages()[0]!.id!, "something else");
+    await settle();
+    await answered(net.turns.at(-1)!);
+    thread.selectVersion(thread.messages()[0]!.id!, 0);
+    await settle();
+    type("beta");
+    expect(button("Execute", shown())!.disabled).toBe(true);
+    reply = () => json(mergeReport);
+    await press("Preview");
+    expect(button("Execute", shown())!.disabled).toBe(false);
   });
 });

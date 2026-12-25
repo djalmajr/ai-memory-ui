@@ -119,6 +119,10 @@ const PANEL_ID = "assistant-panel";
 
 /** O campo principal entre os campos com imagens; os outros são o id da pergunta. */
 const COMPOSER = "composer";
+/** Uma rolagem até este tempo depois do gesto ainda é da pessoa. */
+const GESTURE_MS = 1_000;
+/** Tempo em que uma rolagem ainda pode ser efeito da mudança de altura. */
+const RESIZE_MS = 200;
 
 /** 404 em `/assistant/status` = engine sem a rota: o botão do cabeçalho some. */
 export function assistantRouteMissing(error: unknown): boolean {
@@ -760,6 +764,18 @@ export function AssistantPanel(props: {
   createEffect(thread.streaming, (streaming) => {
     if (streaming) setCollapsed(true);
   });
+  // A lista de avisos e o cartão aberto não cabem juntos: abrir um fecha o outro.
+  const [noticesOpen, setNoticesOpen] = createSignal(false, { ownedWrite: true });
+  createEffect(
+    () => actions().length > 0 && !collapsed(),
+    (cardOpen) => {
+      if (cardOpen) setNoticesOpen(false);
+    },
+  );
+  const openNotices = (open: boolean) => {
+    setNoticesOpen(open);
+    if (open) setCollapsed(true);
+  };
   const toConfirm = (count: number) => {
     if (count === 0) return "";
     return t(() => (count === 1 ? m.assistant_to_confirm_one({ count }) : m.assistant_to_confirm_n({ count })));
@@ -781,6 +797,7 @@ export function AssistantPanel(props: {
   // não é região viva. A resposta é anunciada uma vez, quando termina, com o aviso
   // de que há ações: o cartão aparece nessa hora e não toma o foco.
   let replying: string | undefined;
+  let wasStreaming = false;
   createEffect(
     () => ({
       id: latestMessage()?.id,
@@ -791,7 +808,11 @@ export function AssistantPanel(props: {
     }),
     ({ active, id, pending, streaming, text }) => {
       // Limpar a conversa também apaga o que o leitor de tela ainda guarda.
-      if (streaming || id === undefined) setAnnouncement("");
+      // Só no começo da resposta: o desfecho dito no meio dela precisa ser lido.
+      const started = streaming && !wasStreaming;
+      wasStreaming = streaming;
+      if (started || id === undefined) setAnnouncement("");
+      else if (streaming) replying = active ? id : undefined;
       // Conferência de sessão que falha não tem resposta nova a anunciar.
       // Refazer que não deu em nada traz de volta a resposta já anunciada.
       else if (replying !== undefined && replying === id) {
@@ -813,6 +834,8 @@ export function AssistantPanel(props: {
     const { summary } = proposal;
     const path = proposal.action === "operation" ? "" : proposal.path;
     thread.send(t(() => m.assistant_proposal_ask_again_prompt({ path, summary })), scope);
+    // O cartão recolhe com o botão clicado dentro.
+    leaveActions();
   };
 
   const submit = () => {
@@ -904,17 +927,77 @@ export function AssistantPanel(props: {
   // conversa rolaria até ele e levaria embora a pergunta e o seletor.
   const [follow, setFollow] = createSignal(true);
   const scroller = createMessageScrollerController();
+  /** A pessoa rolou para longe do fim. A biblioteca também o solta quando a
+   * altura muda de repente, e aí ninguém pediu para sair dele. */
+  let away = false;
+  let holding = false;
+  let gestureAt = Number.NEGATIVE_INFINITY;
+  const stayAtEnd = () =>
+    requestAnimationFrame(() => {
+      if (away || holding || !follow() || listing() || scroller.isSticking()) return;
+      scroller.scrollToEnd({ behavior: "instant" });
+    });
   createEffect(thread.streaming, (streaming) => {
     if (!streaming) return;
     setFollow(true);
-    // Uma mudança brusca de tamanho da janela pode soltar o fim sem ninguém rolar.
-    // Com a conversa inteira à vista não havia para onde: segue de novo.
-    const log = aside?.querySelector<HTMLElement>('[role="log"]');
-    if (!log || log.scrollHeight > log.clientHeight) return;
-    // Depois do `follow` desta mesma pergunta, que religa sozinho.
-    requestAnimationFrame(() => {
-      if (!scroller.isSticking()) scroller.scrollToEnd({ behavior: "instant" });
-    });
+    stayAtEnd();
+  });
+  createEffect(asideEl, (panel) => {
+    const log = panel?.querySelector<HTMLElement>('[role="log"]');
+    const area = log?.parentElement;
+    if (!log || !area) return;
+    const gesture = () => {
+      gestureAt = performance.now();
+    };
+    const hold = () => {
+      holding = true;
+    };
+    const drop = () => {
+      if (holding) gesture();
+      holding = false;
+    };
+    let sizes = "";
+    let sizedAt = Number.NEGATIVE_INFINITY;
+    /** A altura mudou há pouco: a rolagem que vem junto não é de ninguém. */
+    const resized = () => {
+      const now = `${log.clientHeight}/${log.scrollHeight}`;
+      if (now !== sizes) sizedAt = performance.now();
+      sizes = now;
+      return performance.now() - sizedAt < RESIZE_MS;
+    };
+    // Sem mudança de altura, quem rolou foi a pessoa, mesmo sem roda nem tecla: a
+    // busca na página e o leitor de tela também rolam.
+    const scrolled = () => {
+      const byLayout = resized();
+      if (log.scrollHeight - log.scrollTop - log.clientHeight < 2) away = false;
+      else if (!byLayout || holding || performance.now() - gestureAt < GESTURE_MS) away = true;
+    };
+    const passive = { passive: true };
+    area.addEventListener("wheel", gesture, passive);
+    area.addEventListener("touchmove", gesture, passive);
+    area.addEventListener("keydown", gesture);
+    area.addEventListener("pointerdown", hold);
+    window.addEventListener("pointerup", drop, true);
+    window.addEventListener("pointercancel", drop, true);
+    log.addEventListener("scroll", scrolled, passive);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(() => {
+            resized();
+            stayAtEnd();
+          });
+    for (const one of [log, ...log.children]) observer?.observe(one);
+    return () => {
+      observer?.disconnect();
+      area.removeEventListener("wheel", gesture);
+      area.removeEventListener("touchmove", gesture);
+      area.removeEventListener("keydown", gesture);
+      area.removeEventListener("pointerdown", hold);
+      window.removeEventListener("pointerup", drop, true);
+      window.removeEventListener("pointercancel", drop, true);
+      log.removeEventListener("scroll", scrolled);
+    };
   });
   const showVersion = (id: string, version: number, step: VersionStep) => {
     const at = placeOf(id);
@@ -1078,7 +1161,7 @@ export function AssistantPanel(props: {
           </Show>
 
           <Show when={conversing() && hasNotices()}>
-            <NoticeBar {...noticesProps()} />
+            <NoticeBar {...noticesProps()} onOpenChange={openNotices} open={noticesOpen()} />
           </Show>
 
           {/* A lista de avisos começa pelo primeiro: não há fim a seguir. */}
@@ -1286,6 +1369,7 @@ export function AssistantPanel(props: {
             onCollapsed={setCollapsed}
             onGone={announceDecisions}
             onLeave={leaveActions}
+            onNews={setAnnouncement}
           />
 
           <p class="sr-only" data-testid="assistant-announcement" role="status">
