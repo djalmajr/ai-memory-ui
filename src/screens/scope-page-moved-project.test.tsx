@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ask,
+  bob,
   button,
   card,
   host,
@@ -16,6 +17,9 @@ import {
   tearDownApp,
 } from "~/components/assistant-app.testkit";
 import { mergeProposal, mergeReport, moveProposal, renameProposal } from "~/lib/assistant-operations.testkit";
+import { useAssistantThread } from "~/lib/assistant-thread";
+import { applyServerIdentity } from "~/lib/auth";
+import { announceMove } from "~/lib/project-changes";
 import { queryClient } from "~/lib/query-client";
 
 // O editor de página aberto enquanto um cartão do assistente muda o projeto dela.
@@ -53,6 +57,8 @@ function change(from: string, to: string) {
 
 beforeEach(() => {
   setUpApp();
+  // A dúvida de um teste vive no módulo: um projeto que mudou a encerra.
+  announceMove({ gone: [{ project: "beta", workspace: "default" }], kept: { project: "alpha", workspace: "default" } });
   run["/admin/rename-project"] = rename;
   server = new Map<string, Pages>([
     ["default/alpha", { "notes/other.md": "# Other" }],
@@ -207,6 +213,19 @@ describe("the text of an open editor stays", () => {
     await settle();
     expect(host.textContent).toContain("Path not found");
   });
+});
+
+it("who only reads and has `?mode=edit` in the address sees that the project is gone", async () => {
+  net.me = { ...bob, capabilities: { ...bob.capabilities, admin: false, user_management: false }, role: "user" };
+  applyServerIdentity(net.me);
+  await start(EDIT);
+  await settle(30);
+  expect(host.textContent).toContain("Old");
+  expect(editor()).toBeNull();
+  server.delete("default/beta");
+  await queryClient.refetchQueries({ queryKey: ["recent", "default", "beta"] });
+  await settle();
+  expect(host.textContent).toContain("Path not found");
 });
 
 describe("saving after a card changed the project", () => {
@@ -367,32 +386,186 @@ describe("saving when it is not known how the operation ended", () => {
   });
 });
 
+/** Deixa a operação em curso até a função devolvida ser chamada. */
+function hold(): () => void {
+  let release!: () => void;
+  held = new Promise((resolve) => (release = resolve));
+  return release;
+}
+
+/** Prende o próximo pedido que `matches`, já respondido pelo servidor. */
+function stall(matches: RegExp): () => void {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  const route = net.route!;
+  net.route = (url, init) => {
+    if (!matches.test(url)) return route(url, init);
+    const answer = Promise.resolve(route(url, init)!);
+    return wait.then(() => answer);
+  };
+  return release;
+}
+const CHECK = /\/projects\/gamma\/pages\/notes/;
+const CHANGING = "The project is changing. Save again when the operation ends.";
+
 describe("saving at the same time as the operation", () => {
-  it("waits for the end, and then goes to the new name", async () => {
-    let release!: () => void;
-    held = new Promise((resolve) => (release = resolve));
+  it("[rev3-typing] says so and saves nothing; when it ends, the notice goes and what was typed after is saved", async () => {
+    const release = hold();
     await edit();
-    type(" MINE");
+    const before = editor();
+    type(" FIRST");
     await settle();
     await execute(renameProposal);
     expect(status()).toBe("running");
     await save();
-    expect(writes, "nothing is saved while it runs").toEqual([]);
-    expect(icon("Save").disabled).toBe(true);
+    expect(writes).toEqual([]);
+    expect(said()).toContain(CHANGING);
+    expect(icon("Save").disabled, "it does not wait").toBe(false);
+    type(" SECOND");
+    await settle();
     release();
     await settle(40);
-    expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
+    expect(writes, "nothing is saved without a new click").toEqual([]);
+    expect(said()).toBeNull();
+    expect(editor()).toBe(before);
+    expect(editor()!.textContent).toContain("FIRST SECOND");
+    await save();
+    expect(writes).toEqual([{ body: expect.stringContaining("FIRST SECOND"), project: "gamma", workspace: "default" }]);
     expect(names()).toEqual(["default/alpha", "default/gamma"]);
     expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
   });
 
-  it("cancelling while it waits saves nothing", async () => {
-    let release!: () => void;
-    held = new Promise((resolve) => (release = resolve));
+  it("an operation that never answers, also after the conversation is cleared: the text stays and nothing is saved", async () => {
+    hold();
     await edit();
     type(" MINE");
     await settle();
     await execute(renameProposal);
+    await save();
+    useAssistantThread().clear();
+    await settle();
+    await save();
+    expect(writes).toEqual([]);
+    expect(said()).toContain(CHANGING);
+    expect(editor()!.textContent).toContain("MINE");
+  });
+
+  it("a cleared conversation does not hold the notice after the answer arrives", async () => {
+    const release = hold();
+    await edit();
+    type(" MINE");
+    await settle();
+    await execute(renameProposal);
+    await save();
+    useAssistantThread().clear();
+    release();
+    await settle(40);
+    expect(said()).toBeNull();
+    await save();
+    expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
+  });
+
+  it("another person sees neither the notice nor the text, and nothing is saved", async () => {
+    const release = hold();
+    await edit();
+    type(" MINE");
+    await settle();
+    await execute(renameProposal);
+    await save();
+    net.me = bob;
+    applyServerIdentity(net.me);
+    await settle(40);
+    expect(host.textContent).not.toContain("MINE");
+    expect(host.textContent).not.toContain(CHANGING);
+    release();
+    await settle(40);
+    expect(writes).toEqual([]);
+    // O projeto pode ter mudado também para esta pessoa: salvar confere antes.
+    type(" THEIRS");
+    await settle();
+    await save();
+    expect(writes).toEqual([]);
+    expect(said()).toContain("The project “beta” was not found");
+    expect(names()).toEqual(["default/alpha", "default/gamma"]);
+  });
+
+  it("another person during the check: nothing is saved in their name", async () => {
+    await edit();
+    type(" MINE");
+    await settle();
+    await execute(renameProposal);
+    const release = stall(CHECK);
+    await save();
+    net.me = bob;
+    applyServerIdentity(net.me);
+    await settle(20);
+    release();
+    await settle(40);
+    expect(writes).toEqual([]);
+  });
+
+  it("the text sent is the one in the editor when it is written", async () => {
+    await edit();
+    type(" FIRST");
+    await settle();
+    await execute(renameProposal);
+    const release = stall(CHECK);
+    await save();
+    type(" SECOND");
+    await settle();
+    release();
+    await settle(40);
+    expect(writes.map(({ body }) => body)).toEqual([expect.stringContaining("FIRST SECOND")]);
+    expect(editor()).toBeNull();
+  });
+
+  it("text typed while it is being written keeps the editor open, and saves next", async () => {
+    await edit();
+    const before = editor();
+    type(" FIRST");
+    await settle();
+    await execute(renameProposal);
+    const release = stall(/write-page$/);
+    await save();
+    expect(writes).toHaveLength(1);
+    type(" SECOND");
+    await settle();
+    release();
+    await settle(40);
+    expect(editor()).toBe(before);
+    expect(editor()!.textContent).toContain("FIRST SECOND");
+    await save();
+    expect(writes.map(({ body }) => body)).toEqual([
+      expect.not.stringContaining("SECOND"),
+      expect.stringContaining("FIRST SECOND"),
+    ]);
+    expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
+  });
+
+  it("[leaving] another screen during the check: the text is saved and the person stays there", async () => {
+    await edit();
+    type(" MINE");
+    await settle();
+    await execute(renameProposal);
+    const release = stall(CHECK);
+    await save();
+    await router.navigate({ to: "/s/default/alpha" } as never);
+    await settle();
+    expect(editor()).toBeNull();
+    expect(writes).toEqual([]);
+    release();
+    await settle(40);
+    expect(writes).toEqual([{ body: expect.stringContaining("MINE"), project: "gamma", workspace: "default" }]);
+    expect(names()).toEqual(["default/alpha", "default/gamma"]);
+    expect(path()).toBe("/s/default/alpha");
+  });
+
+  it("cancelling during the check saves nothing", async () => {
+    await edit();
+    type(" MINE");
+    await settle();
+    await execute(renameProposal);
+    const release = stall(CHECK);
     await save();
     icon("Cancel").click();
     await settle();
@@ -401,8 +574,26 @@ describe("saving at the same time as the operation", () => {
     expect(writes).toEqual([]);
   });
 
-  it("an operation that ends between the check and the write makes it check again", async () => {
-    // A resposta se perdeu antes de o servidor mudar: o projeto ainda está lá.
+  it("an operation that starts between the check and the write: says so and saves nothing", async () => {
+    run["/admin/rename-project"] = () => ({});
+    ends = "lost";
+    await edit();
+    type(" MINE");
+    await settle();
+    await execute(renameProposal);
+    const release = hold();
+    afterCheck = () => button("Try again", card())!.click();
+    await save();
+    await settle(20);
+    expect(status()).toBe("running");
+    expect(writes).toEqual([]);
+    expect(said()).toContain(CHANGING);
+    expect(editor()!.textContent).toContain("MINE");
+    release();
+    await settle(20);
+  });
+
+  it("an operation that starts and ends during the check: nothing is saved, and the next click goes to the new name", async () => {
     run["/admin/rename-project"] = () => ({});
     ends = "lost";
     await edit();
@@ -411,13 +602,17 @@ describe("saving at the same time as the operation", () => {
     await execute(renameProposal);
     run["/admin/rename-project"] = rename;
     ends = "ok";
-    afterCheck = () => button("Try again", card())!.click();
-    icon("Save").click();
-    await vi.waitFor(() => {
-      flush();
-      expect(writes).toHaveLength(1);
-    }, { timeout: 5000 });
+    const release = stall(/\/projects\/beta\/pages\/notes/);
+    await save();
+    button("Try again", card())!.click();
+    await settle(40);
     expect(status()).toBe("done");
+    expect(writes).toEqual([]);
+    release();
+    await settle(40);
+    expect(writes).toEqual([]);
+    expect(said()).toContain(CHANGING);
+    await save();
     expect(writes.map(({ project }) => project)).toEqual(["gamma"]);
     expect(names()).toEqual(["default/alpha", "default/gamma"]);
   });

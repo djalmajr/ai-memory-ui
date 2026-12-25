@@ -667,11 +667,10 @@ export function AssistantOperation(props: AssistantOperationProps) {
     }
     focusCard();
     let person: string | undefined;
-    // Quem edita uma página destes projetos espera o fim antes de gravar.
+    // Quem edita uma página destes projetos não grava enquanto ela roda.
     const ended =
       mode === "execute" && entry.group === "project" ? startProjectChange(shownProjects(target)) : undefined;
-    /** O que houve com os projetos é sabido; antes de o pedido sair, nada houve. */
-    let certain = true;
+    let sent = false;
     try {
       // A prévia também roda no servidor, com a sessão de quem estiver nela.
       if (!(await confirmSession()) || over()) {
@@ -680,7 +679,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       }
       person = identityKey(authMe());
       if (mode === "execute") changeResult(null);
-      certain = false;
+      sent = true;
       const outcome = await runOperation(entry.id, request, controller.signal);
       if (mode === "preview") {
         if (over()) return;
@@ -704,8 +703,9 @@ export function AssistantOperation(props: AssistantOperationProps) {
       if (moved) {
         thread.moveProject(moved);
         followProject(router, moved);
-        certain = true;
       }
+      // Antes de atualizar também: o Solid seguraria o fim do aviso no editor.
+      ended?.(moved !== undefined);
       refresh({
         moved,
         operation: entry.id,
@@ -718,7 +718,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
       else {
         if (!disposed && needsPreview()) setPreviewResult(null);
         changeStatus("failed", nextFailure);
-        certain = !isUncertain(nextFailure);
+        ended?.(!isUncertain(nextFailure));
         // A resposta se perdeu, e o cartão manda conferir: as listas dizem o que há.
         // Um trabalho que o servidor deu por falho (`operation`) não é o caso.
         if (isUncertain(nextFailure) && nextFailure.code !== "operation") {
@@ -726,7 +726,8 @@ export function AssistantOperation(props: AssistantOperationProps) {
         }
       }
     } finally {
-      ended?.(certain);
+      // Os outros caminhos: antes de o pedido sair, nada houve com os projetos.
+      ended?.(!sent);
       if (!disposed) setPreviewing(false);
       if (activeController === controller) activeController = undefined;
     }

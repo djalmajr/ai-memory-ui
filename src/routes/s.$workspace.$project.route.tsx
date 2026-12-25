@@ -3,6 +3,7 @@ import { Show, createMemo } from "solid-js";
 
 import { Skeleton } from "~/components/ui/skeleton";
 import { ApiError, recentPages } from "~/lib/api";
+import { canAdminWrite, tier } from "~/lib/auth";
 import { useQuery } from "~/lib/query";
 import { NotFoundScreen } from "~/screens/not-found";
 
@@ -31,7 +32,8 @@ import { NotFoundScreen } from "~/screens/not-found";
  *
  * Com uma página no editor, o projeto que some depois de a tela abrir (um cartão
  * do assistente o renomeou, e a consulta se refez ao voltar para esta aba) não
- * troca a tela: o texto ainda não salvo se perderia.
+ * troca a tela: o texto ainda não salvo se perderia. Quem só lê não tem editor,
+ * mesmo com `?mode=edit` no endereço.
  */
 export function ScopeExistsGuard(props: { editing?: boolean; project: string; workspace: string }) {
   const existsQ = useQuery(() => ({
@@ -62,7 +64,7 @@ export const Route = createFileRoute("/s/$workspace/$project")({
     const location = useLocation();
     return (
       <ScopeExistsGuard
-        editing={(location().search as { mode?: string }).mode === "edit"}
+        editing={(location().search as { mode?: string }).mode === "edit" && canAdminWrite(tier())}
         project={params().project}
         workspace={params().workspace}
       />

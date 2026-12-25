@@ -30,7 +30,7 @@ import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-i
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { ProjectMove } from "~/lib/assistant-refresh";
 import { afterMove } from "~/lib/follow-project";
-import { announceMove } from "~/lib/project-changes";
+import { announceMove, forgetRunning, projectMoves } from "~/lib/project-changes";
 import type { OperationResult } from "~/lib/operation-actions";
 import { queryClient } from "~/lib/query-client";
 
@@ -365,10 +365,6 @@ export function isSecretComing(history: readonly ThreadMessage[]): boolean {
     .some((proposal) => proposal.action === "operation" && proposal.secret && proposal.status === "running");
 }
 
-/** Projetos que mudaram de endereço, na ordem: uma pergunta que ainda espera a
- * conferência da sessão aplica os que vieram depois dela. */
-const projectMoves: ProjectMove[] = [];
-
 function moveQuestion(message: ThreadMessage, move: ProjectMove): ThreadMessage {
   return {
     ...message,
@@ -381,7 +377,6 @@ function moveQuestion(message: ThreadMessage, move: ProjectMove): ThreadMessage 
  * versões fora da vista, passam a valer para o que ficou. A resposta guarda o
  * endereço de quando foi escrita, que é o dos links dela. */
 function moveProject(move: ProjectMove): void {
-  projectMoves.push(move);
   const moved = (history: ThreadMessage[]): ThreadMessage[] =>
     history.map((message) => {
       if (message.role !== "user") return message;
@@ -797,6 +792,7 @@ function ensureIdentityHook(): void {
   if (identityHookRegistered) return;
   identityHookRegistered = true;
   onIdentityChange(() => {
+    forgetRunning();
     resetConversation();
   });
 }

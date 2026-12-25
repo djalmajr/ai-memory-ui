@@ -605,6 +605,60 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
     }
   });
 
+  test("assistant-save-while-project-changes: while the rename runs nothing is saved, and what was typed after is not lost", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withProject(async (project, api) => {
+      const renamed = `${project}-novo`;
+      let answer!: () => void;
+      const held = new Promise<void>((resolve) => (answer = resolve));
+      let stored!: () => void;
+      const writing = new Promise<void>((resolve) => (stored = resolve));
+      try {
+        const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
+        await browser.route({ method: "POST", url: /\/admin\/rename-project$/ }, async (intercepted) => {
+          await held;
+          await intercepted.continue();
+        });
+        await chat.card.getByRole("button", "Executar").tap();
+        await save(screen);
+        const alert = screen.getByTestId("page-editor").getByRole("alert");
+        await expect(alert).toHaveText("O projeto está mudando. Salve de novo quando a operação terminar.");
+        await written(browser).fill(`${MINE}\nEscrito durante a operação.\n`);
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${project}`]);
+        expect(await storedPage(api, project, DECISAO)).not.toContain("Texto que eu estava escrevendo.");
+        answer();
+        await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        await expect(alert).toHaveCount(0);
+
+        // A gravação demora a responder, e a pessoa continua escrevendo.
+        const route = { method: "POST", url: /\/admin\/write-page$/ };
+        await browser.route(route, async (intercepted) => {
+          const done = await intercepted.fetch();
+          await writing;
+          await intercepted.fulfill({ status: done.status, body: await done.text() });
+        });
+        await save(screen);
+        await expect.poll(() => storedPage(api, renamed, DECISAO)).toContain("Escrito durante a operação.");
+        await written(browser).fill(`${MINE}\nEscrito durante a gravação.\n`);
+        stored();
+        await expect(screen.getByRole("button", "Salvar")).toBeEnabled();
+        await expect(written(browser)).toContainText("Escrito durante a gravação.");
+        await browser.unroute(route);
+        await save(screen);
+        await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${renamed}/pages/${DECISAO}$`));
+        expect(await storedPage(api, renamed, DECISAO)).toContain("Escrito durante a gravação.");
+        expect(await addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
+      } finally {
+        answer();
+        stored();
+        await purgeTestProject(api, renamed);
+      }
+    });
+  });
+
   test("assistant-save-while-project-changes: with the answer lost nothing is saved until the new name is known", async ({
     app,
     screen,

@@ -795,6 +795,7 @@
   "page_write_body": "Markdown body",
   "page_write_changed": "The page changed in the project “{project}”. Nothing was saved, and your text is still here.",
   "page_write_open_current": "Open the current page in another tab",
+  "page_write_project_changing": "The project is changing. Save again when the operation ends.",
   "page_write_project_missing": "The project “{project}” was not found: its name or place may have changed. Nothing was saved, and your text is still here.",
   "page_write_save": "Save",
   "page_write_saved": "Saved {path}",

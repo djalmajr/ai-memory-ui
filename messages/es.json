@@ -795,6 +795,7 @@
   "page_write_body": "Cuerpo markdown",
   "page_write_changed": "La página cambió en el proyecto “{project}”. No se guardó nada, y tu texto sigue aquí.",
   "page_write_open_current": "Abrir la página actual en otra pestaña",
+  "page_write_project_changing": "El proyecto está cambiando. Guarda de nuevo cuando termine la operación.",
   "page_write_project_missing": "No se encontró el proyecto “{project}”: puede haber cambiado de nombre o de lugar. No se guardó nada, y tu texto sigue aquí.",
   "page_write_save": "Guardar",
   "page_write_saved": "Guardada {path}",
