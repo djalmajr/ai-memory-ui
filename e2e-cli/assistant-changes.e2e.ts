@@ -182,8 +182,8 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       await chat.open();
       await chat.ask(question);
       await chat.settled();
-      await chat.card.getByRole("button", "Descartar").tap();
-      await expect(chat.card.getByRole("status")).toHaveText("descartada");
+      await chat.card.getByRole("button", "Ignorar").tap();
+      await expect(chat.card.getByRole("status")).toHaveText("ignorada");
       await expect(chat.card.getByRole("button")).toHaveCount(0);
 
       // Um turno inteiro depois, a página é a mesma e o modelo soube do descarte.
@@ -225,9 +225,10 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       expect(await storedPage(api, project, DECISAO)).toBe(theirs);
 
       await chat.card.getByRole("button", "Pedir de novo ao assistente").tap();
-      await expect(chat.cards).toHaveCount(2);
+      await expect(chat.answers.first().getByRole("status")).toHaveText("substituída por outra proposta");
       await chat.settled();
-      await chat.card.getByRole("button", "Confirmar").tap();
+      // Pelo teclado: o cartão acabou de trocar, e um clique nesse instante seria do anterior.
+      await chat.card.getByRole("button", "Confirmar").press("Enter");
       await expect(chat.card.getByRole("status")).toHaveText("feito");
       const stored = await storedPage(api, project, DECISAO);
       expect(stored).toContain("O prazo agora é de 7 dias.");
@@ -297,8 +298,8 @@ describe("assistant-run-operation", { session: "root" }, () => {
       await chat.open();
       await chat.ask(question);
       await chat.settled();
-      await chat.card.getByRole("button", "Descartar").tap();
-      await expect(chat.card.getByRole("status")).toHaveText("descartada");
+      await chat.card.getByRole("button", "Ignorar").tap();
+      await expect(chat.card.getByRole("status")).toHaveText("ignorada");
       await chat.ask(next);
       await expect(chat.answer).toContainText("Não, você descartou.");
       expect(await storedPage(api, project, REPORT)).toBeNull();

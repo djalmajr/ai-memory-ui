@@ -41,7 +41,8 @@ export const TURN_MAX_MESSAGES = 40;
  * isso faria todo turno seguinte voltar 400 até limpar a conversa. */
 export const TURN_MAX_TEXT_CHARS = 8_000;
 
-export type ProposalStatus = "pending" | "running" | "done" | "failed" | "dismissed";
+/** `replaced`: outra proposta tomou o lugar antes de a pessoa decidir. */
+export type ProposalStatus = "pending" | "running" | "done" | "failed" | "dismissed" | "replaced";
 
 export interface ProposalFailure {
   /** `0` é falha de rede; os demais valores são os HTTP do engine. */
@@ -69,6 +70,8 @@ export type OperationThreadProposal = AssistantOperationProposal &
     result?: OperationResult | null;
     /** A resposta traz um segredo, que só o cartão na tela guarda. */
     secret?: true;
+    /** A pessoa fechou o cartão que mostrava o segredo. */
+    secretClosed?: true;
   };
 export type AnyThreadProposal = ThreadProposal | OperationThreadProposal;
 
@@ -249,6 +252,7 @@ const OUTCOMES: Record<ProposalStatus, string> = {
   done: "confirmed by the user and applied",
   failed: "confirmed by the user, but it failed",
   pending: "still waiting for the user's confirmation",
+  replaced: "replaced by a newer proposal before the user decided, nothing changed",
   running: "confirmed by the user and still running",
 };
 
@@ -342,6 +346,56 @@ function setProposalStatus(
   });
 }
 
+/** O cartão ainda espera a pessoa. Lido do espelho: um cartão substituído neste
+ * mesmo tick ainda está na tela. */
+function isUndecided(id: string): boolean {
+  const all = [...latestMessages.flatMap((message) => message.proposals ?? []), ...keptProposals(latestMessages)];
+  const found = all.find((proposal) => proposal.id === id);
+  return found === undefined || found.status === "pending" || found.status === "failed";
+}
+
+/** A pessoa decidiu, ou outra proposta tomou o lugar: a conversa guarda a linha. */
+export function isAnswered(status: ProposalStatus): boolean {
+  return status === "done" || status === "dismissed" || status === "replaced";
+}
+
+/** O cartão ocupa o lugar acima do campo: espera a pessoa, está em execução,
+ * falhou ou ainda mostra um segredo. */
+export function isOpenProposal(proposal: AnyThreadProposal): boolean {
+  if (proposal.status === "done") {
+    return proposal.action === "operation" && proposal.result?.secret === true && !proposal.secretClosed;
+  }
+  return !isAnswered(proposal.status);
+}
+
+/** A última resposta trouxe cartões: os que a pessoa não decidiu nas anteriores
+ * saem. Fica o que está executando e o que pode ter sido executado. */
+function replaceOlderProposals(): void {
+  const last = latestMessages.at(-1);
+  if (last?.role !== "assistant" || !last.proposals?.length) return;
+  const outdated = ({ status, uncertain }: AnyThreadProposal) =>
+    (status === "pending" || status === "failed") && !uncertain;
+  const older = latestMessages.slice(0, -1);
+  if (!older.some((message) => message.proposals?.some(outdated))) return;
+  writeMessages([
+    ...older.map((message) =>
+      message.proposals?.some(outdated)
+        ? {
+            ...message,
+            proposals: message.proposals.map((proposal) =>
+              outdated(proposal) ? { ...proposal, error: null, status: "replaced" as const } : proposal,
+            ),
+          }
+        : message,
+    ),
+    last,
+  ]);
+}
+
+function closeProposalSecret(id: string): void {
+  updateProposal(id, (proposal) => (proposal.action === "operation" ? { ...proposal, secretClosed: true } : proposal));
+}
+
 function dismissProposal(id: string): void {
   setProposalStatus(id, "dismissed");
 }
@@ -405,11 +459,11 @@ function settleRedo(stopped = false): void {
   if (last.role === "user") return writeMessages([...latestMessages, old]);
   const offered = last.proposals ?? [];
   if (!stopped && !last.error && offered.length > 0) return;
-  // Um cartão da nova que a pessoa já respondeu não some, nem o que o servidor
-  // recusou: o motivo está nele. As duas respostas ficam.
-  const answered = offered.some((proposal) => proposal.status !== "pending");
-  const failed = !answered && last.error ? { error: last.error, errorCode: last.errorCode } : {};
-  writeMessages([...latestMessages.slice(0, -1), { ...old, ...failed }, ...(answered ? [last] : [])]);
+  // Um cartão recebido não some, nem o que a pessoa ainda não viu: ele só aparece
+  // no fim da resposta. As duas respostas ficam.
+  const kept = offered.length > 0;
+  const failed = !kept && last.error ? { error: last.error, errorCode: last.errorCode } : {};
+  writeMessages([...latestMessages.slice(0, -1), { ...old, ...failed }, ...(kept ? [last] : [])]);
 }
 
 function applyEvent(event: AssistantEvent): void {
@@ -448,6 +502,7 @@ function applyEvent(event: AssistantEvent): void {
       // leitor (stream que não fecha não vaza nem contamina o próximo turno)
       // e libera o composer (F6).
       settleRedo();
+      replaceOlderProposals();
       endTurn(controller);
       setStreaming(false);
       break;
@@ -506,6 +561,7 @@ async function runTurn(
   } finally {
     if (controller === turn) {
       settleRedo();
+      replaceOlderProposals();
       controller = undefined;
       turnActive = false;
       setStreaming(false);
@@ -772,6 +828,7 @@ export function stopAssistant(): void {
     writeMessages([...latestMessages, { role: "assistant", at: Date.now(), scope: last?.scope, text: "", stopped: true }]);
   }
   settleRedo(true);
+  replaceOlderProposals();
   endTurn(controller);
   setStreaming(false);
 }
@@ -823,6 +880,9 @@ export interface AssistantThread {
   setProposalResult: (id: string, result: OperationResult | null) => void;
   markProposalSecret: (id: string) => void;
   dismissProposal: (id: string) => void;
+  closeProposalSecret: (id: string) => void;
+  /** `false`: já respondido ou substituído; não execute. */
+  isUndecided: (id: string) => boolean;
   /** Um projeto mudou de endereço: as perguntas guardadas o acompanham. */
   moveProject: (move: ProjectMove) => void;
 }
@@ -844,6 +904,8 @@ export function useAssistantThread(): AssistantThread {
     setProposalResult,
     markProposalSecret,
     dismissProposal,
+    closeProposalSecret,
+    isUndecided,
     moveProject,
   };
 }

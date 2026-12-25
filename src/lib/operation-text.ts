@@ -113,6 +113,15 @@ export function operationTarget({ operation, target }: Shown): string {
   return values.join(" · ");
 }
 
+/** O alvo na linha do cartão recolhido: só o que distingue uma ação da outra. */
+export function operationShortTarget(shown: Shown): string {
+  const { operation, target } = shown;
+  if (operation === "merge_project") return `${text(target, "from")} → ${text(target, "into")}`;
+  if (operation === "move_project") return `${text(target, "project")} → ${text(target, "to_workspace")}`;
+  if (operation === "rename_project") return `${text(target, "project")} → ${text(target, "to")}`;
+  return operationTarget(shown);
+}
+
 /** `null` quando não há o que dizer: a operação não muda conteúdo de ninguém. */
 export function undoText(undo: string | undefined): string | null {
   if (undo === undefined || undo === "not_needed") return null;

@@ -165,7 +165,7 @@ describe("merging two projects, from the proposal to the lists", () => {
     expect(counts(), "the table of the preview is not repeated").toEqual([]);
     expect(plain()).toContain("Sessions: 7 · Handoffs: 3 · Pages in both projects: 1 · Page versions: 12");
     expect(card().querySelector("a")!.getAttribute("href")).toContain(ALPHA);
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(composer());
 
     expect(router.state.location.pathname).toBe(ALPHA);
     for (const key of [["api", "projects", "default"], ["shell", "projects"]]) {
@@ -447,7 +447,7 @@ describe("renaming and moving", () => {
     const name = `${"long-".repeat(30)}end`;
     await mount({ ...proposal, target: { ...proposal.target, [key]: name } });
     expect([...card().querySelectorAll("dd")].map((value) => value.textContent)).toContain(name);
-    await press("Discard");
+    await press("Ignore");
     expect(card().textContent).toContain(name);
   });
 
@@ -473,7 +473,7 @@ describe("the catalog behind the card", () => {
     await mount(commit);
     expect(live()).toBe("Loading the operation…");
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Discard", card())).toBeDefined();
+    expect(button("Ignore", card())).toBeDefined();
     held.release();
     await settle();
     expect(button("Execute", card())!.disabled).toBe(false);
@@ -517,14 +517,14 @@ describe("the catalog behind the card", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("an operation the server does not have is explained, and can be discarded", async () => {
+  it("an operation the server does not have is explained, and can be ignored", async () => {
     await mount({ ...commit, operation: "launch_rocket" });
     expect(card().textContent).toContain("Server operation: launch_rocket");
     expect(card().textContent).toContain("This server does not offer this operation");
     expect(button("Execute", card())).toBeUndefined();
-    await press("Discard");
+    await press("Ignore");
     expect(status()).toBe("dismissed");
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(composer());
   });
 
   it("an operation of a server updated after the last look is found", async () => {
@@ -635,13 +635,13 @@ describe("clicks, people and cards that change in the middle", () => {
     await press("Preview");
     expect(live()).toBe("Previewing…");
     expect(button("Preview", card())).toBeUndefined();
-    await press("Discard");
+    await press("Ignore");
     expect(status()).toBe("dismissed");
     held.release();
     await settle(30);
     expect(status()).toBe("dismissed");
     expect(card().querySelector("[data-operation-result]")).toBeNull();
-    expect(live()).toBe("discarded");
+    expect(live()).toBe("ignored");
     expect(sent()).toHaveLength(1);
   });
 
@@ -938,7 +938,7 @@ describe("what the card says when it does not know", () => {
     expect(plain()).toContain("This screen cannot run this operation yet.");
     expect(plain()).not.toContain("does not offer this operation");
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Discard", card())).toBeDefined();
+    expect(button("Ignore", card())).toBeDefined();
   });
 
   it("a card that does not show the project the body names cannot run", async () => {
@@ -1036,7 +1036,7 @@ describe("an attempt whose end is not known", () => {
     expect(alert()).toBe("This proposal was already decided.");
     expect(button("Try again", card())).toBeUndefined();
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Discard", card())).toBeDefined();
+    expect(button("Ignore", card())).toBeDefined();
   });
 
   it("a move that timed out may have been done, and the next refusal does not say the project is gone", async () => {
@@ -1094,8 +1094,10 @@ describe("an answer with a secret", () => {
     await mount(proposal);
     await press("Execute");
     expect(status()).toBe("done");
-    expect(card().querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
-    await press("Copy");
+    expect(panel()!.querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
+    expect(card().textContent, "the conversation does not say it is gone").not.toContain("no longer here");
+    button("Copy", panel()!.querySelector("[data-operation-secret]")!)!.click();
+    await settle(30);
     expect(copied).toHaveBeenCalledWith(SECRET);
 
     const next = await ask("what is the key?");
@@ -1131,7 +1133,7 @@ describe("an answer with a secret", () => {
     held.release();
     await settle(30);
     expect(dialog()).toBeNull();
-    expect(card().querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
+    expect(panel()!.querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
     clear();
     await settle();
     expect(dialog(), "nothing is running any more").toBeNull();

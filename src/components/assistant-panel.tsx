@@ -38,11 +38,12 @@ import {
   versionPosition,
   type VersionStep,
 } from "~/components/assistant-branch";
+import { AssistantActions, openActions } from "~/components/assistant-actions";
 import { AssistantComposer } from "~/components/assistant-composer";
 import { SentImages, holdStrayFiles, type ImageSource } from "~/components/assistant-images";
 import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
 import { NoticeBar, NoticeList, type NoticesProps } from "~/components/assistant-notices";
-import { AssistantProposal } from "~/components/assistant-proposal";
+import { ActionRecord, decisionText } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { PAGE_BAR } from "~/components/page-bar";
 import { ConfirmDialog, trapTabFocus } from "~/components/confirm-dialog";
@@ -57,6 +58,7 @@ import {
   MessageScrollerButton,
   MessageScrollerContent,
   MessageScrollerViewport,
+  createMessageScrollerController,
 } from "~/components/ui/message-scroller";
 import {
   Trace,
@@ -96,10 +98,12 @@ import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { useQuery } from "~/lib/query";
 import {
+  type AnyThreadProposal,
   acceptImages,
   acceptMentions,
   canBranch,
   canRedo,
+  isAnswered,
   isSecretComing,
   releaseImages,
   useAssistantThread,
@@ -750,32 +754,64 @@ export function AssistantPanel(props: {
     },
   );
 
+  // As ações propostas, acima do campo. Uma pergunta nova só recolhe o cartão.
+  const actions = () => openActions(thread.messages(), thread.streaming() && !thread.checking());
+  const [collapsed, setCollapsed] = createSignal(false, { ownedWrite: true });
+  createEffect(thread.streaming, (streaming) => {
+    if (streaming) setCollapsed(true);
+  });
+  const toConfirm = (count: number) => {
+    if (count === 0) return "";
+    return t(() => (count === 1 ? m.assistant_to_confirm_one({ count }) : m.assistant_to_confirm_n({ count })));
+  };
+  /** O que saiu porque a pessoa decidiu. Uma ação substituída sai com a resposta
+   * nova, que tem o próprio aviso. */
+  const announceDecisions = (ids: string[]) => {
+    const said = thread
+      .messages()
+      .flatMap((message) => message.proposals ?? [])
+      .flatMap((proposal) => (ids.includes(proposal.id) ? (decisionText(proposal) ?? []) : []));
+    if (said.length > 0) setAnnouncement(said.join("\n"));
+  };
+  const leaveActions = () => {
+    if (props.open) (canType() ? composer() : aside)?.focus();
+  };
+
   // Leitor de tela: o Markdown é refeito a cada pedaço recebido, então a lista
-  // não é região viva. A resposta é anunciada uma vez, quando termina.
+  // não é região viva. A resposta é anunciada uma vez, quando termina, com o aviso
+  // de que há ações: o cartão aparece nessa hora e não toma o foco.
   let replying: string | undefined;
   createEffect(
     () => ({
       id: latestMessage()?.id,
       active: thread.streaming() && !thread.checking(),
+      pending: (latestMessage()?.proposals ?? []).filter(({ status }) => status === "pending").length,
       streaming: thread.streaming(),
       text: latestMessage()?.text ?? "",
     }),
-    ({ active, id, streaming, text }) => {
+    ({ active, id, pending, streaming, text }) => {
       // Limpar a conversa também apaga o que o leitor de tela ainda guarda.
       if (streaming || id === undefined) setAnnouncement("");
       // Conferência de sessão que falha não tem resposta nova a anunciar.
       // Refazer que não deu em nada traz de volta a resposta já anunciada.
-      else if (replying !== undefined && replying === id) setAnnouncement(plainText(text));
+      else if (replying !== undefined && replying === id) {
+        setAnnouncement([plainText(text), toConfirm(pending)].filter((part) => part.trim() !== "").join("\n"));
+      }
       replying = active ? id : undefined;
     },
   );
 
   // A proposta em conflito é pedida pelo painel, no projeto da pergunta dela; o
   // cartão só executa as três rotas de páginas na confirmação.
-  const askAgain = (proposal: { path?: string; summary: string }, scope: TurnScope | null) => {
+  const askAgain = (proposal: AnyThreadProposal) => {
+    // O projeto de agora, que é o da pergunta que gerou a proposta.
+    const all = thread.messages();
+    const at = all.findIndex((message) => message.proposals?.some(({ id }) => id === proposal.id));
+    const scope = all.slice(0, Math.max(at, 0)).findLast(({ role }) => role === "user")?.scope ?? null;
     thread.stop();
     // Com vários cartões na conversa, "a anterior" não diz qual refazer.
-    const { path = "", summary } = proposal;
+    const { summary } = proposal;
+    const path = proposal.action === "operation" ? "" : proposal.path;
     thread.send(t(() => m.assistant_proposal_ask_again_prompt({ path, summary })), scope);
   };
 
@@ -867,8 +903,18 @@ export function AssistantPanel(props: {
   // Trocar de versão muda o tamanho do que vem abaixo: sem soltar o fim, a
   // conversa rolaria até ele e levaria embora a pergunta e o seletor.
   const [follow, setFollow] = createSignal(true);
+  const scroller = createMessageScrollerController();
   createEffect(thread.streaming, (streaming) => {
-    if (streaming) setFollow(true);
+    if (!streaming) return;
+    setFollow(true);
+    // Uma mudança brusca de tamanho da janela pode soltar o fim sem ninguém rolar.
+    // Com a conversa inteira à vista não havia para onde: segue de novo.
+    const log = aside?.querySelector<HTMLElement>('[role="log"]');
+    if (!log || log.scrollHeight > log.clientHeight) return;
+    // Depois do `follow` desta mesma pergunta, que religa sozinho.
+    requestAnimationFrame(() => {
+      if (!scroller.isSticking()) scroller.scrollToEnd({ behavior: "instant" });
+    });
   });
   const showVersion = (id: string, version: number, step: VersionStep) => {
     const at = placeOf(id);
@@ -1036,7 +1082,7 @@ export function AssistantPanel(props: {
           </Show>
 
           {/* A lista de avisos começa pelo primeiro: não há fim a seguir. */}
-          <MessageScroller class="min-h-0 flex-1" stickToEnd={!listing() && follow()}>
+          <MessageScroller class="min-h-0 flex-1" controller={scroller} stickToEnd={!listing() && follow()}>
             <MessageScrollerViewport
               aria-label={t(() => m.assistant_conversation())}
               aria-live="off"
@@ -1094,12 +1140,7 @@ export function AssistantPanel(props: {
                     const citations = () => message().citations ?? [];
                     const citationCount = () => citations().length;
                     const asked = () => message().scope ?? null;
-                    /** Pedir de novo segue o endereço de agora, que é o da pergunta. */
-                    const askedNow = () => {
-                      const all = thread.messages();
-                      const before = all.slice(0, all.findIndex((item) => item.id === message().id));
-                      return before.findLast(({ role }) => role === "user")?.scope ?? null;
-                    };
+                    const records = () => (message().proposals ?? []).filter(({ status }) => isAnswered(status));
                     const own = () => message().role === "user";
                     const fromEnd = () => {
                       const all = thread.messages();
@@ -1114,8 +1155,7 @@ export function AssistantPanel(props: {
                       !own() &&
                       answering() &&
                       message().text === "" &&
-                      (message().steps ?? []).length === 0 &&
-                      (message().proposals ?? []).length === 0;
+                      (message().steps ?? []).length === 0;
                     const edited = () => edits()[message().id!];
                     const redoable = () => !own() && fromEnd() === 1 && canRedo(thread.messages());
                     return (
@@ -1148,20 +1188,14 @@ export function AssistantPanel(props: {
                             </Bubble>
                           </Show>
                           <Show when={message().role === "assistant"}>
-                            {/* Só o texto vai no balão; consultas, cartões, fontes e erro
+                            {/* Só o texto vai no balão; consultas, desfechos, fontes e erro
                                 usam a largura toda, e o balão também, com tabela ou código. */}
                             <div class="flex w-full min-w-0 flex-col gap-2.5">
                                 <Show when={(message().steps ?? []).length > 0}>
                                   <StepsTrace running={answering() && message().text.trim() === ""} steps={message().steps ?? []} />
                                 </Show>
-                                <For each={message().proposals ?? []} keyed={(proposal) => proposal.id}>
-                                  {(proposal) => (
-                                    <AssistantProposal
-                                      proposal={proposal()}
-                                      scope={asked()}
-                                      onAskAgain={() => askAgain(proposal(), askedNow())}
-                                    />
-                                  )}
+                                <For each={records()} keyed={(proposal) => proposal.id}>
+                                  {(proposal) => <ActionRecord proposal={proposal()} />}
                                 </For>
                                 <Show when={message().text !== ""}>
                                   {/* No fundo da página, o markdown sai igual ao da página, código incluído. */}
@@ -1244,6 +1278,15 @@ export function AssistantPanel(props: {
               />
             </Show>
           </MessageScroller>
+
+          <AssistantActions
+            actions={actions()}
+            collapsed={collapsed()}
+            onAskAgain={askAgain}
+            onCollapsed={setCollapsed}
+            onGone={announceDecisions}
+            onLeave={leaveActions}
+          />
 
           <p class="sr-only" data-testid="assistant-announcement" role="status">
             {announcement()}

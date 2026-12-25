@@ -19,7 +19,7 @@ o trabalho no que ficou.
 3. (cartão) **digita o nome** → "Executar" fica habilitado, com ou sem prévia. Quem não quer a prévia clica em "Executar" e a união acontece. Vale também se o projeto mudou de nome depois da proposta: o cartão pede o nome que mostra, o pedido vai por id, e o resultado diz o nome novo.
 4. (cartão, opcional) **clica em "Prévia"** → sessões, handoffs, páginas nos dois projetos e versões de página, com os números do engine; nada mudou ainda.
 5. (cartão) **digita o nome do outro projeto** → "Executar" fica desabilitado.
-6. (cartão) **digita o nome certo e clica em "Executar"** → "concluído", com os números em uma linha; a tela passa sozinha para o projeto que ficou, com as páginas dos dois.
+6. (cartão) **digita o nome certo e clica em "Executar"** → o cartão sai, e a conversa guarda "concluído", com os números em uma linha; a tela passa sozinha para o projeto que ficou, com as páginas dos dois.
 7. **Volta ao workspace pela trilha** → o projeto que sumiu não está na lista, sem recarregar.
 8. Num outro projeto, **renomeia pelo cartão e perde a resposta** → o cartão diz que a operação pode ter sido feita; **"Tentar de novo"** conclui e leva ao nome novo, e uma pergunta antiga editada é respondida.
 

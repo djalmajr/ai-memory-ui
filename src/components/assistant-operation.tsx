@@ -1,24 +1,19 @@
-import type { JSX } from "@solidjs/web";
 import { Link, useRouter } from "@tanstack/solid-router";
 import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 
-import { AlertTriangle, Check, Settings2, X } from "~/components/icons";
+import {
+  ActionCard,
+  ActionOutcome,
+  type ActionFrame,
+  keepFocusInCard,
+} from "~/components/assistant-action-card";
+import { AlertTriangle, Settings2 } from "~/components/icons";
 import { Button } from "~/components/ui/button";
+import { ItemDescription } from "~/components/ui/item";
 import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle,
-} from "~/components/ui/item";
-import {
-  Trace,
   TraceCollapsible,
   TraceCollapsibleContent,
   TraceCollapsibleTrigger,
-  TraceDescription,
-  TraceIcon,
   TraceLine,
   TraceTitle,
 } from "~/components/ui/trace";
@@ -53,6 +48,7 @@ import {
 import {
   operationBrief,
   operationFailureText,
+  operationShortTarget,
   operationTarget,
   operationTitle,
   quoted,
@@ -61,6 +57,7 @@ import {
 import { useQuery } from "~/lib/query";
 import {
   confirmSession,
+  isAnswered,
   isUncertain,
   useAssistantThread,
   type OperationThreadProposal,
@@ -90,6 +87,7 @@ const DESTRUCTIVE = [SWEEP, "compact", "reject_pending"];
 const SAME_NAME_SHOWN = 3;
 
 export interface AssistantOperationProps {
+  frame?: ActionFrame;
   proposal: OperationThreadProposal;
   onStatusChange?: (
     id: string,
@@ -153,78 +151,6 @@ function reorgSummary(value: unknown): { dryRun: boolean | null; moved: number |
         ? summary.sessions_moved
         : null;
   return { dryRun, moved };
-}
-
-/**
- * Cartão de proposta, no padrão "Confirmation" do Solid UI. O elemento de fora é
- * quem recebe o foco e fica o mesmo em todos os estados; só o miolo troca, do
- * cartão com botões para a linha do que já foi respondido.
- */
-export function ProposalCard(props: {
-  answered: JSX.Element;
-  children: JSX.Element;
-  /** O aviso que o leitor de tela lê junto do cartão. */
-  describedBy?: string;
-  id: string;
-  operation?: string;
-  ref: (element: HTMLDivElement) => void;
-  status: ProposalStatus;
-}) {
-  return (
-    <div
-      aria-busy={props.status === "running" ? "true" : "false"}
-      aria-describedby={props.describedBy}
-      class="w-full min-w-0 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-      data-operation={props.operation}
-      data-proposal-id={props.id}
-      data-status={props.status}
-      ref={props.ref}
-      tabindex="-1"
-    >
-      <Show
-        fallback={
-          <Item class="border-hairline bg-card p-3" size="sm" variant="outline">
-            {props.children}
-          </Item>
-        }
-        when={props.status === "done" || props.status === "dismissed"}
-      >
-        {props.answered}
-      </Show>
-    </div>
-  );
-}
-
-/** O que sobra do cartão respondido: a ação, o alvo e o desfecho. */
-export function ProposalOutcome(props: {
-  done: boolean;
-  label: string;
-  target: JSX.Element;
-  title: string;
-}) {
-  return (
-    <Trace>
-      <TraceLine class="items-start">
-        <TraceIcon class="mt-0.5">
-          <Show fallback={<X />} when={props.done}>
-            <Check />
-          </Show>
-        </TraceIcon>
-        <TraceTitle class="text-clip wrap-anywhere">
-          {props.title} · {props.target}
-        </TraceTitle>
-        <TraceDescription class={props.done ? "text-success-foreground" : "text-muted-foreground"} role="status">
-          {props.label}
-        </TraceDescription>
-      </TraceLine>
-    </Trace>
-  );
-}
-
-/** Antes de o miolo do cartão sair: o foco que estava nele passa para o cartão. */
-export function keepFocusInCard(card: HTMLElement | undefined): void {
-  const active = document.activeElement;
-  if (card && active !== card && card.contains(active)) card.focus({ preventScroll: true });
 }
 
 /** Uma resposta sem desenho próprio sai como o servidor mandou, em texto. */
@@ -519,6 +445,55 @@ function OperationResultView(props: { result: OperationResult }) {
   );
 }
 
+/** O que a conversa guarda da operação respondida: a linha do desfecho e, se ela
+ * rodou, o resultado. */
+export function OperationRecord(props: { proposal: OperationThreadProposal }) {
+  const done = () => props.proposal.status === "done";
+  const result = () => (done() ? (props.proposal.result ?? null) : null);
+  const moved = () => {
+    const current = result();
+    return current ? projectMove(knownResult(current), props.proposal.target) : undefined;
+  };
+  const label = () => {
+    if (done()) return t(() => m.assistant_operation_done());
+    return props.proposal.status === "replaced"
+      ? t(() => m.assistant_action_replaced())
+      : t(() => m.assistant_operation_dismissed());
+  };
+  return (
+    <div class="flex flex-col gap-2">
+      <ActionOutcome
+        done={done()}
+        label={label()}
+        target={<bdi>{operationTarget(props.proposal)}</bdi>}
+        title={operationTitle(props.proposal.operation)}
+      />
+      <Show when={result()}>
+        {(current) => (
+          <div class="flex flex-col gap-2 pl-6 empty:hidden">
+            <Show
+              fallback={
+                // Enquanto o cartão mostra o valor, a conversa não diz que ele sumiu.
+                <Show when={props.proposal.secretClosed}>
+                  <SecretResult value={null} />
+                </Show>
+              }
+              when={!current().secret}
+            >
+              <Show when={moved()}>
+                {(move) => <ProjectResult move={move()} operation={props.proposal.operation} result={current()} />}
+              </Show>
+              <Show when={!moved()}>
+                <OperationResultView result={current()} />
+              </Show>
+            </Show>
+          </div>
+        )}
+      </Show>
+    </div>
+  );
+}
+
 /**
  * Uma operação do servidor. O pedido vem do catálogo; da proposta só saem o id
  * da operação, o alvo e o corpo, e tudo o que ela traz é texto do JSX.
@@ -566,7 +541,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     activeController?.abort();
   });
 
-  const answered = () => status() === "done" || status() === "dismissed";
+  const answered = () => isAnswered(status());
   const catalog = useQuery(() => ({
     enabled: !answered(),
     queryFn: assistantOperations,
@@ -667,7 +642,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
     const entry = offered();
     const request = entry && buildRequest(entry, props.proposal, mode === "preview");
     if (!entry || !request) return;
-    if (mode === "execute" && !canExecute()) return;
+    if (mode === "execute" && !(canExecute() && thread.isUndecided(id))) return;
     if (mode === "preview" && status() !== "pending" && status() !== "failed") return;
     const controller = new AbortController();
     activeController = controller;
@@ -742,12 +717,18 @@ export function AssistantOperation(props: AssistantOperationProps) {
 
   const dismiss = () => {
     if (status() === "running") return;
+    if (showsSecret()) {
+      thread.closeProposalSecret(id);
+      props.frame?.onLeave();
+      return;
+    }
     activeController?.abort();
     setStatus("dismissed");
     setFailure(null);
     if (props.onDismiss) props.onDismiss(props.proposal.id);
     else thread.dismissProposal(props.proposal.id);
-    focusCard();
+    if (props.frame) props.frame.onLeave();
+    else focusCard();
   };
 
   const reload = () => {
@@ -755,10 +736,8 @@ export function AssistantOperation(props: AssistantOperationProps) {
     void catalog.refetch();
   };
 
-  const moved = () => {
-    const current = result();
-    return current ? projectMove(knownResult(current), props.proposal.target) : undefined;
-  };
+  /** O cartão guarda o segredo na tela até a pessoa o fechar. */
+  const showsSecret = () => props.frame !== undefined && status() === "done" && result()?.secret === true;
   /** A união prevista, quando há páginas de mesmo caminho nos dois projetos. */
   const joinedPages = () => {
     const known = knownResult(previewResult() ?? { operation: "", value: null });
@@ -787,10 +766,17 @@ export function AssistantOperation(props: AssistantOperationProps) {
 
   /** O estado em palavras, para o leitor de tela; quem vê tem os botões. */
   const progress = () => {
+    if (showsSecret()) return t(() => m.assistant_operation_done());
     if (status() === "running") return t(() => m.assistant_operation_running());
     if (blocked() === "loading") return t(() => m.assistant_operation_loading());
     if (previewing()) return t(() => m.assistant_operation_previewing());
     return previewResult() ? t(() => m.assistant_operation_preview_ready()) : "";
+  };
+  /** No recolhido, a falha também aparece: o motivo está no cartão aberto. */
+  const state = () => {
+    if (status() === "failed" && !previewing()) return t(() => m.assistant_action_failed());
+    // "Prévia pronta" não: tiraria o lugar do alvo, e a prévia está no cartão aberto.
+    return status() === "running" || previewing() || showsSecret() ? progress() : "";
   };
   const obstacle = () => {
     switch (blocked()) {
@@ -834,60 +820,82 @@ export function AssistantOperation(props: AssistantOperationProps) {
   );
 
   return (
-    <ProposalCard
-      answered={
-        <div class="flex flex-col gap-2">
-          <ProposalOutcome
-            done={status() === "done"}
-            label={
-              status() === "done"
-                ? t(() => m.assistant_operation_done())
-                : t(() => m.assistant_operation_dismissed())
-            }
-            target={<bdi>{operationTarget(props.proposal)}</bdi>}
-            title={operationTitle(props.proposal.operation)}
-          />
-          <Show when={status() === "done" && result()}>
-            {(current) => (
-              <div class="flex flex-col gap-2 pl-6">
-                <Show fallback={<SecretResult value={secret()} />} when={!current().secret}>
-                  <Show when={moved()}>
-                    {(move) => <ProjectResult move={move()} operation={props.proposal.operation} result={current()} />}
-                  </Show>
-                  <Show when={!moved()}>
-                    <OperationResultView result={current()} />
-                  </Show>
-                </Show>
-              </div>
-            )}
-          </Show>
-        </div>
-      }
-      describedBy={sameName().length > 0 && !answered() ? sameNameNotice : undefined}
-      id={props.proposal.id}
-      operation={props.proposal.operation}
-      ref={(element) => {
-        card = element;
-      }}
-      status={status()}
-    >
-      <ItemMedia variant="icon">
-        <Settings2 />
-      </ItemMedia>
-      <ItemContent class="min-w-0 gap-2">
-        <div class="flex items-center justify-between gap-2">
-          <ItemTitle class="line-clamp-none wrap-anywhere">{operationTitle(props.proposal.operation)}</ItemTitle>
+    <ActionCard
+      actions={
+        <Show when={!showsSecret()}>
           <span
             class={
               status() === "running" || blocked() === "loading"
-                ? "shrink-0 text-xs text-muted-foreground"
+                ? "me-auto text-xs text-muted-foreground"
                 : "sr-only"
             }
             role="status"
           >
             {progress()}
           </span>
-        </div>
+          <Show when={blocked() === "unavailable"}>
+            <Button onClick={reload} size="sm" type="button">
+              {t(() => m.assistant_operation_retry())}
+            </Button>
+          </Show>
+          <Show when={offered()}>
+            {(entry) => (
+              <Show
+                fallback={
+                  <>
+                    <Show when={entry().preview}>
+                      <PreviewButton />
+                    </Show>
+                    <ExecuteButton
+                      label={
+                        status() === "running"
+                          ? t(() => m.assistant_operation_running())
+                          : t(() => m.assistant_operation_execute())
+                      }
+                    />
+                  </>
+                }
+                when={status() === "failed"}
+              >
+                <Show when={previewUnlocks() && previewResult() === null}>
+                  <PreviewButton />
+                </Show>
+                <Show when={previewUnlocks() || canRetry()}>
+                  <ExecuteButton
+                    label={
+                      canRetry() && previewReady()
+                        ? t(() => m.assistant_operation_retry())
+                        : t(() => m.assistant_operation_execute())
+                    }
+                  />
+                </Show>
+              </Show>
+            )}
+          </Show>
+        </Show>
+      }
+      answered={
+        <OperationRecord proposal={{ ...props.proposal, error: failure(), result: result(), status: status() }} />
+      }
+      describedBy={sameName().length > 0 && !answered() ? sameNameNotice : undefined}
+      frame={props.frame}
+      icon={<Settings2 />}
+      id={props.proposal.id}
+      keeping={showsSecret()}
+      onIgnore={dismiss}
+      operation={props.proposal.operation}
+      ref={(element) => {
+        card = element;
+      }}
+      state={state()}
+      status={status()}
+      target={operationShortTarget(props.proposal)}
+      title={operationTitle(props.proposal.operation)}
+    >
+      <Show when={showsSecret()}>
+        <SecretResult value={secret()} />
+      </Show>
+      <Show when={!showsSecret()}>
         <Show
           fallback={
             <>
@@ -1055,57 +1063,7 @@ export function AssistantOperation(props: AssistantOperationProps) {
             </p>
           )}
         </Show>
-      </ItemContent>
-      <ItemActions class="basis-full flex-wrap justify-end">
-        <Button
-          disabled={status() === "running"}
-          onClick={dismiss}
-          size="sm"
-          type="button"
-          variant="outline"
-        >
-          {t(() => m.assistant_operation_discard())}
-        </Button>
-        <Show when={blocked() === "unavailable"}>
-          <Button onClick={reload} size="sm" type="button">
-            {t(() => m.assistant_operation_retry())}
-          </Button>
-        </Show>
-        <Show when={offered()}>
-          {(entry) => (
-            <Show
-              fallback={
-                <>
-                  <Show when={entry().preview}>
-                    <PreviewButton />
-                  </Show>
-                  <ExecuteButton
-                    label={
-                      status() === "running"
-                        ? t(() => m.assistant_operation_running())
-                        : t(() => m.assistant_operation_execute())
-                    }
-                  />
-                </>
-              }
-              when={status() === "failed"}
-            >
-              <Show when={previewUnlocks() && previewResult() === null}>
-                <PreviewButton />
-              </Show>
-              <Show when={previewUnlocks() || canRetry()}>
-                <ExecuteButton
-                  label={
-                    canRetry() && previewReady()
-                      ? t(() => m.assistant_operation_retry())
-                      : t(() => m.assistant_operation_execute())
-                  }
-                />
-              </Show>
-            </Show>
-          )}
-        </Show>
-      </ItemActions>
-    </ProposalCard>
+      </Show>
+    </ActionCard>
   );
 }

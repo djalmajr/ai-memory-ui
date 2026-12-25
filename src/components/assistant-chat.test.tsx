@@ -395,7 +395,8 @@ describe("[C3] actions under a message", () => {
       const latest = panel()!.querySelector<HTMLElement>(`[data-proposal-id="write-${status}"]`)!;
       button("Confirm", latest)!.click();
       await settle();
-      expect(latest.dataset.status).toBe(state);
+      const now = panel()!.querySelector<HTMLElement>(`[data-proposal-id="write-${status}"]`)!;
+      expect(now.dataset.status).toBe(state);
       expect(action("Redo answer"), `${status}`).toBeNull();
     }
   });
@@ -483,8 +484,8 @@ describe("[C3] actions under a message", () => {
 
 describe("redo after an action that may have run", () => {
   const cards = {
-    operation: { discard: "Discard", execute: "Execute", proposal: commit, retry: "Try again" },
-    page: { discard: "Discard", execute: "Confirm", proposal: writeInAlpha, retry: "Try again" },
+    operation: { discard: "Ignore", execute: "Execute", proposal: commit, retry: "Try again" },
+    page: { discard: "Ignore", execute: "Confirm", proposal: writeInAlpha, retry: "Try again" },
   };
   const writesAnswer = (answer: () => Response) => {
     net.route = (url) => (/\/admin\/commit$|\/management\/v1\/pages\//.test(url) ? answer() : undefined);
@@ -680,17 +681,25 @@ describe("redo takes the old answer away, and brings it back if the new one has 
     expect(messages("assistant"), "the next question replaces nothing").toHaveLength(2);
   });
 
-  it("comes back when the new one is stopped with a card nobody answered", async () => {
+  it.each([
+    ["stopped", () => press("Stop")],
+    ["refused with an error", (turn: (typeof net.turns)[number]) => {
+      turn.push("error", { code: "provider", message: "it broke" });
+      turn.push("done");
+    }],
+  ])("comes back, and the card nobody saw yet is not lost, when the new one is %s", async (_name, end) => {
     await start(A);
     await open();
     await answered("the long answer");
     const turn = await redo();
     turn.push("proposal", writeInAlpha);
     await settle();
-    press("Stop");
+    expect(card()).toBeNull();
+    end(turn);
     await settle();
-    expect(messages("assistant")).toHaveLength(1);
+    expect(messages("assistant")).toHaveLength(2);
     expect(conversation()).toContain("the long answer");
+    expect(card().dataset.status).toBe("pending");
   });
 
   it("a new answer made only of a card replaces it", async () => {
@@ -711,12 +720,11 @@ describe("redo takes the old answer away, and brings it back if the new one has 
     await answered("the long answer");
     const turn = await redo();
     turn.push("proposal", writeInAlpha);
-    await settle();
-    button("Confirm", card())!.click();
-    await settle(30);
     turn.push("error", { code: "provider", message: "it broke" });
     turn.push("done");
     await settle();
+    button("Confirm", card())!.click();
+    await settle(30);
     expect(card().dataset.status).toBe("done");
     expect(conversation()).toContain("the long answer");
     expect(action("Redo answer")).toBeNull();
@@ -732,12 +740,11 @@ describe("redo and a card the server refused", () => {
     await settle();
     net.turns.at(-1)!.push("proposal", writeInAlpha);
     await settle();
+    press("Stop");
+    await settle();
     net.writeStatus = 409;
     button("Confirm", card())!.click();
     await settle(30);
-    expect(card().dataset.status).toBe("failed");
-    press("Stop");
-    await settle();
     expect(card().dataset.status).toBe("failed");
     expect(messages("assistant")).toHaveLength(2);
     const next = await ask("try again");

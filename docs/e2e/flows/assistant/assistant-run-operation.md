@@ -14,11 +14,11 @@ Pedir o lint do projeto pela conversa, ver o que ele acharia e só então rodar
 de verdade.
 
 ## Steps (each step is a UI ACTION + the expected result)
-1. No projeto, como root, **pede "Rode o lint deste projeto."** → surge o cartão "Lint do projeto" com o projeto alvo, "Prévia", "Descartar" e "Executar".
+1. No projeto, como root, **pede "Rode o lint deste projeto."** → surge o cartão "Lint do projeto" com o projeto alvo, "Prévia" e "Executar" no rodapé, e recolher e ignorar no cabeçalho.
 2. (cartão) **clica em "Prévia"** → o número de problemas aparece no cartão; nenhum relatório é gravado.
-3. (cartão) **clica em "Executar"**, com ou sem a prévia → o cartão vira "Lint do projeto · <projeto> · concluído" com o resultado; `_lint/report.md` passa a existir no projeto.
-4. **Pede de novo e clica em "Descartar"** → "descartada"; nada roda.
+3. (cartão) **clica em "Executar"**, com ou sem a prévia → o cartão sai, e a conversa guarda "Lint do projeto · <projeto> · concluído" com o resultado; `_lint/report.md` passa a existir no projeto.
+4. **Pede de novo e clica em "Ignorar" (×)** → "ignorada"; nada roda.
 
 ## Expected result
-A prévia não escreve, executar escreve o relatório no projeto certo e descartar
+A prévia não escreve, executar escreve o relatório no projeto certo e ignorar
 não executa nada.
