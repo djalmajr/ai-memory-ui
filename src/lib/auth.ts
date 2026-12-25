@@ -128,6 +128,7 @@ type IdentityChangeListener = (
   reason: IdentityChangeReason,
 ) => void;
 const identityListeners = new Set<IdentityChangeListener>();
+const leavingListeners = new Set<() => void>();
 // Chave da identidade POR ÚLTIMO SETADA, fora do sinal: a leitura do sinal
 // imediatamente após um `set` devolve o valor antigo até o flush (Solid 2), e
 // a comparação não pode depender de flush.
@@ -141,13 +142,35 @@ export function onIdentityChange(listener: IdentityChangeListener): () => void {
   };
 }
 
+/**
+ * Registra o que precisa terminar com a pessoa anterior ainda em `authMe`;
+ * devolve o cancelamento. É síncrono: a troca não espera ninguém.
+ */
+export function beforeIdentityChange(listener: () => void): () => void {
+  leavingListeners.add(listener);
+  return () => {
+    leavingListeners.delete(listener);
+  };
+}
+
 export function setAuthMe(
   next: AuthMe | null,
   reason: IdentityChangeReason = IdentityChangeReason.Server,
 ): void {
-  setAuthMeSignal(next);
   const key = identityKey(next);
-  if (key === lastIdentityKey) return;
+  const changed = key !== lastIdentityKey;
+  if (changed) {
+    for (const listener of [...leavingListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        // Um erro da tela que sai não segura os dados dela na tela.
+        reportError(error);
+      }
+    }
+  }
+  setAuthMeSignal(next);
+  if (!changed) return;
   lastIdentityKey = key;
   for (const listener of [...identityListeners]) listener(next, reason);
 }

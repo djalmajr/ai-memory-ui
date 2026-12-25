@@ -3,8 +3,9 @@ import {
   QueryCache,
   type QueryCacheNotifyEvent,
 } from "@tanstack/solid-query";
+import { flush } from "solid-js";
 
-import { onIdentityChange } from "~/lib/auth";
+import { beforeIdentityChange, onIdentityChange } from "~/lib/auth";
 import { dropHeldRows } from "~/lib/query-state";
 
 class IdentityQueryCache extends QueryCache {
@@ -39,6 +40,16 @@ export const queryClient = new QueryClient({
   },
 });
 
+// A screen waiting for a refetch must not be taken down with the wait open: the
+// cache drops the query, its promise rejects, and the error stops the whole page
+// (`REACTIVITY_HALTED`). So, before the person changes, every refetch goes back to
+// the value on the screen, and `flush` makes the screens see it. Nothing here waits
+// for the server. A first load has no value to go back to: it would ask again.
+const unregisterLeavingHook = beforeIdentityChange(() => {
+  void queryClient.cancelQueries({ predicate: (query) => query.state.data !== undefined });
+  flush();
+});
+
 const unregisterIdentityHook = onIdentityChange((next) => {
   dropHeldRows();
   if (next === null) {
@@ -49,6 +60,9 @@ const unregisterIdentityHook = onIdentityChange((next) => {
   queryClient.getMutationCache().clear();
 });
 
-// A HMR reload evaluates this module again. Dispose the old listener so the
+// A HMR reload evaluates this module again. Dispose the old listeners so the
 // new client does not inherit a second clear operation from the old one.
-import.meta.hot?.dispose(unregisterIdentityHook);
+import.meta.hot?.dispose(() => {
+  unregisterLeavingHook();
+  unregisterIdentityHook();
+});
