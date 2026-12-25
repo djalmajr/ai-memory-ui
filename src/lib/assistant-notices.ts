@@ -7,8 +7,7 @@ import { createSignal } from "solid-js";
 
 import { apiErrorFrom, isRecord, type TurnScope } from "~/lib/assistant-api";
 import { MAX_MENTIONS, type Mention, type PlacedMention } from "~/lib/assistant-mentions";
-import { checkSession } from "~/lib/assistant-thread";
-import { authMe, identityKey } from "~/lib/auth";
+import { authMe, fetchAuthMe, identityKey } from "~/lib/auth";
 import { API_ROOT, BASE_PATH } from "~/lib/base-path";
 import { t } from "~/lib/i18n";
 import { listed, noticeText } from "~/lib/notice-text";
@@ -110,14 +109,11 @@ async function readNotices(signal: AbortSignal): Promise<Reading> {
     });
     if (!response.ok) throw await apiErrorFrom(response);
     const list = parseNotices(await response.json());
-    if (settled(key, before, list)) {
-      // Outra conta pode ter entrado em outra aba: a lista seria a dela.
-      const session = await checkSession(() => identityKey(authMe()) === person);
-      if (session.state !== "confirmed" || session.owner !== person) return UNREAD;
-      // De novo: outra aba pode ter gravado durante a conferência.
-      const hidden = settled(key, before, list);
-      if (hidden) saveHidden(key, hidden);
-    }
+    // Outra conta pode ter entrado em outra aba: a lista seria a dela. A tela fica como
+    // está, com o que a pessoa escrevia; quem troca a conta é uma ação dela.
+    if (identityKey(await fetchAuthMe()) !== person) return UNREAD;
+    const hidden = settled(key, before, list);
+    if (hidden) saveHidden(key, hidden);
     return { ...list, readAt };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -182,8 +178,7 @@ function parseHidden(raw: string | null): Hidden {
       if (typeof one === "string") return [[one, { count: null, ended: null, severity: null }]];
       if (!isRecord(one) || typeof one.id !== "string") return [];
       const { count, ended = null, id, severity } = one;
-      // Uma hora que não existe ou ainda não chegou calaria o aviso: ele volta.
-      if (ended !== null && !(isCount(ended) && ended <= Date.now())) return [];
+      if (ended !== null && !isCount(ended)) return [];
       return [[id, { count: isCount(count) ? count : null, ended, severity: isSeverity(severity) ? severity : null }]];
     }),
   );
@@ -261,7 +256,8 @@ function settled(key: string, before: Hidden, { complete, notices }: NoticeList)
   let changed = false;
   for (const [id, at] of [...hidden]) {
     if (at.ended !== null) {
-      if (now - at.ended > ENDED_MS) changed = hidden.delete(id);
+      // Uma hora que ainda não chegou (relógio atrasado) calaria o aviso.
+      if (at.ended > now || now - at.ended > ENDED_MS) changed = hidden.delete(id);
       continue;
     }
     if (!isSame(before.get(id), at)) continue;

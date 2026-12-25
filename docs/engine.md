@@ -61,9 +61,10 @@ a `severity` daquele momento, e compara a cada leitura:
 Uma leitura é completa com `more` igual a 0, nenhum `source_unavailable` e nenhum item fora do
 contrato. A que falhou, a de um engine sem a rota e a de outra pessoa não mudam o guardado. O
 que mudou depois do pedido, nesta aba ou em outra, também fica como está: é mais novo que a
-resposta. Antes de gravar o que uma leitura mudou, a tela confirma em `GET /auth/me` que a
-sessão ainda é da mesma pessoa, porque outra conta pode ter entrado em outra aba; se não for, ou
-se não der para confirmar, nada é gravado e a lista não aparece. Um engine com `[notices]`
+resposta. A cada leitura, a tela confirma em `GET /auth/me` que a sessão ainda é da mesma
+pessoa, porque outra conta pode ter entrado em outra aba. Se não for, ou se não der para
+confirmar, a lista não aparece e nada é gravado, mas a tela fica como está: quem troca a conta é
+uma ação da pessoa, como enviar uma pergunta. Um engine com `[notices]`
 desligado responde uma lista vazia e completa, então, ao ligar de novo, o que estava escondido
 volta a aparecer.
 

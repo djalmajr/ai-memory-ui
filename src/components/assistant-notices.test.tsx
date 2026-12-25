@@ -2,11 +2,12 @@ import { focusManager } from "@tanstack/solid-query";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { A, B, ask, bob, button, card, commit, go, host, json, net, open, panel, root, settle, setUpApp, shown, start, tearDownApp, toggle } from "~/components/assistant-app.testkit";
+import { A, B, ask, bob, button, card, commit, composer, draft, go, host, json, key, net, open, panel, root, settle, setUpApp, shown, start, tearDownApp, toggle } from "~/components/assistant-app.testkit";
 import { clearAssistant } from "~/lib/assistant-thread";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
 import { applyServerIdentity, authMe, signOut } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
+import { queryClient } from "~/lib/query-client";
 
 // Os avisos com o roteador, o Shell, o painel e o cache reais; só a rede é falsa.
 
@@ -43,7 +44,6 @@ const failure = notice("disk", {
 let answer: () => Promise<Response> | Response;
 const serve = (notices: unknown[], more = 0) => (answer = () => json({ more, notices }));
 const asked = () => net.calls.filter(({ url }) => url.includes("/assistant/notices")).length;
-const whoAsked = () => net.calls.filter(({ url }) => url.endsWith("/auth/me")).length;
 const badge = () => host.querySelector('[data-testid="assistant-notice-count"]')?.textContent ?? null;
 const items = () => [...(panel()?.querySelectorAll<HTMLElement>("[data-notice-id]") ?? [])];
 const ids = () => items().map((item) => item.dataset.noticeId);
@@ -688,18 +688,17 @@ describe("[F2] a problem that ended, in a tab with the list from before", () => 
     expect(ids(), "it is a problem again").toEqual(["a", "b"]);
   });
 
-  it("both tabs see it end: the second neither writes nor asks who is here", async () => {
+  it("both tabs see it end: the second does not write", async () => {
     keep([at("a", 3)]);
     let late!: (response: Response) => void;
     answer = () => new Promise((resolve) => (late = resolve));
     await start(A);
     const there = [ended("a", Date.now())];
     await otherTab(`${HIDDEN}root`, there);
-    const me = whoAsked();
+    vi.setSystemTime(Date.now() + 1000);
     late(json({ more: 0, notices: [] }));
     await settle();
     expect(kept()).toEqual(there);
-    expect(whoAsked()).toBe(me);
   });
 
   it("an old answer that arrives after the end does not show it", async () => {
@@ -770,17 +769,26 @@ describe("[F1] another account signed in in another tab", () => {
     ["with nothing to tell", []],
     ["with a lower count", [notice("a", { count: 1 })]],
     ["with a lower severity", [suggestion("a")]],
-  ])("its list, %s, changes nothing of who was here, and the page goes to it", async (_name, theirs) => {
+    ["with a notice of its own", [notice("a"), notice("theirs")]],
+  ])("its list, %s, is neither shown nor kept, and the page stays", async (_name, theirs) => {
     serve([notice("a"), notice("b")]);
     await start(A);
     await open();
     await press("Don't tell me again");
+    const cancel = vi.spyOn(queryClient, "cancelQueries");
     await bobReads(theirs);
+    expect(ids()).toEqual([]);
+    expect(badge()).toBeNull();
     expect(kept()).toEqual([at("a", 3)]);
     expect(kept("bob")).toEqual([]);
-    expect(authMe()?.username).toBe("bob");
-    await open();
-    expect(ids(), "bob hid nothing").toEqual(theirs.length > 0 ? ["a"] : []);
+    expect(authMe()?.username).toBe("root");
+    expect(shown(), "the panel stays open").toBe(true);
+    expect(cancel).not.toHaveBeenCalled();
+    cancel.mockRestore();
+    net.me = root;
+    serve([notice("a"), notice("b")]);
+    await readAgain();
+    expect(ids(), "back to the first account").toEqual(["b"]);
   });
 
   it.each<[string, () => void]>([
@@ -789,44 +797,129 @@ describe("[F1] another account signed in in another tab", () => {
       const before = net.route!;
       net.route = (url, init) => (url.endsWith("/auth/me") ? json({}, 500) : before(url, init));
     }],
-  ])("writes nothing when %s", async (_name, change) => {
+  ])("shows and writes nothing when %s", async (_name, change) => {
     serve([notice("a")]);
     await start(A);
     await open();
     await press("Don't tell me again");
     change();
-    serve([]);
+    serve([notice("c")]);
     await readAgain();
+    expect(ids()).toEqual([]);
+    expect(kept()).toEqual([at("a", 3)]);
+    expect(authMe()?.username).toBe("root");
+  });
+
+  it("the text not saved in the editor stays", async () => {
+    keep([at("a", 3)]);
+    serve([notice("a")]);
+    await start(`${B}/pages/notes/old.md?mode=edit`);
+    const editor = () => host.querySelector<HTMLElement>('[data-testid="page-editor"] [contenteditable="true"]');
+    await vi.waitFor(() => {
+      flush();
+      expect(editor()).not.toBeNull();
+    }, { timeout: 5000 });
+    const area = editor()!;
+    (area.querySelector("p, h1, .cm-line") ?? area).append(" not saved yet");
+    await settle();
+    const calls = asked();
+    await bobReads([]);
+    expect(asked()).toBe(calls + 1);
+    expect(editor()).toBe(area);
+    expect(area.textContent).toContain("not saved yet");
     expect(kept()).toEqual([at("a", 3)]);
   });
 
-  it("asks who is here once, and only when there is something to write", async () => {
+  it("the message that the session changed stays on the page", async () => {
+    keep([at("z", 3)], "bob");
+    serve([notice("z")]);
+    await start(A);
+    await open();
+    net.me = bob;
+    draft("hello");
+    key(composer(), "Enter");
+    await settle();
+    expect(authMe()?.username, "sending is what changes the account").toBe("bob");
+    expect(net.turns).toHaveLength(0);
+    if (!shown()) await open();
+    const said = "The session changed; the conversation was cleared.";
+    expect(panel()!.textContent).toContain(said);
+    serve([]);
+    await readAgain();
+    expect(kept("bob"), "it did write").toEqual([{ ...at("z", 3), ended: Date.now() }]);
+    expect(panel()!.textContent).toContain(said);
+  });
+
+  it("sending with a reading in progress changes the account and the page goes on", async () => {
     serve([notice("a")]);
     await start(A);
     await open();
-    await press("Don't tell me again");
-    const me = whoAsked();
-    await readAgain();
-    expect(whoAsked(), "nothing changed").toBe(me);
-    serve([]);
-    await readAgain();
-    expect(whoAsked()).toBe(me + 1);
+    const before = net.route!;
+    let late: ((response: Response) => void) | undefined;
+    net.route = (url, init) =>
+      url.includes("/assistant/notices") && !late ? new Promise((resolve) => (late = resolve)) : before(url, init);
+    draft("hello");
+    await settle();
+    void queryClient.invalidateQueries();
+    await settle();
+    expect(late).toBeDefined();
+    net.me = bob;
+    serve([notice("b")]);
+    key(composer(), "Enter");
+    await settle();
+    late!(json({ more: 0, notices: [] }));
+    await settle();
+    if (!shown()) await open();
+    expect(authMe()?.username).toBe("bob");
+    expect(ids()).toEqual(["b"]);
   });
 
-  it("the page survives the change with another reading in progress", async () => {
-    serve([notice("a")]);
+  it("[F3] what another tab hides while it asks who is here is kept", async () => {
+    serve([notice("a"), notice("b")]);
     await start(A);
     await open();
     await press("Don't tell me again");
     const before = net.route!;
-    let late: ((response: Response) => void) | undefined;
-    net.route = (url, init) =>
-      url.endsWith("/assistant/status") && !late ? new Promise((resolve) => (late = resolve)) : before(url, init);
-    await bobReads([notice("b")]);
-    late!(json(net.status));
+    let free!: () => void;
+    const gate = new Promise<void>((resolve) => (free = resolve));
+    net.route = (url, init) => (url.endsWith("/auth/me") ? gate.then(() => json(net.me)) : before(url, init));
+    serve([notice("b")]);
+    await readAgain();
+    await otherTab(`${HIDDEN}root`, [at("a", 3), at("b", 3)]);
+    free();
     await settle();
+    expect(ids()).toEqual([]);
+    expect(kept()).toEqual([{ ...at("a", 3), ended: Date.now() }, at("b", 3)]);
+  });
+});
+
+describe("[F4] the clock goes back after the problem ended", () => {
+  it.each([["with storage", false], ["without storage", true]])("the problem that returned shows, and stays: %s", async (_name, full) => {
+    serve([notice("a")]);
+    await start(A);
     await open();
-    expect(ids()).toEqual(["b"]);
+    const save = vi.spyOn(localStorage, "setItem");
+    if (full) save.mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
+    try {
+      await press("Don't tell me again");
+      serve([]);
+      await readAgain();
+      const end = Date.now();
+      serve([notice("a")]);
+      vi.setSystemTime(end - 60 * 60_000);
+      await queryClient.invalidateQueries();
+      await settle();
+      expect(ids()).toEqual(["a"]);
+      vi.setSystemTime(end + 1000);
+      window.dispatchEvent(new StorageEvent("storage", { key: `${HIDDEN}root` }));
+      await settle();
+      expect(ids(), "the clock reached the mark").toEqual(["a"]);
+    } finally {
+      save.mockRestore();
+    }
+    // O que ficou em memória passa para o armazenamento, e não para o próximo teste.
+    await press("Don't tell me again");
+    expect(kept()).toEqual([at("a", 3)]);
   });
 });
 
