@@ -27,6 +27,9 @@ export interface ScriptedTurn {
   rest?: string;
   /** Segura depois das ferramentas, antes de qualquer texto. */
   holdPlan?: string;
+  /** Numa união, o que o modelo responde quando o engine pergunta qual projeto a pessoa
+   * disse que fica, na ordem em que foram criados. Sem isto, o primeiro. */
+  stays?: "first" | "second" | "not_said";
   /** O provedor recusa com este HTTP. Use 400: 5xx o engine repete após 63 s. */
   fail?: number;
 }
@@ -108,8 +111,7 @@ export function assistantPanel(screen: Screen, browser: Browser) {
       await expect(questions.last()).toContainText(question);
     },
     open: async (): Promise<void> => {
-      // O nome termina com a quantidade de avisos, quando há.
-      await screen.getByRole("button", /^Abrir o assistente/).tap();
+      await screen.getByRole("button", "Abrir o assistente").tap();
       await expect(field).toBeEnabled();
     },
     /** A resposta terminou: o botão voltou de Parar para Enviar. */

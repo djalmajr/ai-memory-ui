@@ -955,46 +955,6 @@ describe("[F1] a click runs only what was under the pointer before it", () => {
   });
 });
 
-describe("[F2] the notices and the open card do not share the height", () => {
-  const line = () => panel()!.querySelector<HTMLElement>('[data-testid="assistant-notice-bar"] button')!;
-  const notice = (id: string) => ({
-    count: 3,
-    id,
-    kind: "waiting_messages",
-    operation: null,
-    params: { days: 7 },
-    project: "alpha",
-    severity: "warning",
-    since: "2026-12-10T10:00:00Z",
-    workspace: "default",
-  });
-  const listed = () => line().getAttribute("aria-expanded");
-
-  it("opening one puts the other away, and the focus is not lost", async () => {
-    net.route = (url) => (url.includes("/assistant/notices") ? json({ more: 0, notices: [notice("a"), notice("b")] }) : undefined);
-    await answered(await asking(), mergeProposal);
-    type("bet");
-    line().focus();
-    line().click();
-    await settle();
-    expect(listed()).toBe("true");
-    expect(row()).not.toBeNull();
-    expect(document.activeElement).toBe(line());
-    row()!.click();
-    await settle();
-    expect(listed()).toBe("false");
-    expect(shown().querySelector("input")!.value).toBe("bet");
-    // Uma ação que chega com a lista aberta também a fecha.
-    line().click();
-    await settle();
-    panel()!.querySelector<HTMLElement>("[data-notice-hide]")!.focus();
-    await answered(await ask("another one"), commit);
-    expect(listed()).toBe("false");
-    expect(row()).toBeNull();
-    expect(document.activeElement).not.toBe(document.body);
-  });
-});
-
 describe("[F3] what is missing is always in sight", () => {
   const needs = () => shown().querySelector('[data-testid="assistant-action-needs"]')!;
   const body = () => shown().querySelector('[data-testid="assistant-action-body"]')!;

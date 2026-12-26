@@ -138,7 +138,7 @@ const leaving: Array<[string, (() => Promise<void>) | undefined, () => Promise<v
     "signing out by the menu",
     undefined,
     async () => {
-      host.querySelector<HTMLButtonElement>("header button:last-of-type[aria-haspopup]")!.click();
+      host.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]')!.click();
       await settle(3);
       const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((one) =>
         one.textContent?.includes("Sign out"),

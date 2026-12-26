@@ -5,6 +5,7 @@
 import { createSignal } from "solid-js";
 
 import type { TurnScope } from "~/lib/assistant-api";
+import type { AssistantNotice } from "~/lib/assistant-notices";
 
 export const PANEL_DEFAULT_WIDTH = 384;
 export const PANEL_MIN_WIDTH = 320;
@@ -33,21 +34,42 @@ const [assistantOpen, setOpen] = createSignal(false);
  * e um cartão em execução continuam onde estavam. */
 const [assistantMounted, setMounted] = createSignal(false);
 const [assistantWidth, setWidth] = createSignal(loadWidth());
+/** O aviso que espera o painel perguntar por ele. */
+const [askedNotice, setAskedNotice] = createSignal<AssistantNotice | null>(null);
+/** O ditado vive no painel e trava o envio: o sino precisa saber. */
+const [assistantDictating, setAssistantDictating] = createSignal(false, { ownedWrite: true });
 
-export { assistantMounted, assistantOpen, assistantWidth };
+export { askedNotice, assistantDictating, assistantMounted, assistantOpen, assistantWidth, setAssistantDictating };
 
 export function toggleAssistant(): void {
+  setAskedNotice(null);
   setMounted(true);
   setOpen((value) => !value);
 }
 
 export function closeAssistant(): void {
+  setAskedNotice(null);
   setOpen(false);
+}
+
+/** Abre o painel com a pergunta de um aviso. Quem a escreve e envia é o painel, que
+ * pode ainda nem existir. */
+export function askAboutNotice(notice: AssistantNotice): void {
+  setAskedNotice(notice);
+  setMounted(true);
+  setOpen(true);
+}
+
+/** O painel pegou a pergunta: ela sai uma vez só. */
+export function takeAskedNotice(): void {
+  setAskedNotice(null);
 }
 
 /** Troca de identidade: fecha e desmonta — o rascunho morre com o componente. */
 export function resetAssistantPanel(): void {
   handoff = undefined;
+  setAskedNotice(null);
+  setAssistantDictating(false);
   setOpen(false);
   setMounted(false);
 }

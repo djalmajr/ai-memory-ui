@@ -226,7 +226,7 @@ O header é uma faixa compacta (`px-4 py-2`), título e controles na mesma linha
 
 - Título: uma linha, `page-title`. Não é breadcrumb.
 - Descrição: a linha de baixo, `help` + `muted-foreground`. Não é caminho de página.
-- Idioma, tema e usuário ficam à direita, centrados no bloco.
+- À direita, centrados no bloco e nesta ordem: ações da tela, idioma e tema, sino, assistente, usuário.
 
 O breadcrumb fica **abaixo** do header, numa faixa própria (`breadcrumb-bar`): encostada no header, largura do miolo, altura mínima de 36px, parada enquanto o conteúdo rola, `border-b` de 1px (`divider`). Ancestrais são links. O último segmento é a página atual e não é link. Workspace abre a lista de projetos. Projeto abre a listagem da wiki. Pasta intermediária abre a wiki filtrada por aquele prefixo.
 
@@ -247,7 +247,7 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 - Depois de abrir, o painel não tira o foco da tela.
 - Balões: o da pessoa à direita em `primary`; o da resposta à esquerda no fundo da página, com borda, para o código ficar igual ao da página. Só o texto e o erro vão no balão: a resposta que termina em erro tem a mesma caixa, com o texto que já havia, e as ações embaixo não ficam soltas. "Resposta interrompida" também vai na caixa quando não há texto, sem cor de erro; com texto, é uma linha abaixo dela. A resposta usa a largura toda, como consulta, desfecho de ação e fontes; a pergunta tem a largura do texto e vai até a largura toda.
 - Perguntas prontas da conversa vazia quebram de linha: todas aparecem inteiras, sem rolagem lateral.
-- Avisos do servidor: o botão no cabeçalho mostra quantos erros e atenções há, até "9+"; sugestão não conta. No painel, com a conversa vazia, até três cartões `Item` acima das perguntas prontas, os mais graves primeiro, e "Ver todos" no mesmo lugar; com conversa, uma linha no topo que abre e fecha, e que não fica aberta junto do cartão de ação. Cada um tem ícone pela gravidade, uma frase com o número medido e dois botões: "Não avisar mais" e "Resolver" ou "Entender", que só enviam uma pergunta ao assistente.
+- Avisos do servidor não ficam no painel: são do sino. O sino abre o painel e envia a pergunta do aviso; ver "Notificações".
 - Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Uma ação que espera decisão fica fora da conversa, acima do campo: ver "Cartão de ação do assistente". Na conversa fica só a linha do desfecho, quando há um.
 - Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar em toda pergunta; refazer na última resposta. Depois delas, a resposta diz há quanto tempo chegou, em `help`, com a data completa na dica. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Durante uma resposta ou um ditado, editar e refazer ficam no lugar, desabilitados; copiar continua valendo. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com a ação cancelada depois. A resposta antiga sai no clique e aparece "Pensando…", como na primeira vez; se a nova falhar ou for parada antes de ter texto, a antiga volta, com o erro embaixo.
 - Editar troca o balão por um campo no próprio lugar, com Cancelar e Enviar e as teclas do composer; enviar tira da tela o que vinha abaixo e guarda como versão anterior. Com mais de uma versão, o seletor "‹ 1/2 ›" fica sempre visível sob a pergunta e troca a pergunta e tudo abaixo dela; ele e editar também esperam a ação de um cartão em curso.
@@ -278,7 +278,21 @@ Primitivos em `src/components/ui`, instalados com `npx solidui-cli@1.0.2 add <no
 
 ### Header
 
-Título à esquerda, descrição embaixo, cluster de idioma/tema/usuário à direita. Altura do controle do cluster: 32px. Ícone de chrome: 16px.
+Título à esquerda, descrição embaixo, cluster de idioma, tema, sino, assistente e usuário à direita. Altura do controle do cluster: 32px. Ícone de chrome: 16px.
+
+### Notificações
+
+O que o servidor avisa, por pessoa e por navegador. Fica no sino do cabeçalho, nunca dentro do assistente.
+
+- **Sino:** ícone na cor dos vizinhos, com a quantidade de erros e atenções não lidos até "9+"; sugestão não conta. O nome do botão diz a quantidade exata. Sem a rota no servidor, não aparece.
+- **Painel:** popover ancorado no sino, 384px, até 36rem de altura; abaixo de 640px, a largura da janela menos 8px de cada lado. Cabeçalho fixo com título, uma linha `help` e as abas; rodapé fixo; só a lista rola. Em janela de até 20rem de altura, o painel inteiro rola, com cabeçalho e rodapé juntos. Ao abrir, o foco vai para o painel; ao fechar, para o sino.
+- **Item:** separado do seguinte por um fio, sem cartão. Ícone de 16px num quadro de 32px, no tom da gravidade (`destructive`, `warning`, `muted`), e no tema claro o de atenção usa `primary`, porque `warning-foreground` fica abaixo de 3:1 sobre o quadro; a frase em `body-md` medium; onde e desde quando em `help`; as ações embaixo, à esquerda.
+- **Ações:** a principal em `outline`, "Ver detalhes", ou "Resolver" quando há uma operação que resolve; "Marcar como lido" em `ghost`, que vira "Marcar como não lido" no mesmo lugar. As que perguntam ao assistente não aparecem sem ele, e ficam no lugar, desabilitadas, durante uma resposta.
+- **Lido e não lido:** o não lido tem um ponto de 8px à direita da frase, em `primary`; no tema escuro, em `warning-foreground`, porque `primary` fica abaixo de 3:1 sobre o painel. O lido perde o ponto, mas não o lugar dele, para a linha não se mexer; a frase fica em peso normal, a 70% de `popover-foreground`. O leitor de tela ouve "Lido" ou "Não lido" antes da gravidade. Abrir o sino não marca nada; "Resolver" e "Ver detalhes" marcam.
+- **Ordem:** não lidos primeiro, depois os lidos, cada grupo com os mais graves primeiro. É feita ao abrir: marcar não tira a linha do lugar.
+- **Abas:** Todas, Problemas (erro e atenção) e Sugestões, na largura toda do cabeçalho. As duas últimas levam a contagem de não lidos num `Badge`, sem zero. O sino abre em Todas. Sem nenhum aviso, não aparecem; a aba vazia diz isso numa frase.
+- **Rodapé:** "Marcar todos como lidos" em `ghost`, à direita, para a aba aberta. Sem não lidos, fica no lugar, desabilitado, e não perde o foco.
+- **Vazio, carregando e falha** são estados diferentes: "Tudo em ordem" só quando o servidor respondeu e não há aviso nenhum.
 
 ### Breadcrumb
 
@@ -326,7 +340,6 @@ Modelo D do protótipo "Assistente · Confirmação em sequência" do Pinar.
 - **Prévia** é sempre opcional. Só volta a ser exigida depois de uma falha que não se pode repetir às cegas, ou de uma prévia que não deu para ler. Essa dúvida fica na proposta e só sai com uma prévia lida.
 - **Texto do assistente ao lado do cartão:** curto. Não repete os dados do cartão nem diz que está propondo.
 - **Altura:** até 60% do painel. Só o miolo rola, e o fim dele esmaece quando há mais embaixo. Faltando altura, o miolo encolhe primeiro, até sumir; a parte fixa, os botões e o campo de pergunta ficam. Serve de 1280×720 a 320×568.
-- **Avisos e cartão não disputam a altura:** abrir a lista de avisos recolhe o cartão, e abrir o cartão, ou chegar um, fecha a lista.
 - **Falha fora da vista:** a ação que falha atrás de outra, ou com o cartão recolhido, é anunciada. O "1/2" e a linha recolhida mostram um triângulo `destructive` enquanto a pessoa não resolver a falha.
 - **Foco e teclado:** o cartão não toma o foco ao aparecer. Esc dentro dele recolhe. Quando sai com o foco dentro, ou a pessoa o cancela, o foco vai para o campo de pergunta.
 - **Leitor de tela:** grupo com o nome da ação. O fim da resposta avisa quantas ações há, e a decisão é anunciada com o desfecho.

@@ -146,6 +146,9 @@ class Handler(BaseHTTPRequestHandler):
     def chat(self, body: dict) -> None:
         messages = body.get("messages", [])
         question = question_of(messages)
+        # Antes do cartão de uma união, o engine pergunta qual projeto a pessoa disse que
+        # fica. Não é um passo do roteiro.
+        who_stays = bool(messages) and "you say which one the person said is to stay" in text_of(messages[0].get("content"))
         stream = bool(body.get("stream"))
         with lock:
             calls.append({"question": question, "stream": stream, "messages": messages})
@@ -156,12 +159,12 @@ class Handler(BaseHTTPRequestHandler):
             if script is None:
                 turn = None
             else:
-                if not stream and not (messages and is_result(messages[-1])):
+                if not stream and not who_stays and not (messages and is_result(messages[-1])):
                     script["turn"] += 1
                     script["planned"] = 0
                 turn = script["turns"][min(max(script["turn"], 0), len(script["turns"]) - 1)]
                 planned = script["planned"]
-                if not stream:
+                if not stream and not who_stays:
                     script["planned"] += 1
         if turn is None:
             return self.reply(404, {"error": {"message": f"stub sem roteiro para: {question[-200:]}"}})
@@ -170,7 +173,9 @@ class Handler(BaseHTTPRequestHandler):
         if "fail" in turn:
             return self.reply(turn["fail"], {"error": {"message": "falha do roteiro"}})
         plan = turn.get("plan", [])
-        if planned < len(plan):
+        if who_stays:
+            step = {"stays": turn.get("stays", "first")}
+        elif planned < len(plan):
             step = {"missing": [], "kind": "tool", **plan[planned]}
         else:
             if turn.get("holdPlan"):
