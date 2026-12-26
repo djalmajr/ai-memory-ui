@@ -71,7 +71,8 @@ const parts = (screen: Screen, browser: Browser) => {
       await bell.tap();
       await expect(box).toBeVisible();
     },
-    snoozed: box.getByRole("button", /adiadas?$/),
+    markAll: box.getByRole("button", "Marcar todos como lidos"),
+    tab: (name: string) => box.getByRole("tab", new RegExp(`^${name}`)),
   };
 };
 
@@ -139,35 +140,33 @@ describe("assistant-resolve-a-notice", { session: "root" }, () => {
   });
 });
 
-describe("assistant-resolve-a-notice (adiados)", () => {
+describe("assistant-resolve-a-notice (lidos)", () => {
   test.beforeEach(() => test.skip(!hasAssistant(), NO_ASSISTANT));
 
-  test("assistant-resolve-a-notice: a snoozed notice stays away for that person only, and can be brought back", async ({
+  test("assistant-resolve-a-notice: a notice marked as read is read for that person only, and can be unread again", async ({
     app,
     screen,
     browser,
   }) => {
     await withSharedName(async ({ old }) => {
-      const { box, items, open, snoozed } = parts(screen, browser);
+      const { box, items, open } = parts(screen, browser);
       const own = items.filter({ hasText: old });
       await signIn(app, screen, "root");
       await open();
-      await own.getByRole("button", "Lembrar mais tarde").tap();
-      await screen.getByRole("menuitem", "Em 1 semana").tap();
-      await expect(own).toHaveCount(0);
-      await expect(box.getByRole("status")).toContainText(/^Adiada até /);
+      await own.getByRole("button", "Marcar como lido").tap();
+      await expect(own.getByRole("button", "Marcar como não lido")).toBeVisible();
+      await expect(box.getByRole("status")).toContainText(/^Marcado como lido\. /);
       await browser.reload();
       await open();
-      await expect(snoozed).toBeVisible();
-      await expect(own).toHaveCount(0);
+      await expect(own.getByRole("button", "Marcar como não lido")).toBeVisible();
       await browser.keyboard.press("Escape");
       await expect(box).toHaveCount(0);
 
-      // Quem não é administrador vê o aviso, e só pode pedir uma explicação.
+      // Quem não é administrador vê o aviso, não lido, e só pode pedir uma explicação.
       await signOutViaAvatar(screen, new RegExp(credentials.user("root").username));
       await signIn(app, screen, "common");
       await open();
-      await expect(own).toHaveCount(1);
+      await expect(own.getByRole("button", "Marcar como lido")).toBeVisible();
       await expect(own.getByRole("button", "Ver detalhes")).toBeEnabled();
       await expect(own.getByRole("button", "Resolver")).toHaveCount(0);
       await browser.keyboard.press("Escape");
@@ -176,10 +175,8 @@ describe("assistant-resolve-a-notice (adiados)", () => {
       await signOutViaAvatar(screen, new RegExp(credentials.user("common").username));
       await signIn(app, screen, "root");
       await open();
-      await expect(snoozed).toBeVisible();
-      await expect(own).toHaveCount(0);
-      await snoozed.tap();
-      await own.getByRole("button", "Mostrar agora").tap();
+      await own.getByRole("button", "Marcar como não lido").tap();
+      await expect(own.getByRole("button", "Marcar como lido")).toBeVisible();
       await expect(own.getByRole("button", "Resolver")).toBeVisible();
     });
   });
@@ -189,7 +186,7 @@ describe("assistant-resolve-a-notice (adiados)", () => {
 // e a tela, o foco, o teclado e o armazenamento são os do navegador.
 
 const HOUR = 60 * 60_000;
-const hiddenKey = () => `ai-memory-ui.notices-hidden.${credentials.user("root").username}`;
+const storageKey = () => `ai-memory-ui.notices-hidden.${credentials.user("root").username}`;
 const fake = (id: string, more: Record<string, unknown> = {}) => ({
   count: 3,
   id,
@@ -210,6 +207,7 @@ const DISK = fake("disk", {
   severity: "error",
   workspace: null,
 });
+const SUGGESTION = fake("s", { kind: "waiting_handoffs", severity: "suggestion" });
 const LONG = `<b>projeto</b>-${"comprido-".repeat(20)}fim`;
 const serve = (browser: Browser, notices: () => unknown[]) =>
   browser.route({ method: "GET", url: /\/assistant\/notices/ }, (route) =>
@@ -223,14 +221,21 @@ const ids = (browser: Browser) =>
   browser.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('[data-testid="notifications"] [data-notice-id]')].map((row) => row.dataset.noticeId),
   );
+/** Os da aba aberta, com os lidos entre parênteses. */
+const marks = (browser: Browser) =>
+  browser.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-testid="notifications"] [data-notice-id]')].map(({ dataset }) =>
+      dataset.read === "true" ? `(${dataset.noticeId})` : dataset.noticeId,
+    ),
+  );
 const focused = (browser: Browser) =>
   browser.evaluate(() => {
     const active = document.activeElement as HTMLElement | null;
     return active?.closest<HTMLElement>("[data-notice-id]")?.dataset.noticeId ?? active?.dataset.testid ?? active?.tagName;
   });
 
-describe("notifications-snooze-and-return", { session: "root" }, () => {
-  test("notifications-snooze-and-return: the bell opens its own panel, and Escape, the bell and a click outside close it", async ({
+describe("notifications-mark-as-read", { session: "root" }, () => {
+  test("notifications-mark-as-read: the bell opens its own panel, and Escape, the bell and a click outside close it", async ({
     app,
     screen,
     browser,
@@ -280,155 +285,123 @@ describe("notifications-snooze-and-return", { session: "root" }, () => {
     }
   });
 
-  test("notifications-snooze-and-return: snoozed by the keyboard, it comes back at its time with the screen open", async ({
+  test("notifications-mark-as-read: by the keyboard, one and all, the row and the focus stay, and the unread come first at the next opening", async ({
     app,
     screen,
     browser,
   }) => {
-    await serve(browser, () => [DISK, fake("a"), fake("b")]);
-    const { box, count, items, open, snoozed } = parts(screen, browser);
-    const choices = browser.locator('[role="menu"] [role="menuitem"]');
+    await serve(browser, () => [DISK, fake("a"), fake("b"), SUGGESTION]);
+    const { box, count, markAll, open, tab } = parts(screen, browser);
     await app.open("/help");
     await expect(count).toHaveText("3");
     await open();
-    // Um erro grave não some por mais de um dia. "Final do dia" depende da hora em que o teste roda.
-    const disk = items.filter({ hasText: "disco" }).getByRole("button", "Lembrar mais tarde");
-    await disk.tap();
-    await expect(choices.last()).toHaveText("Em 1 dia");
-    // Aberto ou fechado, o botão tem o mesmo fundo.
-    const paint = () =>
-      browser.evaluate(() => getComputedStyle(document.querySelector('[data-notice-id="disk"] [data-notice-snooze]')!).backgroundColor);
-    await browser.mouse.move(4, 400);
-    await expect.poll(paint).toBe("rgba(0, 0, 0, 0)");
-    await browser.keyboard.press("Escape");
-    await expect(choices).toHaveCount(0);
-    await expect(box, "o Esc fechou só o menu").toBeVisible();
-    await expect.poll(() => focused(browser)).toBe("disk");
-    await expect.poll(paint).toBe("rgba(0, 0, 0, 0)");
-
-    await browser.evaluate(() => document.querySelector<HTMLElement>('[data-notice-id="a"] [data-notice-snooze]')!.focus());
+    await browser.evaluate(() => document.querySelector<HTMLElement>('[data-notice-id="a"] [data-notice-mark]')!.focus());
     await browser.keyboard.press("Enter");
-    await expect(choices.last()).toHaveText("Escolher data…");
-    await browser.keyboard.press("End");
-    await browser.keyboard.press("ArrowUp");
-    await browser.keyboard.press("Enter");
-    await expect.poll(() => ids(browser)).toEqual(["disk", "b"]);
-    await expect.poll(() => focused(browser)).toBe("b");
-    await expect(box.getByRole("status")).toContainText(/^Adiada até .*3 mensagens esperam/);
+    await expect.poll(() => marks(browser)).toEqual(["disk", "(a)", "b", "s"]);
+    expect(await focused(browser)).toBe("a");
+    await expect(box.getByRole("status")).toContainText(/^Marcado como lido\. 3 mensagens esperam/);
     await expect(count).toHaveText("2");
 
-    // O prazo escolhido, a poucos segundos do fim: volta sozinho, sem recarregar.
-    const key = hiddenKey();
-    const kept = await browser.evaluate((name) => JSON.parse(localStorage.getItem(name) ?? "[]"), key);
-    expect(kept).toMatchObject([{ count: 3, id: "a", severity: "warning" }]);
-    expect(kept[0].until - Date.now()).toBeGreaterThan(7 * 24 * HOUR - 60_000);
-    await browser.evaluate(
-      ([name, value]) => localStorage.setItem(name, value),
-      [key, JSON.stringify([{ ...kept[0], until: Date.now() + 6_000 }])] as const,
-    );
+    await tab("Todas").focus();
+    await browser.keyboard.press("ArrowRight");
+    await expect.poll(() => marks(browser)).toEqual(["disk", "(a)", "b"]);
+    await expect(tab("Problemas")).toHaveAccessibleName(/2 não lidos$/);
+    await browser.keyboard.press("ArrowRight");
+    await expect.poll(() => marks(browser)).toEqual(["s"]);
+    await markAll.focus();
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => marks(browser)).toEqual(["(s)"]);
+    await expect(box.getByRole("status")).toHaveText("1 aviso marcado como lido.");
+    expect(await focused(browser), "desabilitado, e ainda com o foco").toBe("notifications-mark-all");
+    await expect(count, "só a aba aberta").toHaveText("2");
+
+    await browser.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
     await browser.reload();
     await expect(count).toHaveText("2");
     await open();
-    await expect(snoozed).toHaveText("1 adiada");
-    await expect(count).toHaveText("3", { timeout: 15_000 });
-    await expect(snoozed).toHaveCount(0);
+    await expect(tab("Todas")).toHaveAttribute("aria-selected", "true");
+    await expect.poll(() => marks(browser)).toEqual(["disk", "b", "(a)", "(s)"]);
   });
 
-  test("notifications-snooze-and-return: a double click takes one notice, and nothing is left hidden for good", async ({
+  test("notifications-mark-as-read: a serious error is unread again after a day with the screen open, and what was hidden before is read", async ({
     app,
     screen,
     browser,
   }) => {
-    let list: unknown[] = [fake("a"), fake("b"), fake("c")];
+    let list: unknown[] = [DISK, fake("a"), fake("c")];
     await serve(browser, () => list);
-    const { box, count, open, snoozed } = parts(screen, browser);
-    const key = hiddenKey();
+    const { box, count, markAll, open, tab } = parts(screen, browser);
+    await browser.clock.install({ time: new Date(2026, 11, 30, 12, 0, 0) });
     await app.open("/help");
-    // O formato de quando se escondia sem prazo.
-    await browser.evaluate((name) => localStorage.setItem(name, JSON.stringify(["c"])), key);
+    // O formato de quando se escondia para sempre.
+    await browser.evaluate((name) => localStorage.setItem(name, JSON.stringify(["c"])), storageKey());
     await browser.reload();
     await expect(count).toHaveText("2");
-    const until = await browser.evaluate((name) => JSON.parse(localStorage.getItem(name)!)[0].until as number, key);
-    expect(Math.abs(until - Date.now() - 7 * 24 * HOUR)).toBeLessThan(60_000);
-
     await open();
-    await browser.locator('[data-notice-id="a"] [data-notice-snooze]').tap();
-    await screen.getByRole("menuitem", "Em 1 hora").dblclick();
-    await expect.poll(() => ids(browser)).toEqual(["b"]);
-    await expect(box).toBeVisible();
-    await expect(browser.locator('[role="menu"]')).toHaveCount(0);
-    await expect(browser.locator("#assistant-panel")).toHaveCount(0);
-    await expect(snoozed).toHaveText("2 adiadas");
+    await expect.poll(() => marks(browser)).toEqual(["disk", "a", "(c)"]);
+    await markAll.tap();
+    await expect(count).toHaveCount(0);
+    await browser.clock.runFor(23 * HOUR);
+    await expect.poll(() => marks(browser)).toEqual(["(disk)", "(a)", "(c)"]);
+    await browser.clock.runFor(HOUR + 1_000);
+    await expect.poll(() => marks(browser)).toEqual(["disk", "(a)", "(c)"]);
+    await expect(count).toHaveText("1");
+    await tab("Sugestões").tap();
+    await expect(box).toContainText("Nenhuma sugestão nesta lista.");
     await browser.keyboard.press("Escape");
 
     list = [];
     await browser.reload();
     await open();
     await expect(box).toContainText("Tudo em ordem");
+    await expect(box.getByRole("tab")).toHaveCount(0);
     await expect(count).toHaveCount(0);
   });
 
-  test("notifications-snooze-and-return: a picked day brings it back at nine, and Escape in the calendar goes back to the menu", async ({
+  test("notifications-mark-as-read: two tabs of the browser, and the layout at 1440 and 390 in three languages", async ({
     app,
     screen,
     browser,
   }) => {
-    await serve(browser, () => [DISK, fake("a"), fake("b")]);
-    const { box, items, open, snoozed } = parts(screen, browser);
-    const choices = browser.locator('[role="menu"] [role="menuitem"]');
-    const calendar = browser.locator('[data-testid="notice-calendar"]');
-    const day = () => browser.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.value);
-    const inside = (selector: string) =>
-      browser.evaluate((name) => {
-        const place = document.querySelector(name)!.getBoundingClientRect();
-        return place.left >= 0 && place.right <= innerWidth && place.top >= 0 && place.bottom <= innerHeight;
-      }, selector);
-    // O penúltimo dia do ano, ao meio-dia: o calendário vira o mês e o ano.
-    await browser.clock.install({ time: new Date(2026, 11, 30, 12, 0, 0) });
-    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
-      await browser.setViewport({ width, height });
-      await app.open("/help");
-      await browser.evaluate((name) => localStorage.removeItem(name), hiddenKey());
-      await browser.reload();
-      await open();
-      await browser.evaluate(() => document.querySelector<HTMLElement>('[data-notice-id="a"] [data-notice-snooze]')!.focus());
-      await browser.keyboard.press("Enter");
-      await expect(choices).toHaveText(["Em 1 hora", "Em 2 horas", "Em 4 horas", "Final do dia", "Em 1 dia", "Em 1 semana", "Escolher data…"]);
-      await expect.poll(() => inside('[role="menu"]')).toBe(true);
-      await browser.keyboard.press("End");
-      await browser.keyboard.press("Enter");
-      await expect(calendar).toBeVisible();
-      await expect(choices).toHaveCount(0);
-      await expect.poll(day).toBe("2026-12-31");
-      await expect.poll(() => inside('[data-testid="notice-calendar"]')).toBe(true);
-
-      await browser.keyboard.press("Escape");
-      await expect(calendar).toHaveCount(0);
-      await expect(box, "o Esc não fechou o sino").toBeVisible();
-      await expect.poll(() => browser.evaluate(() => document.activeElement?.textContent)).toBe("Escolher data…");
-      await browser.keyboard.press("Enter");
-      await expect.poll(day).toBe("2026-12-31");
-      await browser.keyboard.press("ArrowDown");
-      await expect.poll(day).toBe("2027-01-07");
-      await expect(calendar).toContainText("janeiro de 2027");
-      await browser.keyboard.press("Enter");
-      await expect(calendar).toHaveCount(0);
-      await expect.poll(() => ids(browser)).toEqual(["disk", "b"]);
-      await expect.poll(() => focused(browser)).toBe("b");
-      await expect(box.getByRole("status")).toContainText(/^Adiada até 07 de jan\. de 2027, 09:00/);
-
-      // Com o ponteiro: o clique duplo num dia adia um aviso só.
-      await browser.locator('[data-notice-id="b"] [data-notice-snooze]').tap();
-      await screen.getByRole("menuitem", "Escolher data…").dblclick();
-      await calendar.getByRole("button", "Próximo mês").tap();
-      await browser.locator('[data-testid="notice-calendar"] [data-value="2027-01-29"]').dblclick();
-      await expect.poll(() => ids(browser)).toEqual(["disk"]);
-      await expect(box, "o dia fica fora do painel, e o segundo clique não o fecha").toBeVisible();
-      await expect(snoozed).toHaveText("2 adiadas");
-      await snoozed.tap();
-      await expect(items.nth(2)).toContainText("Volta em 29 de jan. de 2027, 09:00");
-      const until = await browser.evaluate((name) => (JSON.parse(localStorage.getItem(name)!) as Array<{ until: number }>).map((one) => one.until), hiddenKey());
-      expect(until).toEqual([new Date(2027, 0, 7, 9).getTime(), new Date(2027, 0, 29, 9).getTime()]);
+    await serve(browser, () => [DISK, fake("a"), ...Array.from({ length: 12 }, (_, at) => fake(`n${at}`)), SUGGESTION]);
+    const { box, count, open } = parts(screen, browser);
+    await app.open("/help");
+    await open();
+    // Outra aba grava, e o navegador só avisa as que não gravaram: um quadro faz o papel dela.
+    await browser.evaluate((name) => {
+      const other = document.createElement("iframe");
+      document.body.append(other);
+      other.contentWindow!.localStorage.setItem(name, JSON.stringify([{ count: 3, from: Date.now(), id: "a", severity: "warning" }]));
+      other.remove();
+    }, storageKey());
+    await expect.poll(async () => (await marks(browser)).slice(0, 3)).toEqual(["disk", "(a)", "n0"]);
+    await browser.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+    for (const locale of ["pt-BR", "en", "es"]) {
+      for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+        await browser.setViewport({ width, height });
+        await browser.evaluate((name) => void (document.cookie = `PARAGLIDE_LOCALE=${name}; path=/`), locale);
+        await browser.reload();
+        await expect(count).toBeVisible();
+        await browser.evaluate(() => document.querySelector<HTMLElement>('[data-testid="notifications-bell"]')!.click());
+        await expect(box).toBeVisible();
+        const layout = () =>
+          browser.evaluate(() => {
+            const panel = document.querySelector<HTMLElement>('[data-testid="notifications"]')!;
+            const edge = panel.getBoundingClientRect();
+            const tabs = panel.querySelector<HTMLElement>('[role="tablist"]')!;
+            const all = panel.querySelector('[data-testid="notifications-mark-all"]')!.getBoundingClientRect();
+            const rows = panel.querySelector('[data-testid="notifications-list"]')!;
+            return {
+              fixed: all.bottom <= edge.bottom && all.top >= rows.getBoundingClientRect().bottom,
+              right: Math.round(edge.right - all.right) < 16,
+              scrolls: rows.scrollHeight > rows.clientHeight && rows.scrollWidth <= rows.clientWidth,
+              tabs: tabs.scrollWidth <= tabs.clientWidth && Math.round(tabs.getBoundingClientRect().width) >= Math.round(edge.width) - 34,
+            };
+          });
+        await expect.poll(layout, { message: `${locale} ${width}` }).toEqual({ fixed: true, right: true, scrolls: true, tabs: true });
+      }
     }
   });
 });
