@@ -311,7 +311,7 @@ describe("notifications-mark-as-read", { session: "root" }, () => {
     await markAll.focus();
     await browser.keyboard.press("Enter");
     await expect.poll(() => marks(browser)).toEqual(["(s)"]);
-    await expect(box.getByRole("status")).toHaveText("1 aviso marcado como lido.");
+    await expect(box.getByRole("status")).toContainText(/^Marcado como lido\. .*um-projeto$/);
     expect(await focused(browser), "desabilitado, e ainda com o foco").toBe("notifications-mark-all");
     await expect(count, "só a aba aberta").toHaveText("2");
 
@@ -378,14 +378,20 @@ describe("notifications-mark-as-read", { session: "root" }, () => {
     await expect.poll(async () => (await marks(browser)).slice(0, 3)).toEqual(["disk", "(a)", "n0"]);
     await browser.keyboard.press("Escape");
     await expect(box).toHaveCount(0);
-    for (const locale of ["pt-BR", "en", "es"]) {
+    const names = {
+      en: ["All", "Problems", "Suggestions", "Mark all as read"],
+      es: ["Todas", "Problemas", "Sugerencias", "Marcar todos como leídos"],
+      "pt-BR": ["Todas", "Problemas", "Sugestões", "Marcar todos como lidos"],
+    };
+    for (const [locale, texts] of Object.entries(names)) {
       for (const [width, height] of [[1440, 900], [390, 844]] as const) {
         await browser.setViewport({ width, height });
-        await browser.evaluate((name) => void (document.cookie = `PARAGLIDE_LOCALE=${name}; path=/`), locale);
+        await browser.evaluate((name) => localStorage.setItem("PARAGLIDE_LOCALE", name), locale);
         await browser.reload();
         await expect(count).toBeVisible();
         await browser.evaluate(() => document.querySelector<HTMLElement>('[data-testid="notifications-bell"]')!.click());
         await expect(box).toBeVisible();
+        for (const text of texts) await expect(box).toContainText(text);
         const layout = () =>
           browser.evaluate(() => {
             const panel = document.querySelector<HTMLElement>('[data-testid="notifications"]')!;
@@ -402,6 +408,62 @@ describe("notifications-mark-as-read", { session: "root" }, () => {
           });
         await expect.poll(layout, { message: `${locale} ${width}` }).toEqual({ fixed: true, right: true, scrolls: true, tabs: true });
       }
+    }
+  });
+
+  test("notifications-mark-as-read: a double click marks once, and only a very low window scrolls the whole panel", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await serve(browser, () => [DISK, fake("a"), ...Array.from({ length: 12 }, (_, at) => fake(`n${at}`))]);
+    const { box, count, open } = parts(screen, browser);
+    await app.open("/help");
+    await open();
+    const button = browser.locator('[data-notice-id="a"] [data-notice-mark]');
+    // Com o painel ainda crescendo, o segundo clique pode cair fora do botão.
+    await expect
+      .poll(() => browser.evaluate(() => document.querySelector('[data-testid="notifications"]')!.getAnimations().length))
+      .toBe(0);
+    await browser.evaluate(() => {
+      const mark = document.querySelector<HTMLElement>('[data-notice-id="a"] [data-notice-mark]')!;
+      mark.addEventListener("click", ({ detail }) => (mark.dataset.clicks = `${mark.dataset.clicks ?? ""}${detail}`));
+    });
+    await button.dblclick();
+    await expect(button, "os dois cliques chegaram").toHaveAttribute("data-clicks", "12");
+    await expect(button).toHaveText("Marcar como não lido");
+    await expect.poll(async () => (await marks(browser)).slice(0, 3)).toEqual(["disk", "(a)", "n0"]);
+    await browser.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+
+    // 844x390 com zoom de 200%, 1280x1024 com 400%, e as que continuam com a lista rolando.
+    for (const [width, height, whole] of [[422, 195, true], [320, 256, true], [640, 360, false], [844, 390, false]] as const) {
+      await browser.setViewport({ width, height });
+      await browser.reload();
+      await expect(count).toBeVisible();
+      await browser.evaluate(() => document.querySelector<HTMLElement>('[data-testid="notifications-bell"]')!.click());
+      await expect(box).toBeVisible();
+      // Levar à vista um texto escondido do fim da lista não pode rolar o painel de cabeçalho fixo.
+      const scroll = () =>
+        browser.evaluate(() => {
+          const panel = document.querySelector<HTMLElement>('[data-testid="notifications"]')!;
+          const list = panel.querySelector<HTMLElement>('[data-testid="notifications-list"]')!;
+          const all = panel.querySelector('[data-testid="notifications-mark-all"]')!;
+          const hidden = [...list.querySelectorAll(".sr-only")].at(-1)!;
+          hidden.scrollIntoView({ block: "end" });
+          const header = panel.scrollTop === 0;
+          all.scrollIntoView({ block: "end" });
+          const edge = panel.getBoundingClientRect();
+          const button = all.getBoundingClientRect();
+          return {
+            footer: button.top >= edge.top && button.bottom <= edge.bottom && button.bottom <= innerHeight,
+            header,
+            list: list.scrollHeight > list.clientHeight,
+            panel: panel.scrollHeight > panel.clientHeight,
+          };
+        });
+      await expect.poll(scroll, { message: `${width}x${height}` }).toEqual({ footer: true, header: !whole, list: !whole, panel: whole });
+      await browser.keyboard.press("Escape");
     }
   });
 });

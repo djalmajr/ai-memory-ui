@@ -1160,7 +1160,6 @@
   "notifications_no_problems": "Ningún problema en esta lista.",
   "notifications_no_suggestions": "Ninguna sugerencia en esta lista.",
   "notifications_mark_all": "Marcar todos como leídos",
-  "notifications_marked_all_one": "1 aviso marcado como leído.",
   "notifications_marked_all_n": "{count} avisos marcados como leídos.",
   "assistant_notice_mark_read": "Marcar como leído",
   "assistant_notice_mark_unread": "Marcar como no leído",

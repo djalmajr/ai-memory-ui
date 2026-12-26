@@ -72,6 +72,13 @@ function severityText(severity: NoticeSeverity): string {
   });
 }
 
+/** Em janela muito baixa, cabeçalho e rodapé não deixariam lugar para a lista: rola o painel todo. */
+const LOW = {
+  body: "[@media(max-height:20rem)]:flex-none",
+  list: "[@media(max-height:20rem)]:flex-none [@media(max-height:20rem)]:overflow-y-visible",
+  panel: "[@media(max-height:20rem)]:overflow-y-auto",
+};
+
 /** As abas, e o que entra em cada uma. */
 const TABS = ["all", "problems", "suggestions"] as const;
 type Tab = (typeof TABS)[number];
@@ -82,11 +89,14 @@ const TAB_TEXTS: Record<Tab, () => string> = {
   suggestions: () => m.notifications_tab_suggestions(),
 };
 
+/** `workspace/projeto`, ou só o workspace; `null` nos do servidor. */
+function placeOf(notice: AssistantNotice): string | null {
+  const scope = noticeScope(notice);
+  return scope ? `${scope.workspace}/${scope.project}` : notice.workspace;
+}
+
 function NoticeRow(props: { about: string; children: JSX.Element; notice: AssistantNotice; read: boolean }) {
-  const place = () => {
-    const scope = noticeScope(props.notice);
-    return scope ? `${scope.workspace}/${scope.project}` : props.notice.workspace;
-  };
+  const place = () => placeOf(props.notice);
   const task = () => {
     const { kind, params } = props.notice;
     return kind === "model_provider" && typeof params.task === "string" ? params.task : null;
@@ -139,9 +149,12 @@ function NoticeRow(props: { about: string; children: JSX.Element; notice: Assist
         </div>
         <div class="flex flex-wrap items-center gap-2">{props.children}</div>
       </div>
-      <Show when={!props.read}>
-        <span aria-hidden="true" class={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT)} data-notice-dot />
-      </Show>
+      {/* O lugar do ponto fica: sem ele, o texto quebra de outro jeito e o botão sai de baixo do ponteiro. */}
+      <span aria-hidden="true" class="mt-1.5 size-2 shrink-0">
+        <Show when={!props.read}>
+          <span class={cn("block size-2 rounded-full", DOT)} data-notice-dot />
+        </Show>
+      </span>
     </li>
   );
 }
@@ -177,7 +190,9 @@ export function NotificationsBell(props: {
   const [asking, setAsking] = createSignal(false);
   const [tab, setTab] = createSignal<Tab>("all");
   const [openings, setOpenings] = createSignal(0);
-  const [said, setSaid] = createSignal("");
+  /** O que o leitor de tela ouve. Um objeto por anúncio: o mesmo texto é dito de novo. */
+  const [said, setSaid] = createSignal<readonly { text: string }[]>([]);
+  const say = (text: string) => setSaid([{ text }]);
   let bell: HTMLElement | undefined;
   let scroller: HTMLElement | undefined;
   let pressedOutside = false;
@@ -217,7 +232,7 @@ export function NotificationsBell(props: {
       setAsking(false);
       setTab("all");
       setOpenings((count) => count + 1);
-      setSaid("");
+      setSaid([]);
     }
     setOpen(next);
   };
@@ -229,21 +244,18 @@ export function NotificationsBell(props: {
     if (!document.activeElement?.matches(CONTROLS)) bell?.focus();
   };
 
-  const toggleRead = (notice: AssistantNotice) => {
-    const read = !notices.isRead(notice);
+  const mark = (notice: AssistantNotice, read: boolean) => {
     notices.mark([notice], read);
-    const text = noticeText(notice, quoted);
-    setSaid(t(() => (read ? m.assistant_notice_marked_read({ notice: text }) : m.assistant_notice_marked_unread({ notice: text }))));
+    // O lugar separa dois avisos com a mesma frase.
+    const text = [noticeText(notice, quoted), placeOf(notice)].filter(Boolean).join(" ");
+    say(t(() => (read ? m.assistant_notice_marked_read({ notice: text }) : m.assistant_notice_marked_unread({ notice: text }))));
   };
   const markAll = () => {
     const left = unread(tab());
     if (left.length === 0) return;
+    if (left.length === 1) return mark(left[0]!, true);
     notices.mark(left, true);
-    setSaid(
-      t(() =>
-        left.length === 1 ? m.notifications_marked_all_one() : m.notifications_marked_all_n({ count: left.length }),
-      ),
-    );
+    say(t(() => m.notifications_marked_all_n({ count: left.length })));
   };
   const ask = (notice: AssistantNotice) => {
     notices.mark([notice], true);
@@ -278,7 +290,7 @@ export function NotificationsBell(props: {
         </Tooltip>
         <PopoverContent
           align="end"
-          class="max-h-[min(var(--available-height),36rem)] w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0 sm:w-96"
+          class={`max-h-[min(var(--available-height),36rem)] w-[calc(100vw-1rem)] gap-0 overflow-hidden p-0 sm:w-96 ${LOW.panel}`}
           collisionPadding={8}
           data-testid="notifications"
           finalFocus={asking() ? "none" : "trigger"}
@@ -287,7 +299,7 @@ export function NotificationsBell(props: {
           sideOffset={6}
         >
           <Tabs
-            class="min-h-0 flex-1 gap-0"
+            class={`min-h-0 flex-1 gap-0 ${LOW.body}`}
             onValueChange={(next) => {
               setTab(TABS.find((one) => one === next) ?? "all");
               scroller?.scrollTo?.({ top: 0 });
@@ -318,10 +330,10 @@ export function NotificationsBell(props: {
               </Show>
             </div>
             <p class="sr-only" role="status">
-              {said()}
+              <For each={said()}>{(one) => <span>{one.text}</span>}</For>
             </p>
             <div
-              class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              class={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain ${LOW.list}`}
               data-testid="notifications-list"
               ref={(element: HTMLElement) => {
                 scroller = element;
@@ -386,7 +398,10 @@ export function NotificationsBell(props: {
                                       aria-describedby={about}
                                       class={cn(!props.canAsk && "-ml-2.5")}
                                       data-notice-mark
-                                      onClick={() => toggleRead(notice())}
+                                      onClick={(event: MouseEvent) => {
+                                        // O segundo clique de um duplo desfaria a marca.
+                                        if (event.detail < 2) mark(notice(), !notices.isRead(notice()));
+                                      }}
                                       size="sm"
                                       type="button"
                                       variant="ghost"

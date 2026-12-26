@@ -11,9 +11,9 @@ preconditions:
 Separar o que já viu do que ainda não viu, sem perder nada de vista.
 
 ## Steps (each step is a UI ACTION + the expected result)
-1. **Clica no sino** → o painel abre ancorado nele, na aba "Todas", com lista de rolagem própria; no celular ocupa a largura da janela. O sino fica entre o tema e o assistente. Abrir não marca nada.
+1. **Clica no sino** → o painel abre ancorado nele, na aba "Todas", com lista de rolagem própria; no celular ocupa a largura da janela; em janela muito baixa, rola inteiro. O sino fica entre o tema e o assistente. Abrir não marca nada.
 2. **Aperta Esc, clica de novo no sino ou clica fora** → o painel fecha e o foco volta ao sino.
-3. (um aviso) **com o teclado, aperta "Marcar como lido"** → o aviso fica no mesmo lugar, sem o ponto e com o texto mais apagado; o botão vira "Marcar como não lido" e mantém o foco; o número do sino diminui; o leitor de tela ouve "Marcado como lido".
+3. (um aviso) **com o teclado, aperta "Marcar como lido"** → o aviso fica no mesmo lugar, sem o ponto e com o texto mais apagado; o botão vira "Marcar como não lido" e mantém o foco; o número do sino diminui; o leitor de tela ouve "Marcado como lido", a frase e o projeto. Um clique duplo marca uma vez só.
 4. **Com as setas, passa por "Problemas" e "Sugestões"** → cada aba mostra só os seus, com a contagem de não lidos num selo.
 5. (em "Sugestões") **aperta "Marcar todos como lidos"** → só as sugestões mudam, e o botão fica desabilitado, com o foco.
 6. **Fecha e abre o sino** → abre em "Todas", com os não lidos primeiro e os lidos depois.

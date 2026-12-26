@@ -455,21 +455,74 @@ describe("mark as read", () => {
     expect(marks()).toEqual(["a", "(b)", "c"]);
     expect(document.activeElement).toBe(mark);
     expect(mark.textContent).toBe("Mark as unread");
-    expect(said()).toBe("Marked as read. 3 messages have been waiting for more than 7 days.");
+    expect(said()).toBe("Marked as read. 3 messages have been waiting for more than 7 days. default/alpha");
     expect(document.getElementById(mark.getAttribute("aria-describedby")!)!.textContent).toMatch(/^Read\. Warning: 3 messages/);
     expect(row("b").querySelector("[data-notice-dot]")).toBeNull();
-    expect(row("a").querySelector("[data-notice-dot]")!.getAttribute("aria-hidden")).toBe("true");
+    expect(row("a").querySelector("[data-notice-dot]")!.closest("[aria-hidden=true]")).not.toBeNull();
     expect(kept()).toEqual([at("b", 3)]);
     mark.click();
     await settle();
     expect(marks()).toEqual(["a", "b", "c"]);
     expect(document.activeElement).toBe(mark);
     expect(mark.textContent).toBe("Mark as read");
-    expect(said()).toBe("Marked as unread. 3 messages have been waiting for more than 7 days.");
+    expect(said()).toBe("Marked as unread. 3 messages have been waiting for more than 7 days. default/alpha");
     expect(document.getElementById(mark.getAttribute("aria-describedby")!)!.textContent).toMatch(/^Unread\. /);
     expect(row("b").querySelector("[data-notice-dot]")).not.toBeNull();
     expect(kept()).toEqual([]);
     expect(asked(), "without asking the server").toBe(1);
+  });
+
+  it("two announcements in a row are both said, even with the same words", async () => {
+    const [here, there] = [notice("a"), notice("b", { project: "beta" })];
+    const twins = ["c", "d"].map((id) => notice(id, { project: null, workspace: null }));
+    serve([here, there, ...twins]);
+    await start(A);
+    await openBell();
+    const region = inbox()!.querySelector('[role="status"].sr-only')!;
+    const spoken: string[] = [];
+    const listener = new MutationObserver((records) => {
+      for (const { addedNodes } of records) for (const node of addedNodes) spoken.push(node.textContent!);
+    });
+    listener.observe(region, { childList: true, subtree: true });
+    const heard = () => spoken.splice(0);
+    const text = "3 messages have been waiting for more than 7 days.";
+    await markRead("a");
+    await markRead("b");
+    expect(heard()).toEqual([`Marked as read. ${text} default/alpha`, `Marked as read. ${text} default/beta`]);
+    await markRead("c");
+    await markRead("d");
+    expect(heard()).toEqual([`Marked as read. ${text}`, `Marked as read. ${text}`]);
+    await markUnread("c");
+    await markUnread("d");
+    expect(heard()).toEqual([`Marked as unread. ${text}`, `Marked as unread. ${text}`]);
+    markAll().click();
+    await settle();
+    // Dois avisos novos: o mesmo número outra vez.
+    serve([here, there, ...twins, notice("e"), notice("f")]);
+    await readAgain();
+    markAll().click();
+    await settle();
+    expect(heard()).toEqual(["2 notices marked as read.", "2 notices marked as read."]);
+    listener.disconnect();
+    expect(region.children, "only the last one stays").toHaveLength(1);
+  });
+
+  it("the second click of a double does not undo it; two separate clicks do", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    const click = async (detail: number) => {
+      row("a").querySelector("[data-notice-mark]")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+      await settle();
+    };
+    for (const detail of [1, 2, 3]) {
+      await click(detail);
+      expect(marks(), `click ${detail}`).toEqual(["(a)"]);
+    }
+    await click(1);
+    expect(marks()).toEqual(["a"]);
+    await click(0);
+    expect(marks(), "the keyboard").toEqual(["(a)"]);
   });
 
   it("the unread ones come first at the next opening, each group in the order of the server", async () => {
@@ -553,7 +606,7 @@ describe("mark all as read", () => {
     expect(markAll().getAttribute("aria-disabled")).not.toBe("true");
     markAll().click();
     await settle();
-    expect(said()).toBe("1 notice marked as read.");
+    expect(said(), "a single one is named").toBe("Marked as read. 3 messages have been waiting for more than 7 days. default/alpha");
   });
 
   it("is only for the open tab", async () => {
@@ -1044,15 +1097,35 @@ describe("a read notice that gets worse, ends or comes back is unread", () => {
     expect(marks()).toEqual(["(a)"]);
   });
 
-  it("the count goes down with the problem, so a new rise shows even under the first one", async () => {
-    keep([at("a", 5)]);
-    serve([notice("a", { count: 2 })]);
+  it("a count that goes down and up stays read, up to the highest one that was read", async () => {
+    serve([notice("a", { count: 5 })]);
     await start(A);
     await openBell();
-    expect(marks()).toEqual(["(a)"]);
-    expect(kept()).toEqual([at("a", 2)]);
-    await now(notice("a", { count: 3 }));
+    await markRead("a");
+    for (const count of [4, 5, 1, 5]) {
+      await now(notice("a", { count }));
+      expect(marks(), `${count}`).toEqual(["(a)"]);
+    }
+    expect(kept()).toEqual([at("a", 5)]);
+    await now(notice("a", { count: 6 }));
     expect(marks()).toEqual(["a"]);
+    await now();
+    await now(notice("a", { count: 2 }));
+    expect(marks(), "it ended and came back").toEqual(["a"]);
+    await markRead("a");
+    await now(notice("a", { count: 3 }));
+    expect(marks(), "the count of before it ended is not kept").toEqual(["a"]);
+  });
+
+  it("read again with a lower count, for being more severe, keeps the highest one", async () => {
+    keep([at("a", 5)]);
+    serve([notice("a", { count: 4, severity: "error" })]);
+    await start(A);
+    await openBell();
+    expect(marks()).toEqual(["a"]);
+    await markRead("a");
+    await now(notice("a", { count: 5, severity: "error" }));
+    expect(marks()).toEqual(["(a)"]);
   });
 
   it("the old formats get the count and the severity of the next reading", async () => {
