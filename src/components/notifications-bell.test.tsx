@@ -43,7 +43,7 @@ const failure = notice("disk", {
 
 let answer: () => Promise<Response> | Response;
 const serve = (notices: unknown[], more = 0) => (answer = () => json({ more, notices }));
-const asked = () => net.calls.filter(({ url }) => url.includes("/assistant/notices")).length;
+const asked = () => net.calls.filter(({ url }) => url.endsWith("/assistant/notices")).length;
 const press = async (label: string, scope: ParentNode = inbox()!) => {
   button(label, scope)!.click();
   await settle();
@@ -88,7 +88,7 @@ beforeEach(() => {
   setUpApp();
   vi.setSystemTime(NOON);
   serve([]);
-  net.route = (url) => (url.includes("/assistant/notices") ? answer() : undefined);
+  net.route = (url) => (url.endsWith("/assistant/notices") ? answer() : undefined);
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -1399,7 +1399,7 @@ describe("[F1] another account signed in in another tab", () => {
     const before = net.route!;
     let late: ((response: Response) => void) | undefined;
     net.route = (url, init) =>
-      url.includes("/assistant/notices") && !late ? new Promise((resolve) => (late = resolve)) : before(url, init);
+      url.endsWith("/assistant/notices") && !late ? new Promise((resolve) => (late = resolve)) : before(url, init);
     draft("hello");
     await settle();
     void queryClient.invalidateQueries();

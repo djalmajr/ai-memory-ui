@@ -50,6 +50,56 @@ mais, e quando uma ação de um cartão termina. O engine reaproveita por 30 seg
 mediu; por isso, se ainda houver aviso depois da ação, a tela consulta mais uma vez, 31
 segundos depois. Não há outra repetição.
 
+### Projetos diferentes
+
+Quando os projetos de um `shared_project_name` são mesmo diferentes, quem administra encerra o
+aviso para todos (`src/lib/distinct-projects.ts` e `src/components/distinct-projects.tsx`). A
+decisão fica no servidor, não no navegador.
+
+| Rota | Para quê |
+|---|---|
+| `GET /api/v1/projects?workspace=` | achar o `workspace_id`, que o aviso não traz, pelo `project_id` |
+| `POST /api/v1/assistant/notices/distinct-projects` | "São projetos diferentes", com os `params.project_ids` do aviso |
+| `DELETE`, na mesma rota | "Desfazer", na linha que fica no lugar do aviso ou na lista |
+| `GET`, na mesma rota | a lista e o número "Projetos diferentes (N)", a cada abertura do painel, depois de cada mudança e quando outra conta entra com ele aberto; e o que já estava decidido, logo antes de marcar e de "Desfazer" na linha |
+
+A ação só aparece para quem a tela trata como administrador e quando o aviso traz de 2 a 10
+`project_ids`. **Um engine sem a rota não manda os ids, e nada muda no sino**: a lista responde
+`404` uma vez e não é pedida de novo até a pessoa entrar outra vez.
+
+Antes de gravar, a tela confirma em `GET /auth/me` que a sessão ainda é da mesma pessoa. Se outra
+conta entrou em outra aba, nada é gravado e a tela passa a ser a dela. Entre essa conferência e a
+gravação resta uma janela: uma conta que entra nela assina a decisão.
+
+| Resposta | O que a tela diz |
+|---|---|
+| `401`, ou `GET /auth/me` sem ninguém | a sessão acabou |
+| `403` | só um administrador pode |
+| `404` | um dos projetos não existe mais, ou a pessoa não tem mais acesso |
+| `409` | o servidor já guarda o máximo de decisões |
+| `503` | as decisões não podem ser lidas nem gravadas agora |
+| nenhuma em 30 segundos, somando todos os pedidos do clique, conexão perdida ou corpo ilegível | pode ou não ter sido gravado, e tentar de novo não tem risco |
+| outra | não foi possível gravar |
+
+Em todas o aviso continua na lista. Gravado, ele sai da lista e do número na hora, e a tela lê os
+avisos de novo. Se vier outra vez, há um terceiro projeto com o nome, ou alguém desfez: o aviso
+toma o lugar da linha.
+
+"Desfazer" na linha só tira os pares que aquele clique criou, um pedido por par quando havia
+outros. São os que faltavam na lista lida logo antes do `POST`. Depois de uma resposta perdida, a
+tela guarda quais eram, até a página recarregar, e só conta os que estão com o nome de quem está na
+sessão. Num servidor sem usuários, todos são a mesma pessoa.
+
+| Quando | O que a linha oferece |
+|---|---|
+| há pares próprios | "Desfazer" |
+| outra pessoa já tinha marcado todos, antes do clique ou depois dele | diz isso, e "Projetos diferentes (N)" |
+| a lista não pôde ser lida, ou `changed` não bate com os pares que faltavam | "Projetos diferentes (N)", sem "Desfazer", porque não dá para saber de quem é cada par |
+
+A lista é lida de novo antes do `DELETE`: o par que outra pessoa desfez e marcou outra vez é dela, e
+fica. Resta a janela entre essa leitura e o `DELETE`. Na lista, "Desfazer" tira o par de quem quer
+que seja: o nome está à vista.
+
 ### Lido e não lido
 
 "Marcar como lido" vale para aquela ocorrência do problema, e o aviso continua na lista. A tela
