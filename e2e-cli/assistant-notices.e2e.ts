@@ -153,7 +153,7 @@ describe("assistant-resolve-a-notice (adiados)", () => {
       await signIn(app, screen, "root");
       await open();
       await own.getByRole("button", "Lembrar mais tarde").tap();
-      await screen.getByRole("menuitem", /^Em 1 semana/).tap();
+      await screen.getByRole("menuitem", "Em 1 semana").tap();
       await expect(own).toHaveCount(0);
       await expect(box.getByRole("status")).toContainText(/^Adiada até /);
       await browser.reload();
@@ -291,10 +291,10 @@ describe("notifications-snooze-and-return", { session: "root" }, () => {
     await app.open("/help");
     await expect(count).toHaveText("3");
     await open();
-    // Um erro grave não some por uma semana.
+    // Um erro grave não some por mais de um dia. "Final do dia" depende da hora em que o teste roda.
     const disk = items.filter({ hasText: "disco" }).getByRole("button", "Lembrar mais tarde");
     await disk.tap();
-    await expect(choices).toHaveCount(2);
+    await expect(choices.last()).toHaveText("Em 1 dia");
     // Aberto ou fechado, o botão tem o mesmo fundo.
     const paint = () =>
       browser.evaluate(() => getComputedStyle(document.querySelector('[data-notice-id="disk"] [data-notice-snooze]')!).backgroundColor);
@@ -308,9 +308,9 @@ describe("notifications-snooze-and-return", { session: "root" }, () => {
 
     await browser.evaluate(() => document.querySelector<HTMLElement>('[data-notice-id="a"] [data-notice-snooze]')!.focus());
     await browser.keyboard.press("Enter");
-    await expect(choices).toHaveCount(3);
-    await browser.keyboard.press("ArrowDown");
-    await browser.keyboard.press("ArrowDown");
+    await expect(choices.last()).toHaveText("Escolher data…");
+    await browser.keyboard.press("End");
+    await browser.keyboard.press("ArrowUp");
     await browser.keyboard.press("Enter");
     await expect.poll(() => ids(browser)).toEqual(["disk", "b"]);
     await expect.poll(() => focused(browser)).toBe("b");
@@ -353,7 +353,7 @@ describe("notifications-snooze-and-return", { session: "root" }, () => {
 
     await open();
     await browser.locator('[data-notice-id="a"] [data-notice-snooze]').tap();
-    await screen.getByRole("menuitem", /^Em 1 hora/).dblclick();
+    await screen.getByRole("menuitem", "Em 1 hora").dblclick();
     await expect.poll(() => ids(browser)).toEqual(["b"]);
     await expect(box).toBeVisible();
     await expect(browser.locator('[role="menu"]')).toHaveCount(0);
@@ -366,5 +366,69 @@ describe("notifications-snooze-and-return", { session: "root" }, () => {
     await open();
     await expect(box).toContainText("Tudo em ordem");
     await expect(count).toHaveCount(0);
+  });
+
+  test("notifications-snooze-and-return: a picked day brings it back at nine, and Escape in the calendar goes back to the menu", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await serve(browser, () => [DISK, fake("a"), fake("b")]);
+    const { box, items, open, snoozed } = parts(screen, browser);
+    const choices = browser.locator('[role="menu"] [role="menuitem"]');
+    const calendar = browser.locator('[data-testid="notice-calendar"]');
+    const day = () => browser.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.value);
+    const inside = (selector: string) =>
+      browser.evaluate((name) => {
+        const place = document.querySelector(name)!.getBoundingClientRect();
+        return place.left >= 0 && place.right <= innerWidth && place.top >= 0 && place.bottom <= innerHeight;
+      }, selector);
+    // O penúltimo dia do ano, ao meio-dia: o calendário vira o mês e o ano.
+    await browser.clock.install({ time: new Date(2026, 11, 30, 12, 0, 0) });
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await browser.setViewport({ width, height });
+      await app.open("/help");
+      await browser.evaluate((name) => localStorage.removeItem(name), hiddenKey());
+      await browser.reload();
+      await open();
+      await browser.evaluate(() => document.querySelector<HTMLElement>('[data-notice-id="a"] [data-notice-snooze]')!.focus());
+      await browser.keyboard.press("Enter");
+      await expect(choices).toHaveText(["Em 1 hora", "Em 2 horas", "Em 4 horas", "Final do dia", "Em 1 dia", "Em 1 semana", "Escolher data…"]);
+      await expect.poll(() => inside('[role="menu"]')).toBe(true);
+      await browser.keyboard.press("End");
+      await browser.keyboard.press("Enter");
+      await expect(calendar).toBeVisible();
+      await expect(choices).toHaveCount(0);
+      await expect.poll(day).toBe("2026-12-31");
+      await expect.poll(() => inside('[data-testid="notice-calendar"]')).toBe(true);
+
+      await browser.keyboard.press("Escape");
+      await expect(calendar).toHaveCount(0);
+      await expect(box, "o Esc não fechou o sino").toBeVisible();
+      await expect.poll(() => browser.evaluate(() => document.activeElement?.textContent)).toBe("Escolher data…");
+      await browser.keyboard.press("Enter");
+      await expect.poll(day).toBe("2026-12-31");
+      await browser.keyboard.press("ArrowDown");
+      await expect.poll(day).toBe("2027-01-07");
+      await expect(calendar).toContainText("janeiro de 2027");
+      await browser.keyboard.press("Enter");
+      await expect(calendar).toHaveCount(0);
+      await expect.poll(() => ids(browser)).toEqual(["disk", "b"]);
+      await expect.poll(() => focused(browser)).toBe("b");
+      await expect(box.getByRole("status")).toContainText(/^Adiada até 07 de jan\. de 2027, 09:00/);
+
+      // Com o ponteiro: o clique duplo num dia adia um aviso só.
+      await browser.locator('[data-notice-id="b"] [data-notice-snooze]').tap();
+      await screen.getByRole("menuitem", "Escolher data…").dblclick();
+      await calendar.getByRole("button", "Próximo mês").tap();
+      await browser.locator('[data-testid="notice-calendar"] [data-value="2027-01-29"]').dblclick();
+      await expect.poll(() => ids(browser)).toEqual(["disk"]);
+      await expect(box, "o dia fica fora do painel, e o segundo clique não o fecha").toBeVisible();
+      await expect(snoozed).toHaveText("2 adiadas");
+      await snoozed.tap();
+      await expect(items.nth(2)).toContainText("Volta em 29 de jan. de 2027, 09:00");
+      const until = await browser.evaluate((name) => (JSON.parse(localStorage.getItem(name)!) as Array<{ until: number }>).map((one) => one.until), hiddenKey());
+      expect(until).toEqual([new Date(2027, 0, 7, 9).getTime(), new Date(2027, 0, 29, 9).getTime()]);
+    }
   });
 });

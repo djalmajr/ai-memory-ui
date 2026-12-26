@@ -1,10 +1,18 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createEffect, createSignal, createUniqueId } from "solid-js";
+import { createMenuController } from "@ui-sdk/solid/menu";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId } from "solid-js";
 
 import { AlertTriangle, Bell, Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  CalendarHeading,
+  CalendarMonth,
+  CalendarNext,
+  CalendarPrevious,
+  CalendarRoot,
+} from "~/components/ui/calendar";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,17 +30,18 @@ import {
 } from "~/components/ui/popover";
 import {
   noticeScope,
-  snoozeChoices,
-  snoozeEnd,
+  snoozeDays,
+  snoozePresets,
   useAssistantNotices,
   type AssistantNotice,
   type NoticeSeverity,
   type SnoozeFor,
+  type SnoozePreset,
 } from "~/lib/assistant-notices";
 import { askAboutNotice, assistantDictating } from "~/lib/assistant-panel-state";
 import { useAssistantThread } from "~/lib/assistant-thread";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
-import { t } from "~/lib/i18n";
+import { t, useLocale } from "~/lib/i18n";
 import { noticeText } from "~/lib/notice-text";
 import { quoted } from "~/lib/operation-text";
 import { cn } from "~/lib/utils";
@@ -56,6 +65,14 @@ const CONTROLS = "a, button, input, select, textarea, [contenteditable='true'], 
 /** Quanto dura e até onde vai o segundo clique de um duplo. */
 const DOUBLE_MS = 500;
 const DOUBLE_PX = 8;
+/** O ponto do último clique que tirou algo do lugar, enquanto o segundo pode chegar. */
+let clicked: { x: number; y: number } | null = null;
+
+/** O segundo clique de um duplo, no mesmo ponto. */
+function isSecondClick(event: Event | undefined): boolean {
+  if (clicked === null || !(event instanceof MouseEvent)) return false;
+  return Math.hypot(event.clientX - clicked.x, event.clientY - clicked.y) <= DOUBLE_PX;
+}
 
 /**
  * O clique tirou o botão do lugar: o segundo de um duplo cairia no aviso seguinte,
@@ -63,18 +80,20 @@ const DOUBLE_PX = 8;
  */
 function ignoreSecondClick(event: Event): void {
   if (!(event instanceof MouseEvent) || event.detail === 0) return;
-  const { clientX, clientY } = event;
+  const point = { x: event.clientX, y: event.clientY };
+  clicked = point;
   const kinds = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
   const stop = (next: MouseEvent) => {
     // Teclado: o foco escolheu o botão, não o ponto.
     if (next.type === "click" && next.detail === 0) return;
-    if (Math.hypot(next.clientX - clientX, next.clientY - clientY) > DOUBLE_PX) return;
+    if (!isSecondClick(next)) return;
     next.preventDefault();
     next.stopImmediatePropagation();
   };
   for (const kind of kinds) window.addEventListener(kind, stop, true);
   setTimeout(() => {
     for (const kind of kinds) window.removeEventListener(kind, stop, true);
+    if (clicked === point) clicked = null;
   }, DOUBLE_MS);
 }
 
@@ -85,12 +104,14 @@ function severityText(severity: NoticeSeverity): string {
   });
 }
 
-function choiceText(choice: SnoozeFor): string {
-  return t(() => {
-    if (choice === "hour") return m.assistant_notice_snooze_hour();
-    return choice === "tomorrow" ? m.assistant_notice_snooze_tomorrow() : m.assistant_notice_snooze_week();
-  });
-}
+const PRESET_TEXTS: Record<SnoozePreset, () => string> = {
+  "1d": () => m.assistant_notice_snooze_1d(),
+  "1h": () => m.assistant_notice_snooze_1h(),
+  "1w": () => m.assistant_notice_snooze_1w(),
+  "2h": () => m.assistant_notice_snooze_2h(),
+  "4h": () => m.assistant_notice_snooze_4h(),
+  today: () => m.assistant_notice_snooze_today(),
+};
 
 const at = (when: number) => formatDateTime(new Date(when));
 
@@ -157,38 +178,180 @@ function NoticeRow(props: { about: string; backAt?: number | null; children: JSX
   );
 }
 
-function SnoozeMenu(props: { about: string; notice: AssistantNotice; onSnooze: (choice: SnoozeFor) => void }) {
+/** O dia que recebe o foco quando o calendário abre. */
+const DAY_IN_TAB_ORDER = '[data-slot="calendar-day"][tabindex="0"]';
+
+/** O menu dos prazos e, no mesmo lugar, o calendário. `onSnooze` diz se o aviso aceitou o prazo. */
+function SnoozeMenu(props: { about: string; notice: AssistantNotice; onSnooze: (choice: SnoozeFor) => boolean }) {
+  const menu = createMenuController();
   const [open, setOpen] = createSignal(false);
-  /** Escolhido um prazo, o botão sai com o aviso, e quem cuida do foco é a lista. */
-  const [chosen, setChosen] = createSignal(false);
+  const [picking, setPicking] = createSignal(false);
+  /** Quem fechou já deu outro destino ao foco: a lista, o calendário ou o menu. */
+  const [focusMoved, setFocusMoved] = createSignal(false);
+  // As opções dependem da hora, que passa com o menu aberto.
+  const [now, setNow] = createSignal(Date.now());
+  const presets = createMemo(() => snoozePresets(props.notice, now()));
+  const firstDay = createMemo(() => snoozeDays(props.notice, now())?.first);
+  const lastDay = createMemo(() => snoozeDays(props.notice, now())?.last);
+  const calendarOpen = () => picking() && firstDay() !== undefined;
+  let trigger: HTMLElement | undefined;
+  let list: HTMLElement | undefined;
+  let done = false;
+
+  const start = () => {
+    done = false;
+    setNow(Date.now());
+    setFocusMoved(false);
+  };
+  const choose = (choice: SnoozeFor, event: Event | undefined): boolean => {
+    // O segundo clique pode chegar antes de o botão sair.
+    if (done) return true;
+    done = props.onSnooze(choice);
+    // A hora passou entre o desenho e o clique: as opções se refazem.
+    if (!done) setNow(Date.now());
+    else {
+      if (event) ignoreSecondClick(event);
+      setFocusMoved(true);
+      setPicking(false);
+    }
+    return done;
+  };
+  const backToMenu = (focus: "first" | "last") => {
+    setFocusMoved(true);
+    setPicking(false);
+    void menu.open({ focus });
+  };
+
+  createEffect(
+    () => open() || picking(),
+    (active) => {
+      if (!active) return;
+      const timer = setInterval(() => setNow(Date.now()), 1000);
+      return () => clearInterval(timer);
+    },
+  );
+  // O aviso virou falha grave com o calendário aberto: sobram os prazos do menu.
+  createEffect(
+    () => picking() && firstDay() === undefined,
+    (refused) => {
+      if (refused) backToMenu("first");
+    },
+  );
+  // A opção que saiu pode ser a que tinha o foco.
+  createEffect(
+    () => ({ count: presets().length, isOpen: open() }),
+    ({ isOpen }) => {
+      if (!isOpen) return;
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (list?.isConnected && (active === null || active === document.body)) {
+          list.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+        }
+      });
+    },
+  );
+
   return (
-    <DropdownMenu onOpenChange={setOpen} open={open()}>
-      <DropdownMenuTrigger
-        aria-describedby={props.about}
-        data-notice-snooze
-        render={(part) => <Button {...part} class={SAME_WHEN_OPEN} size="sm" type="button" variant="ghost" />}
+    <>
+      <DropdownMenu
+        controller={menu}
+        onOpenChange={(next) => {
+          if (next) start();
+          setOpen(next);
+        }}
+        open={open()}
       >
-        {t(() => m.assistant_notice_snooze())}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" class="w-max" finalFocus={chosen() ? "none" : "trigger"}>
-        <For each={snoozeChoices(props.notice)}>
-          {(choice) => (
+        <DropdownMenuTrigger
+          aria-describedby={props.about}
+          data-notice-snooze
+          ref={(element: HTMLElement) => {
+            trigger = element;
+          }}
+          render={(part) => <Button {...part} class={SAME_WHEN_OPEN} size="sm" type="button" variant="ghost" />}
+        >
+          {t(() => m.assistant_notice_snooze())}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          class="w-max"
+          finalFocus={focusMoved() ? "none" : () => trigger ?? null}
+          ref={(element: HTMLElement) => {
+            list = element;
+          }}
+        >
+          <For each={presets()}>
+            {(preset) => (
+              <DropdownMenuItem
+                class="px-2 py-1.5"
+                onSelect={(event) => {
+                  if (!choose(preset, event)) event.preventDefault();
+                }}
+                value={preset}
+              >
+                {t(PRESET_TEXTS[preset])}
+              </DropdownMenuItem>
+            )}
+          </For>
+          <Show when={firstDay() !== undefined}>
             <DropdownMenuItem
-              class="justify-between gap-6 px-2 py-1.5"
+              class="px-2 py-1.5"
               onSelect={(event) => {
+                // O calendário abre debaixo do ponteiro.
                 ignoreSecondClick(event);
-                setChosen(true);
-                props.onSnooze(choice);
+                setFocusMoved(true);
+                setPicking(true);
               }}
-              value={choice}
+              value="pick"
             >
-              <span>{choiceText(choice)}</span>
-              <span class="text-xs text-muted-foreground">{at(snoozeEnd(choice))}</span>
+              {t(() => m.assistant_notice_snooze_pick())}
             </DropdownMenuItem>
-          )}
-        </For>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          </Show>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Popover
+        onOpenChange={(next, { event, reason }) => {
+          if (next || isSecondClick(event)) return;
+          if (reason === "escape-key") backToMenu("last");
+          else {
+            setFocusMoved(false);
+            setPicking(false);
+          }
+        }}
+        open={calendarOpen()}
+      >
+        <PopoverContent
+          align="start"
+          anchor={trigger}
+          class="w-auto gap-2 p-3"
+          collisionPadding={8}
+          data-testid="notice-calendar"
+          finalFocus={focusMoved() ? "none" : () => trigger ?? null}
+          initialFocus={DAY_IN_TAB_ORDER}
+        >
+          <PopoverHeader>
+            <PopoverTitle>{t(() => m.assistant_notice_snooze_pick_title())}</PopoverTitle>
+            <PopoverDescription class="text-xs">{t(() => m.assistant_notice_snooze_pick_hint())}</PopoverDescription>
+          </PopoverHeader>
+          <CalendarRoot
+            class="p-0 [--cell-size:--spacing(8)]"
+            locale={useLocale()}
+            max={lastDay()}
+            min={firstDay()}
+            onValueChange={(day, details) => {
+              if (typeof day !== "string" || !choose({ day }, details.event)) details.cancel();
+            }}
+            value={null}
+          >
+            <div class="flex items-center">
+              <CalendarPrevious aria-label={t(() => m.assistant_notice_snooze_previous_month())} />
+              <CalendarHeading />
+              <CalendarNext aria-label={t(() => m.assistant_notice_snooze_next_month())} />
+            </div>
+            <CalendarMonth />
+          </CalendarRoot>
+        </PopoverContent>
+      </Popover>
+    </>
   );
 }
 
@@ -235,7 +398,9 @@ export function NotificationsBell(props: {
       if (urgent() === 0) return m.notifications_title();
       return urgent() === 1 ? m.notifications_toggle_one({ count: 1 }) : m.notifications_toggle_n({ count: urgent() });
     });
-  const change = (next: boolean, { reason, source }: { reason: string; source: string }) => {
+  const change = (next: boolean, { event, reason, source }: { event?: Event; reason: string; source: string }) => {
+    // A opção ou o dia clicado pode ficar fora do painel: o segundo clique não é um clique fora.
+    if (!next && isSecondClick(event)) return;
     // Numa área que rola, o foco sai antes de o clique contar como fora.
     pressedOutside = !next && (reason === "outside-press" || (reason === "focus-out" && source !== "keyboard"));
     if (next) {
@@ -261,12 +426,13 @@ export function NotificationsBell(props: {
       const left = panel?.isConnected ? [...panel.querySelectorAll<HTMLElement>(selector)] : [];
       (left[place] ?? left.at(-1) ?? panel)?.focus();
     });
-  const snooze = (notice: AssistantNotice, choice: SnoozeFor) => {
+  const snooze = (notice: AssistantNotice, choice: SnoozeFor): boolean => {
     const place = notices.shown().findIndex(({ id }) => id === notice.id);
     const until = notices.snooze(notice, choice);
-    if (until === null) return;
+    if (until === null) return false;
     setSaid(t(() => m.assistant_notice_snoozed({ notice: noticeText(notice, quoted), when: at(until) })));
     focusRow("[data-notice-snooze]", place);
+    return true;
   };
   const showNow = (notice: AssistantNotice) => {
     const place = notices.snoozed().findIndex(({ id }) => id === notice.id);
