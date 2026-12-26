@@ -175,6 +175,13 @@ async function settleVote(turnId: string, entry: Entry): Promise<VoteOutcome | n
       break;
     }
   }
+  // Terminou em "boa" sem dúvida, também quando o "ruim" do meio foi recusado: o servidor
+  // não tem comentário, e um "ruim" de depois não traz o antigo de volta.
+  if (entry.kept === "good" && !entry.unsure) {
+    entry.said = undefined;
+    entry.tried = undefined;
+    if (entry.view.comment !== null) show(turnId, entry, { comment: null });
+  }
   entry.running = false;
   return outcome;
 }

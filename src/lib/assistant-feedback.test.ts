@@ -317,6 +317,24 @@ describe("a comment that may have been kept", () => {
     expect(voteOf("t1")).toMatchObject({ open: true, text: "the date" });
   });
 
+  it.each([
+    ["one in doubt", () => sent[1]!.drop(), 2],
+    ["one that was kept", () => sent[1]!.answer(200), 2],
+  ])("good, bad and good at once, with the bad one refused, ends the wait of %s", async (_, settle, first) => {
+    await voted("bad");
+    typeComment("t1", "the date");
+    void sendComment("t1");
+    await settle();
+    void rateAnswer("t1", "good");
+    void rateAnswer("t1", "bad");
+    await sent[first]!.answer(200);
+    void rateAnswer("t1", "good");
+    await sent[first + 1]!.answer(429, { code: "day_full", error: "full" });
+    expect(voteOf("t1")).toMatchObject({ comment: null, failure: null, rating: "good" });
+    void rateAnswer("t1", "bad");
+    expect(last().body).toEqual({ rating: "bad" });
+  });
+
   it("lost after a quick good and bad, which took the mark back to good: bad takes it again", async () => {
     await voted("bad");
     typeComment("t1", "the date");
