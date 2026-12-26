@@ -450,6 +450,24 @@ describe("[E4] remind me later", () => {
     expect(asked(), "without asking the server").toBe(1);
   });
 
+  it("the time ends on time when the clock goes back in the middle of it and nothing is read again", async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await snooze("a", "In 1 hour");
+    await vi.advanceTimersByTimeAsync(50 * MIN);
+    // O relógio volta meia hora; passaram 50 minutos de verdade.
+    vi.setSystemTime(NOON + 20 * MIN);
+    await vi.advanceTimersByTimeAsync(9 * MIN);
+    flush();
+    expect(badge()).toBeNull();
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    flush();
+    expect(badge()).toBe("1");
+    expect(ids()).toEqual(["a"]);
+  });
+
   it("the time ends by itself, without coming back to the tab", async () => {
     serve([notice("a")]);
     vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
