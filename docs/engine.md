@@ -60,7 +60,9 @@ aba aberta, e "Marcar como não lido" apaga o guardado.
 O aviso volta a não lido quando o problema muda. A cada leitura, a tela compara:
 
 - `count` maior, ou `severity` mais grave: o aviso fica não lido;
-- `count` menor, ou `severity` mais leve: o guardado desce, então piorar depois disso aparece;
+- `count` menor: o guardado não desce. Vale a maior contagem que a pessoa já leu, para uma que
+  oscila não voltar a não lida sozinha;
+- `severity` mais leve: a guardada desce, então piorar depois disso aparece;
 - o `id` não veio numa leitura completa: o problema acabou, e o `id` é marcado com a hora
   (`ended`). Continua lido nas listas pedidas até essa hora, que outra aba pode ter, e fica não
   lido se vier numa leitura posterior. É o que conta nos avisos de estado, como disco cheio,

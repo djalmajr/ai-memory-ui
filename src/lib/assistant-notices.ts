@@ -279,9 +279,12 @@ function markNotices(notices: readonly AssistantNotice[], read: boolean): void {
   const marks = new Map(readMarks(key));
   const from = Date.now();
   for (const { count, id, severity } of notices) {
+    const before = marks.get(id);
     // Sai e entra: o último a ser marcado é o último da fila.
     marks.delete(id);
-    if (read) marks.set(id, { count, ended: null, from, severity });
+    // A maior contagem que a pessoa já leu desta ocorrência do problema.
+    const most = before?.ended === null ? Math.max(count, before.count ?? 0) : count;
+    if (read) marks.set(id, { count: most, ended: null, from, severity });
   }
   saveMarks(key, marks);
 }
@@ -291,11 +294,12 @@ function isWorse({ count, severity }: AssistantNotice, mark: Mark): boolean {
   return (mark.count !== null && count > mark.count) || (mark.severity !== null && rank(severity) < rank(mark.severity));
 }
 
-/** O mais leve dos dois, para que piorar de novo apareça. É também quando um formato
- * antigo ganha o que não guardava. */
+/** A gravidade mais leve das duas, para que piorar de novo apareça. A contagem não desce:
+ * uma que oscila voltaria a não lida sozinha. É também quando um formato antigo ganha o
+ * que não guardava. */
 function eased({ count, severity }: AssistantNotice, mark: Mark): Mark {
   return {
-    count: Math.min(count, mark.count ?? count),
+    count: mark.count ?? count,
     ended: null,
     from: mark.from,
     severity: mark.severity === null || rank(severity) > rank(mark.severity) ? severity : mark.severity,
