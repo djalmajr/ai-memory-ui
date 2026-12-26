@@ -315,6 +315,8 @@ export function DataGrid<T>(props: {
   busy?: boolean;
   /** Slot in the left toolbar cluster, with the filters. */
   leading?: JSX.Element;
+  /** `false`: a list paged on the server in its own order, where sorting would reorder one page only. */
+  sort?: false;
   /** Slot immediately to the left of the Sort button. */
   beforeSort?: JSX.Element;
   /** Slot in the right toolbar cluster, before Sort/Columns (like `leading`, on the right). */
@@ -814,6 +816,7 @@ export function DataGrid<T>(props: {
           </Show>
           {props.trailing}
           {props.beforeSort}
+          <Show when={props.sort !== false}>
           <Popover open={sortOpen()} onOpenChange={setSortOpen}>
             <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
               <ArrowDownUp class="text-muted-foreground" size={16} />
@@ -939,6 +942,7 @@ export function DataGrid<T>(props: {
                 <div aria-live="polite" class="sr-only">{sortAnnouncement()}</div>
               </PopoverContent>
           </Popover>
+          </Show>
           <Popover open={columnsOpen()} onOpenChange={setColumnsOpen}>
             <PopoverTrigger class={cn(buttonVariants({ variant: "outline" }), "font-normal")}>
               <Settings2 class="text-muted-foreground" size={16} />

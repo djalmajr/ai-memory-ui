@@ -47,6 +47,20 @@ describe("sidebar de servidor", () => {
     ]);
   });
 
+  // Um item só: em Monitoramento para quem administra, em Conta para as outras pessoas.
+  it("os casos do assistente aparecem uma vez, no grupo de cada pessoa, e só quando o servidor os guarda", () => {
+    const groupsWithCases = (tier: Tier, cases: boolean) =>
+      serverGroups(tier, { cases })
+        .filter((group) => targets([group]).includes("/assistant-cases"))
+        .map((group) => targets([group]));
+    expect(groupsWithCases("root", true)).toEqual([[...SERVER_MONITORING, "/assistant-cases", "/graph"]]);
+    expect(groupsWithCases("anonymous-admin", true)).toEqual([[...SERVER_MONITORING, "/assistant-cases", "/graph"]]);
+    expect(groupsWithCases("user", true)).toEqual([[...SERVER_SELF_SERVICE, "/assistant-cases"]]);
+    expect(groupsWithCases("anonymous", true)).toEqual([]);
+    expect(groupsWithCases("root", false)).toEqual([]);
+    expect(groupsWithCases("user", false)).toEqual([]);
+  });
+
   // Sessões/Atividade/Auditoria e o grupo Administração são `/admin/*`: para
   // estes degraus o engine responde 401, então nada disso pode ser oferecido.
   it("user vê o autoatendimento, sem monitoramento administrativo nem Administração", () => {

@@ -30,6 +30,10 @@ export interface ScriptedTurn {
   /** Numa união, o que o modelo responde quando o engine pergunta qual projeto a pessoa
    * disse que fica, na ordem em que foram criados. Sem isto, o primeiro. */
   stays?: "first" | "second" | "not_said";
+  /** O primeiro passo para neste pedaço, no limite de tokens, e o engine o pede de novo. */
+  cut?: string;
+  /** O que o modelo diz que faltou, ao decidir responder. */
+  missing?: string[];
   /** O provedor recusa com este HTTP. Use 400: 5xx o engine repete após 63 s. */
   fail?: number;
 }

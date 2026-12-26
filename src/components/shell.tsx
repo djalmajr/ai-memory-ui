@@ -14,6 +14,7 @@ import {
   LayoutGrid,
   Mail,
   Menu,
+  MessageSquareWarning,
   Layers,
   Lock,
   LogOut,
@@ -32,6 +33,7 @@ import type { JSX } from "@solidjs/web";
 
 import { adminStatus } from "~/lib/admin-api";
 import { assistantStatus } from "~/lib/assistant-api";
+import { useCasesAvailability } from "~/lib/assistant-cases";
 import { assistantOpen, registerAssistantScreen, toggleAssistant } from "~/lib/assistant-panel-state";
 import { assistantRouteMissing } from "~/components/assistant-panel";
 import { NotificationsBell } from "~/components/notifications-bell";
@@ -114,6 +116,14 @@ export interface ScopeRef {
   project: string;
 }
 
+/** Um passo da faixa de breadcrumb. Sem `to`, é texto. */
+export interface Crumb {
+  label: string;
+  params?: Record<string, string>;
+  search?: Record<string, string | undefined>;
+  to?: string;
+}
+
 interface ShellProps {
   /** `server` = sidebar global; `scope` = sidebar do workspace/projeto ativo. */
   level: "server" | "scope";
@@ -133,14 +143,18 @@ interface ShellProps {
   /** Último item da faixa de breadcrumb. Com `scope`, o trilho é Workspaces / workspace / projeto / tela. */
   screen?: string;
   /** Substitui o trilho padrão. O último item não é link. */
-  crumb?: { label: string; params?: Record<string, string>; to?: string }[];
+  crumb?: Crumb[];
   /** Faixa da própria tela, no lugar do trilho; como ele, não rola com o conteúdo. */
   bar?: JSX.Element;
   children: JSX.Element;
 }
 
-export function serverGroups(current: Tier): NavGroup[] {
+export function serverGroups(current: Tier, offers: { cases?: boolean } = {}): NavGroup[] {
   const admin = isAdminTier(current);
+  // Um item só, onde a pessoa procura: quem administra vê os de todos.
+  const cases: NavItem[] = offers.cases
+    ? [{ icon: MessageSquareWarning, label: () => m.nav_assistant_cases(), to: "/assistant-cases" }]
+    : [];
   const groups: NavGroup[] = [
     {
       items: [
@@ -160,6 +174,7 @@ export function serverGroups(current: Tier): NavGroup[] {
       { icon: Clock, label: () => m.nav_sessions(), to: "/sessions" },
       { icon: Activity, label: () => m.nav_activity(), to: "/activity" },
       { icon: Rows3, label: () => m.nav_audit(), to: "/audit" },
+      ...cases,
     );
   }
   monitoring.push({ icon: Waypoints, label: () => m.nav_graph(), to: "/graph" });
@@ -173,6 +188,7 @@ export function serverGroups(current: Tier): NavGroup[] {
       items: [
         { icon: Lock, label: () => m.nav_access(), to: "/access" },
         { icon: Clock, label: () => m.nav_my_sessions(), to: "/my-sessions" },
+        ...(admin ? [] : cases),
       ],
     });
   }
@@ -621,7 +637,7 @@ function loadSidebarCollapsed(): boolean {
 }
 
 /** Faixa de breadcrumb: só escopo (`/s/$workspace/$project/...`) e trilho explícito (detalhe de workspace). Tela de servidor não tem faixa — ela não está dentro de outra. */
-export function crumbItems(props: ShellProps): { label: string; params?: Record<string, string>; to?: string }[] {
+export function crumbItems(props: ShellProps): Crumb[] {
   // Trilho de um item só é título, não caminho (a tela não está dentro de
   // outra): só um trilho com pai, como Workspaces / <workspace>, vira faixa.
   if (props.crumb) return props.crumb.length > 1 ? props.crumb : [];
@@ -647,10 +663,11 @@ export function crumbItems(props: ShellProps): { label: string; params?: Record<
 }
 
 export function Shell(props: ShellProps) {
+  const cases = useCasesAvailability(() => props.level === "server");
   const groups = createMemo(() =>
     props.level === "scope" && props.scope
       ? scopeGroups(props.scope, tier(), props.pendingCount)
-      : serverGroups(tier()),
+      : serverGroups(tier(), { cases: cases() === "on" }),
   );
   // A busca vive no shell: um único estado para o gatilho da sidebar e para o
   // atalho ⌘K, em vez de cada tela montar a própria paleta.
@@ -868,7 +885,7 @@ function CopyPathButton(props: { text: string }) {
 }
 
 function CrumbBar(props: {
-  items: { label: string; params?: Record<string, string>; to?: string }[];
+  items: Crumb[];
   scope?: ScopeRef;
 }) {
   return (
@@ -901,6 +918,7 @@ function CrumbBar(props: {
                     as={ParentLink}
                     class="truncate rounded-sm hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                     params={item.params as never}
+                    search={item.search as never}
                     to={item.to!}
                   >
                     {item.label}

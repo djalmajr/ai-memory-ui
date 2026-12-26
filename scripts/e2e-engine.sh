@@ -112,6 +112,10 @@ serve_local() (
   # O lint agendado grava `_lint/report.md` em todo projeto pouco depois da
   # subida: uma jornada não saberia se o relatório é dela.
   AI_MEMORY_MAINTENANCE__ENABLED=false
+  # Um engine sem os casos do assistente ignora as duas. O limite do dia é do
+  # servidor inteiro, e as jornadas erram de propósito mais de 50 vezes.
+  AI_MEMORY_ASSISTANT_CASES__ENABLED=true
+  AI_MEMORY_ASSISTANT_CASES__MAX_PER_DAY=1000
   if [ "$3" = com ]; then
     AI_MEMORY_LLM_PROVIDER=openai-compat
     AI_MEMORY_LLM_MODEL=stub
