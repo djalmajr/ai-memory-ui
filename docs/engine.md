@@ -93,6 +93,20 @@ O que a pessoa leu fica no `localStorage` do navegador, por nome de usuário
 `AI_MEMORY_BASE_PATH`), até os 500 ids mais novos. Outra aba já aberta relê
 a lista na hora. Se o navegador não deixar gravar, a marca vale até recarregar a página.
 
+## Avaliação de uma resposta
+
+`POST /api/v1/assistant/turns/{turn_id}/feedback`, com `rating` (`good` ou `bad`) e, no ruim, `comment`
+(`src/lib/assistant-feedback.ts`). O `turn_id` vem no `done` do turno; sem ele não há botões.
+
+| Resposta | O que a tela faz |
+|---|---|
+| `200` | a marca vale, e uma dúvida anterior acaba |
+| `404` com `code: "turn_gone"` | tira os botões daquela resposta e diz que não dá mais para avaliar |
+| `429` com `code: "day_full"` | volta à marca de antes e diz que o limite de hoje acabou |
+| `401` | a sessão acabou, e a conversa sai da tela |
+| `403` ou `404` | confere em `GET /auth/me` quem é a pessoa da sessão |
+| `5xx`, resposta perdida ou fora do contrato | volta à última marca confirmada e diz que não foi possível confirmar. O servidor pode ter guardado: clicar em qualquer um dos dois botões envia de novo, e só um `200` tira a dúvida. Um `bad` sem `comment` apaga o comentário anterior, então o último enviado sem confirmação vai junto em todo `bad` até lá |
+
 ## Casos do assistente
 
 As telas `/assistant-cases` e `/assistant-cases/$id` mostram as perguntas que o assistente não

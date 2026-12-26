@@ -297,6 +297,12 @@ export function AssistantCaseScreen(props: {
                       </Section>
                     </Show>
 
+                    <Show when={said().comment !== null}>
+                      <Section name="comment" title={t(() => m.cases_section_comment())}>
+                        <CaseTextBlock text={said().comment ?? ""} />
+                      </Section>
+                    </Show>
+
                     <Show when={said().conversation.length > 0}>
                       <FoldedSection name="conversation" title={t(() => m.cases_section_conversation())}>
                         <For each={said().conversation}>
