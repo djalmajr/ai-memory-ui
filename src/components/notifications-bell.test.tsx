@@ -131,6 +131,20 @@ describe("[E1] the number is on the bell", () => {
     expect(bell()!.getAttribute("aria-label")).toBe("Notifications, 12 notices");
   });
 
+  it("[E4] the number is the rows that are not suggestions, and the panel says how many the server left out", async () => {
+    serve([failure, notice("a"), notice("b"), suggestion("s")], 4);
+    await start(A);
+    await openBell();
+    const counted = [...inbox()!.querySelectorAll<HTMLElement>("[data-severity]")].filter((one) => one.dataset.severity !== "suggestion");
+    expect(counted).toHaveLength(3);
+    expect(badge()).toBe("3");
+    expect(inbox()!.textContent).toContain("The server has 4 more, shown once these are resolved.");
+    serve([failure, notice("a")]);
+    await readAgain();
+    expect(badge()).toBe("2");
+    expect(inbox()!.textContent, "nothing was left out").not.toContain("The server has");
+  });
+
   it("has no number with only suggestions", async () => {
     serve([suggestion("s")]);
     await start(A);
@@ -354,6 +368,39 @@ describe("[E3] what each one says and does", () => {
     net.turns[0].push("done");
     await settle();
     expect(again.getAttribute("aria-disabled")).not.toBe("true");
+  });
+
+  it("while the person dictates, the button stays, disabled, and works again after", async () => {
+    net.status = { available: true, reason: "ok", transcription: { available: true, max_bytes: 1_000, max_seconds: 120 } };
+    vi.stubGlobal("MediaRecorder", class {
+      static isTypeSupported = () => true;
+      mimeType = "audio/webm";
+      state = "inactive";
+      start() { this.state = "recording"; }
+      stop() { this.state = "inactive"; }
+      addEventListener() {}
+    });
+    const track = { addEventListener() {}, readyState: "live", removeEventListener() {}, stop() {} };
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => ({ getAudioTracks: () => [track], getTracks: () => [track] }) },
+    });
+    serve([notice("a")]);
+    await start(A);
+    await open();
+    await press("Dictate", panel()!);
+    expect(panel()!.querySelector<HTMLElement>('[data-testid="assistant-dictation"]')?.dataset.state).toBe("recording");
+    await openBell();
+    const details = button("See details", row("a"))!;
+    expect(details.getAttribute("aria-disabled")).toBe("true");
+    details.click();
+    await settle();
+    expect(net.turns).toHaveLength(0);
+    key(composer(), "Escape");
+    await settle();
+    expect(details.getAttribute("aria-disabled")).not.toBe("true");
+    await press("See details", row("a"));
+    expect(net.turns).toHaveLength(1);
   });
 
   it("a question that could not leave is not sent later: closing the assistant drops it", async () => {
