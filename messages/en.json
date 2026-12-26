@@ -1303,5 +1303,10 @@
   "cases_mark": "Mark as reviewed",
   "cases_mark_title": "Mark this case as reviewed?",
   "cases_mark_body": "The question, the answer and the steps will be erased from the server. This cannot be undone.",
-  "cases_mark_confirm": "Erase and mark"
+  "cases_mark_confirm": "Erase and mark",
+  "cases_mark_refused": "The server refused, and nothing was erased. Try again. If it goes on, sign out and sign in again.",
+  "cases_mark_off": "Cases were turned off on this server, and nothing was erased.",
+  "cases_page_title": "This page of the list does not open",
+  "cases_page_body": "The address is incomplete or has changed.",
+  "cases_page_first": "Go to the first page"
 }

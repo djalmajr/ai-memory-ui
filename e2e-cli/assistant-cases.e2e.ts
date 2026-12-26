@@ -189,6 +189,38 @@ describe("assistant-review-a-case", { session: "common" }, () => {
     await expect(dialog).toHaveCount(0);
   });
 
+  test("assistant-review-a-case: a refused erasing says so and can be tried again, and a broken address leads to the first page", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const api = await apiWithCases();
+    const question = `Recusa ao apagar ${randomUUID()}`;
+    await script(question, { fail: 400 });
+    const id = await askAndFail(api, question);
+    const { article, row } = parts(browser);
+    await app.open("/assistant-cases?after=quebrado");
+    await screen.getByRole("button", "Ir para a primeira página").tap();
+    await row(id).tap();
+    await article.getByRole("button", "Marcar como analisado").tap();
+    const dialog = screen.getByRole("dialog");
+    // A sessão vale, mas o cookie de CSRF ficou velho.
+    const csrf = await browser.evaluate(() => {
+      const kept = /ai_memory_csrf=([^;]+)/.exec(document.cookie)?.[1] ?? "";
+      document.cookie = "ai_memory_csrf=velho; path=/";
+      return kept;
+    });
+    expect(csrf).not.toBe("");
+    await dialog.getByRole("button", "Apagar e marcar").tap();
+    await expect(dialog.getByRole("alert")).toContainText("O servidor recusou, e nada foi apagado.");
+    await expect(article).toContainText(question);
+    expect((await api.call<Case>("GET", `/api/v1/assistant/cases/${id}`)).case).not.toBe(null);
+    await browser.evaluate((value) => void (document.cookie = `ai_memory_csrf=${value}; path=/`), csrf);
+    await dialog.getByRole("button", "Apagar e marcar").tap();
+    await expect(article).toContainText("o texto dele foi apagado");
+    await expect(dialog).toHaveCount(0);
+  });
+
   test("assistant-review-a-case: where the server keeps no cases the menu has no item, and the address explains", async ({
     app,
     screen,

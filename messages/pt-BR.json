@@ -1303,5 +1303,10 @@
   "cases_mark": "Marcar como analisado",
   "cases_mark_title": "Marcar este caso como analisado?",
   "cases_mark_body": "A pergunta, a resposta e os passos serão apagados do servidor. Isto não pode ser desfeito.",
-  "cases_mark_confirm": "Apagar e marcar"
+  "cases_mark_confirm": "Apagar e marcar",
+  "cases_mark_refused": "O servidor recusou, e nada foi apagado. Tente de novo. Se continuar, saia da conta e entre outra vez.",
+  "cases_mark_off": "Os casos foram desligados neste servidor, e nada foi apagado.",
+  "cases_page_title": "Esta página da lista não abre",
+  "cases_page_body": "O endereço está incompleto ou foi alterado.",
+  "cases_page_first": "Ir para a primeira página"
 }

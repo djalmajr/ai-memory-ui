@@ -19,7 +19,7 @@ Saber por que uma resposta deu errado e apagar o texto depois de analisar.
 4. **Abre "O que foi escrito até parar"** → o pedaço que o modelo escreveu. Página lida que a pessoa pode abrir é um link.
 5. **Clica em "Copiar caso"** → o que está na tela, em Markdown.
 6. **Clica em "Marcar como analisado" e aperta Esc** → nada muda, e o foco volta ao botão.
-7. **Clica de novo e confirma em "Apagar e marcar"** → a tela diz que o texto foi apagado e mostra só os motivos e os dados técnicos.
+7. **Clica de novo e confirma em "Apagar e marcar"** → a tela diz que o texto foi apagado e mostra só os motivos e os dados técnicos. Se o servidor recusa, a confirmação continua aberta, diz que nada foi apagado e aceita outra tentativa.
 8. **Volta pela trilha ou pelo navegador** → a mesma página da lista, com o caso "Analisado".
 9. **Abre o endereço de um caso de outra pessoa** → "Caso não encontrado".
 

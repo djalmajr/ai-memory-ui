@@ -22,11 +22,12 @@ const PROBLEMS: Record<CasesProblem, { body: () => string; title: () => string }
   missing: { body: m.cases_missing_body, title: m.cases_missing_title },
   off: { body: m.cases_off_body, title: m.cases_off_title },
   offline: { body: m.cases_offline_body, title: m.cases_offline_title },
+  page: { body: m.cases_page_body, title: m.cases_page_title },
   unavailable: { body: m.cases_unavailable_body, title: m.cases_unavailable_title },
 };
 
 /** Por que não há o que mostrar. Só oferece tentar de novo quando isso pode adiantar. */
-export function CasesProblemState(props: { onRetry: () => void; problem: CasesProblem }) {
+export function CasesProblemState(props: { onFirstPage?: () => void; onRetry: () => void; problem: CasesProblem }) {
   const canRetry = () => ["failed", "offline", "unavailable"].includes(props.problem);
   return (
     <div class="flex flex-col items-center gap-2" role={canRetry() ? "alert" : undefined}>
@@ -34,6 +35,11 @@ export function CasesProblemState(props: { onRetry: () => void; problem: CasesPr
       <Show when={canRetry()}>
         <Button type="button" variant="outline" onClick={() => props.onRetry()}>
           {t(() => m.state_retry())}
+        </Button>
+      </Show>
+      <Show when={props.problem === "page" && props.onFirstPage}>
+        <Button type="button" variant="outline" onClick={() => props.onFirstPage?.()}>
+          {t(() => m.cases_page_first())}
         </Button>
       </Show>
     </div>
@@ -73,6 +79,12 @@ export function AssistantCasesScreen(props: {
   const shown = () => held() ?? pageQ.data;
   const next = () => (pageQ.isPending ? null : (pageQ.data?.next_cursor ?? null));
   const go = (to: readonly string[]) => void navigate({ search: { after: afterOf(to) }, to: "/assistant-cases" });
+
+  const problem = () => {
+    const known = casesProblem(pageQ.error);
+    // Sem cursor no endereço, a pessoa já está na primeira página.
+    return known === "page" && cursors().length === 0 ? "failed" : known;
+  };
 
   const columns = (): GridColumn<CaseSummary>[] => [
     {
@@ -148,7 +160,11 @@ export function AssistantCasesScreen(props: {
     >
       <Switch>
         <Match when={pageQ.isError}>
-          <CasesProblemState problem={casesProblem(pageQ.error)} onRetry={() => void pageQ.refetch()} />
+          <CasesProblemState
+            problem={problem()}
+            onFirstPage={() => void navigate({ replace: true, search: {}, to: "/assistant-cases" })}
+            onRetry={() => void pageQ.refetch()}
+          />
         </Match>
         {/* A retenção responde primeiro: ver `scope-pending.tsx`. */}
         <Match when={held() === undefined && pageQ.isPending}>

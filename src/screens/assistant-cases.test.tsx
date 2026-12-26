@@ -1,9 +1,12 @@
 import { QueryClientProvider } from "@tanstack/solid-query";
 import { RouterProvider, createMemoryHistory } from "@tanstack/solid-router";
 import { render } from "@solidjs/web";
+import MarkdownIt from "markdown-it";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { caseMarkdown, describeCase } from "~/lib/assistant-case-text";
+import { parseCase } from "~/lib/assistant-cases";
 import { applyServerIdentity, signOut, type AuthMe } from "~/lib/auth";
 import { queryClient } from "~/lib/query-client";
 import { createAppRouter } from "~/router";
@@ -281,6 +284,25 @@ describe("assistant-review-a-case: the list", () => {
     expect(document.querySelector("table")).toBeNull();
   });
 
+  it("a cursor that the server does not know offers the first page, which opens", async () => {
+    server.list = (search) => (search.has("cursor") ? refused(400) : json({ cases: [summary("c1")], next_cursor: null }));
+    const router = await open("/assistant-cases?after=broken");
+    await see("This page of the list does not open");
+    expect(button("Try again")).toBeUndefined();
+    press("Go to the first page");
+    await see("default/scratch");
+    expect(router.latestLocation.href).toBe("/assistant-cases");
+    expect(body()).toContain("Page 1");
+  });
+
+  it("a refusal of the first page itself does not offer the first page", async () => {
+    server.list = () => refused(400);
+    await open("/assistant-cases");
+    await see("The server did not answer as expected");
+    expect(button("Go to the first page")).toBeUndefined();
+    expect(button("Try again")).toBeDefined();
+  });
+
   it("no connection has its own message, and trying again brings the list", async () => {
     server.list = () => Promise.reject(new TypeError("fetch failed"));
     await open("/assistant-cases");
@@ -451,6 +473,79 @@ describe("assistant-review-a-case: one case", () => {
     expect(button("Erase and mark")!.disabled).toBe(false);
   });
 
+  it.each([
+    ["403 with the same session", () => refused(403), "The server refused, and nothing was erased."],
+    ["401 with the same session", () => refused(401), "The server refused, and nothing was erased."],
+    ["503 disabled", () => refused(503, "disabled"), "Cases were turned off on this server, and nothing was erased."],
+  ])("refused by %s: the dialog stays and says so, and a new try erases", async (_name, refusal, message) => {
+    server.one.c1 = () => json(detail("c1"));
+    server.mark = refusal;
+    await open("/assistant-cases/c1");
+    await see("when did it change?");
+    press("Mark as reviewed");
+    await see("This cannot be undone.");
+    press("Erase and mark");
+    await see(message);
+    await settle();
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(message);
+    expect(body()).toContain("when did it change?");
+    expect(body()).not.toContain("its text was erased");
+    expect(button("Erase and mark")!.disabled).toBe(false);
+
+    server.mark = () => json(erased("c1"));
+    press("Erase and mark");
+    await see("its text was erased");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("refused because another person is signed in now: the case and the dialog leave the screen", async () => {
+    server.one.c1 = () => json(detail("c1"));
+    server.mark = () => refused(403);
+    await open("/assistant-cases/c1");
+    await see("when did it change?");
+    press("Mark as reviewed");
+    await see("This cannot be undone.");
+    server.me = bob;
+    server.one.c1 = () => refused(404);
+    press("Erase and mark");
+    await see("Case not found");
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(body()).not.toContain("when did it change?");
+  });
+
+  it("refused after the person signed out: nothing comes back to the screen", async () => {
+    server.one.c1 = () => json(detail("c1"));
+    let answer: (value: Response) => void = () => {};
+    server.mark = () => new Promise((resolve) => (answer = resolve));
+    const router = await open("/assistant-cases/c1");
+    await see("when did it change?");
+    press("Mark as reviewed");
+    await see("This cannot be undone.");
+    press("Erase and mark");
+    await settle();
+    server.me = null;
+    await signOut();
+    await router.navigate({ to: "/login" });
+    answer(refused(401));
+    await settle();
+    expect(router.latestLocation.pathname).toBe("/login");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(body()).not.toContain("nothing was erased");
+    expect(body()).not.toContain("when did it change?");
+  });
+
+  it("leaving the case for the list takes its text out of the memory", async () => {
+    server.list = () => json({ cases: [summary("c1")], next_cursor: null });
+    server.one.c1 = () => json(detail("c1"));
+    const cached = () => JSON.stringify(queryClient.getQueryCache().getAll().map((one) => one.state.data));
+    const router = await open("/assistant-cases/c1");
+    await see("when did it change?");
+    expect(cached()).toContain("when did it change?");
+    await router.navigate({ to: "/assistant-cases" });
+    await vi.waitFor(() => expect(document.querySelector("tbody a")).not.toBeNull());
+    await vi.waitFor(() => expect(cached()).not.toContain("when did it change?"));
+  });
+
   it("erased in another tab: coming back to this one takes the text and the open dialog away", async () => {
     server.one.c1 = () => json(detail("c1"));
     await open("/assistant-cases/c1");
@@ -556,6 +651,51 @@ describe("assistant-review-a-case: one case", () => {
     expect(shown.textContent).toContain("narrator");
     expect(shown.textContent!.split(hostile).length - 1).toBeGreaterThanOrEqual(8);
     expect(shown.querySelectorAll("img, script, a, iframe")).toHaveLength(0);
+  });
+
+  it.each([
+    "www.evil.com",
+    "WWW.Evil.Com",
+    "www.-evil",
+    "evil.com",
+    "see evil.com/path now",
+    "évil.com",
+    "someone@evil.com",
+    "`evil.com",
+    "a ``evil.com`` b",
+    "https://evil.com",
+  ])("the copy of %s is not a link for a reader that makes links by itself", (text) => {
+    const reader = new MarkdownIt({ linkify: true });
+    const copy = caseMarkdown(
+      describeCase(
+        parseCase(
+          detail(
+            "c1",
+            {
+              conversation: [{ images: 0, role: text, text }],
+              error: text,
+              mentions: [text],
+              pages_read: [text],
+              question: { images: 0, role: "user", text },
+              steps: [{ arguments: JSON.stringify({ query: text }), end: text, error_class: text, kind: "tool", name: text, written: text }],
+            },
+            { asker: text, model: text, project: text, reasons: [text], version: text, workspace: text },
+          ),
+        ),
+        true,
+      ),
+    );
+    expect(copy).toContain(text);
+    expect(reader.render(copy)).not.toMatch(/<(a|img)\b/);
+    // Outro leitor reconhece outros formatos: fora do que é código, não sobra nada do endereço.
+    const outside = new DOMParser().parseFromString(new MarkdownIt().render(copy), "text/html");
+    for (const code of outside.querySelectorAll("code")) code.remove();
+    expect(outside.body.textContent).toContain("Case");
+    expect(outside.body.textContent).not.toMatch(/vil/i);
+  });
+
+  it("the copy keeps a page path whole", () => {
+    expect(caseMarkdown(describeCase(parseCase(detail("c1")), false))).toContain("- `default/scratch/notes/topic.md`");
   });
 
   it("copies what is on the screen, whole, and nothing that is not there", async () => {

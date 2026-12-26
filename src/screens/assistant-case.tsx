@@ -13,7 +13,15 @@ import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { listPages } from "~/lib/api";
 import { caseMarkdown, describeCase, type Passage, type StepView } from "~/lib/assistant-case-text";
-import { CASES_KEY, caseKey, casesProblem, markCaseAnalyzed, useCase, useCasesAvailability } from "~/lib/assistant-cases";
+import {
+  CASES_KEY,
+  caseKey,
+  casesProblem,
+  markCaseAnalyzed,
+  useCase,
+  useCasesAvailability,
+  type CasesProblem,
+} from "~/lib/assistant-cases";
 import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { exclusive } from "~/lib/exclusive";
@@ -129,6 +137,16 @@ function PageRead(props: { page: string }) {
   );
 }
 
+/** Por que o texto não foi apagado. O diálogo continua aberto. */
+const MARK_ERRORS: Record<Exclude<CasesProblem, "missing">, () => string> = {
+  failed: m.cases_failed_body,
+  forbidden: m.cases_mark_refused,
+  off: m.cases_mark_off,
+  offline: m.cases_offline_body,
+  page: m.cases_failed_body,
+  unavailable: m.cases_unavailable_body,
+};
+
 export function AssistantCaseScreen(props: {
   /** A página da lista de onde a pessoa veio. */
   after?: string;
@@ -185,21 +203,15 @@ export function AssistantCaseScreen(props: {
     } catch (error) {
       if (epoch !== currentIdentityEpoch()) return;
       const why = casesProblem(error, true);
-      if (why === "missing" || why === "forbidden" || why === "off") {
+      if (why === "missing") {
         setConfirming(false);
         invalidate(CASES_KEY);
         void caseQ.refetch();
         return;
       }
-      setMarkError(
-        t(() =>
-          why === "offline"
-            ? m.cases_offline_body()
-            : why === "unavailable"
-              ? m.cases_unavailable_body()
-              : m.cases_failed_body(),
-        ),
-      );
+      // Uma recusa pode ser de outra identidade: a sessão já está sendo conferida, e, se mudou,
+      // o caso sai da tela e o diálogo com ele.
+      setMarkError(t(() => MARK_ERRORS[why]()));
     } finally {
       setMarking(false);
     }

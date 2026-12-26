@@ -229,8 +229,9 @@ function fenced(text: string, indent = ""): string {
   return [`${fence}text`, ...text.split(/\r\n|\r|\n/), fence].map((line) => `${indent}${line}`).join("\n");
 }
 
-/** Só letras, números e pontuação que não é do Markdown nem de um endereço. */
-const PLAIN = /^[\p{L}\p{N}(](?!.*\/\/)[\p{L}\p{N} .,:;()/-]*$/u;
+/** Só letras, números e pontuação que não é do Markdown. Um ponto colado no que vem depois
+ * pode ser de um endereço, que alguns leitores transformam em link sozinhos. */
+const PLAIN = /^(?!.*(?:\/\/|\.\S))[\p{L}\p{N}(][\p{L}\p{N} .,:;()/-]*$/u;
 
 /** Um trecho curto que pode ter vindo do caso, numa linha só e sem virar marcação. */
 function inline(text: string): string {

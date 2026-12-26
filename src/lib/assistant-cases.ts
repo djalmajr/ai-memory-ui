@@ -229,12 +229,14 @@ export const readCase = (id: string, signal?: AbortSignal): Promise<CaseDetail> 
 export const markCaseAnalyzed = (id: string): Promise<CaseDetail> =>
   request(`/${encodeURIComponent(id)}/analyzed`, parseCase, { method: "POST" });
 
-export type CasesProblem = "failed" | "forbidden" | "missing" | "off" | "offline" | "unavailable";
+export type CasesProblem = "failed" | "forbidden" | "missing" | "off" | "offline" | "page" | "unavailable";
 
-/** Por que a lista ou o caso não veio. `one`: o pedido era de um caso, e o 404 é dele. */
+/** Por que a lista ou o caso não veio. `one`: o pedido era de um caso, e o 404 é dele.
+ * `page`: o servidor não reconhece o cursor do endereço, e pedir de novo não adianta. */
 export function casesProblem(error: unknown, one = false): CasesProblem {
   if (error instanceof ApiError) {
     if (error.status === 404) return one ? "missing" : "off";
+    if (error.status === 400 && !one) return "page";
     if (error.status === 401 || error.status === 403) return "forbidden";
     if (error.status === 503 && error.code === "disabled") return "off";
     if (error.status === 503 && error.code === "unavailable") return "unavailable";

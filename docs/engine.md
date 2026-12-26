@@ -117,6 +117,8 @@ engine.
 | `503` com `code: "disabled"`, `404` na lista, ou HTML no lugar de JSON (engine sem a rota, com a tela na raiz) | sem item no menu; o endereço direto diz que o servidor não guarda casos |
 | `503` com `code: "unavailable"` | o item continua, e a tela diz que o arquivo não abriu |
 | `404` num caso | "Caso não encontrado": não existe, venceu ou é de outra pessoa |
+| `400` na lista, com cursor no endereço | oferece ir para a primeira página |
+| `401`, `403` ou `503` ao apagar | a confirmação continua aberta, diz o que houve e aceita outra tentativa |
 | `401`, `403`, ou `404` num caso | confere em `GET /auth/me` quem é a pessoa da sessão. Se mudou, o que as consultas guardavam é apagado |
 
 `next_cursor` é opaco, mas não pode ter `~`: os cursores das páginas já passadas vão no endereço

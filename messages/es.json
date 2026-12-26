@@ -1303,5 +1303,10 @@
   "cases_mark": "Marcar como analizado",
   "cases_mark_title": "¿Marcar este caso como analizado?",
   "cases_mark_body": "La pregunta, la respuesta y los pasos se borrarán del servidor. Esto no se puede deshacer.",
-  "cases_mark_confirm": "Borrar y marcar"
+  "cases_mark_confirm": "Borrar y marcar",
+  "cases_mark_refused": "El servidor lo rechazó y no se borró nada. Inténtalo de nuevo. Si continúa, cierra sesión y vuelve a entrar.",
+  "cases_mark_off": "Los casos se desactivaron en este servidor y no se borró nada.",
+  "cases_page_title": "Esta página de la lista no se abre",
+  "cases_page_body": "La dirección está incompleta o se modificó.",
+  "cases_page_first": "Ir a la primera página"
 }
