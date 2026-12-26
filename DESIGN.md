@@ -309,7 +309,7 @@ A tabela usa a altura que sobra na tela. A barra de ferramentas e a paginação 
 - Poucas linhas: a tabela tem a altura delas e a paginação vem logo abaixo.
 - Mínimo: cinco linhas, até 320px. Se nem isso couber (janela baixa, cartão ou formulário na mesma tela, duas tabelas), a página rola.
 - Trocar página, ordem, busca ou filtro volta ao topo das linhas. Filtro ou página que o servidor resolve entra em `scrollKey`.
-- Paginação do servidor (`OffsetPager`) vai no `footer` do `DataGrid`, não depois dele.
+- Paginação do servidor (`OffsetPager`) vai no `footer` do `DataGrid`, não depois dele. Quando a ordem também é do servidor, `sort={false}` tira o botão Ordenar, que só ordenaria a página aberta.
 - A altura vem do `DataGrid` e do `Shell`. A tela só não quebra a cadeia: todo contêiner entre os dois leva `flex flex-auto flex-col`. Em diálogo, use `shrink`.
 
 ### Cartão de operação

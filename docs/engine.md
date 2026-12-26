@@ -92,3 +92,41 @@ O que a pessoa leu fica no `localStorage` do navegador, por nome de usuário
 (`ai-memory-ui.notices-hidden.<usuário>`, com o prefixo antes do usuário quando há
 `AI_MEMORY_BASE_PATH`), até os 500 ids mais novos. Outra aba já aberta relê
 a lista na hora. Se o navegador não deixar gravar, a marca vale até recarregar a página.
+
+## Casos do assistente
+
+As telas `/assistant-cases` e `/assistant-cases/$id` mostram as perguntas que o assistente não
+respondeu bem (`src/lib/assistant-cases.ts`, `src/lib/assistant-case-text.ts`,
+`src/screens/assistant-cases.tsx` e `src/screens/assistant-case.tsx`). Quem vê o quê é decisão do
+engine.
+
+| Rota | Para quê |
+|---|---|
+| `GET /api/v1/assistant/cases?limit=1` | saber se o item aparece no menu. Uma vez por entrada, para todas as telas; se não der para saber, de novo na primeira tela aberta depois de 1 minuto |
+| `GET /api/v1/assistant/cases?limit=50&cursor=` | a lista, na ordem do engine |
+| `GET /api/v1/assistant/cases/{id}` | um caso. Lido de novo quando a pessoa volta à aba |
+| `POST /api/v1/assistant/cases/{id}/analyzed` | apagar o texto, só depois da confirmação |
+
+| Resposta | O que a tela faz |
+|---|---|
+| `503` com `code: "disabled"`, `404` na lista, ou HTML no lugar de JSON (engine sem a rota, com a tela na raiz) | sem item no menu; o endereço direto diz que o servidor não guarda casos |
+| `503` com `code: "unavailable"` | o item continua, e a tela diz que o arquivo não abriu |
+| `404` num caso | "Caso não encontrado": não existe, venceu ou é de outra pessoa |
+| `400` na lista, com cursor no endereço | oferece ir para a primeira página |
+| `401`, `403` ou `503` ao apagar | a confirmação continua aberta, diz o que houve e aceita outra tentativa |
+| `401`, `403`, ou `404` num caso | confere em `GET /auth/me` quem é a pessoa da sessão. Se mudou, o que as consultas guardavam é apagado |
+
+`next_cursor` é opaco, mas não pode ter `~`: os cursores das páginas já passadas vão no endereço
+(`?after=`), separados por ele, para voltar do caso à mesma página. `today` só vem para o
+administrador; `discarded` aparece quando é maior que zero.
+
+Um `reason`, um `end` de passo, uma ferramenta ou um `error` que a tela não conhece aparece com o
+nome que o engine mandou, e um campo novo é ignorado. Se um campo que a tela usa vier com outro
+tipo, a tela mostra uma falha em vez de uma parte do caso.
+
+Todo texto do caso é mostrado como texto. O `Markdown` da plataforma não serve aqui: ele escapa HTML
+e `javascript:`, mas carrega imagem remota e mantém links `https:`. O nome de uma página lida vira link
+só quando `GET …/pages` do projeto dela a lista para a pessoa.
+
+Nada do caso vai para o armazenamento do navegador. O texto sai da memória quando a pessoa deixa a
+tela do caso, e o resto, quando sai da conta.

@@ -18,7 +18,10 @@ O teste comanda pela porta de controle, no mesmo endereço:
   (caminhos), `text`, e opcionais:
   `holdPlan: "<nome>"` segura o fim do planejamento (depois das ferramentas);
   `hold: "<nome>"` manda `text`, segura, e só então manda `rest`;
-  `fail: <status>` recusa o planejamento com esse HTTP.
+  `fail: <status>` recusa o planejamento com esse HTTP;
+  `cut: "<pedaço>"` para o primeiro passo nesse pedaço, no limite de tokens; o
+  engine pede de novo, e o roteiro segue com `plan`;
+  `missing: ["<o que falta>"]` responde dizendo que não achou tudo.
 - `POST /control/voice` `{text}` ou `{status}`, com `hold` opcional.
 - `POST /control/release` `{name}` solta uma espera (antes ou depois dela).
 - `GET /control/calls?question=` devolve as chamadas recebidas.
@@ -63,6 +66,18 @@ def question_of(messages: list) -> str:
         if message.get("role") == "user" and not is_result(message):
             return text_of(message.get("content"))
     return ""
+
+
+def cut_script(messages: list) -> dict | None:
+    """O roteiro com `cut` da pergunta mais recente que tem um."""
+    for message in reversed(messages):
+        if message.get("role") != "user" or is_result(message):
+            continue
+        text = text_of(message.get("content")).rstrip()
+        for key, script in scripts.items():
+            if text.endswith(key) and any(turn.get("cut") for turn in script["turns"]):
+                return script
+    return None
 
 
 def gate(name: str) -> threading.Event:
@@ -156,10 +171,13 @@ class Handler(BaseHTTPRequestHandler):
             # final, a instrução do engine. A mais longa ganha.
             known = [key for key in scripts if question.rstrip().endswith(key)]
             script = scripts[max(known, key=len)] if known else None
+            # Depois de um corte, a última mensagem é a do engine, que pede o passo de novo.
+            retried = None if script else cut_script(messages)
+            script = script or retried
             if script is None:
                 turn = None
             else:
-                if not stream and not who_stays and not (messages and is_result(messages[-1])):
+                if not stream and not who_stays and not retried and not (messages and is_result(messages[-1])):
                     script["turn"] += 1
                     script["planned"] = 0
                 turn = script["turns"][min(max(script["turn"], 0), len(script["turns"]) - 1)]
@@ -172,19 +190,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.write_answer(body, turn)
         if "fail" in turn:
             return self.reply(turn["fail"], {"error": {"message": "falha do roteiro"}})
+        cut = turn.get("cut") if not who_stays and planned == 0 else None
+        if turn.get("cut"):
+            planned -= 1
         plan = turn.get("plan", [])
         if who_stays:
             step = {"stays": turn.get("stays", "first")}
-        elif planned < len(plan):
+        elif not cut and planned < len(plan):
             step = {"missing": [], "kind": "tool", **plan[planned]}
         else:
             if turn.get("holdPlan"):
                 gate(turn["holdPlan"]).wait(HOLD_LIMIT_S)
-            step = {"missing": [], "kind": "answer", "citations": turn.get("citations", [])}
-        message = {"role": "assistant", "content": json.dumps(step, ensure_ascii=False)}
+            step = {"missing": turn.get("missing", []), "kind": "answer", "citations": turn.get("citations", [])}
+        message = {"role": "assistant", "content": cut or json.dumps(step, ensure_ascii=False)}
         self.reply(200, {
             "id": "stub", "object": "chat.completion", "created": 0, "model": body.get("model"),
-            "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": message, "finish_reason": "length" if cut else "stop"}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
         })
 
