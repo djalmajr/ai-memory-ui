@@ -468,7 +468,7 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
     });
   });
 
-  test("assistant-decide-an-action: the field, the buttons and what is missing stay on screen in any height, with the notices", async ({
+  test("assistant-decide-an-action: the field, the buttons and what is missing stay on screen in any height", async ({
     app,
     screen,
     browser,
@@ -480,25 +480,7 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
         await writeTestPage(api, gone, DECISAO, "# Prazo de entrega\n\nEram 9 dias.\n");
         // O mesmo nome noutro workspace: o cartão ganha o aviso, e fica mais alto.
         await api.call("POST", "/admin/write-page", { body: "# Outro\n", path: DECISAO, project: gone, tier: "semantic", workspace: other });
-        const notice = (id: string) => ({
-          count: 3,
-          id,
-          kind: "waiting_messages",
-          operation: null,
-          params: { days: 7 },
-          project,
-          severity: "warning",
-          since: "2026-12-10T10:00:00Z",
-          workspace: workspace(),
-        });
-        await browser.route({ method: "GET", url: /\/assistant\/notices/ }, (route) =>
-          route.fulfill({
-            body: JSON.stringify({ more: 0, notices: ["a", "b", "c", "d"].map(notice) }),
-            headers: { "content-type": "application/json" },
-            status: 200,
-          }),
-        );
-        const question = `Una ${gone} com ${project}, com avisos.`;
+        const question = `Una ${gone} com ${project}, em qualquer altura.`;
         await script(question, {
           plan: [
             step("propose_operation", {
@@ -516,7 +498,6 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
         await chat.settled();
         const dock = browser.locator('[data-testid="assistant-actions"]');
         await expect(dock).toContainText("Há outro projeto");
-        const line = browser.locator('[data-testid="assistant-notice-bar"] button').first();
         const row = browser.locator('[data-testid="assistant-action-expand"]');
         /** O que não se vê por inteiro no ponto em que deveria estar. */
         const covered = (selectors: string[]) =>
@@ -553,13 +534,11 @@ describe("assistant-decide-an-action", { session: "root" }, () => {
             return { more: body.scrollHeight - body.scrollTop - body.clientHeight > 1, said: body.hasAttribute("data-more") };
           });
           expect(hidden.said).toBe(hidden.more);
-          await line.tap();
+          await dock.getByRole("button", "Recolher").tap();
           await expect(row).toBeVisible();
-          await expect(line).toHaveAttribute("aria-expanded", "true");
-          const list = await covered([composer, '[data-testid="assistant-action-expand"]', '[data-testid="assistant-notice-bar"] > button']);
-          expect({ height, width, covered: list }).toEqual({ height, width, covered: [] });
+          const folded = await covered([composer, '[data-testid="assistant-action-expand"]']);
+          expect({ height, width, covered: folded }).toEqual({ height, width, covered: [] });
           await row.tap();
-          await expect(line).toHaveAttribute("aria-expanded", "false");
         }
         // Na menor janela, com o motivo de uma falha a mais na parte fixa.
         await browser.route({ method: "POST", url: /\/admin\/merge-project$/ }, (route) =>

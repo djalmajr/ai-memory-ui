@@ -42,7 +42,6 @@ import { AssistantActions, openActions } from "~/components/assistant-actions";
 import { AssistantComposer } from "~/components/assistant-composer";
 import { SentImages, holdStrayFiles, type ImageSource } from "~/components/assistant-images";
 import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
-import { NoticeBar, NoticeList, type NoticesProps } from "~/components/assistant-notices";
 import { ActionRecord, decisionText } from "~/components/assistant-proposal";
 import { AssistantResizeHandle } from "~/components/assistant-resize-handle";
 import { PAGE_BAR } from "~/components/page-bar";
@@ -85,12 +84,15 @@ import {
   type MentionDraft,
   type PlacedMention,
 } from "~/lib/assistant-mentions";
-import { noticeQuestion, noticeScope, useAssistantNotices, type AssistantNotice } from "~/lib/assistant-notices";
+import { noticeQuestion, noticeScope } from "~/lib/assistant-notices";
 import {
   PANEL_MIN_WIDTH,
+  askedNotice,
   assistantWidth,
   maxPanelWidth,
   resizeAssistant,
+  setAssistantDictating,
+  takeAskedNotice,
 } from "~/lib/assistant-panel-state";
 import { formatDateTime, formatRelative } from "~/lib/datetime";
 import { turnErrorText } from "~/lib/engine-errors";
@@ -780,18 +782,6 @@ export function AssistantPanel(props: {
   createEffect(thread.streaming, (streaming) => {
     if (streaming) setCollapsed(true);
   });
-  // A lista de avisos e o cartão aberto não cabem juntos: abrir um fecha o outro.
-  const [noticesOpen, setNoticesOpen] = createSignal(false, { ownedWrite: true });
-  createEffect(
-    () => actions().length > 0 && !collapsed(),
-    (cardOpen) => {
-      if (cardOpen) setNoticesOpen(false);
-    },
-  );
-  const openNotices = (open: boolean) => {
-    setNoticesOpen(open);
-    if (open) setCollapsed(true);
-  };
   const toConfirm = (count: number) => {
     if (count === 0) return "";
     return t(() => (count === 1 ? m.assistant_to_confirm_one({ count }) : m.assistant_to_confirm_n({ count })));
@@ -968,7 +958,7 @@ export function AssistantPanel(props: {
       atEnd = log.scrollHeight - top - height < 2;
     };
     const keep = () => {
-      if (atEnd && follow() && !listing()) scroller.scrollToEnd({ behavior: "instant" });
+      if (atEnd && follow()) scroller.scrollToEnd({ behavior: "instant" });
       top = log.scrollTop;
     };
     const observer = new ResizeObserver(() => {
@@ -1002,31 +992,22 @@ export function AssistantPanel(props: {
     }
   };
 
-  const notices = useAssistantNotices();
-  /** Só pergunta: quem propõe é o assistente, e quem executa é a pessoa, no cartão. */
-  const askAboutNotice = (notice: AssistantNotice) => {
-    if (!canAct()) return;
-    const { mentions: cited, text } = noticeQuestion(notice, takesMentions());
-    if (thread.send(text, noticeScope(notice) ?? props.scope ?? null, cited)) aside?.focus();
-  };
-  const noticesProps = (): NoticesProps => ({
-    busy: !canAct(),
-    canAsk: available(),
-    notices,
-    onAsk: askAboutNotice,
-    onFocusLost: () => aside?.focus(),
-  });
-  const conversing = () => thread.messages().length > 0;
-  const hasNotices = () => notices.shown().length + notices.hidden().length > 0;
-  /** Sem conversa, a lista de avisos toma o começo do painel. */
-  const listing = () => !conversing() && hasNotices();
-  // Um aviso resolvido some com o botão que tinha o foco.
+  // O sino pede a pergunta de um aviso. Só pergunta: quem propõe é o assistente, e quem
+  // executa é a pessoa, no cartão.
   createEffect(
-    () => notices.shown().length,
-    () => {
-      if (props.open && document.activeElement === document.body && ownsFocus()) aside?.focus();
+    () => ({ mentions: takesMentions(), notice: askedNotice(), ready: props.open && canAct(), scope: props.scope ?? null }),
+    ({ mentions: cites, notice, ready, scope }) => {
+      if (notice === null || !ready) return;
+      takeAskedNotice();
+      const { mentions: cited, text } = noticeQuestion(notice, cites);
+      if (thread.send(text, noticeScope(notice) ?? scope, cited)) aside?.focus();
     },
   );
+  createEffect(dictation.active, (active) => {
+    setAssistantDictating(active);
+  });
+  onCleanup(() => setAssistantDictating(false));
+  const conversing = () => thread.messages().length > 0;
 
   return (
     <Show when={!assistantRouteMissing(status.error)}>
@@ -1146,21 +1127,13 @@ export function AssistantPanel(props: {
             </p>
           </Show>
 
-          <Show when={conversing() && hasNotices()}>
-            <NoticeBar {...noticesProps()} onOpenChange={openNotices} open={noticesOpen()} />
-          </Show>
-
-          {/* A lista de avisos começa pelo primeiro: não há fim a seguir. */}
-          <MessageScroller class="min-h-0 flex-1" controller={scroller} stickToEnd={!listing() && follow()}>
+          <MessageScroller class="min-h-0 flex-1" controller={scroller} stickToEnd={follow()}>
             <MessageScrollerViewport
               aria-label={t(() => m.assistant_conversation())}
               aria-live="off"
               role="log"
             >
               <MessageScrollerContent class="gap-3 p-4">
-                <Show when={listing()}>
-                  <NoticeList {...noticesProps()} />
-                </Show>
                 <Show when={!conversing()}>
                   <Empty class="px-0">
                     <EmptyHeader>
@@ -1338,14 +1311,11 @@ export function AssistantPanel(props: {
               </MessageScrollerContent>
             </MessageScrollerViewport>
             <ScrollBar />
-            {/* Fica sobre o texto: fundo sólido, que o `outline` não tem no tema escuro.
-                Com a lista de avisos, cobriria uma pergunta pronta. */}
-            <Show when={!listing()}>
-              <MessageScrollerButton
-                aria-label={t(() => m.assistant_scroll_to_end())}
-                class="bg-popover shadow-md hover:bg-muted dark:bg-popover dark:hover:bg-muted"
-              />
-            </Show>
+            {/* Fica sobre o texto: fundo sólido, que o `outline` não tem no tema escuro. */}
+            <MessageScrollerButton
+              aria-label={t(() => m.assistant_scroll_to_end())}
+              class="bg-popover shadow-md hover:bg-muted dark:bg-popover dark:hover:bg-muted"
+            />
           </MessageScroller>
 
           <AssistantActions

@@ -561,6 +561,8 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
     const question = `Mude o projeto ${project}: ${operation}.`;
     await script(question, {
       plan: [step("propose_operation", { operation, params, summary: "Mudar o projeto" })],
+      // Aqui o projeto que fica é criado depois do que está aberto.
+      stays: "second",
       text: "Preparei a operação.",
     });
     await app.open(`/s/${workspace()}/${project}/pages/${DECISAO}?mode=edit`);
