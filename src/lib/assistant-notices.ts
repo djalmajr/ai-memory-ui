@@ -1,5 +1,5 @@
 // O que o servidor mediu e a pessoa precisa saber (`GET /assistant/notices`): a
-// lista, o que ela adiou e a pergunta pronta de cada aviso. A tela não deduz
+// lista, o que ela já leu e a pergunta pronta de cada aviso. A tela não deduz
 // nada: quem vê o quê é decisão do servidor.
 
 import type { QueryClient } from "@tanstack/solid-query";
@@ -100,8 +100,8 @@ export function parseNotices(value: unknown): NoticeList {
 async function readNotices(signal: AbortSignal): Promise<Reading> {
   // De quem pede: outra pessoa pode entrar antes da resposta.
   const person = identityKey(authMe());
-  const key = hiddenKey();
-  const before = readHidden(key);
+  const key = storageKey();
+  const before = readMarks(key);
   const readAt = Date.now();
   try {
     const response = await fetch(`${API_ROOT}/assistant/notices`, {
@@ -115,8 +115,8 @@ async function readNotices(signal: AbortSignal): Promise<Reading> {
     // Outra conta pode ter entrado em outra aba: a lista seria a dela. A tela fica como
     // está, com o que a pessoa escrevia; quem troca a conta é uma ação dela.
     if (identityKey(await fetchAuthMe()) !== person) return FAILED;
-    const hidden = settled(key, before, list);
-    if (hidden) saveHidden(key, hidden);
+    const marks = settled(key, before, list);
+    if (marks) saveMarks(key, marks);
     return { ...list, outcome: "read", readAt };
   } catch (error) {
     if (signal.aborted) throw error;
@@ -147,218 +147,195 @@ export async function refreshNotices(client: QueryClient): Promise<void> {
   }, MEASURED_AGAIN_MS);
 }
 
-/** Por quanto tempo a pessoa pode adiar um aviso. */
-export type SnoozeFor = "hour" | "tomorrow" | "week";
+const DAY_MS = 24 * 60 * 60_000;
+/** Uma falha grave que continua volta a não lida depois disso: não pode ficar esquecida. */
+const ERROR_READ_MS = DAY_MS;
 
-const HOUR_MS = 60 * 60_000;
-const DAY_MS = 24 * HOUR_MS;
-const WEEK_MS = 7 * DAY_MS;
-/** A que horas "amanhã" começa, no relógio da pessoa. */
-const TOMORROW_HOUR = 9;
-
-/** Um erro grave não pode ficar uma semana fora da vista. */
-export function snoozeChoices({ severity }: Pick<AssistantNotice, "severity">): readonly SnoozeFor[] {
-  return severity === "error" ? ["hour", "tomorrow"] : ["hour", "tomorrow", "week"];
-}
-
-/** A hora em que o aviso volta. */
-export function snoozeEnd(choice: SnoozeFor, now = Date.now()): number {
-  if (choice === "hour") return now + HOUR_MS;
-  if (choice === "week") return now + WEEK_MS;
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return tomorrow.setHours(TOMORROW_HOUR, 0, 0, 0);
-}
-
-/** A chave é a de quando se escondia para sempre: o que já estava lá ganha um prazo. */
-const HIDDEN_KEY = "ai-memory-ui.notices-hidden";
+/** A chave é a de quando se escondia ou adiava: o que já estava lá vira lido. */
+const STORAGE_KEY = "ai-memory-ui.notices-hidden";
 /** Os mais novos que ficam guardados: a lista não cresce sem fim. */
-const HIDDEN_MAX = 500;
+const MARKS_MAX = 500;
 /** Por quanto tempo se sabe que um problema acabou: o bastante para as outras abas
  * lerem de novo. */
 const ENDED_MS = DAY_MS;
 
-/** Como o aviso estava quando a pessoa o adiou. `null` no que um formato antigo
- * não guardava, até a próxima leitura dos avisos. */
-interface HiddenAt {
+/** Como o aviso estava quando a pessoa o marcou como lido. `null` no que um formato
+ * antigo não guardava, até a próxima leitura dos avisos. */
+interface Mark {
   count: number | null;
   severity: NoticeSeverity | null;
-  /** Quando se viu que o problema acabou. Continua escondido nas listas pedidas até
-   * essa hora, que outra aba pode ter; numa posterior, o problema voltou. */
+  /** Quando se viu que o problema acabou. Continua lido nas listas pedidas até essa
+   * hora, que outra aba pode ter; numa posterior, o problema voltou. */
   ended: number | null;
-  /** Quando a pessoa adiou. `null` no que um formato antigo não guardava, até a próxima
-   * leitura, que passa a ser o começo do prazo. */
+  /** Quando a pessoa marcou. `null` no que veio de um formato antigo, até a próxima
+   * leitura, que passa a ser a hora. */
   from: number | null;
-  /** Quando o aviso volta. `null` no que foi escondido sem prazo, até a próxima leitura. */
-  until: number | null;
 }
-type Hidden = ReadonlyMap<string, HiddenAt>;
+type Marks = ReadonlyMap<string, Mark>;
 
-const [hiddenChanged, setHiddenChanged] = createSignal(0);
-/** Sem armazenamento, o que foi adiado vale até recarregar. */
-const unsaved = new Map<string, Hidden>();
+const [marksChanged, setMarksChanged] = createSignal(0);
+/** Sem armazenamento, o que foi lido vale até recarregar. */
+const unsaved = new Map<string, Marks>();
 
 /** O prefixo separa dois servidores do mesmo endereço. Da pessoa, só o nome: mudar de
- * papel não traz de volta o que ela adiou. */
-const hiddenKey = () => `${HIDDEN_KEY}${BASE_PATH && `.${BASE_PATH}`}.${authMe()?.username ?? ""}`;
+ * papel não traz de volta o que ela leu. */
+const storageKey = () => `${STORAGE_KEY}${BASE_PATH && `.${BASE_PATH}`}.${authMe()?.username ?? ""}`;
 
-/** O prazo dentro do maior que a gravidade aceita, a contar de quando a pessoa adiou. */
-function bounded(at: HiddenAt, now: number): HiddenAt {
-  const from = at.from ?? now;
-  const longest = snoozeEnd(snoozeChoices({ severity: at.severity ?? "warning" }).at(-1)!, from);
-  return { ...at, from, until: Math.min(at.until ?? longest, longest) };
-}
-
-function parseHidden(raw: string | null): Hidden {
+function parseMarks(raw: string | null): Marks {
   const stored: unknown = JSON.parse(raw ?? "[]");
   if (!Array.isArray(stored)) return new Map();
-  // Mais longe que o maior prazo, com um dia de folga para o relógio acertado: não foi
-  // a pessoa quem escolheu, e calaria o aviso.
   const now = Date.now();
-  const last = now + WEEK_MS + DAY_MS;
   return new Map(
-    stored.flatMap((one: unknown): Array<[string, HiddenAt]> => {
-      if (typeof one === "string") return [[one, { count: null, ended: null, from: null, severity: null, until: null }]];
+    stored.flatMap((one: unknown): Array<[string, Mark]> => {
+      if (typeof one === "string") return [[one, { count: null, ended: null, from: null, severity: null }]];
       if (!isRecord(one) || typeof one.id !== "string") return [];
       const { count, ended = null, from = null, id, severity, until = null } = one;
       if (ended !== null && !isCount(ended)) return [];
-      if (until !== null && (!isCount(until) || until > last)) return [];
       if (from !== null && !isCount(from)) return [];
-      const at = { count: isCount(count) ? count : null, ended, from, severity: isSeverity(severity) ? severity : null, until };
-      return [[id, from === null ? at : bounded(at, now)]];
+      // `until` era o prazo de um adiado: o vencido já tinha voltado, e o outro vira lido agora.
+      if (until !== null && (!isCount(until) || until <= now)) return [];
+      return [
+        [
+          id,
+          {
+            count: isCount(count) ? count : null,
+            ended,
+            from: until === null ? from : null,
+            severity: isSeverity(severity) ? severity : null,
+          },
+        ],
+      ];
     }),
   );
 }
 
-function readHidden(key: string): Hidden {
-  hiddenChanged();
+function readMarks(key: string): Marks {
+  marksChanged();
   const kept = unsaved.get(key);
   if (kept) return kept;
   try {
-    return parseHidden(localStorage.getItem(key));
+    return parseMarks(localStorage.getItem(key));
   } catch {
     return new Map();
   }
 }
 
-function saveHidden(key: string, hidden: Hidden): void {
-  const kept = [...hidden].slice(-HIDDEN_MAX);
+function saveMarks(key: string, marks: Marks): void {
+  const kept = [...marks].slice(-MARKS_MAX);
   try {
-    localStorage.setItem(key, JSON.stringify(kept.map(([id, { ended, ...at }]) => ({ id, ...at, ...(ended !== null && { ended }) }))));
+    localStorage.setItem(key, JSON.stringify(kept.map(([id, { ended, ...mark }]) => ({ id, ...mark, ...(ended !== null && { ended }) }))));
     unsaved.delete(key);
   } catch {
     unsaved.set(key, new Map(kept));
-    // O que ficou guardado está velho, e pode ser de quando não havia prazo.
+    // O que ficou guardado está velho.
     try {
       localStorage.removeItem(key);
     } catch {
       // Sem armazenamento, também não há o que apagar.
     }
   }
-  setHiddenChanged((count) => count + 1);
+  setMarksChanged((count) => count + 1);
 }
 
-const readHiddenAgain = () => setHiddenChanged((count) => count + 1);
+const readMarksAgain = () => setMarksChanged((count) => count + 1);
 
-// Outra aba adiou ou trouxe de volta (`null`: apagou tudo). Só relê: cada pessoa
+// Outra aba marcou ou desmarcou (`null`: apagou tudo). Só relê: cada pessoa
 // tem a própria chave, e a de outra não muda a lista desta.
 window.addEventListener("storage", ({ key }) => {
-  if (key === null || key.startsWith(HIDDEN_KEY)) readHiddenAgain();
+  if (key === null || key.startsWith(STORAGE_KEY)) readMarksAgain();
 });
 
-/** O prazo venceu, ou a hora em que a pessoa adiou ainda não chegou: o relógio foi
- * acertado para trás, e o prazo duraria mais do que ela escolheu. */
-function isOver({ from, until }: HiddenAt): boolean {
+/** Quando uma falha grave lida volta a não lida; `null` nas outras, que não têm hora. */
+const endOf = ({ from, severity }: Mark) => (severity === "error" && from !== null ? from + ERROR_READ_MS : null);
+
+/** A hora chegou, ou a da marca ainda não: o relógio foi acertado para trás, e a falha
+ * grave ficaria lida por mais tempo. */
+function isOver(mark: Mark): boolean {
+  const end = endOf(mark);
   const now = Date.now();
-  return (until !== null && until <= now) || (from !== null && from > now);
+  return end !== null && (end <= now || mark.from! > now);
 }
 
-/** Tira do guardado o que venceu e refaz a lista e o número. `passed`: um prazo que o
- * temporizador esperou inteiro, mesmo que o relógio tenha voltado no meio. */
+/** Tira do guardado o que venceu e refaz a lista e o número. `passed`: uma hora que o
+ * temporizador esperou inteira, mesmo que o relógio tenha voltado no meio. */
 function dropOver(key: string, passed = 0): void {
-  const hidden = [...readHidden(key)];
-  const left = hidden.filter(([, at]) => !isOver(at) && (at.until === null || at.until > passed));
-  if (left.length < hidden.length) saveHidden(key, new Map(left));
-  else readHiddenAgain();
+  const marks = [...readMarks(key)];
+  const left = marks.filter(([, mark]) => !isOver(mark) && (endOf(mark) ?? Infinity) > passed);
+  if (left.length < marks.length) saveMarks(key, new Map(left));
+  else readMarksAgain();
 }
 
-// O computador dormiu, ou o relógio foi acertado: o temporizador do prazo atrasa.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") dropOver(hiddenKey());
-});
+// O computador dormiu, ou o relógio foi acertado: o temporizador atrasa. Ao acordar com a
+// aba à frente, só o foco avisa.
+const comeBack = () => {
+  if (document.visibilityState === "visible") dropOver(storageKey());
+};
+document.addEventListener("visibilitychange", comeBack);
+window.addEventListener("focus", comeBack);
 
-/** Adia o aviso e diz até quando; `null` se ele não aceita esse prazo. */
-function snoozeNotice(notice: AssistantNotice, choice: SnoozeFor): number | null {
-  if (!snoozeChoices(notice).includes(choice)) return null;
-  const { count, id, severity } = notice;
-  const key = hiddenKey();
-  const hidden = new Map(readHidden(key));
+function markNotices(notices: readonly AssistantNotice[], read: boolean): void {
+  const key = storageKey();
+  // Do armazenamento, e não da tela: outra aba pode ter acabado de marcar.
+  const marks = new Map(readMarks(key));
   const from = Date.now();
-  const until = snoozeEnd(choice, from);
-  // Sai e entra: o último a ser adiado é o último da fila.
-  hidden.delete(id);
-  saveHidden(key, hidden.set(id, { count, ended: null, from, severity, until }));
-  return until;
+  for (const { count, id, severity } of notices) {
+    // Sai e entra: o último a ser marcado é o último da fila.
+    marks.delete(id);
+    if (read) marks.set(id, { count, ended: null, from, severity });
+  }
+  saveMarks(key, marks);
 }
 
-function showNotice({ id }: AssistantNotice): void {
-  const key = hiddenKey();
-  const hidden = new Map(readHidden(key));
-  if (hidden.delete(id)) saveHidden(key, hidden);
-}
-
-/** O problema cresceu ou ficou mais grave desde que foi adiado. */
-function isWorse({ count, severity }: AssistantNotice, at: HiddenAt): boolean {
-  return (at.count !== null && count > at.count) || (at.severity !== null && rank(severity) < rank(at.severity));
+/** O problema cresceu ou ficou mais grave desde que foi lido. */
+function isWorse({ count, severity }: AssistantNotice, mark: Mark): boolean {
+  return (mark.count !== null && count > mark.count) || (mark.severity !== null && rank(severity) < rank(mark.severity));
 }
 
 /** O mais leve dos dois, para que piorar de novo apareça. É também quando um formato
  * antigo ganha o que não guardava. */
-function eased({ count, severity }: AssistantNotice, at: HiddenAt): HiddenAt {
+function eased({ count, severity }: AssistantNotice, mark: Mark): Mark {
   return {
-    count: Math.min(count, at.count ?? count),
+    count: Math.min(count, mark.count ?? count),
     ended: null,
-    from: at.from,
-    severity: at.severity === null || rank(severity) > rank(at.severity) ? severity : at.severity,
-    until: at.until,
+    from: mark.from,
+    severity: mark.severity === null || rank(severity) > rank(mark.severity) ? severity : mark.severity,
   };
 }
 
-const isSame = (a: HiddenAt | undefined, b: HiddenAt) =>
-  a?.count === b.count && a.ended === b.ended && a.from === b.from && a.severity === b.severity && a.until === b.until;
+const isSame = (a: Mark | undefined, b: Mark) =>
+  a?.count === b.count && a.ended === b.ended && a.from === b.from && a.severity === b.severity;
 
 /**
  * O guardado depois de uma leitura nova, ou `null` se nada muda: o que melhorou fica
- * como está agora, e o que acabou é marcado, para o aviso voltar se o problema voltar.
- * O que foi escondido sem prazo ganha o maior que a gravidade aceita, e o prazo vencido
- * sai.
+ * como está agora, e o que acabou é marcado, para o aviso voltar a não lido se o problema
+ * voltar. O que veio de um formato antigo ganha a hora, e a falha grave que venceu sai.
  * O que não veio só acabou se a lista estiver completa. O que mudou depois do pedido
  * (`before`), nesta aba ou em outra, é mais novo que a resposta e fica como está.
  */
-function settled(key: string, before: Hidden, { complete, notices }: NoticeList): Hidden | null {
+function settled(key: string, before: Marks, { complete, notices }: NoticeList): Marks | null {
   const found = new Map(notices.map((notice) => [notice.id, notice]));
   const now = Date.now();
-  const hidden = new Map(readHidden(key));
+  const marks = new Map(readMarks(key));
   let changed = false;
-  for (const [id, at] of [...hidden]) {
-    if (isOver(at)) {
-      changed = hidden.delete(id);
+  for (const [id, mark] of [...marks]) {
+    if (isOver(mark)) {
+      changed = marks.delete(id);
       continue;
     }
-    if (at.ended !== null) {
-      // Uma hora que ainda não chegou (relógio atrasado) calaria o aviso.
-      if (at.ended > now || now - at.ended > ENDED_MS) changed = hidden.delete(id);
+    if (mark.ended !== null) {
+      // Uma hora que ainda não chegou (relógio atrasado) esconderia que ele voltou.
+      if (mark.ended > now || now - mark.ended > ENDED_MS) changed = marks.delete(id);
       continue;
     }
-    if (!isSame(before.get(id), at)) continue;
+    if (!isSame(before.get(id), mark)) continue;
     const notice = found.get(id);
-    const seen = notice ? eased(notice, at) : { ...at, ended: complete ? now : null };
-    const next = bounded(seen, now);
-    if (isSame(next, at)) continue;
-    hidden.set(id, next);
+    const seen = notice ? eased(notice, mark) : { ...mark, ended: complete ? now : null };
+    const next = { ...seen, from: seen.from ?? now };
+    if (isSame(next, mark)) continue;
+    marks.set(id, next);
     changed = true;
   }
-  return changed ? hidden : null;
+  return changed ? marks : null;
 }
 
 /** `missing`: um engine sem avisos, e a tela não os oferece. */
@@ -366,24 +343,23 @@ export type NoticesState = "failed" | "loading" | "missing" | "read";
 
 export interface AssistantNotices {
   state: () => NoticesState;
-  /** Os que a pessoa não adiou, os mais graves primeiro. */
-  shown: () => AssistantNotice[];
-  snoozed: () => AssistantNotice[];
+  /** Todos, na ordem do servidor, os mais graves primeiro. */
+  list: () => AssistantNotice[];
+  isRead: (notice: AssistantNotice) => boolean;
   more: () => number;
-  /** O número no ícone: sugestão não conta. */
+  /** O número no ícone: os não lidos, e sugestão não conta. */
   urgent: () => number;
-  /** Até o prazo, ou antes, se o problema acabar e voltar, crescer ou ficar mais grave.
-   * Diz quando o aviso volta; `null` se ele não aceita esse prazo. */
-  snooze: (notice: AssistantNotice, choice: SnoozeFor) => number | null;
-  /** Quando um adiado volta. */
-  backAt: (notice: AssistantNotice) => number | null;
-  /** Traz um adiado de volta antes do prazo. */
-  show: (notice: AssistantNotice) => void;
-  /** Confere os prazos agora, sem consultar o servidor. */
+  /** Lido até o problema crescer, ficar mais grave, ou acabar e voltar; uma falha grave,
+   * por no máximo um dia. */
+  mark: (notices: readonly AssistantNotice[], read: boolean) => void;
+  /** Confere as horas agora, sem consultar o servidor. */
   refresh: () => void;
   /** Consulta de novo, depois de uma falha. */
   retry: () => void;
 }
+
+/** Sugestão não é problema: fica fora do número. */
+export const isProblem = ({ severity }: AssistantNotice) => severity !== "suggestion";
 
 /** Folga do temporizador, que em alguns navegadores dispara um pouco antes da hora. */
 const TIMER_SLACK_MS = 50;
@@ -407,25 +383,29 @@ export function useAssistantNotices(): AssistantNotices {
   // Não `query.isFetching`: lido aqui, ele segura a ida ao login quando a sessão acaba
   // (`identity-redirect.test.tsx`).
   const [retrying, setRetrying] = createSignal(false);
-  const list = () => query.data ?? FAILED;
-  const isSnoozed = (notice: AssistantNotice) => {
-    const at = readHidden(hiddenKey()).get(notice.id);
-    if (at === undefined || isOver(at)) return false;
-    return at.ended === null ? !isWorse(notice, at) : list().readAt <= at.ended;
-  };
-  // Uma conta só para o número e a lista: feitas em horas diferentes, discordariam de um
-  // prazo que venceu entre elas.
-  const split = createMemo(() => {
-    const [shown, snoozed]: AssistantNotice[][] = [[], []];
-    for (const notice of list().notices) (isSnoozed(notice) ? snoozed : shown).push(notice);
-    return { shown, snoozed };
+  const reading = () => query.data ?? FAILED;
+  const list = () => reading().notices;
+  // Uma conta só para o número e a lista: feitas em horas diferentes, discordariam de uma
+  // falha que venceu entre elas.
+  const readIds = createMemo(() => {
+    const { notices, readAt } = reading();
+    const marks = readMarks(storageKey());
+    const isRead = (notice: AssistantNotice) => {
+      const kept = marks.get(notice.id);
+      if (kept === undefined) return false;
+      const mark = { ...kept, severity: kept.severity ?? notice.severity };
+      // Sem a hora, uma falha grave ficaria lida para sempre.
+      if (isOver(mark) || (mark.severity === "error" && mark.from === null)) return false;
+      return mark.ended === null ? !isWorse(notice, mark) : readAt <= mark.ended;
+    };
+    return new Set(notices.filter(isRead).map(({ id }) => id));
   });
-  const shown = () => split().shown;
-  // O prazo pode vencer com a tela aberta, sem outra leitura do servidor.
+  const isRead = ({ id }: AssistantNotice) => readIds().has(id);
+  // Uma falha grave pode vencer com a tela aberta, sem outra leitura do servidor.
   createEffect(
     () => {
-      const key = hiddenKey();
-      const ends = [...readHidden(key).values()].flatMap((at) => (at.until === null || isOver(at) ? [] : [at.until]));
+      const key = storageKey();
+      const ends = [...readMarks(key).values()].flatMap((mark) => (isOver(mark) ? [] : (endOf(mark) ?? [])));
       // Sempre um objeto novo: a cada releitura o temporizador é armado de novo.
       return { end: ends.length > 0 ? Math.min(...ends) : null, key };
     },
@@ -436,19 +416,17 @@ export function useAssistantNotices(): AssistantNotices {
     },
   );
   return {
-    backAt: ({ id }) => readHidden(hiddenKey()).get(id)?.until ?? null,
-    more: () => list().more,
-    refresh: () => dropOver(hiddenKey()),
+    isRead,
+    list,
+    mark: markNotices,
+    more: () => reading().more,
+    refresh: () => dropOver(storageKey()),
     retry: () => {
       setRetrying(true);
       void query.refetch().finally(() => setRetrying(false));
     },
-    show: showNotice,
-    shown,
-    snooze: snoozeNotice,
-    snoozed: () => split().snoozed,
     state: () => (retrying() ? "loading" : (query.data?.outcome ?? "loading")),
-    urgent: () => shown().filter(({ severity }) => severity !== "suggestion").length,
+    urgent: () => list().filter((notice) => isProblem(notice) && !isRead(notice)).length,
   };
 }
 

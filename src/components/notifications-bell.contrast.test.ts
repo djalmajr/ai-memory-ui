@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { TONES } from "~/components/notifications-bell";
+import { DOT, READ_TEXT, TONES } from "~/components/notifications-bell";
 
 // O ícone do aviso contra o quadro dele, com os tokens de verdade. A conta é a do
 // WCAG 2; o quadro translúcido senta no papel do painel (`popover`).
@@ -66,5 +66,28 @@ describe("the icon of a notice can be seen on its square", () => {
     const behind = paper.map((value, at) => value + (color.rgb[at]! - value) * color.alpha * square.wash) as Triple;
     const [low, high] = [luminance(token(theme, icon.name).rgb), luminance(behind)].sort((x, y) => x - y) as [number, number];
     expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("the dot of an unread notice can be seen on the panel", () => {
+  it.each([":root", ".dark"] as const)("%s", (theme) => {
+    const seen = luminance(token(theme, part(DOT, theme, "bg").name).rgb);
+    const [low, high] = [seen, luminance(token(theme, "popover").rgb)].sort((x, y) => x - y) as [number, number];
+    expect((high + 0.05) / (low + 0.05)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("the text of a read notice is dimmer and can still be read", () => {
+  it.each([":root", ".dark"] as const)("%s", (theme) => {
+    const { name, wash } = part(READ_TEXT, theme, "text");
+    const paper = token(theme, "popover").rgb;
+    const full = token(theme, name).rgb;
+    const contrast = (alpha: number) => {
+      const seen = paper.map((value, at) => value + (full[at]! - value) * alpha) as Triple;
+      const [low, high] = [luminance(seen), luminance(paper)].sort((x, y) => x - y) as [number, number];
+      return (high + 0.05) / (low + 0.05);
+    };
+    expect(contrast(wash)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(wash)).toBeLessThan(contrast(1) * 0.7);
   });
 });

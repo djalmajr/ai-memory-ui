@@ -1,16 +1,10 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createEffect, createSignal, createUniqueId } from "solid-js";
+import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
 
 import { AlertTriangle, Bell, Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "~/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "~/components/ui/empty";
 import {
   Popover,
@@ -20,15 +14,8 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "~/components/ui/popover";
-import {
-  noticeScope,
-  snoozeChoices,
-  snoozeEnd,
-  useAssistantNotices,
-  type AssistantNotice,
-  type NoticeSeverity,
-  type SnoozeFor,
-} from "~/lib/assistant-notices";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { isProblem, noticeScope, useAssistantNotices, type AssistantNotice, type NoticeSeverity } from "~/lib/assistant-notices";
 import { askAboutNotice, assistantDictating } from "~/lib/assistant-panel-state";
 import { useAssistantThread } from "~/lib/assistant-thread";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
@@ -45,10 +32,11 @@ export const TONES: Record<NoticeSeverity, string> = {
   warning: "bg-warning text-primary dark:text-warning-foreground",
 };
 
-/** O `ghost` pinta o fundo de quem está aberto. Nesta lista, um botão aberto parece
- * igual a um fechado. */
-const SAME_WHEN_OPEN =
-  "aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50";
+/** O texto de um aviso lido: mais apagado, e ainda legível nos dois temas. */
+export const READ_TEXT = "font-normal text-popover-foreground/70";
+
+/** O ponto do não lido. No tema escuro, `primary` fica abaixo de 3:1 sobre o painel. */
+export const DOT = "bg-primary dark:bg-warning-foreground";
 
 /** O que a pessoa usa com o teclado, e não só um lugar que rola. */
 const CONTROLS = "a, button, input, select, textarea, [contenteditable='true'], [role='separator']";
@@ -58,17 +46,16 @@ const DOUBLE_MS = 500;
 const DOUBLE_PX = 8;
 
 /**
- * O clique tirou o botão do lugar: o segundo de um duplo cairia no aviso seguinte,
- * ou na página, se a lista encolheu. Só o mesmo ponto fica surdo, por meio segundo.
+ * "Resolver" fecha o painel: o segundo clique de um duplo cairia na página. Só o mesmo
+ * ponto fica surdo, por meio segundo.
  */
-function ignoreSecondClick(event: Event): void {
-  if (!(event instanceof MouseEvent) || event.detail === 0) return;
-  const { clientX, clientY } = event;
+function ignoreSecondClick(event: MouseEvent): void {
+  if (event.detail === 0) return;
   const kinds = ["pointerdown", "mousedown", "pointerup", "mouseup", "click"] as const;
   const stop = (next: MouseEvent) => {
     // Teclado: o foco escolheu o botão, não o ponto.
     if (next.type === "click" && next.detail === 0) return;
-    if (Math.hypot(next.clientX - clientX, next.clientY - clientY) > DOUBLE_PX) return;
+    if (Math.hypot(next.clientX - event.clientX, next.clientY - event.clientY) > DOUBLE_PX) return;
     next.preventDefault();
     next.stopImmediatePropagation();
   };
@@ -85,17 +72,17 @@ function severityText(severity: NoticeSeverity): string {
   });
 }
 
-function choiceText(choice: SnoozeFor): string {
-  return t(() => {
-    if (choice === "hour") return m.assistant_notice_snooze_hour();
-    return choice === "tomorrow" ? m.assistant_notice_snooze_tomorrow() : m.assistant_notice_snooze_week();
-  });
-}
+/** As abas, e o que entra em cada uma. */
+const TABS = ["all", "problems", "suggestions"] as const;
+type Tab = (typeof TABS)[number];
+const inTab = (notice: AssistantNotice, tab: Tab) => tab === "all" || isProblem(notice) === (tab === "problems");
+const TAB_TEXTS: Record<Tab, () => string> = {
+  all: () => m.notifications_tab_all(),
+  problems: () => m.notifications_tab_problems(),
+  suggestions: () => m.notifications_tab_suggestions(),
+};
 
-const at = (when: number) => formatDateTime(new Date(when));
-
-/** O aviso, com as ações de onde ele está: na lista ou entre os adiados. */
-function NoticeRow(props: { about: string; backAt?: number | null; children: JSX.Element; notice: AssistantNotice }) {
+function NoticeRow(props: { about: string; children: JSX.Element; notice: AssistantNotice; read: boolean }) {
   const place = () => {
     const scope = noticeScope(props.notice);
     return scope ? `${scope.workspace}/${scope.project}` : props.notice.workspace;
@@ -109,6 +96,7 @@ function NoticeRow(props: { about: string; backAt?: number | null; children: JSX
     <li
       class="flex gap-3 border-b border-hairline p-4 last:border-b-0"
       data-notice-id={props.notice.id}
+      data-read={props.read ? "true" : "false"}
       data-severity={props.notice.severity}
     >
       <span
@@ -124,8 +112,11 @@ function NoticeRow(props: { about: string; backAt?: number | null; children: JSX
       <div class="flex min-w-0 flex-1 flex-col gap-2">
         {/* A frase e o lugar: dizem ao leitor de tela de qual aviso é o botão. */}
         <div class="flex flex-col gap-1" id={props.about}>
-          <p class="text-sm font-medium wrap-anywhere">
-            <span class="sr-only">{severityText(props.notice.severity)}: </span>
+          <p class={cn("text-sm font-medium wrap-anywhere", props.read && READ_TEXT)}>
+            <span class="sr-only">
+              {props.read ? t(() => m.assistant_notice_read()) : t(() => m.assistant_notice_unread())}.{" "}
+              {severityText(props.notice.severity)}:{" "}
+            </span>
             {noticeText(props.notice, quoted)}
           </p>
           <Show when={place() ?? task() ?? since()}>
@@ -145,50 +136,13 @@ function NoticeRow(props: { about: string; backAt?: number | null; children: JSX
               </Show>
             </p>
           </Show>
-          <Show when={props.backAt}>
-            {(when) => (
-              <p class="text-xs text-muted-foreground">{t(() => m.assistant_notice_back_at({ when: at(when()) }))}</p>
-            )}
-          </Show>
         </div>
         <div class="flex flex-wrap items-center gap-2">{props.children}</div>
       </div>
+      <Show when={!props.read}>
+        <span aria-hidden="true" class={cn("mt-1.5 size-2 shrink-0 rounded-full", DOT)} data-notice-dot />
+      </Show>
     </li>
-  );
-}
-
-function SnoozeMenu(props: { about: string; notice: AssistantNotice; onSnooze: (choice: SnoozeFor) => void }) {
-  const [open, setOpen] = createSignal(false);
-  /** Escolhido um prazo, o botão sai com o aviso, e quem cuida do foco é a lista. */
-  const [chosen, setChosen] = createSignal(false);
-  return (
-    <DropdownMenu onOpenChange={setOpen} open={open()}>
-      <DropdownMenuTrigger
-        aria-describedby={props.about}
-        data-notice-snooze
-        render={(part) => <Button {...part} class={SAME_WHEN_OPEN} size="sm" type="button" variant="ghost" />}
-      >
-        {t(() => m.assistant_notice_snooze())}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" class="w-max" finalFocus={chosen() ? "none" : "trigger"}>
-        <For each={snoozeChoices(props.notice)}>
-          {(choice) => (
-            <DropdownMenuItem
-              class="justify-between gap-6 px-2 py-1.5"
-              onSelect={(event) => {
-                ignoreSecondClick(event);
-                setChosen(true);
-                props.onSnooze(choice);
-              }}
-              value={choice}
-            >
-              <span>{choiceText(choice)}</span>
-              <span class="text-xs text-muted-foreground">{at(snoozeEnd(choice))}</span>
-            </DropdownMenuItem>
-          )}
-        </For>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 
@@ -210,7 +164,7 @@ function Message(props: { hint?: string; title: string }) {
 
 /**
  * O sino do cabeçalho: o que o servidor avisa, fora da conversa. O número conta erros
- * e atenções, nunca sugestões. Sem a rota no engine, ele não existe.
+ * e atenções não lidos, nunca sugestões. Sem a rota no engine, ele não existe.
  */
 export function NotificationsBell(props: {
   /** Sem o assistente, não há a quem perguntar: os botões que o abrem não aparecem. */
@@ -221,11 +175,11 @@ export function NotificationsBell(props: {
   const [open, setOpen] = createSignal(false);
   /** Perguntar leva o foco ao assistente; fechar de outro jeito, ao sino. */
   const [asking, setAsking] = createSignal(false);
-  const [showingSnoozed, setShowingSnoozed] = createSignal(false);
+  const [tab, setTab] = createSignal<Tab>("all");
+  const [openings, setOpenings] = createSignal(0);
   const [said, setSaid] = createSignal("");
-  const snoozedId = createUniqueId();
-  let panel: HTMLElement | undefined;
   let bell: HTMLElement | undefined;
+  let scroller: HTMLElement | undefined;
   let pressedOutside = false;
 
   const busy = () => thread.streaming() || assistantDictating();
@@ -235,14 +189,34 @@ export function NotificationsBell(props: {
       if (urgent() === 0) return m.notifications_title();
       return urgent() === 1 ? m.notifications_toggle_one({ count: 1 }) : m.notifications_toggle_n({ count: urgent() });
     });
+  // Como cada aviso estava quando apareceu nesta abertura: marcar não tira a linha do lugar.
+  const seen = createMemo<{ opening: number; read: ReadonlyMap<string, boolean> }>((before) => {
+    const opening = openings();
+    const kept = before?.opening === opening ? before.read : undefined;
+    return {
+      opening,
+      read: new Map(notices.list().map((notice) => [notice.id, kept?.get(notice.id) ?? notices.isRead(notice)])),
+    };
+  });
+  /** Não lidos primeiro; dentro de cada grupo, a ordem do servidor. */
+  const rows = (of: Tab) => {
+    const list = notices.list().filter((notice) => inTab(notice, of));
+    const wasRead = ({ id }: AssistantNotice) => seen().read.get(id) === true;
+    return [...list.filter((notice) => !wasRead(notice)), ...list.filter(wasRead)];
+  };
+  const unread = (of: Tab) => notices.list().filter((notice) => inTab(notice, of) && !notices.isRead(notice));
+  const hasNotices = () => notices.state() === "read" && notices.list().length > 0;
+  const unreadText = (count: number) =>
+    t(() => (count === 1 ? m.notifications_unread_one() : m.notifications_unread_n({ count })));
   const change = (next: boolean, { reason, source }: { reason: string; source: string }) => {
     // Numa área que rola, o foco sai antes de o clique contar como fora.
     pressedOutside = !next && (reason === "outside-press" || (reason === "focus-out" && source !== "keyboard"));
     if (next) {
-      // O temporizador de um prazo pode não ter disparado.
+      // O temporizador de uma falha grave pode não ter disparado.
       notices.refresh();
       setAsking(false);
-      setShowingSnoozed(false);
+      setTab("all");
+      setOpenings((count) => count + 1);
       setSaid("");
     }
     setOpen(next);
@@ -255,42 +229,28 @@ export function NotificationsBell(props: {
     if (!document.activeElement?.matches(CONTROLS)) bell?.focus();
   };
 
-  /** O botão clicado sai: o foco vai para o do aviso no lugar `place`, ou para o painel. */
-  const focusRow = (selector: string, place: number) =>
-    queueMicrotask(() => {
-      const left = panel?.isConnected ? [...panel.querySelectorAll<HTMLElement>(selector)] : [];
-      (left[place] ?? left.at(-1) ?? panel)?.focus();
-    });
-  const snooze = (notice: AssistantNotice, choice: SnoozeFor) => {
-    const place = notices.shown().findIndex(({ id }) => id === notice.id);
-    const until = notices.snooze(notice, choice);
-    if (until === null) return;
-    setSaid(t(() => m.assistant_notice_snoozed({ notice: noticeText(notice, quoted), when: at(until) })));
-    focusRow("[data-notice-snooze]", place);
+  const toggleRead = (notice: AssistantNotice) => {
+    const read = !notices.isRead(notice);
+    notices.mark([notice], read);
+    const text = noticeText(notice, quoted);
+    setSaid(t(() => (read ? m.assistant_notice_marked_read({ notice: text }) : m.assistant_notice_marked_unread({ notice: text }))));
   };
-  const showNow = (notice: AssistantNotice) => {
-    const place = notices.snoozed().findIndex(({ id }) => id === notice.id);
-    notices.show(notice);
-    setSaid(t(() => m.assistant_notice_shown_again({ notice: noticeText(notice, quoted) })));
-    focusRow("[data-notice-show]", place);
+  const markAll = () => {
+    const left = unread(tab());
+    if (left.length === 0) return;
+    notices.mark(left, true);
+    setSaid(
+      t(() =>
+        left.length === 1 ? m.notifications_marked_all_one() : m.notifications_marked_all_n({ count: left.length }),
+      ),
+    );
   };
   const ask = (notice: AssistantNotice) => {
+    notices.mark([notice], true);
     setAsking(true);
     setOpen(false);
     askAboutNotice(notice);
   };
-
-  // O aviso resolvido, ou de volta no prazo, some com o botão que tinha o foco.
-  createEffect(
-    () => ({ isOpen: open(), rows: notices.shown().length + notices.snoozed().length, shown: notices.shown().length }),
-    ({ isOpen }) => {
-      if (!isOpen) return;
-      queueMicrotask(() => {
-        const active = document.activeElement;
-        if (panel?.isConnected && (active === null || active === document.body)) panel.focus();
-      });
-    },
-  );
 
   return (
     <Show when={notices.state() !== "missing"}>
@@ -323,134 +283,149 @@ export function NotificationsBell(props: {
           data-testid="notifications"
           finalFocus={asking() ? "none" : "trigger"}
           initialFocus="content"
-          ref={(element: HTMLElement) => {
-            panel = element;
-          }}
           side="bottom"
           sideOffset={6}
         >
-          <PopoverHeader class="shrink-0 border-b border-hairline p-4">
-            <PopoverTitle>{t(() => m.notifications_title())}</PopoverTitle>
-            <PopoverDescription class="text-xs">{t(() => m.notifications_description())}</PopoverDescription>
-          </PopoverHeader>
-          <p class="sr-only" role="status">
-            {said()}
-          </p>
-          <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain" data-testid="notifications-list">
-            <Show when={notices.state() === "loading"}>
-              <p class="p-4 text-sm text-muted-foreground" role="status">
-                {t(() => m.state_loading())}
-              </p>
-            </Show>
-            <Show when={notices.state() === "failed"}>
-              <div class="flex flex-col items-start gap-2 p-4">
-                <p class="text-sm text-destructive" role="alert">
-                  {t(() => m.notifications_error())}
-                </p>
-                <Button onClick={notices.retry} size="sm" type="button" variant="outline">
-                  {t(() => m.state_retry())}
-                </Button>
-              </div>
-            </Show>
-            <Show when={notices.state() === "read"}>
-              <Show when={notices.shown().length === 0 && notices.more() === 0}>
-                <Show
-                  fallback={
-                    <Message
-                      hint={t(() => m.notifications_only_snoozed_hint())}
-                      title={t(() => m.notifications_only_snoozed())}
-                    />
-                  }
-                  when={notices.snoozed().length === 0}
-                >
-                  <Message hint={t(() => m.notifications_empty_hint())} title={t(() => m.notifications_empty())} />
-                </Show>
-              </Show>
-              <Show when={notices.shown().length > 0}>
-                <ul>
-                  <For each={notices.shown()} keyed={(notice) => notice.id}>
-                    {(notice) => {
-                      const about = createUniqueId();
-                      return (
-                        <NoticeRow about={about} notice={notice()}>
-                          <Show when={props.canAsk}>
-                            <Button
-                              aria-describedby={about}
-                              disabled={busy()}
-                              focusableWhenDisabled
-                              onClick={(event: MouseEvent) => {
-                                ignoreSecondClick(event);
-                                ask(notice());
-                              }}
-                              size="sm"
-                              type="button"
-                              variant="outline"
-                            >
-                              {notice().operation === null
-                                ? t(() => m.assistant_notice_details())
-                                : t(() => m.assistant_notice_resolve())}
-                            </Button>
-                          </Show>
-                          <SnoozeMenu about={about} notice={notice()} onSnooze={(choice) => snooze(notice(), choice)} />
-                        </NoticeRow>
-                      );
-                    }}
+          <Tabs
+            class="min-h-0 flex-1 gap-0"
+            onValueChange={(next) => {
+              setTab(TABS.find((one) => one === next) ?? "all");
+              scroller?.scrollTo?.({ top: 0 });
+            }}
+            value={tab()}
+          >
+            <div class="flex shrink-0 flex-col gap-3 border-b border-hairline p-4">
+              <PopoverHeader>
+                <PopoverTitle>{t(() => m.notifications_title())}</PopoverTitle>
+                <PopoverDescription class="text-xs">{t(() => m.notifications_description())}</PopoverDescription>
+              </PopoverHeader>
+              <Show when={hasNotices()}>
+                <TabsList aria-label={t(() => m.notifications_title())} class="w-full">
+                  <For each={TABS}>
+                    {(one) => (
+                      <TabsTrigger value={one}>
+                        {t(TAB_TEXTS[one])}
+                        <Show when={one !== "all" && unread(one).length > 0}>
+                          <Badge aria-hidden="true" class="h-4 min-w-4 px-1 tabular-nums" data-testid={`notifications-unread-${one}`}>
+                            {unread(one).length}
+                          </Badge>
+                          <span class="sr-only">, {unreadText(unread(one).length)}</span>
+                        </Show>
+                      </TabsTrigger>
+                    )}
                   </For>
-                </ul>
+                </TabsList>
               </Show>
-              <Show when={notices.more() > 0}>
-                <p class="border-t border-hairline p-4 text-xs text-muted-foreground">
-                  {t(() => m.assistant_notices_more({ count: notices.more() }))}
+            </div>
+            <p class="sr-only" role="status">
+              {said()}
+            </p>
+            <div
+              class="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              data-testid="notifications-list"
+              ref={(element: HTMLElement) => {
+                scroller = element;
+              }}
+            >
+              <Show when={notices.state() === "loading"}>
+                <p class="p-4 text-sm text-muted-foreground" role="status">
+                  {t(() => m.state_loading())}
                 </p>
               </Show>
-              <Show when={notices.snoozed().length > 0}>
-                <div class="border-t border-hairline px-4 py-2">
-                  <Button
-                    aria-controls={showingSnoozed() ? snoozedId : undefined}
-                    aria-expanded={showingSnoozed() ? "true" : "false"}
-                    class={cn("-ml-2.5", SAME_WHEN_OPEN)}
-                    data-testid="notifications-snoozed"
-                    onClick={() => setShowingSnoozed((shown) => !shown)}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    {t(() => {
-                      const count = notices.snoozed().length;
-                      return count === 1 ? m.notifications_snoozed_one() : m.notifications_snoozed_n({ count });
-                    })}
+              <Show when={notices.state() === "failed"}>
+                <div class="flex flex-col items-start gap-2 p-4">
+                  <p class="text-sm text-destructive" role="alert">
+                    {t(() => m.notifications_error())}
+                  </p>
+                  <Button onClick={notices.retry} size="sm" type="button" variant="outline">
+                    {t(() => m.state_retry())}
                   </Button>
                 </div>
-                <Show when={showingSnoozed()}>
-                  <ul class="border-t border-hairline" id={snoozedId}>
-                    <For each={notices.snoozed()} keyed={(notice) => notice.id}>
-                      {(notice) => {
-                        const about = createUniqueId();
-                        return (
-                          <NoticeRow about={about} backAt={notices.backAt(notice())} notice={notice()}>
-                            <Button
-                              aria-describedby={about}
-                              class="-ml-2.5"
-                              data-notice-show
-                              onClick={(event: MouseEvent) => {
-                                ignoreSecondClick(event);
-                                showNow(notice());
+              </Show>
+              <Show when={notices.state() === "read"}>
+                <Show when={notices.list().length === 0 && notices.more() === 0}>
+                  <Message hint={t(() => m.notifications_empty_hint())} title={t(() => m.notifications_empty())} />
+                </Show>
+                <Show when={hasNotices()}>
+                  <For each={TABS}>
+                    {(one) => (
+                      <TabsContent value={one}>
+                        <Show
+                          fallback={
+                            <p class="px-4 py-10 text-center text-sm text-muted-foreground">
+                              {t(() => (one === "suggestions" ? m.notifications_no_suggestions() : m.notifications_no_problems()))}
+                            </p>
+                          }
+                          when={rows(one).length > 0}
+                        >
+                          <ul>
+                            <For each={rows(one)} keyed={(notice) => notice.id}>
+                              {(notice) => {
+                                const about = createUniqueId();
+                                return (
+                                  <NoticeRow about={about} notice={notice()} read={notices.isRead(notice())}>
+                                    <Show when={props.canAsk}>
+                                      <Button
+                                        aria-describedby={about}
+                                        disabled={busy()}
+                                        focusableWhenDisabled
+                                        onClick={(event: MouseEvent) => {
+                                          ignoreSecondClick(event);
+                                          ask(notice());
+                                        }}
+                                        size="sm"
+                                        type="button"
+                                        variant="outline"
+                                      >
+                                        {notice().operation === null
+                                          ? t(() => m.assistant_notice_details())
+                                          : t(() => m.assistant_notice_resolve())}
+                                      </Button>
+                                    </Show>
+                                    <Button
+                                      aria-describedby={about}
+                                      class={cn(!props.canAsk && "-ml-2.5")}
+                                      data-notice-mark
+                                      onClick={() => toggleRead(notice())}
+                                      size="sm"
+                                      type="button"
+                                      variant="ghost"
+                                    >
+                                      {notices.isRead(notice())
+                                        ? t(() => m.assistant_notice_mark_unread())
+                                        : t(() => m.assistant_notice_mark_read())}
+                                    </Button>
+                                  </NoticeRow>
+                                );
                               }}
-                              size="sm"
-                              type="button"
-                              variant="ghost"
-                            >
-                              {t(() => m.assistant_notice_show_now())}
-                            </Button>
-                          </NoticeRow>
-                        );
-                      }}
-                    </For>
-                  </ul>
+                            </For>
+                          </ul>
+                        </Show>
+                      </TabsContent>
+                    )}
+                  </For>
+                </Show>
+                <Show when={notices.more() > 0}>
+                  <p class="border-t border-hairline p-4 text-xs text-muted-foreground">
+                    {t(() => m.assistant_notices_more({ count: notices.more() }))}
+                  </p>
                 </Show>
               </Show>
-            </Show>
-          </div>
+            </div>
+            <div class="flex shrink-0 justify-end border-t border-hairline p-2">
+              <Button
+                data-testid="notifications-mark-all"
+                disabled={unread(tab()).length === 0}
+                focusableWhenDisabled
+                onClick={markAll}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                {t(() => m.notifications_mark_all())}
+              </Button>
+            </div>
+          </Tabs>
         </PopoverContent>
       </Popover>
     </Show>

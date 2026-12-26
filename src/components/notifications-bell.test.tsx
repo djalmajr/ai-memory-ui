@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { A, B, ask, bob, button, card, commit, composer, draft, go, host, json, key, net, open, panel, root, settle, setUpApp, shown, start, tearDownApp, toggle } from "~/components/assistant-app.testkit";
-import { badge, bell, closeBell, ids, inbox, menuItems, openBell, openMenu, row, said, snooze, snoozedButton, snoozedIds } from "~/components/notifications.testkit";
+import { badge, bell, closeBell, ids, inbox, markAll, markRead, markUnread, marks, openBell, openTab, row, said, tab, tabs, unreadIn } from "~/components/notifications.testkit";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
 import { applyServerIdentity, authMe, signOut } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
@@ -53,6 +53,11 @@ const comeBack = async () => {
   focusManager.setFocused(true);
   await settle();
 };
+/** A aba volta à frente: as horas são conferidas, sem outra leitura. */
+const wake = async () => {
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+};
 /** A pessoa volta à aba depois de 5 minutos: outra leitura. */
 const readAgain = async () => {
   vi.setSystemTime(Date.now() + 6 * MIN);
@@ -69,17 +74,15 @@ const DAY = 24 * HOUR;
 const HIDDEN = "ai-memory-ui.notices-hidden.";
 const kept = (person = "root") => JSON.parse(localStorage.getItem(`${HIDDEN}${person}`) ?? "[]") as Array<Record<string, unknown>>;
 const keep = (value: unknown[], person = "root") => localStorage.setItem(`${HIDDEN}${person}`, JSON.stringify(value));
-/** Adiado, com muito prazo pela frente. */
-const at = (id: string, count: number | null, severity: string | null = "warning", until: number = severity === "error" ? TOMORROW : NOON + 6 * DAY, from: number = NOON) => ({ count, from, id, severity, until });
+/** Lido em `from`, como estava então. */
+const at = (id: string, count: number | null, severity: string | null = "warning", from: number | null = NOON) => ({ count, from, id, severity });
 /** Outra aba gravou: o navegador já mudou o armazenamento quando avisa esta. */
 const otherTab = async (key: string, hidden: unknown[]) => {
   localStorage.setItem(key, JSON.stringify(hidden));
   window.dispatchEvent(new StorageEvent("storage", { key }));
   await settle();
 };
-/** Meio-dia no horário de quem usa: "amanhã" é no dia seguinte, às 9h. */
 const NOON = new Date(2026, 11, 25, 12, 0, 0).getTime();
-const TOMORROW = new Date(2026, 11, 26, 9, 0, 0).getTime();
 
 beforeEach(() => {
   setUpApp();
@@ -95,7 +98,7 @@ afterEach(async () => {
 });
 
 describe("[E1] the number is on the bell", () => {
-  it("counts errors and warnings, never suggestions, and only the bell says it", async () => {
+  it("counts unread errors and warnings, never suggestions, and only the bell says it", async () => {
     serve([failure, notice("a"), suggestion("s")]);
     await start(A);
     expect(badge()).toBe("2");
@@ -146,6 +149,23 @@ describe("[E1] the number is on the bell", () => {
     expect(inbox()!.textContent, "nothing was left out").not.toContain("The server has");
   });
 
+  it("does not count what was read, by one, by all, or from the storage", async () => {
+    keep([at("c", 3)]);
+    serve([failure, notice("a"), notice("b"), notice("c"), suggestion("s")]);
+    await start(A);
+    expect(badge()).toBe("3");
+    await openBell();
+    await markRead("a");
+    expect(badge()).toBe("2");
+    expect(bell()!.getAttribute("aria-label")).toBe("Notifications, 2 notices");
+    markAll().click();
+    await settle();
+    expect(badge()).toBeNull();
+    expect(bell()!.getAttribute("aria-label")).toBe("Notifications");
+    await markUnread("c");
+    expect(badge()).toBe("1");
+  });
+
   it("has no number with only suggestions", async () => {
     serve([suggestion("s")]);
     await start(A);
@@ -171,17 +191,16 @@ describe("[E2] the panel of the bell", () => {
     expect(document.activeElement).toBe(bell());
   });
 
-  it("the bell itself closes it, and it opens again with the snoozed ones folded", async () => {
-    keep([at("a", 3)]);
+  it("the bell itself closes it, and opening marks nothing", async () => {
     serve([notice("a"), notice("b")]);
     await start(A);
     await openBell();
-    await press("1 snoozed");
-    expect(snoozedIds()).toEqual(["a"]);
     await closeBell();
     expect(document.activeElement).toBe(bell());
     await openBell();
-    expect(snoozedButton()!.getAttribute("aria-expanded")).toBe("false");
+    expect(marks()).toEqual(["a", "b"]);
+    expect(badge()).toBe("2");
+    expect(kept()).toEqual([]);
   });
 
   it("loading, then the list", async () => {
@@ -209,6 +228,8 @@ describe("[E2] the panel of the bell", () => {
     await openBell();
     expect(inbox()!.querySelector('[role="alert"]')!.textContent).toBe("The notifications could not be loaded.");
     expect(inbox()!.textContent).not.toContain("in order");
+    expect(tabs()).toEqual([]);
+    expect(markAll().getAttribute("aria-disabled")).toBe("true");
     serve([notice("a")]);
     await press("Try again");
     expect(ids()).toEqual(["a"]);
@@ -254,9 +275,9 @@ describe("[E3] what each one says and does", () => {
     expect(row("a").querySelector("bdi")!.textContent).toBe("default/alpha");
     expect(row("a").querySelector("time")!.dateTime).toBe("2026-12-10T10:00:00.000Z");
     expect(row("m").textContent).toContain("default/alpha · Task: chat");
-    for (const label of ["See details", "Remind me later"]) {
+    for (const label of ["See details", "Mark as read"]) {
       const described = document.getElementById(button(label, row("a"))!.getAttribute("aria-describedby")!);
-      expect(described!.textContent).toMatch(/^Warning: 3 messages.*default\/alpha/);
+      expect(described!.textContent).toMatch(/^Unread\. Warning: 3 messages.*default\/alpha/);
     }
   });
 
@@ -277,7 +298,7 @@ describe("[E3] what each one says and does", () => {
     await settle();
     expect(row("a").textContent).toContain("3 mensagens esperam há mais de 7 dias.");
     expect(button("Ver detalhes", row("a"))).toBeDefined();
-    expect(button("Lembrar mais tarde", row("a"))).toBeDefined();
+    expect(button("Marcar como lido", row("a"))).toBeDefined();
     switchLocale("es");
     await settle();
     expect(row("a").textContent).toContain("3 mensajes esperan desde hace más de 7 días.");
@@ -422,115 +443,77 @@ describe("[E3] what each one says and does", () => {
   });
 });
 
-describe("[E4] remind me later", () => {
-  it.each<[string, number]>([
-    ["In 1 hour", NOON + HOUR],
-    ["Tomorrow", new Date(2026, 11, 26, 9, 0, 0).getTime()],
-    ["In 1 week", NOON + 7 * DAY],
-  ])("%s: it leaves the list and the number, and is back at its time with the screen open", async (choice, until) => {
-    serve([notice("a"), notice("b")]);
+describe("mark as read", () => {
+  it("stays in its place, says it, keeps the focus, and goes back to unread by the same button", async () => {
+    serve([notice("a"), notice("b"), notice("c")]);
     await start(A);
     await openBell();
-    await snooze("a", choice);
-    expect(kept()).toEqual([at("a", 3, "warning", until)]);
-    expect(ids()).toEqual(["b"]);
-    expect(badge()).toBe("1");
-    vi.useFakeTimers({ now: until - 1000, toFake: ["setTimeout", "clearTimeout", "Date"] });
-    // O relógio andou sem o temporizador: a aba volta à frente e o arma de novo.
-    document.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(0);
-    flush();
-    expect(ids(), "one second before").toEqual(["b"]);
-    vi.setSystemTime(until);
-    document.dispatchEvent(new Event("visibilitychange"));
-    await vi.advanceTimersByTimeAsync(0);
-    flush();
-    expect(ids()).toEqual(["a", "b"]);
-    expect(badge()).toBe("2");
+    const mark = button("Mark as read", row("b"))!;
+    mark.focus();
+    mark.click();
+    await settle();
+    expect(marks()).toEqual(["a", "(b)", "c"]);
+    expect(document.activeElement).toBe(mark);
+    expect(mark.textContent).toBe("Mark as unread");
+    expect(said()).toBe("Marked as read. 3 messages have been waiting for more than 7 days.");
+    expect(document.getElementById(mark.getAttribute("aria-describedby")!)!.textContent).toMatch(/^Read\. Warning: 3 messages/);
+    expect(row("b").querySelector("[data-notice-dot]")).toBeNull();
+    expect(row("a").querySelector("[data-notice-dot]")!.getAttribute("aria-hidden")).toBe("true");
+    expect(kept()).toEqual([at("b", 3)]);
+    mark.click();
+    await settle();
+    expect(marks()).toEqual(["a", "b", "c"]);
+    expect(document.activeElement).toBe(mark);
+    expect(mark.textContent).toBe("Mark as read");
+    expect(said()).toBe("Marked as unread. 3 messages have been waiting for more than 7 days.");
+    expect(document.getElementById(mark.getAttribute("aria-describedby")!)!.textContent).toMatch(/^Unread\. /);
+    expect(row("b").querySelector("[data-notice-dot]")).not.toBeNull();
+    expect(kept()).toEqual([]);
     expect(asked(), "without asking the server").toBe(1);
   });
 
-  it("the time ends on time when the clock goes back in the middle of it and nothing is read again", async () => {
-    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
-    serve([notice("a")]);
+  it("the unread ones come first at the next opening, each group in the order of the server", async () => {
+    serve([failure, notice("a"), notice("b"), suggestion("s")]);
     await start(A);
     await openBell();
-    await snooze("a", "In 1 hour");
-    await vi.advanceTimersByTimeAsync(50 * MIN);
-    // O relógio volta meia hora; passaram 50 minutos de verdade.
-    vi.setSystemTime(NOON + 20 * MIN);
-    await vi.advanceTimersByTimeAsync(9 * MIN);
-    flush();
-    expect(badge()).toBeNull();
-    await vi.advanceTimersByTimeAsync(2 * MIN);
-    flush();
+    await markRead("disk");
+    await markRead("a");
+    expect(marks()).toEqual(["(disk)", "(a)", "b", "s"]);
+    await readAgain();
+    expect(marks(), "another reading does not move them").toEqual(["(disk)", "(a)", "b", "s"]);
+    await closeBell();
+    await openBell();
+    expect(marks()).toEqual(["b", "s", "(disk)", "(a)"]);
+    await markUnread("disk");
+    expect(marks()).toEqual(["b", "s", "disk", "(a)"]);
+    await closeBell();
+    await openBell();
+    expect(marks()).toEqual(["disk", "b", "s", "(a)"]);
+  });
+
+  it("the order is made when the list arrives, if the bell was opened before it", async () => {
+    keep([at("a", 3)]);
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    await start(A);
+    await openBell();
+    late(json({ more: 0, notices: [notice("a"), notice("b")] }));
+    await settle();
+    expect(marks()).toEqual(["b", "(a)"]);
+  });
+
+  it.each([["Resolve", sameName], ["See details", notice("a")]] as const)("%s marks it as read", async (label, one) => {
+    serve([one, notice("z")]);
+    await start(A);
+    await openBell();
+    await press(label, row(one.id));
+    await vi.waitFor(() => expect(inbox()).toBeNull());
     expect(badge()).toBe("1");
-    expect(ids()).toEqual(["a"]);
+    expect(kept()).toEqual([at(one.id, one.count)]);
   });
 
-  it("the time ends by itself, without coming back to the tab", async () => {
-    serve([notice("a")]);
-    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 hour");
-    expect(badge()).toBeNull();
-    await vi.advanceTimersByTimeAsync(HOUR - 10 * 1000);
-    flush();
-    expect(badge()).toBeNull();
-    await vi.advanceTimersByTimeAsync(11 * 1000);
-    flush();
-    expect(badge()).toBe("1");
-    expect(ids()).toEqual(["a"]);
-  });
-
-  it("tomorrow is the next day at nine, also after midnight", async () => {
-    vi.setSystemTime(new Date(2026, 11, 31, 0, 30, 0));
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    await snooze("a", "Tomorrow");
-    expect(kept()[0].until).toBe(new Date(2027, 0, 1, 9, 0, 0).getTime());
-  });
-
-  it("a serious error is snoozed for one hour or until tomorrow, never a week", async () => {
-    serve([failure, notice("p", { kind: "model_provider", params: { model: "gpt" }, severity: "error" }), notice("a")]);
-    await start(A);
-    await openBell();
-    for (const [id, choices] of [["disk", 2], ["p", 2], ["a", 3]] as const) {
-      await openMenu(id);
-      const labels = menuItems().map((item) => item.firstElementChild!.textContent);
-      expect(labels).toEqual(["In 1 hour", "Tomorrow", "In 1 week"].slice(0, choices));
-      key(document.activeElement!, "Escape");
-      await settle();
-      await vi.waitFor(() => expect(menuItems()).toEqual([]));
-      expect(inbox(), "Escape closed only the menu").not.toBeNull();
-    }
-  });
-
-  it("the menu works by keyboard, says each time, and the focus goes to the next notice", async () => {
-    serve([notice("a"), notice("b"), notice("c")]);
-    await start(A);
-    await openBell();
-    const trigger = button("Remind me later", row("b"))!;
-    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
-    trigger.focus();
-    key(trigger, "ArrowDown");
-    await settle();
-    expect(document.activeElement).toBe(menuItems()[0]);
-    expect(menuItems()[1].textContent).toMatch(/^TomorrowDec 26, 2026, 09:00/);
-    key(menuItems()[0], "ArrowDown");
-    await settle();
-    expect(document.activeElement).toBe(menuItems()[1]);
-    key(menuItems()[1], "Enter");
-    await settle();
-    expect(ids()).toEqual(["a", "c"]);
-    expect((document.activeElement as HTMLElement).closest<HTMLElement>("[data-notice-id]")?.dataset.noticeId).toBe("c");
-    expect(said()).toMatch(/^Snoozed until Dec 26, 2026, 09:00.*3 messages have been waiting/);
-  });
-
-  it("[concurrency] the second click of a double, at the same point, does not reach the next notice", async () => {
-    serve([notice("a"), notice("b"), notice("c")]);
+  it("the second click of a double on Resolve, at the same point, does not reach the page", async () => {
+    serve([sameName]);
     await start(A);
     await openBell();
     const click = (target: Element, detail: number, x: number, type = "click") => {
@@ -538,83 +521,179 @@ describe("[E4] remind me later", () => {
       target.dispatchEvent(event);
       return event;
     };
-    await openMenu("a");
-    click(menuItems()[0], 1, 100);
+    click(button("Resolve", row("same"))!, 1, 100);
     await settle();
-    expect(ids()).toEqual(["b", "c"]);
-    const next = button("See details", row("b"))!;
-    expect(click(next, 0, 100, "pointerdown").defaultPrevented).toBe(true);
-    click(next, 2, 103);
-    await settle();
-    expect(net.turns, "not asked").toHaveLength(0);
-    expect(ids(), "not snoozed").toEqual(["b", "c"]);
-    click(next, 1, 180);
-    await settle();
-    expect(net.turns, "another point answers at once").toHaveLength(1);
-  });
-
-  it("without another notice, the focus stays in the panel", async () => {
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 hour");
-    expect(document.activeElement).toBe(inbox());
-  });
-
-  it("no button of the list looks filled because it is open", async () => {
-    keep([at("a", 3)]);
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    // O CSS é provado no navegador (`e2e-cli/assistant-notices.e2e.ts`); aqui, que
-    // os dois que abrem algo não herdam o fundo do componente.
-    for (const one of [snoozedButton()!, button("Remind me later", row("b"))!]) {
-      expect(one.getAttribute("aria-expanded")).toBe("false");
-      expect(one.classList.contains("aria-expanded:bg-muted")).toBe(false);
-    }
+    expect(click(document.body, 0, 103, "pointerdown").defaultPrevented).toBe(true);
+    expect(click(document.body, 2, 103).defaultPrevented).toBe(true);
+    expect(click(document.body, 0, 103).defaultPrevented, "the keyboard is not a double click").toBe(false);
+    expect(click(document.body, 1, 180).defaultPrevented, "another point answers at once").toBe(false);
   });
 });
 
-describe("[E5] the snoozed ones", () => {
-  it("are at the end, with when they come back, and Show now brings one back", async () => {
-    keep([at("a", 3, "warning", NOON + HOUR), at("b", 3, "warning", NOON + 2 * HOUR)]);
-    serve([notice("a"), notice("b"), notice("c")]);
+describe("mark all as read", () => {
+  it("is always there, off without unread ones, and keeps the focus", async () => {
+    serve([failure, notice("a"), suggestion("s")]);
     await start(A);
     await openBell();
-    expect(ids()).toEqual(["c"]);
-    expect(snoozedIds()).toEqual([]);
-    await press("2 snoozed");
-    expect(snoozedButton()!.getAttribute("aria-expanded")).toBe("true");
-    expect(snoozedIds()).toEqual(["a", "b"]);
-    expect(row("a").textContent).toContain("Back on Dec 25, 2026, 01:00 PM");
-    expect(button("See details", row("a"))).toBeUndefined();
-    await press("Show now", row("a"));
-    expect(ids()).toEqual(["a", "c"]);
-    expect(snoozedIds()).toEqual(["b"]);
-    expect(snoozedButton()!.textContent).toBe("1 snoozed");
-    expect(kept()).toEqual([at("b", 3, "warning", NOON + 2 * HOUR)]);
+    expect(markAll().textContent).toBe("Mark all as read");
+    expect(markAll().getAttribute("aria-disabled")).not.toBe("true");
+    markAll().focus();
+    markAll().click();
+    await settle();
+    expect(marks()).toEqual(["(disk)", "(a)", "(s)"]);
+    expect(said()).toBe("3 notices marked as read.");
+    expect(document.activeElement).toBe(markAll());
+    expect(markAll().getAttribute("aria-disabled")).toBe("true");
+    const written = kept();
+    markAll().click();
+    await settle();
+    expect(said(), "off, it does nothing").toBe("3 notices marked as read.");
+    expect(kept()).toEqual(written);
+    await markUnread("a");
+    expect(markAll().getAttribute("aria-disabled")).not.toBe("true");
+    markAll().click();
+    await settle();
+    expect(said()).toBe("1 notice marked as read.");
+  });
+
+  it("is only for the open tab", async () => {
+    serve([failure, notice("a"), suggestion("s"), suggestion("s2")]);
+    await start(A);
+    await openBell();
+    await openTab("Suggestions");
+    markAll().click();
+    await settle();
+    expect(marks()).toEqual(["(s)", "(s2)"]);
+    expect(kept().map(({ id }) => id)).toEqual(["s", "s2"]);
     expect(badge()).toBe("2");
-    expect((document.activeElement as HTMLElement).closest<HTMLElement>("[data-notice-id]")?.dataset.noticeId).toBe("b");
-    expect(said()).toContain("Back in the list.");
-    await press("Show now", row("b"));
-    expect(snoozedButton()).toBeNull();
+    await openTab("Problems");
+    expect(marks()).toEqual(["disk", "a"]);
+    markAll().click();
+    await settle();
+    expect(marks()).toEqual(["(disk)", "(a)"]);
+  });
+
+  it("[concurrency] keeps what another tab marked, even before this one is told", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    keep([at("elsewhere", 1)]);
+    await markRead("a");
+    expect(kept().map(({ id }) => id)).toEqual(["elsewhere", "a"]);
+  });
+});
+
+describe("the tabs", () => {
+  it("All, Problems and Suggestions, with the unread of the last two", async () => {
+    serve([failure, notice("a"), suggestion("s")]);
+    await start(A);
+    await openBell();
+    expect(tabs().map((one) => one.textContent)).toEqual(["All", "Problems2, 2 unread", "Suggestions1, 1 unread"]);
+    expect(tab("All").getAttribute("aria-selected")).toBe("true");
+    expect(ids()).toEqual(["disk", "a", "s"]);
+    await openTab("Problems");
+    expect(ids()).toEqual(["disk", "a"]);
+    await markRead("a");
+    expect(unreadIn("Problems")).toBe("1");
+    expect(ids(), "it stays in the tab").toEqual(["disk", "a"]);
+    await markRead("disk");
+    expect(unreadIn("Problems"), "no zero").toBeNull();
+    expect(tab("Problems").textContent).toBe("Problems");
+    await openTab("Suggestions");
+    expect(ids()).toEqual(["s"]);
+    expect(unreadIn("Suggestions")).toBe("1");
+    await openTab("All");
+    expect(marks()).toEqual(["(disk)", "(a)", "s"]);
+  });
+
+  it("opens in All every time", async () => {
+    serve([notice("a"), suggestion("s")]);
+    await start(A);
+    await openBell();
+    await openTab("Suggestions");
+    await closeBell();
+    await openBell();
+    expect(tab("All").getAttribute("aria-selected")).toBe("true");
+    expect(ids()).toEqual(["a", "s"]);
+  });
+
+  it("work with the arrows, and the panel is named by its tab", async () => {
+    serve([notice("a"), suggestion("s")]);
+    await start(A);
+    await openBell();
+    tab("All").focus();
+    for (const [press, name] of [["ArrowRight", "Problems"], ["ArrowRight", "Suggestions"], ["ArrowRight", "All"], ["End", "Suggestions"], ["Home", "All"], ["ArrowLeft", "Suggestions"]]) {
+      key(document.activeElement!, press);
+      await settle();
+      expect(document.activeElement, press).toBe(tab(name));
+      expect(tab(name).getAttribute("aria-selected")).toBe("true");
+    }
+    expect(ids()).toEqual(["s"]);
+    const shownPanel = row("s").closest('[role="tabpanel"]')!;
+    expect(shownPanel.getAttribute("aria-labelledby")).toBe(tab("Suggestions").id);
+    expect(tab("Suggestions").getAttribute("aria-controls")).toBe(shownPanel.id);
+  });
+
+  it("an empty one says so, and what the server left out is still told", async () => {
+    serve([notice("a")], 4);
+    await start(A);
+    await openBell();
+    await openTab("Suggestions");
+    expect(ids()).toEqual([]);
+    expect(inbox()!.textContent).toContain("No suggestions in this list.");
+    expect(inbox()!.textContent).toContain("The server has 4 more");
+    expect(inbox()!.textContent).not.toContain("in order");
+    expect(markAll().getAttribute("aria-disabled")).toBe("true");
+    serve([suggestion("s")]);
+    await readAgain();
+    expect(ids()).toEqual(["s"]);
+    await openTab("Problems");
+    expect(inbox()!.textContent).toContain("No problems in this list.");
+  });
+
+  it("the open one becomes empty, then everything ends: the focus stays in the panel", async () => {
+    serve([notice("a"), suggestion("s")]);
+    await start(A);
+    await openBell();
+    await openTab("Suggestions");
+    button("Mark as read", row("s"))!.focus();
+    serve([notice("a")]);
+    await readAgain();
+    expect(tab("Suggestions").getAttribute("aria-selected")).toBe("true");
+    expect(inbox()!.textContent).toContain("No suggestions in this list.");
+    expect(inbox()!.contains(document.activeElement)).toBe(true);
+    tab("Suggestions").focus();
+    serve([]);
+    await readAgain();
+    expect(tabs()).toEqual([]);
+    expect(inbox()!.textContent).toContain("Everything is in order");
+    expect(inbox()!.textContent).not.toContain("in this list");
     expect(inbox()!.contains(document.activeElement)).toBe(true);
   });
 
-  it("with nothing, all is in order; with only snoozed ones, it does not say so", async () => {
+  it("a suggestion that becomes a problem changes tab, unread", async () => {
+    keep([at("a", 3, "suggestion")]);
+    serve([suggestion("a"), notice("b")]);
     await start(A);
     await openBell();
-    expect(inbox()!.textContent).toContain("Everything is in order");
-    expect(snoozedButton()).toBeNull();
-    await closeBell();
-    serve([notice("a")]);
+    await openTab("Suggestions");
+    expect(marks()).toEqual(["(a)"]);
+    button("Mark as unread", row("a"))!.focus();
+    serve([notice("a"), notice("b")]);
     await readAgain();
+    expect(ids()).toEqual([]);
+    expect(inbox()!.contains(document.activeElement)).toBe(true);
+    expect(badge()).toBe("2");
+    await openTab("Problems");
+    expect([...marks()].sort()).toEqual(["a", "b"]);
+  });
+
+  it("without notices there are none, and all is in order", async () => {
+    await start(A);
     await openBell();
-    expect(inbox()!.textContent).not.toContain("Everything is in order");
-    await snooze("a", "In 1 hour");
-    expect(inbox()!.textContent).toContain("Nothing new here");
-    expect(inbox()!.textContent).not.toContain("Everything is in order");
-    expect(snoozedButton()!.textContent).toBe("1 snoozed");
+    expect(tabs()).toEqual([]);
+    expect(inbox()!.textContent).toContain("Everything is in order");
+    expect(markAll().getAttribute("aria-disabled")).toBe("true");
   });
 
   it("with only what the server left out, it does not say all is in order", async () => {
@@ -623,6 +702,266 @@ describe("[E5] the snoozed ones", () => {
     await openBell();
     expect(inbox()!.textContent).toContain("The server has 4 more");
     expect(inbox()!.textContent).not.toContain("Everything is in order");
+  });
+
+  it("a list that fails and comes back keeps the tab and what was read", async () => {
+    serve([notice("a"), suggestion("s")]);
+    await start(A);
+    await openBell();
+    await openTab("Suggestions");
+    await markRead("s");
+    answer = () => json({ error: "boom" }, 500);
+    await readAgain();
+    expect(tabs()).toEqual([]);
+    expect(inbox()!.querySelector('[role="alert"]')).not.toBeNull();
+    serve([notice("a"), suggestion("s")]);
+    await press("Try again");
+    expect(tab("Suggestions").getAttribute("aria-selected")).toBe("true");
+    expect(marks()).toEqual(["(s)"]);
+  });
+
+  it.each([["pt-BR", ["Todas", "Problemas", "Sugestões"], "Marcar todos como lidos"], ["es", ["Todas", "Problemas", "Sugerencias"], "Marcar todos como leídos"]] as const)("follow the language: %s", async (locale, names, all) => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    switchLocale(locale);
+    await settle();
+    names.forEach((name) => expect(tab(name)).toBeDefined());
+    expect(markAll().textContent).toBe(all);
+  });
+});
+
+describe("[E4] a serious error is unread again after one day", () => {
+  it("with the screen open, by itself, and a warning is not", async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    serve([failure, notice("a"), suggestion("s")]);
+    await start(A);
+    await openBell();
+    markAll().click();
+    await settle();
+    expect(badge()).toBeNull();
+    await vi.advanceTimersByTimeAsync(DAY - 10_000);
+    flush();
+    expect(marks()).toEqual(["(disk)", "(a)", "(s)"]);
+    await vi.advanceTimersByTimeAsync(11_000);
+    flush();
+    expect(marks()).toEqual(["disk", "(a)", "(s)"]);
+    expect(badge()).toBe("1");
+    expect(asked(), "without asking the server").toBe(1);
+  });
+
+  it.each<[string, () => Promise<void>]>([
+    ["the tab comes back to the front", wake],
+    ["the window gets the focus", async () => {
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+    }],
+    ["the bell is opened", openBell],
+  ])("after the computer slept, when %s", async (_name, act) => {
+    keep([at("disk", 1, "error")]);
+    serve([failure]);
+    await start(A);
+    vi.setSystemTime(NOON + DAY - 1000);
+    await wake();
+    expect(badge(), "one second before").toBeNull();
+    vi.setSystemTime(NOON + DAY);
+    await settle();
+    expect(badge(), "nothing told the screen").toBeNull();
+    await act();
+    expect(badge()).toBe("1");
+    expect(asked()).toBe(1);
+    if (!inbox()) await openBell();
+    expect(marks()).toEqual(["disk"]);
+    await markRead("disk");
+    expect(kept(), "and it can be read for another day").toEqual([at("disk", 1, "error", NOON + DAY)]);
+    expect(badge()).toBeNull();
+  });
+
+  it("the other readings do not push the time", async () => {
+    keep([at("disk", 1, "error")]);
+    serve([failure]);
+    await start(A);
+    await readAgain();
+    expect(kept()).toEqual([at("disk", 1, "error")]);
+    vi.setSystemTime(NOON + DAY);
+    await comeBack();
+    expect(badge()).toBe("1");
+    expect(kept(), "and it leaves the storage").toEqual([]);
+  });
+
+  it.each([["ten minutes", 10 * MIN], ["three days", 3 * DAY]])("read with the clock ahead by %s: once it is right, it is unread", async (_name, ahead) => {
+    vi.setSystemTime(NOON + ahead);
+    serve([failure, notice("a")]);
+    await start(A);
+    await openBell();
+    markAll().click();
+    await settle();
+    vi.setSystemTime(NOON);
+    await wake();
+    expect(marks()).toEqual(["disk", "(a)"]);
+    // Quando a hora da marca chega, ela já saiu.
+    vi.setSystemTime(NOON + ahead + MIN);
+    await wake();
+    expect(marks()).toEqual(["disk", "(a)"]);
+  });
+
+  it("the day ends on time when the clock goes back in the middle of it", async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    serve([failure]);
+    await start(A);
+    await openBell();
+    await markRead("disk");
+    await vi.advanceTimersByTimeAsync(20 * HOUR);
+    vi.setSystemTime(NOON + 15 * HOUR);
+    await vi.advanceTimersByTimeAsync(4 * HOUR - MIN);
+    flush();
+    expect(badge()).toBeNull();
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    flush();
+    expect(badge()).toBe("1");
+  });
+
+  it("a warning read years ago is still read", async () => {
+    keep([at("a", 3, "warning", NOON - 700 * DAY)]);
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    expect(marks()).toEqual(["(a)"]);
+  });
+
+  it("without the time of the reading, an error is unread, and the next one still answers", async () => {
+    serve([failure, notice("a")]);
+    await start(A);
+    await openBell();
+    await otherTab(`${HIDDEN}root`, ["disk", "a"]);
+    expect(marks()).toEqual(["disk", "(a)"]);
+  });
+});
+
+describe("[data] what the versions before kept becomes read", () => {
+  it.each<[string, unknown]>([
+    ["the first format", "a"],
+    ["only the count", { count: 3, id: "a" }],
+    ["count and severity", { count: 3, id: "a", severity: "warning" }],
+    ["snoozed, before the time of the choice was kept", { count: 3, id: "a", severity: "warning", until: NOON + 2 * DAY }],
+    ["snoozed", { ...at("a", 3, "warning", NOON - DAY), until: NOON + 2 * DAY }],
+  ])("%s", async (_name, stored) => {
+    keep([stored]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    expect(kept(), "at the same address").toEqual([at("a", 3)]);
+    await openBell();
+    expect(marks()).toEqual(["b", "(a)"]);
+    expect(badge()).toBe("1");
+    vi.setSystemTime(NOON + 3 * DAY);
+    await comeBack();
+    expect(marks(), "the old time to come back is gone").toEqual(["b", "(a)"]);
+  });
+
+  it.each<[string, unknown]>([
+    ["the first format", "disk"],
+    ["count and severity", { count: 1, id: "disk", severity: "error" }],
+    ["snoozed", { ...at("disk", 1, "error", NOON - HOUR), until: NOON + 20 * HOUR }],
+  ])("a serious error for one day: %s", async (_name, stored) => {
+    keep([stored]);
+    serve([failure]);
+    await start(A);
+    expect(badge()).toBeNull();
+    expect(kept()).toEqual([at("disk", 1, "error")]);
+    vi.setSystemTime(NOON + DAY);
+    await wake();
+    expect(badge()).toBe("1");
+  });
+
+  it("snoozed until a time that passed is unread", async () => {
+    keep([{ ...at("a", 3, "warning", NOON - DAY), until: NOON - 1 }]);
+    serve([notice("a")]);
+    await start(A);
+    expect(badge()).toBe("1");
+  });
+
+  it("one the list did not bring gets the time too, when the list is not complete", async () => {
+    keep(["a"]);
+    serve([notice("b")], 3);
+    await start(A);
+    expect(kept()).toEqual([at("a", null, null)]);
+  });
+});
+
+describe("[data] the storage", () => {
+  it("keeps the 500 newest", async () => {
+    keep(Array.from({ length: 700 }, (_, n) => `old-${n}`));
+    // Lista incompleta: numa completa, a leitura diria que os que não vieram acabaram.
+    serve([notice("a")], 1);
+    await start(A);
+    await openBell();
+    await markRead("a");
+    expect(kept()).toHaveLength(500);
+    expect([kept()[0], kept().at(-2), kept().at(-1)]).toEqual([at("old-201", null, null), at("old-699", null, null), at("a", 3)]);
+  });
+
+  it.each([
+    ["{", ["a", "b"]],
+    ["null", ["a", "b"]],
+    ["5", ["a", "b"]],
+    ['"a"', ["a", "b"]],
+    ['{"a":1}', ["a", "b"]],
+    ['[1,{},null,"a"]', ["b", "(a)"]],
+    ['[{"id":7,"count":3},{"count":3}]', ["a", "b"]],
+    ['[{"id":"a","count":3,"severity":"fatal"}]', ["b", "(a)"]],
+    ['[{"id":"a","count":3,"severity":["error"]}]', ["b", "(a)"]],
+    ['[{"id":7,"count":3},{"count":3},{"id":"a","count":"many"}]', ["b", "(a)"]],
+    ['[{"id":"a","count":3,"until":"tomorrow"}]', ["a", "b"]],
+    ['[{"id":"a","count":3,"until":[1]}]', ["a", "b"]],
+    ['[{"id":"a","count":3,"severity":"warning","from":"today"}]', ["a", "b"]],
+    ['[{"id":"a","count":3,"severity":"warning","from":-1}]', ["a", "b"]],
+  ])("a stored value that is not the list does not break it: %s", async (raw, left) => {
+    localStorage.setItem(`${HIDDEN}root`, raw);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    expect(marks()).toEqual(left);
+    await markRead("b");
+    expect(kept()).toContainEqual(at("b", 3));
+  });
+
+  it.each<[string, number]>([["years ahead", NOON + 3650 * DAY], ["one second ahead", NOON + 1000], ["long ago", 0]])("a stored time that is not today's does not silence an error: %s", async (_name, from) => {
+    keep([at("disk", 1, "error", from)]);
+    serve([failure]);
+    await start(A);
+    expect(badge()).toBe("1");
+    expect(kept()).toEqual([]);
+  });
+
+  it.each<[string, unknown]>([["in the future", NOON + 365 * DAY], ["text", "yesterday"], ["negative", -1], ["a list", [1]]])("a stored end that is not one does not silence the notice: %s", async (_name, when) => {
+    keep([{ ...at("a", 3), ended: when }]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    expect(marks()).toEqual(["a", "b"]);
+    await markRead("b");
+    expect(kept()).toEqual([at("b", 3)]);
+  });
+
+  it("that cannot be written: read until the page is reloaded, and unread again by the button", async () => {
+    keep(["a"]);
+    serve([notice("a"), notice("b")]);
+    const save = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    try {
+      await start(A);
+      await openBell();
+      await markRead("b");
+      expect(marks()).toEqual(["(b)", "(a)"]);
+      expect(badge()).toBeNull();
+      expect(localStorage.getItem(`${HIDDEN}root`)).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+    await markUnread("a");
+    await markUnread("b");
+    expect(kept()).toEqual([]);
   });
 });
 
@@ -657,8 +996,8 @@ describe("[E7] without the assistant, and with an older engine", () => {
     expect(ids()).toEqual(["same", "a"]);
     expect(button("Resolve", inbox()!)).toBeUndefined();
     expect(button("See details", inbox()!)).toBeUndefined();
-    await snooze("a", "In 1 hour");
-    expect(ids()).toEqual(["same"]);
+    await markRead("a");
+    expect(marks()).toEqual(["same", "(a)"]);
   });
 
   it("an engine without the route has no bell, and the assistant stays", async () => {
@@ -682,320 +1021,85 @@ describe("[E7] without the assistant, and with an older engine", () => {
   });
 });
 
-describe("[E8] what was hidden for good", () => {
-  it.each<[string, unknown]>([
-    ["the first format", "a"],
-    ["only the count", { count: 3, id: "a" }],
-    ["count and severity", { count: 3, id: "a", severity: "warning" }],
-  ])("becomes snoozed for one week from the first reading: %s", async (_name, stored) => {
-    keep([stored]);
-    serve([notice("a")]);
-    await start(A);
-    expect(kept()).toEqual([at("a", 3, "warning", NOON + 7 * DAY)]);
-    await openBell();
-    expect(ids()).toEqual([]);
-    expect(snoozedButton()!.textContent).toBe("1 snoozed");
-    // As leituras seguintes não empurram o prazo.
-    await readAgain();
-    expect(kept()[0].until).toBe(NOON + 7 * DAY);
-    vi.setSystemTime(NOON + 7 * DAY);
-    await comeBack();
-    expect(ids()).toEqual(["a"]);
-    expect(kept(), "and leaves the storage").toEqual([]);
-  });
-
-  it.each<[string, unknown]>([
-    ["the first format", "disk"],
-    ["only the count", { count: 1, id: "disk" }],
-    ["count and severity", { count: 1, id: "disk", severity: "error" }],
-  ])("a serious error is back the next day at nine, not in a week: %s", async (_name, stored) => {
-    keep([stored]);
-    serve([failure]);
-    await start(A);
-    expect(kept()).toEqual([at("disk", 1, "error", TOMORROW)]);
-    expect(badge()).toBeNull();
-    vi.setSystemTime(TOMORROW - 1000);
-    document.dispatchEvent(new Event("visibilitychange"));
-    await settle();
-    expect(badge()).toBeNull();
-    vi.setSystemTime(TOMORROW);
-    document.dispatchEvent(new Event("visibilitychange"));
-    await settle();
-    expect(badge()).toBe("1");
-  });
-
-  it("one the list did not bring gets its week too, when the list is not complete", async () => {
-    keep(["a"]);
-    serve([notice("b")], 3);
-    await start(A);
-    expect(kept()).toEqual([at("a", null, null, NOON + 7 * DAY)]);
-  });
-
-  it("with a storage that cannot be written, it is not hidden again on each visit", async () => {
-    keep(["a"]);
-    serve([notice("a")]);
-    const save = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new DOMException("full", "QuotaExceededError");
-    });
-    try {
-      await start(A);
-      expect(badge(), "snoozed until the page is reloaded").toBeNull();
-      expect(localStorage.getItem(`${HIDDEN}root`)).toBeNull();
-    } finally {
-      save.mockRestore();
-    }
-    await openBell();
-    await press("1 snoozed");
-    await press("Show now");
-    expect(kept()).toEqual([]);
-  });
-});
-
-const WEEK = NOON + 7 * DAY;
-
-describe("[F2] the limits of what is kept", () => {
-  it("keeps the 500 newest", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(Array.from({ length: 700 }, (_, at) => `old-${at}`)));
-    // Lista incompleta: numa completa, a leitura tiraria os que não vieram.
-    serve([notice("a")], 1);
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 week");
-    expect(ids()).toEqual([]);
-    const kept = JSON.parse(localStorage.getItem(`${HIDDEN}root`)!) as unknown[];
-    expect(kept).toHaveLength(500);
-    expect([kept[0], kept.at(-2), kept.at(-1)]).toEqual([
-      at("old-201", null, null, WEEK),
-      at("old-699", null, null, WEEK),
-      at("a", 3, "warning", WEEK),
-    ]);
-  });
-
-  it.each([
-    ["{", ["a", "b"]],
-    ["null", ["a", "b"]],
-    ["5", ["a", "b"]],
-    ['"a"', ["a", "b"]],
-    ['{"a":1}', ["a", "b"]],
-    ['[1,{},null,"a"]', ["b"]],
-    ['[{"id":7,"count":3},{"count":3}]', ["a", "b"]],
-    ['[{"id":"a","count":3,"severity":"fatal"}]', ["b"]],
-    ['[{"id":"a","count":3,"severity":["error"]}]', ["b"]],
-    ['[{"id":7,"count":3},{"count":3},{"id":"a","count":"many"}]', ["b"]],
-  ])("a stored value that is not the list does not break it: %s", async (raw, left) => {
-    localStorage.setItem(`${HIDDEN}root`, raw);
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    expect(ids()).toEqual(left);
-    await snooze(left[0], "In 1 week");
-    expect(ids()).toEqual(left.slice(1));
-    expect(kept()).toContainEqual(at(left[0], 3, "warning", WEEK));
-  });
-
-  it.each<[string, unknown]>([
-    ["years ahead", NOON + 3650 * DAY],
-    ["text", "tomorrow"],
-    ["negative", -1],
-    ["a list", [1]],
-    ["past", NOON - 1],
-    ["now", NOON],
-  ])("a stored time to come back that is not one does not silence the notice: %s", async (_name, until) => {
-    keep([{ count: 3, id: "a", severity: "warning", until }]);
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    expect(ids()).toEqual(["a", "b"]);
-    await snooze("b", "In 1 hour");
-    expect(kept(), "and does not stay in the storage").toEqual([at("b", 3, "warning", NOON + HOUR)]);
-  });
-
-  it.each<[string, unknown]>([
-    ["years ahead", NOON + 3650 * DAY],
-    ["one second ahead", NOON + 1000],
-    ["text", "today"],
-    ["negative", -1],
-    ["long ago", 0],
-  ])("a stored time of the choice that is not one does not silence the notice: %s", async (_name, from) => {
-    keep([{ ...at("a", 3), from }]);
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    expect(ids()).toEqual(["a", "b"]);
-    await snooze("b", "In 1 hour");
-    expect(kept(), "and does not stay in the storage").toEqual([at("b", 3, "warning", NOON + HOUR)]);
-  });
-});
-
-describe("the clock of the computer is set", () => {
-  it.each<[string, number, boolean]>([
-    ["back ten minutes", -10 * MIN, false],
-    ["back three days", -3 * DAY, false],
-    ["ahead, before the time", 30 * MIN, true],
-    ["ahead, past the time", 2 * HOUR, false],
-  ])("%s, with the page open", async (_name, by, stays) => {
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 hour");
-    expect(badge()).toBeNull();
-    vi.setSystemTime(NOON + by);
-    document.dispatchEvent(new Event("visibilitychange"));
-    await settle();
-    expect(ids()).toEqual(stays ? [] : ["a"]);
-    expect(badge()).toBe(stays ? null : "1");
-    // O relógio volta ao certo: o que saiu não se esconde de novo.
-    vi.setSystemTime(NOON + 10 * MIN);
-    document.dispatchEvent(new Event("visibilitychange"));
-    await settle();
-    expect(ids()).toEqual(stays ? [] : ["a"]);
-  });
-
-  it("back, before the page is opened", async () => {
-    keep([at("a", 3, "warning", NOON + HOUR)]);
-    vi.setSystemTime(NOON - 3 * DAY);
-    serve([notice("a")]);
-    await start(A);
-    expect(badge()).toBe("1");
-    expect(kept()).toEqual([]);
-  });
-});
-
-describe("opening the bell checks the times again", () => {
-  it.each<[string, number]>([
-    ["the time passed and the timer did not fire", 2 * HOUR],
-    ["the clock went back", -2 * HOUR],
-  ])("the number and the list agree: %s", async (_name, by) => {
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 hour");
-    await closeBell();
-    expect(badge()).toBe("1");
-    vi.setSystemTime(NOON + by);
-    await settle();
-    expect(badge(), "nothing told the screen").toBe("1");
-    await openBell();
-    expect(ids()).toEqual(["a", "b"]);
-    expect(badge()).toBe("2");
-    expect(snoozedButton()).toBeNull();
-    expect(asked(), "without asking the server").toBe(1);
-  });
-});
-
-describe("what was kept before the time of the choice was", () => {
-  const before = (id: string, severity: string, until: number) => ({ count: 1, id, severity, until });
-
-  it("stays until its own time, and the time does not move", async () => {
-    keep([before("a", "warning", NOON + 2 * DAY)]);
-    serve([notice("a", { count: 1 })]);
-    await start(A);
-    expect(kept()).toEqual([at("a", 1, "warning", NOON + 2 * DAY)]);
-    // Uma aba da versão anterior grava de novo, sem a hora.
-    await otherTab(`${HIDDEN}root`, [before("a", "warning", NOON + 2 * DAY)]);
-    expect(badge()).toBeNull();
-    await readAgain();
-    expect(kept()[0].until).toBe(NOON + 2 * DAY);
-    vi.setSystemTime(NOON + 2 * DAY);
-    await comeBack();
-    expect(badge()).toBe("1");
-  });
-
-  it("a serious error with more than until tomorrow gets until tomorrow", async () => {
-    keep([before("disk", "error", NOON + 6 * DAY)]);
-    serve([failure]);
-    await start(A);
-    expect(badge()).toBeNull();
-    expect(kept()).toEqual([at("disk", 1, "error", TOMORROW)]);
-    vi.setSystemTime(TOMORROW);
-    await comeBack();
-    expect(badge()).toBe("1");
-  });
-});
-
-describe("[E4] a snoozed notice and its count", () => {
-  /** A pessoa volta à aba, e o servidor manda esta contagem. */
-  const now = async (count: number) => {
-    serve([notice("a", { count })]);
+describe("a read notice that gets worse, ends or comes back is unread", () => {
+  /** A pessoa volta à aba, e o servidor manda isto. */
+  const now = async (...notices: unknown[]) => {
+    serve(notices);
     await readAgain();
   };
 
-  it("comes back when the count passes the one of when it was hidden, and hides again at the new one", async () => {
-    serve([notice("a", { count: 3 })]);
+  it("when the count passes the one of the reading", async () => {
+    serve([notice("a")]);
     await start(A);
     await openBell();
-    await snooze("a", "In 1 week");
-    expect(kept()).toEqual([at("a", 3, "warning", WEEK)]);
-    await now(3);
-    expect(ids(), "the same count").toEqual([]);
-    await now(4);
-    expect(ids()).toEqual(["a"]);
+    await markRead("a");
+    await now(notice("a"));
+    expect(marks(), "the same count").toEqual(["(a)"]);
+    await now(notice("a", { count: 4 }));
+    expect(marks()).toEqual(["a"]);
     expect(badge()).toBe("1");
-    await snooze("a", "In 1 hour");
-    expect(kept()).toEqual([at("a", 4, "warning", Date.now() + HOUR, Date.now())]);
-    await now(4);
-    expect(ids()).toEqual([]);
+    await markRead("a");
+    expect(kept()).toEqual([at("a", 4, "warning", Date.now())]);
+    await now(notice("a", { count: 4 }));
+    expect(marks()).toEqual(["(a)"]);
   });
 
-  it("goes down with the problem, so a new rise shows even under the first count", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([at("a", 5)]));
+  it("the count goes down with the problem, so a new rise shows even under the first one", async () => {
+    keep([at("a", 5)]);
     serve([notice("a", { count: 2 })]);
     await start(A);
     await openBell();
-    expect(ids()).toEqual([]);
+    expect(marks()).toEqual(["(a)"]);
     expect(kept()).toEqual([at("a", 2)]);
-    await now(3);
-    expect(ids()).toEqual(["a"]);
+    await now(notice("a", { count: 3 }));
+    expect(marks()).toEqual(["a"]);
   });
 
-  it("the old formats stay hidden and get the count and the severity of the next reading", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify(["a", { count: 9, id: "b" }]));
+  it("the old formats get the count and the severity of the next reading", async () => {
+    keep(["a", { count: 9, id: "b" }]);
     serve([notice("a", { count: 7 }), notice("b", { count: 9 })]);
     await start(A);
     await openBell();
-    expect(ids()).toEqual([]);
-    expect(kept()).toEqual([at("a", 7, "warning", WEEK), at("b", 9, "warning", WEEK)]);
-    await now(8);
-    expect(ids()).toEqual(["a"]);
+    expect(marks()).toEqual(["(a)", "(b)"]);
+    expect(kept()).toEqual([at("a", 7), at("b", 9)]);
+    await now(notice("a", { count: 8 }), notice("b", { count: 9 }));
+    expect(marks()).toEqual(["a", "(b)"]);
   });
 
-  it("a failed reading changes nothing, and a late answer only changes who asked", async () => {
-    localStorage.setItem(`${HIDDEN}root`, JSON.stringify([at("a", 5)]));
-    localStorage.setItem(`${HIDDEN}bob`, JSON.stringify([at("a", 5)]));
-    answer = () => json({ error: "boom" }, 500);
+  it("when it gets more severe, with the same count; less severe, it stays read, and the next rise shows", async () => {
+    keep([at("a", 3, "suggestion"), at("b", 3), at("c", 3, "error")]);
+    serve([suggestion("a"), notice("b"), notice("c")]);
     await start(A);
-    expect(kept()).toEqual([at("a", 5)]);
-    let late!: (response: Response) => void;
-    answer = () => new Promise((resolve) => (late = resolve));
-    vi.setSystemTime(Date.now() + 6 * 60_000);
-    await comeBack();
-    const lateForRoot = late;
-    serve([notice("a", { count: 5 })]);
-    net.me = bob;
-    applyServerIdentity(bob);
-    await settle();
-    lateForRoot(json({ more: 0, notices: [notice("a", { count: 1 })] }));
-    await settle();
-    expect(kept("bob")).toEqual([at("a", 5)]);
+    await openBell();
+    expect(marks()).toEqual(["(b)", "(c)", "(a)"]);
+    expect(kept()).toContainEqual(at("c", 3));
+    await now(notice("a", { kind: "waiting_handoffs" }), notice("b", { severity: "error" }), notice("c", { severity: "error" }));
+    expect(marks()).toEqual(["b", "c", "a"]);
   });
-});
 
-describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
-  it("full disk: hidden while it lasts; freed and full again, it is told again", async () => {
+  it("full disk: read while it lasts; freed and full again, it is unread", async () => {
     serve([failure]);
     await start(A);
     await openBell();
-    await snooze("disk", "Tomorrow");
-    const until = kept()[0].until as number;
-    await readAgain();
-    expect(ids(), "the same occurrence").toEqual([]);
-    serve([]);
-    await readAgain();
-    expect(kept()).toEqual([{ ...at("disk", 1, "error", until), ended: Date.now() }]);
-    serve([failure]);
-    await readAgain();
-    expect(ids()).toEqual(["disk"]);
+    await markRead("disk");
+    await now(failure);
+    expect(marks(), "the same occurrence").toEqual(["(disk)"]);
+    await now();
+    expect(kept()).toEqual([{ ...at("disk", 1, "error"), ended: Date.now() }]);
+    await now(failure);
+    expect(marks()).toEqual(["disk"]);
     expect(badge()).toBe("1");
+  });
+
+  it("gone and back with the panel open, it comes first", async () => {
+    keep([at("a", 3)]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    expect(marks()).toEqual(["b", "(a)"]);
+    await now(notice("b"));
+    await now(notice("a"), notice("b"));
+    expect(marks()).toEqual(["a", "b"]);
   });
 
   it.each<[string, () => Response | Promise<Response>]>([
@@ -1006,7 +1110,7 @@ describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
     ["the route is missing", () => json({ error: "not found" }, 404)],
     ["the network fell in the middle", () => new Response('{"more":0,"notices":[', { status: 200 })],
     ["there is no network", () => Promise.reject(new TypeError("offline"))],
-  ])("stays hidden when the list does not tell that it ended: %s", async (_name, response) => {
+  ])("stays read when the list does not tell that it ended: %s", async (_name, response) => {
     keep([at("disk", 1, "error")]);
     answer = response;
     await start(A);
@@ -1015,96 +1119,69 @@ describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
     serve([failure]);
     await readAgain();
     await openBell();
-    expect(ids()).toEqual([]);
+    expect(marks()).toEqual(["(disk)"]);
   });
 
-  it("comes back when it gets more severe, with the same count", async () => {
-    keep([at("a", 3, "suggestion"), at("b", 3)]);
-    serve([notice("a", { severity: "suggestion" }), notice("b")]);
+  it("a mark made while a reading is on its way is kept, and compared with the answer", async () => {
+    serve([notice("a"), notice("b")]);
     await start(A);
     await openBell();
-    expect(ids()).toEqual([]);
-    serve([notice("a"), notice("b", { severity: "error" })]);
-    await readAgain();
-    expect(ids()).toEqual(["b", "a"]);
-    await snooze("b", "In 1 hour");
-    expect(kept()).toContainEqual(at("b", 3, "error", Date.now() + HOUR, Date.now()));
-    expect(ids()).toEqual(["a"]);
-  });
-
-  it("what another tab hid as more severe stays hidden in a list read before", async () => {
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    expect(ids()).toEqual(["a"]);
-    await otherTab(`${HIDDEN}root`, [at("a", 3, "error")]);
-    expect(ids()).toEqual([]);
-  });
-
-  it("an unknown severity in the storage is not kept", async () => {
-    keep([at("other", 3, "fatal")]);
-    serve([notice("a")], 1);
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 week");
-    expect(kept()).toEqual([at("other", 3, null), at("a", 3, "warning", WEEK)]);
-  });
-
-  it("less severe, it stays hidden, and the next rise shows", async () => {
-    keep([at("a", 3, "error")]);
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    expect(ids()).toEqual([]);
-    expect(kept()).toEqual([at("a", 3, "warning", TOMORROW)]);
-    serve([notice("a", { severity: "error" })]);
-    await readAgain();
-    expect(ids()).toEqual(["a"]);
-  });
-
-  it("the reading of who was here before never clears the list of who is here now", async () => {
-    keep([at("a", 3)]);
-    keep([at("a", 3)], "bob");
     let late!: (response: Response) => void;
     answer = () => new Promise((resolve) => (late = resolve));
+    await readAgain();
+    await markRead("a");
+    await markRead("b");
+    const mine = kept();
+    late(json({ more: 0, notices: [notice("a"), notice("b", { count: 5 })] }));
+    await settle();
+    expect(marks()).toEqual(["(a)", "b"]);
+    expect(kept()).toEqual(mine);
+  });
+});
+
+describe("another tab of the browser", () => {
+  const ended = (id: string, when: number) => ({ ...at(id, 3), ended: when });
+
+  it("what it marks or unmarks changes here at once, and only for the same person", async () => {
+    serve([notice("a"), notice("b")]);
     await start(A);
-    const lateForRoot = late;
-    serve([notice("a")]);
-    net.me = bob;
-    applyServerIdentity(bob);
-    await settle();
-    lateForRoot(json({ more: 0, notices: [] }));
-    await settle();
-    expect(kept("bob")).toEqual([at("a", 3)]);
     await openBell();
-    expect(ids()).toEqual([]);
+    await otherTab(`${HIDDEN}root`, [at("a", 3)]);
+    expect(marks(), "in its place").toEqual(["(a)", "b"]);
+    expect(badge()).toBe("1");
+    await otherTab(`${HIDDEN}bob`, [at("a", 3), at("b", 3)]);
+    expect(marks(), "another person's list").toEqual(["(a)", "b"]);
+    await otherTab(`${HIDDEN}root`, []);
+    expect(marks()).toEqual(["a", "b"]);
+    await otherTab(`${HIDDEN}root`, [at("b", 3)]);
+    localStorage.clear();
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    await settle();
+    expect(marks(), "everything cleared").toEqual(["a", "b"]);
   });
 
-  it("an answer asked for before another tab changed the list does not undo that", async () => {
+  it("an answer asked for before it changed the list does not undo that", async () => {
     keep([at("old", 3), at("b", 9)]);
     let late!: (response: Response) => void;
     answer = () => new Promise((resolve) => (late = resolve));
     await start(A);
-    await openBell();
-    vi.setSystemTime(Date.now());
     await otherTab(`${HIDDEN}root`, [at("old", 3), at("b", 5), at("new", 2)]);
     late(json({ more: 0, notices: [notice("b", { count: 4 })] }));
     await settle();
     expect(kept(), "only what was there and did not change is settled").toEqual([{ ...at("old", 3), ended: Date.now() }, at("b", 5), at("new", 2)]);
   });
 
-  it("two tabs do not answer each other: a cleaning elsewhere is read, never written again", async () => {
+  it("two tabs do not answer each other: a change elsewhere is read, never written again", async () => {
     keep([at("a", 3), at("b", 3)]);
     serve([notice("a"), notice("b")]);
     await start(A);
     await openBell();
-    expect(ids()).toEqual([]);
     const calls = asked();
     const save = vi.spyOn(localStorage, "setItem");
     try {
       await otherTab(`${HIDDEN}root`, [at("b", 3)]);
       await otherTab(`${HIDDEN}root`, [at("b", 3)]);
-      expect(ids()).toEqual(["a"]);
+      expect(marks()).toEqual(["a", "(b)"]);
       expect(save.mock.calls, "only the two writes of the other tab").toHaveLength(2);
       expect(asked()).toBe(calls);
       await readAgain();
@@ -1114,95 +1191,37 @@ describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
       save.mockRestore();
     }
   });
-});
 
-describe("[F2] a problem that ended, in a tab with the list from before", () => {
-  const ended = (id: string, when: number) => ({ ...at(id, 3), ended: when });
-
-  it("does not come back until a later reading brings it", async () => {
+  it("saw the problem end: here it is read until a later reading brings it", async () => {
     serve([notice("a"), notice("b")]);
     await start(A);
     await openBell();
-    await snooze("a", "In 1 week");
-    const calls = asked();
+    await markRead("a");
     await otherTab(`${HIDDEN}root`, [ended("a", Date.now())]);
-    expect(ids()).toEqual(["b"]);
-    expect(badge()).toBe("1");
-    await comeBack();
-    expect(asked(), "less than five minutes").toBe(calls);
-    expect(ids()).toEqual(["b"]);
+    expect(marks()).toEqual(["(a)", "b"]);
     await readAgain();
-    expect(ids(), "it is a problem again").toEqual(["a", "b"]);
-  });
-
-  it("both tabs see it end: the second does not write", async () => {
-    keep([at("a", 3)]);
-    let late!: (response: Response) => void;
-    answer = () => new Promise((resolve) => (late = resolve));
-    await start(A);
-    const there = [ended("a", Date.now())];
-    await otherTab(`${HIDDEN}root`, there);
-    vi.setSystemTime(Date.now() + 1000);
-    late(json({ more: 0, notices: [] }));
-    await settle();
-    expect(kept()).toEqual(there);
-  });
-
-  it("an old answer that arrives after the end does not show it", async () => {
-    keep([at("a", 3)]);
-    let late!: (response: Response) => void;
-    answer = () => new Promise((resolve) => (late = resolve));
-    await start(A);
-    await openBell();
+    expect(marks(), "it is a problem again").toEqual(["a", "b"]);
     await otherTab(`${HIDDEN}root`, [ended("a", Date.now())]);
-    late(json({ more: 0, notices: [notice("a")] }));
-    await settle();
-    expect(ids()).toEqual([]);
-  });
-
-  it("bringing back takes it out for good", async () => {
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    await otherTab(`${HIDDEN}root`, [ended("a", Date.now())]);
-    expect(ids()).toEqual([]);
-    await press("1 snoozed");
-    await press("Show now");
-    expect(ids()).toEqual(["a"]);
+    await markUnread("a");
+    expect(marks()).toEqual(["a", "b"]);
     expect(kept()).toEqual([]);
   });
 
-  it("leaves the storage after one day", async () => {
-    const now = Date.now();
-    keep([ended("new", now - 23 * HOUR), ended("old", now - 25 * HOUR)]);
+  it("both see it end: the second does not write; and it leaves the storage after one day", async () => {
+    keep([at("a", 3), ended("new", NOON - 23 * HOUR), ended("old", NOON - 25 * HOUR)]);
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
     await start(A);
-    expect(kept()).toEqual([ended("new", now - 23 * HOUR)]);
-  });
-
-  it("counts among the 500", async () => {
-    const now = Date.now();
-    keep(Array.from({ length: 500 }, (_, n) => ended(`e${n}`, now)));
-    serve([notice("a")]);
-    await start(A);
-    await openBell();
-    await snooze("a", "In 1 hour");
-    expect(kept()).toHaveLength(500);
-    expect(kept()[0]).toEqual(ended("e1", now));
-  });
-
-  it.each<[string, unknown]>([
-    ["in the future", NOON + 365 * DAY],
-    ["text", "yesterday"],
-    ["negative", -1],
-    ["a list", [1]],
-  ])("a stored time that is not one does not silence the notice: %s", async (_name, when) => {
-    keep([{ ...at("a", 3), ended: when }]);
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    expect(ids()).toEqual(["a", "b"]);
-    await snooze("b", "In 1 week");
-    expect(kept(), "and does not stay in the storage").toEqual([at("b", 3, "warning", WEEK)]);
+    const there = [ended("a", NOON), ended("new", NOON - 23 * HOUR)];
+    await otherTab(`${HIDDEN}root`, there);
+    vi.setSystemTime(NOON + 1000);
+    late(json({ more: 0, notices: [] }));
+    await settle();
+    expect(kept()).toEqual(there);
+    serve([]);
+    vi.setSystemTime(NOON + 2 * HOUR);
+    await comeBack();
+    expect(kept()).toEqual([ended("a", NOON)]);
   });
 });
 
@@ -1222,7 +1241,7 @@ describe("[F1] another account signed in in another tab", () => {
     serve([notice("a"), notice("b")]);
     await start(A);
     await openBell();
-    await snooze("a", "In 1 week");
+    await markRead("a");
     const mine = kept();
     const cancel = vi.spyOn(queryClient, "cancelQueries");
     await bobReads(theirs);
@@ -1237,7 +1256,7 @@ describe("[F1] another account signed in in another tab", () => {
     net.me = root;
     serve([notice("a"), notice("b")]);
     await readAgain();
-    expect(ids(), "back to the first account").toEqual(["b"]);
+    expect(marks(), "back to the first account").toEqual(["b", "(a)"]);
   });
 
   it.each<[string, () => void]>([
@@ -1250,7 +1269,7 @@ describe("[F1] another account signed in in another tab", () => {
     serve([notice("a")]);
     await start(A);
     await openBell();
-    await snooze("a", "In 1 week");
+    await markRead("a");
     const mine = kept();
     change();
     serve([notice("c")]);
@@ -1324,11 +1343,11 @@ describe("[F1] another account signed in in another tab", () => {
     expect(ids()).toEqual(["b"]);
   });
 
-  it("[F3] what another tab hides while it asks who is here is kept", async () => {
+  it("[F3] what another tab marks while it asks who is here is kept", async () => {
     serve([notice("a"), notice("b")]);
     await start(A);
     await openBell();
-    await snooze("a", "In 1 week");
+    await markRead("a");
     const before = net.route!;
     let free!: () => void;
     const gate = new Promise<void>((resolve) => (free = resolve));
@@ -1339,7 +1358,7 @@ describe("[F1] another account signed in in another tab", () => {
     await otherTab(`${HIDDEN}root`, [mine, at("b", 3)]);
     free();
     await settle();
-    expect(ids()).toEqual([]);
+    expect(marks()).toEqual(["(b)"]);
     expect(kept()).toEqual([{ ...mine, ended: Date.now() }, at("b", 3)]);
   });
 });
@@ -1352,7 +1371,7 @@ describe("[F4] the clock goes back after the problem ended", () => {
     const save = vi.spyOn(localStorage, "setItem");
     if (full) save.mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
     try {
-      await snooze("a", "In 1 week");
+      await markRead("a");
       serve([]);
       await readAgain();
       const end = Date.now();
@@ -1360,37 +1379,17 @@ describe("[F4] the clock goes back after the problem ended", () => {
       vi.setSystemTime(end - 60 * 60_000);
       await queryClient.invalidateQueries();
       await settle();
-      expect(ids()).toEqual(["a"]);
+      expect(marks()).toEqual(["a"]);
       vi.setSystemTime(end + 1000);
       window.dispatchEvent(new StorageEvent("storage", { key: `${HIDDEN}root` }));
       await settle();
-      expect(ids(), "the clock reached the mark").toEqual(["a"]);
+      expect(marks(), "the clock reached the mark").toEqual(["a"]);
     } finally {
       save.mockRestore();
     }
     // O que ficou em memória passa para o armazenamento, e não para o próximo teste.
-    await snooze("a", "In 1 hour");
-    expect(kept()).toEqual([at("a", 3, "warning", Date.now() + HOUR, Date.now())]);
-  });
-});
-
-describe("another tab", () => {
-  it("what it hides or brings back changes here at once, and only for the same person", async () => {
-    serve([notice("a"), notice("b")]);
-    await start(A);
-    await openBell();
-    await otherTab(`${HIDDEN}root`, ["a"]);
-    expect(ids()).toEqual(["b"]);
-    expect(badge()).toBe("1");
-    await otherTab(`${HIDDEN}bob`, ["a", "b"]);
-    expect(ids(), "another person's list").toEqual(["b"]);
-    await otherTab(`${HIDDEN}root`, []);
-    expect(ids()).toEqual(["a", "b"]);
-    await otherTab(`${HIDDEN}root`, ["b"]);
-    localStorage.clear();
-    window.dispatchEvent(new StorageEvent("storage", { key: null }));
-    await settle();
-    expect(ids(), "everything cleared").toEqual(["a", "b"]);
+    await markRead("a");
+    expect(kept()).toEqual([at("a", 3, "warning", Date.now())]);
   });
 });
 
@@ -1494,5 +1493,38 @@ describe("another person", () => {
     await settle();
     expect(badge()).toBeNull();
     expect(host.textContent).not.toContain("have been waiting");
+  });
+
+  it("does not see what the one before read, with the panel open when it changes", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openTab("Problems");
+    markAll().click();
+    await settle();
+    expect(badge()).toBeNull();
+    await become(bob);
+    await vi.waitFor(() => expect(inbox()).toBeNull());
+    expect(badge()).toBe("2");
+    await openBell();
+    expect(marks()).toEqual(["a", "b"]);
+    await markRead("b");
+    expect(kept("bob").map(({ id }) => id)).toEqual(["b"]);
+    expect(kept().map(({ id }) => id)).toEqual(["a", "b"]);
+  });
+
+  it("the reading of who was here before never changes what is kept of who is here now", async () => {
+    keep([at("a", 5)]);
+    keep([at("a", 5)], "bob");
+    let late!: (response: Response) => void;
+    answer = () => new Promise((resolve) => (late = resolve));
+    await start(A);
+    const lateForRoot = late;
+    serve([notice("a", { count: 5 })]);
+    await become(bob);
+    lateForRoot(json({ more: 0, notices: [notice("a", { count: 1 })] }));
+    await settle();
+    expect(kept("bob")).toEqual([at("a", 5)]);
+    expect(kept()).toEqual([at("a", 5)]);
   });
 });
