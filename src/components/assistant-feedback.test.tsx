@@ -1,5 +1,5 @@
 import { flush } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { A, B, ask, bob, button, go, json, key, net, open, panel, settle, setUpApp, start, tearDownApp, toggle } from "~/components/assistant-app.testkit";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
@@ -49,6 +49,9 @@ const answers = () => [...panel()!.querySelectorAll<HTMLElement>('[data-role="as
 const last = () => answers().at(-1)!;
 const vote = (name: "bad" | "good", scope: ParentNode = last()) =>
   scope.querySelector<HTMLButtonElement>(`[data-action="${name}"]`);
+/** O que o leitor de tela diz do botão além do nome. */
+const described = (name: "bad" | "good") =>
+  document.getElementById(vote(name)!.getAttribute("aria-describedby") ?? "")?.textContent;
 const pressed = (scope: ParentNode = last()) =>
   (["good", "bad"] as const).map((name) => vote(name, scope)?.getAttribute("aria-pressed"));
 const form = (scope: ParentNode = last()) => scope.querySelector<HTMLElement>('[data-testid="assistant-comment"]');
@@ -159,7 +162,7 @@ describe("a vote", () => {
     press(vote("good")!);
     await votes[0]!.answer(503, { code: "unavailable", error: "busy" });
     expect(pressed()).toEqual(["false", "false"]);
-    expect([line(), announced()]).toEqual(Array(2).fill("The rating could not be kept. Try again."));
+    expect([line(), announced()]).toEqual(Array(2).fill("Could not confirm that the rating was kept. Try again."));
     press(vote("good")!);
     expect([announced(), line()]).toEqual(["", undefined]);
     await votes[1]!.answer();
@@ -208,6 +211,169 @@ describe("a vote", () => {
   });
 });
 
+describe("before and after the click", () => {
+  it("the bad button says what it keeps before anything is sent, and the good one, which keeps nothing, does not", async () => {
+    await start(A);
+    await open();
+    await answered("t1");
+    const note = "Marking it as bad keeps the question and the answer for a limited time, to improve the assistant.";
+    expect([described("bad"), described("good"), votes.length]).toEqual([note, "Good answer", 0]);
+    vote("bad")!.focus();
+    await settle();
+    // A dica não troca a descrição pela dela.
+    expect(described("bad")).toBe(note);
+    await vi.waitFor(() => {
+      const tip = document.querySelector('[data-slot="tooltip-content"][data-open]');
+      expect([...(tip?.children ?? [])].map((part) => part.textContent)).toEqual(expect.arrayContaining(["Bad answer", note]));
+    });
+    await saidBad();
+    expect(described("bad")).toBe(note);
+  });
+
+  it("in doubt the sentence admits it, and the marked button sends again", async () => {
+    await start(A);
+    await open();
+    await answered("t1");
+    press(vote("good")!);
+    await votes[0]!.answer();
+    press(vote("bad")!);
+    await votes[1]!.answer(503, { code: "unavailable", error: "busy" });
+    const doubt = "Could not confirm that the rating was kept. Try again.";
+    expect([pressed(), line(), announced()]).toEqual([["true", "false"], doubt, doubt]);
+    press(vote("good")!);
+    expect([votes.length, line(), announced()]).toEqual([3, undefined, ""]);
+    await votes[2]!.answer(429, { code: "day_full", error: "full" });
+    expect(line()).toBe("Today's limit was reached, and what was kept could not be confirmed.");
+    press(vote("good")!);
+    await votes[3]!.answer();
+    expect([pressed(), line(), announced()]).toEqual([["true", "false"], undefined, "Rating kept: good answer."]);
+  });
+
+  it("a refusal without doubt says that it was not kept", async () => {
+    await start(A);
+    await open();
+    await answered("t1");
+    press(vote("good")!);
+    await votes[0]!.answer(400, { error: "refused" });
+    expect(line()).toBe("The rating could not be kept. Try again.");
+  });
+
+  it("a session that ended takes the conversation off the screen", async () => {
+    await start(A);
+    await open();
+    await answered("t1");
+    press(vote("good")!);
+    await votes[0]!.answer(401, { error: "unauthorized" });
+    await settle();
+    expect(document.querySelector('[data-role="assistant"]')).toBeNull();
+  });
+});
+
+describe("the keys and the focus of the comment", () => {
+  const keyWith = (target: Element, init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    flush();
+    return event;
+  };
+  const question = () => [...panel()!.querySelectorAll("textarea")].at(-1)!;
+  async function writing(): Promise<void> {
+    await start(A);
+    await open();
+    await answered("t1");
+    await saidBad();
+    field().focus();
+    write("the date");
+  }
+
+  it.each([
+    ["Enter while composing", { isComposing: true, key: "Enter" }],
+    ["Enter that ends a composition in Safari", { key: "Enter", keyCode: 229 }],
+    ["Shift+Enter", { key: "Enter", shiftKey: true }],
+  ])("%s is left to the field and sends nothing", async (_name, init) => {
+    await writing();
+    expect(keyWith(field(), init).defaultPrevented).toBe(false);
+    await settle();
+    expect([votes.length, field().readOnly, field().value]).toEqual([1, false, "the date"]);
+    keyWith(field(), { key: "Enter" });
+    expect(votes).toHaveLength(2);
+  });
+
+  it.each([
+    ["while composing", { isComposing: true, key: "Escape" }],
+    ["that ends a composition in Safari", { key: "Escape", keyCode: 229 }],
+  ])("Esc %s closes neither the field nor the sheet", async (_name, init) => {
+    installViewport(390);
+    await writing();
+    expect(keyWith(field(), init).defaultPrevented).toBe(false);
+    await settle();
+    expect([form() !== null, panel()!.hidden]).toEqual([true, false]);
+    // O campo de pergunta da mesma folha também compõe.
+    keyWith(question(), init);
+    await settle();
+    expect(panel()!.hidden).toBe(false);
+    keyWith(field(), { key: "Escape" });
+    await settle();
+    expect([form(), panel()!.hidden]).toEqual([null, false]);
+  });
+
+  it("sending does not take the focus from where the person went", async () => {
+    await writing();
+    key(field(), "Enter");
+    question().focus();
+    await votes[1]!.answer();
+    expect([form(), document.activeElement === question()]).toEqual([null, true]);
+  });
+
+  it("nor from the page, when the person left the field for no control", async () => {
+    await writing();
+    key(field(), "Enter");
+    field().blur();
+    await votes[1]!.answer();
+    expect([form(), document.activeElement === document.body]).toEqual([null, true]);
+  });
+
+  it("sent with a vote still on its way, the field gives the focus back to the button when it closes", async () => {
+    await writing();
+    press(vote("good")!);
+    press(vote("bad")!);
+    field().focus();
+    key(field(), "Enter");
+    await votes[1]!.answer();
+    expect([votes[2]!.body, document.activeElement === field()]).toEqual([{ comment: "the date", rating: "bad" }, true]);
+    await votes[2]!.answer();
+    expect([form(), document.activeElement === vote("bad"), announced()]).toEqual([null, true, "Comment sent."]);
+  });
+
+  it("the same failure twice is said twice", async () => {
+    await writing();
+    key(field(), "Enter");
+    await votes[1]!.answer(503, { code: "unavailable", error: "busy" });
+    const region = panel()!.querySelector('[data-testid="assistant-announcement"]')!;
+    const said: string[] = [];
+    const watch = new MutationObserver((changes) => {
+      for (const { addedNodes } of changes) said.push(...[...addedNodes].map((node) => node.textContent ?? ""));
+    });
+    watch.observe(region, { characterData: true, childList: true, subtree: true });
+    key(field(), "Enter");
+    await votes[2]!.answer(503, { code: "unavailable", error: "busy" });
+    watch.disconnect();
+    expect(said.join("")).toBe("Could not confirm that the comment was kept. Try again.");
+  });
+
+  it("a redo that fails brings the answer back with what was written", async () => {
+    await writing();
+    button("Redo answer")!.click();
+    await settle();
+    expect(form(panel()!)).toBeNull();
+    const turn = net.turns.at(-1)!;
+    turn.push("error", { code: "provider_error", message: "no" });
+    turn.push("done", undefined);
+    await settle();
+    expect([field().value, pressed()]).toEqual(["the date", ["false", "true"]]);
+  });
+});
+
 describe("the comment", () => {
   it("opens under a bad answer, is sent by Enter and gives way to a line", async () => {
     await start(A);
@@ -215,7 +381,9 @@ describe("the comment", () => {
     await answered("t1");
     await saidBad();
     expect(field().labels![0]!.textContent).toBe("What was missing? (optional)");
-    expect(document.getElementById(field().getAttribute("aria-describedby")!)!.textContent).toContain("kept for a limited time");
+    expect(document.getElementById(field().getAttribute("aria-describedby")!)!.textContent).toBe(
+      "The question, the answer and the comment are kept for a limited time, to improve the assistant. Administrators can read them.",
+    );
     // Embaixo das ações: elas não saem do lugar.
     expect(vote("bad")!.compareDocumentPosition(form()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(button("Send comment")!.getAttribute("aria-disabled")).toBe("true");
@@ -239,7 +407,7 @@ describe("the comment", () => {
     write("the date");
     press(button("Send comment")!);
     await votes[1]!.answer(503, { code: "unavailable", error: "busy" });
-    expect([field().value, line(), pressed()]).toEqual(["the date", "The comment could not be sent. Try again.", ["false", "true"]]);
+    expect([field().value, line(), pressed()]).toEqual(["the date", "Could not confirm that the comment was kept. Try again.", ["false", "true"]]);
     press(button("Send comment")!);
     await votes[2]!.answer();
     expect(line()).toBe("Comment sent.");

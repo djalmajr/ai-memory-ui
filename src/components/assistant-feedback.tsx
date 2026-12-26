@@ -1,7 +1,7 @@
 // O que vem embaixo das ações de uma resposta avaliada: o campo do comentário e o que
 // aconteceu com o voto. Os dois botões ficam nas ações da mensagem.
 
-import { Show, onSettled } from "solid-js";
+import { Show, onCleanup, onSettled } from "solid-js";
 
 import { useGrowingField } from "~/components/assistant-growing-field";
 import { Button } from "~/components/ui/button";
@@ -24,9 +24,16 @@ import * as m from "~/paraglide/messages";
 /** A contagem só aparece perto do limite. */
 const COUNT_FROM = COMMENT_MAX_CHARS - 100;
 
-export function voteFailureText({ on, why }: VoteFailure): string {
+/** O teclado ainda compõe: as teclas são dele. O Safari só avisa pelo 229. */
+export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
+
+export function voteFailureText({ on, unsure, why }: VoteFailure): string {
   return t(() => {
     if (why === "gone") return m.assistant_rate_gone();
+    if (unsure) {
+      if (why === "day_full") return m.assistant_day_full_unsure();
+      return on === "comment" ? m.assistant_comment_unsure() : m.assistant_rate_unsure();
+    }
     if (why === "day_full") return on === "comment" ? m.assistant_comment_day_full() : m.assistant_rate_day_full();
     return on === "comment" ? m.assistant_comment_failed() : m.assistant_rate_failed();
   });
@@ -80,20 +87,15 @@ function CommentField(props: {
     });
     return () => cancelAnimationFrame(frame);
   });
-  const leave = () => {
-    const inside = form?.contains(document.activeElement);
-    closeComment(props.turnId);
-    if (inside) props.onLeave();
-  };
+  // Seja qual for o pedido que o fechou, o campo só devolve o foco que ainda estava nele.
+  const { onLeave } = props;
+  onCleanup(() => {
+    if (form?.contains(document.activeElement)) onLeave();
+  });
+  const leave = () => closeComment(props.turnId);
   const send = () => {
     if (!canSendComment(vote())) return;
-    const { onLeave, onOutcome } = props;
-    const inside = form?.contains(document.activeElement);
-    void sendComment(props.turnId).then((outcome) => {
-      // O campo saiu com o foco, e a pessoa não o levou a outro lugar.
-      if (inside && !form?.isConnected && document.activeElement === document.body) onLeave();
-      onOutcome(outcome);
-    });
+    void sendComment(props.turnId).then(props.onOutcome);
   };
   const labelId = () => `comment-${props.turnId}`;
   return (
@@ -101,7 +103,7 @@ function CommentField(props: {
       class="flex w-full flex-col gap-2"
       data-testid="assistant-comment"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.isComposing) return;
+        if (event.key !== "Escape" || composing(event)) return;
         // Na folha, o Esc é só do campo: não fecha o painel.
         event.preventDefault();
         event.stopPropagation();
@@ -122,7 +124,7 @@ function CommentField(props: {
         onInput={(event) => typeComment(props.turnId, event.currentTarget.value)}
         onKeyDown={(event) => {
           // As teclas são as do campo de pergunta.
-          if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+          if (event.key !== "Enter" || event.shiftKey || composing(event)) return;
           event.preventDefault();
           if (!event.repeat) send();
         }}
@@ -169,6 +171,9 @@ function CommentField(props: {
   );
 }
 
+/** O aviso de "Resposta ruim": o que o clique guarda. */
+export const rateNoteId = (turnId: string) => `rate-note-${turnId}`;
+
 export function AnswerFeedback(props: {
   /** O campo saiu com o foco dentro. */
   onLeave: () => void;
@@ -186,22 +191,35 @@ export function AnswerFeedback(props: {
     return voteOutcomeText(comment === "kept" ? "comment_kept" : "comment_not_kept");
   };
   return (
-    <Show
-      fallback={
-        <Show when={line()}>
-          {(text) => (
-            <p
-              class={cn("text-xs", vote().failure ? "text-destructive" : "text-muted-foreground")}
-              data-testid="assistant-vote-line"
-            >
-              {text()}
-            </p>
-          )}
-        </Show>
-      }
-      when={asking()}
-    >
-      <CommentField onLeave={props.onLeave} onOutcome={props.onOutcome} turnId={props.turnId} />
-    </Show>
+    <>
+      {/* O botão o descreve ao leitor de tela, e a dica o mostra ao ponteiro. O toque não abre
+          dica: numa tela de toque ele fica à vista até a resposta ser marcada como ruim. */}
+      <Show when={vote().failure?.why !== "gone"}>
+        <p
+          class={cn("hidden text-xs text-muted-foreground", vote().rating !== "bad" && "[@media(any-pointer:coarse)]:block")}
+          data-testid="assistant-rate-note"
+          id={rateNoteId(props.turnId)}
+        >
+          {t(() => m.assistant_rate_bad_note())}
+        </p>
+      </Show>
+      <Show
+        fallback={
+          <Show when={line()}>
+            {(text) => (
+              <p
+                class={cn("text-xs", vote().failure ? "text-destructive" : "text-muted-foreground")}
+                data-testid="assistant-vote-line"
+              >
+                {text()}
+              </p>
+            )}
+          </Show>
+        }
+        when={asking()}
+      >
+        <CommentField onLeave={props.onLeave} onOutcome={props.onOutcome} turnId={props.turnId} />
+      </Show>
+    </>
   );
 }

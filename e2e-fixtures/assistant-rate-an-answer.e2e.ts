@@ -92,7 +92,7 @@ test("assistant-rate-an-answer: day_full keeps the vote that was there, 503 can 
   await field.fill("the month");
   replies.push(refusal(503, "unavailable"));
   await field.press("Enter");
-  await expect(line).toContainText("The comment could not be sent. Try again.");
+  await expect(line).toContainText("Could not confirm that the comment was kept. Try again.");
   await expect(field).toHaveValue("the month");
   await field.press("Enter");
   await expect(line).toContainText("Comment sent.");

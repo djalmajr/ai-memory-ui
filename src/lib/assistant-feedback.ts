@@ -20,6 +20,8 @@ export interface VoteFailure {
   on: Rating | "comment";
   /** `gone`: não dá mais para avaliar. `day_full`: o limite do dia acabou. */
   why: "day_full" | "failed" | "gone";
+  /** Um pedido ficou sem resposta: não se sabe o que o servidor guardou. */
+  unsure: boolean;
 }
 
 export interface Vote {
@@ -139,7 +141,7 @@ async function settleVote(turnId: string, entry: Entry): Promise<VoteOutcome | n
       const moved = why !== "gone" && (entry.view.rating !== rating || entry.outgoing !== undefined);
       if (written !== undefined) show(turnId, entry, { open: true, sending: false });
       if (moved) continue;
-      const failure: VoteFailure = { on: written === undefined ? rating : "comment", why };
+      const failure: VoteFailure = { on: written === undefined ? rating : "comment", unsure: entry.unsure, why };
       outcome = failure;
       entry.outgoing = undefined;
       // Volta ao que o servidor confirmou. Com "boa", ele não tem comentário.
@@ -157,11 +159,12 @@ async function settleVote(turnId: string, entry: Entry): Promise<VoteOutcome | n
   return outcome;
 }
 
-/** Marca na hora e grava. Clicar no que já está marcado não faz nada: o servidor não
- * tem como tirar o voto. */
+/** Marca na hora e grava. Clicar no que já está marcado não faz nada, porque o servidor
+ * não tem como tirar o voto; na dúvida sobre o que ele guardou, envia de novo. */
 export function rateAnswer(turnId: string, rating: Rating): Promise<VoteOutcome | null> {
   const entry = entryOf(turnId);
-  if (entry.view.failure?.why === "gone" || entry.view.rating === rating) return Promise.resolve(null);
+  const { failure, rating: marked } = entry.view;
+  if (failure?.why === "gone" || (marked === rating && !failure?.unsure)) return Promise.resolve(null);
   show(turnId, entry, { failure: null, rating });
   return settleVote(turnId, entry);
 }
@@ -173,8 +176,9 @@ export function typeComment(turnId: string, text: string): void {
 /** O texto fica: se a pessoa voltar a marcar como ruim, ele está lá. */
 export function closeComment(turnId: string): void {
   const entry = entryOf(turnId);
-  // Que não dá mais para avaliar continua valendo com o campo fechado.
-  show(turnId, entry, { failure: entry.view.failure?.why === "gone" ? entry.view.failure : null, open: false });
+  const { failure } = entry.view;
+  // Com o campo fechado, continua valendo que não dá mais para avaliar, e a dúvida também.
+  show(turnId, entry, { failure: failure?.why === "gone" || failure?.unsure ? failure : null, open: false });
 }
 
 export function canSendComment({ failure, rating, sending, text }: Vote): boolean {

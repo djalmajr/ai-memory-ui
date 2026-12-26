@@ -138,12 +138,12 @@ longa (200 rodadas, sob demanda).
     preparo interrompido, troca de identidade e os `blob:` são unit
     (`assistant-images.test.tsx`). Sem prova: HEIC (o Chromium não abre), a câmera
     e a galeria de um aparelho;
-  - `assistant-rate-an-answer`: o engine dá o voto, a troca, o comentário, o caso, a contagem e a recusa da resposta
-    esquecida. O limite do dia, o 503, o servidor sem avaliações, a rolagem e os 320px em três
+  - `assistant-rate-an-answer`: o engine dá o voto, a troca, o comentário, o caso, a contagem, a recusa da resposta
+    esquecida e o voto guardado cuja resposta se perdeu. O limite do dia, o 503, o servidor sem avaliações, a rolagem e os 320px em três
     idiomas estão em `e2e-fixtures/assistant-rate-an-answer.e2e.ts`. A ordem das respostas da rede é do Tear
-    (`src/lib/assistant-feedback.tear.ts`); troca de pessoa, falha de rede e o foco são unit
+    (`src/lib/assistant-feedback.tear.ts`); troca de pessoa, falha de rede, as teclas durante a composição e o foco são unit
     (`assistant-feedback.test.ts`, `assistant-feedback.test.tsx`). Sem prova: o prazo de 60
-    minutos com o relógio de verdade e um leitor de tela de verdade;
+    minutos com o relógio de verdade, um leitor de tela, um teclado de composição e um aparelho de toque de verdade;
   - limite de tempo e de tamanho do ditado e espera longa da transcrição: unit
     (minutos de espera real);
   - provedor que responde 5xx: o engine espera 63 s e repete; o teste usa 400.

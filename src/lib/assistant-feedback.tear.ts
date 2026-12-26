@@ -17,6 +17,8 @@ type Reply = "ok" | "day_full" | "gone" | "unavailable" | "lost" | "lost-kept";
 type Act =
   | { op: "ask" }
   | { op: "vote"; rating: Rating; turn: string }
+  /** O botão marcado de novo, na dúvida. */
+  | { op: "again"; rating: Rating; turn: string }
   | { op: "swap"; rating: Rating; turn: string }
   | { op: "type"; turn: string }
   | { op: "send"; turn: string }
@@ -39,6 +41,7 @@ interface Row {
   rating: Rating | null;
   sending: boolean;
   text: string;
+  unsure: boolean;
 }
 interface Snap {
   left: Row[];
@@ -54,6 +57,8 @@ interface State {
   /** O último botão que a pessoa clicou, por resposta. */
   clicked: Record<string, Rating>;
   ops: string[];
+  /** A resposta que este passo mandou de novo. */
+  again: string | null;
   /** O que este passo teve de interesse, para o relatório de alcance. */
   seen: string[];
   /** O que o servidor tem. */
@@ -149,7 +154,7 @@ class Votes {
 
 const row = (id: string): Row => {
   const { comment, failure, open, rating, sending, text } = voteOf(id);
-  return { comment, failure: failure?.why ?? null, id, open, rating, sending, text };
+  return { comment, failure: failure?.why ?? null, id, open, rating, sending, text, unsure: failure?.unsure ?? false };
 };
 
 const votes = host<Votes, Act, null, Snap>({
@@ -160,6 +165,7 @@ const votes = host<Votes, Act, null, Snap>({
         if (app.session !== authMe()?.username) app.leave();
         thread.send("a question", SCOPE);
         return null;
+      case "again":
       case "vote":
         void rateAnswer(a.turn, a.rating);
         return null;
@@ -217,15 +223,16 @@ export default test<Act, State, { votes: typeof votes }>({
   id: "assistant-feedback: any order of answers keeps each vote, comment and person in place",
   maxSteps: 30,
   hosts: { votes },
-  state: () => ({ clicked: {}, ops: [], seen: [], server: {}, unsure: {}, voted: [], written: {} }),
-  cover: { "comment-kept": 10, "late-reply": 10, "session-changed": 5, "vote-changed": 15 },
+  state: () => ({ again: null, clicked: {}, ops: [], seen: [], server: {}, unsure: {}, voted: [], written: {} }),
+  cover: { "comment-kept": 10, "late-reply": 10, "marked-again": 5, "session-changed": 5, "vote-changed": 15 },
   choices(w): Choice<Act>[] {
     const { owner, pending, rows, session, shown } = w.snapshots.votes;
     const out: Choice<Act>[] = [];
     const add = (action: Act, weight = 1) => out.push(choice<Act>(action, weight));
     if (rows.length < 2) add({ op: "ask" }, 8);
-    for (const { failure, id, open, rating, sending, text } of rows) {
+    for (const { failure, id, open, rating, sending, text, unsure } of rows) {
       if (failure !== "gone") {
+        if (rating !== null && unsure) add({ op: "again", rating, turn: id }, 4);
         if (rating !== "good") add({ op: "vote", rating: "good", turn: id }, 3);
         if (rating !== "bad") add({ op: "vote", rating: "bad", turn: id }, 4);
         if (rating === null) add({ op: "swap", rating: "good", turn: id }, 2);
@@ -256,14 +263,15 @@ export default test<Act, State, { votes: typeof votes }>({
     const { state } = w;
     state.ops = [a.op === "reply" ? `reply ${a.how}` : a.op];
     state.seen = [];
+    state.again = a.op === "again" ? a.turn : null;
     // Depois de uma falha o botão voltou atrás: é dali que a pessoa parte.
     for (const { failure, id, rating } of w.snapshots.votes.rows) {
       if (failure === null || w.snapshots.votes.pending.some(({ turn }) => turn === id)) continue;
       if (rating === null) delete state.clicked[id];
       else state.clicked[id] = rating;
     }
-    if (a.op === "vote" || a.op === "swap") state.voted.push(a.turn);
-    if (a.op === "vote") state.clicked[a.turn] = a.rating;
+    if (a.op === "vote" || a.op === "again" || a.op === "swap") state.voted.push(a.turn);
+    if (a.op === "vote" || a.op === "again") state.clicked[a.turn] = a.rating;
     if (a.op === "swap") state.clicked[a.turn] = a.rating === "good" ? "bad" : "good";
     if (a.op === "type") state.written[a.turn] = `about ${a.turn}`;
     if (a.op === "reply") {
@@ -285,12 +293,17 @@ export default test<Act, State, { votes: typeof votes }>({
   },
   check(w) {
     const { left, owner, pending, rows, shown } = w.snapshots.votes;
-    const { clicked, ops, seen, server, unsure, voted, written } = w.state;
+    const { again, clicked, ops, seen, server, unsure, voted, written } = w.state;
     for (const op of ops) w.collect(op, "actions");
     for (const one of seen) w.collect(one);
 
     const waiting = pending.map(({ turn }) => turn);
     assert(new Set(waiting).size === waiting.length, "one-request-at-a-time", `requests for ${waiting.join()}`);
+
+    if (again !== null) {
+      w.collect("marked-again");
+      assert(waiting.includes(again), "doubt-asks-again", `${again} is in doubt and the click sent nothing`);
+    }
 
     for (const one of rows) {
       const { failure, id, rating, sending, text } = one;
@@ -309,6 +322,10 @@ export default test<Act, State, { votes: typeof votes }>({
       assert(!sending, "nothing-left-sending", `${id} is still sending with no request open`);
       if (failure === null) {
         assert(rating === (clicked[id] ?? null), "mark-is-the-last-click", `${id} shows ${rating}, clicked ${clicked[id]}`);
+      }
+      // A tela admite a dúvida enquanto ela existe, e só então.
+      if (failure !== "gone") {
+        assert(one.unsure === (unsure[id] ?? false), "doubt-is-shown", `${id} shows ${one.unsure}, in doubt: ${unsure[id]}`);
       }
       if (unsure[id]) continue;
       assert(rating === (server[id]?.rating ?? null), "mark-is-what-the-server-has", `${id} shows ${rating}, server has ${server[id]?.rating}`);

@@ -15,6 +15,8 @@ Em qualquer ordem de respostas, com troca, comentário, Limpar e outra pessoa:
 - `one-request-at-a-time`: uma resposta não tem dois pedidos em curso.
 - `mark-is-the-last-click`: a marca é a do último clique, até uma falha a devolver.
 - `mark-is-what-the-server-has`: sem nada em curso nem dúvida, a marca é a do servidor.
+- `doubt-is-shown`: a tela admite a dúvida enquanto ela existe, e só então.
+- `doubt-asks-again`: na dúvida, o clique em qualquer um dos dois botões envia de novo.
 - `text-is-not-lost`: o texto só sai do campo quando o servidor o guarda.
 - `comment-is-not-erased`: com "Comentário enviado" na tela, o servidor tem o comentário.
 - `late-reply-marks-nothing` e `vote-of-this-conversation`: nada do que chega depois marca

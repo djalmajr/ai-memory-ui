@@ -87,11 +87,24 @@ describe("assistant-rate-an-answer", () => {
     await expect.poll(async () => (await countOf(api)).good).toBeGreaterThanOrEqual(before.good + 1);
     expect(await caseOf(api, question)).toBe(null);
 
+    // O que o clique guarda é dito antes dele: na dica e na descrição do botão.
+    const note = "Marcar como ruim guarda a pergunta e a resposta por tempo limitado, para melhorar o assistente.";
+    await bad().hover();
+    await expect(browser.locator('[data-slot="tooltip-content"]').filter({ hasText: note })).toBeVisible();
+    expect(
+      await browser.evaluate(() => {
+        const button = document.querySelector('#assistant-panel [data-action="bad"]')!;
+        return document.getElementById(button.getAttribute("aria-describedby")!)!.textContent;
+      }),
+    ).toBe(note);
+    expect(await caseOf(api, question)).toBe(null);
+
     await bad().tap();
     await expect(field).toBeVisible();
     await expect(bad()).toHaveAttribute("aria-pressed", "true");
     await expect(good()).toHaveAttribute("aria-pressed", "false");
-    await expect(chat.panel).toContainText("ficam guardadas por tempo limitado");
+    await expect(chat.panel).toContainText("A pergunta, a resposta e o comentário ficam guardados por tempo limitado");
+    await expect(chat.panel).toContainText("Os administradores podem ler.");
     const comment = `Faltou o mês. ${randomUUID()} <b>texto</b>`;
     await field.fill(comment);
     await chat.button("Enviar comentário").tap();
@@ -159,6 +172,52 @@ describe("assistant-rate-an-answer", () => {
     await browser.locator('[data-sidebar="menu"] a[href$="/assistant-cases"]').tap();
     const line = browser.locator('[data-testid="cases-ratings"]');
     await expect(line).toContainText(/Avaliações de hoje \(UTC\): boas \d+, ruins [1-9]\d* · últimos 30 dias: boas \d+, ruins [1-9]\d*/);
+  });
+
+  test("assistant-rate-an-answer: the server kept the vote and its answer was lost: the screen admits the doubt, and the marked button settles it", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const api = await engine();
+    const question = await answered(app, screen, browser);
+    const { bad, chat, field, good, line } = parts(screen, browser);
+    await good().tap();
+    await expect(chat.panel.getByTestId("assistant-announcement")).toContainText("Avaliação guardada: boa resposta.");
+    const feedback = /\/assistant\/turns\/[^/]+\/feedback$/;
+    await browser.route(feedback, async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await bad().tap();
+    await expect(line).toContainText("Não foi possível confirmar se a avaliação foi guardada. Tente de novo.");
+    await expect(good()).toHaveAttribute("aria-pressed", "true");
+    expect((await caseOf(api, question))?.reasons).toEqual(["bad_answer"]);
+    await browser.unrouteAll();
+    await good().tap();
+    await expect(line).toHaveCount(0);
+    await expect(good()).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => caseOf(api, question)).toBe(null);
+
+    // O comentário sai com um voto em trânsito: o foco volta ao botão quando o campo fecha.
+    await bad().tap();
+    await expect(field).toBeVisible();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await browser.route(feedback, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await good().tap();
+    await bad().tap();
+    await field.fill("a data");
+    await field.press("Enter");
+    release();
+    await expect(line).toContainText("Comentário enviado.");
+    await expect(bad()).toBeFocused();
+    expect((await caseOf(api, question))?.case?.comment).toBe("a data");
   });
 
   test("assistant-rate-an-answer: each version keeps its own vote, and the text waits for its version", async ({

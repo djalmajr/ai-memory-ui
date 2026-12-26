@@ -115,7 +115,7 @@ describe("a vote", () => {
     await voted("good");
     const outcome = rateAnswer("t1", "bad");
     await fail(sent[1]!);
-    expect(await outcome).toEqual({ on: "bad", why: "failed" });
+    expect(await outcome).toEqual({ on: "bad", unsure: true, why: "failed" });
     expect([marked(), voteOf("t1").open, voteOf("t1").failure?.why]).toEqual(["good", false, "failed"]);
     void rateAnswer("t1", "bad");
     flush();
@@ -124,14 +124,42 @@ describe("a vote", () => {
     expect([marked(), voteOf("t1").failure]).toEqual(["bad", null]);
   });
 
-  it("the marked button asks nothing either after a failure that gave the mark back to it", async () => {
+  it("the marked button asks nothing either after a refusal that gave the mark back to it", async () => {
     await voted("good");
     void rateAnswer("t1", "bad");
-    await sent[1]!.drop();
+    await sent[1]!.answer(400, { error: "refused" });
     expect(await rateAnswer("t1", "good")).toBeNull();
     flush();
     expect(sent).toHaveLength(2);
-    expect(voteOf("t1")).toMatchObject({ failure: { on: "bad", why: "failed" }, rating: "good" });
+    expect(voteOf("t1")).toMatchObject({ failure: { on: "bad", unsure: false, why: "failed" }, rating: "good" });
+  });
+
+  it.each(["good", "bad"] as const)("in doubt, a click on %s asks again, and only a kept answer ends the doubt", async (again) => {
+    await voted("good");
+    void rateAnswer("t1", "bad");
+    await sent[1]!.drop();
+    void rateAnswer("t1", again);
+    expect(sent.map(({ body }) => body.rating)).toEqual(["good", "bad", again]);
+    // Uma recusa não diz o que o pedido perdido deixou.
+    await sent[2]!.answer(429, { code: "day_full", error: "full" });
+    expect(voteOf("t1")).toMatchObject({ failure: { unsure: true, why: "day_full" }, rating: "good" });
+    void rateAnswer("t1", again);
+    await sent[3]!.answer(200);
+    expect(voteOf("t1")).toMatchObject({ failure: null, rating: again });
+    expect(await rateAnswer("t1", again)).toBeNull();
+    expect(sent).toHaveLength(4);
+  });
+
+  it("the first vote in doubt marks nothing, and closing the field does not hide a doubt", async () => {
+    void rateAnswer("t1", "good");
+    await sent[0]!.drop();
+    expect(voteOf("t1")).toMatchObject({ failure: { on: "good", unsure: true }, rating: null });
+    await voted("bad");
+    void rateAnswer("t1", "good");
+    await sent[2]!.drop();
+    closeComment("t1");
+    flush();
+    expect(voteOf("t1")).toMatchObject({ failure: { on: "good", unsure: true }, open: false, rating: "bad" });
   });
 
   it("without knowing what the server kept, going back asks again", async () => {
