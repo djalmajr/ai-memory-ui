@@ -361,6 +361,22 @@ describe("the keys and the focus of the comment", () => {
     expect(said.join("")).toBe("Could not confirm that the comment was kept. Try again.");
   });
 
+  it("the bad button in doubt says that the comment was kept, and an edited text waits in the field", async () => {
+    await writing();
+    key(field(), "Enter");
+    await votes[1]!.answer(503, { code: "unavailable", error: "busy" });
+    write("the date and the place");
+    press(vote("bad")!);
+    expect(votes[2]!.body).toEqual({ comment: "the date", rating: "bad" });
+    await votes[2]!.answer();
+    expect([field().value, line(), announced()]).toEqual(["the date and the place", "Comment sent.", "Comment sent."]);
+    key(field(), "Enter");
+    flush();
+    expect(line()).toBeUndefined();
+    await votes[3]!.answer();
+    expect([votes[3]!.body.comment, form(), line()]).toEqual(["the date and the place", null, "Comment sent."]);
+  });
+
   it("a redo that fails brings the answer back with what was written", async () => {
     await writing();
     button("Redo answer")!.click();

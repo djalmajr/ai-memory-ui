@@ -225,6 +225,152 @@ describe("a vote", () => {
   });
 });
 
+describe("a comment that may have been kept", () => {
+  /** O servidor guardou, ou não: a resposta dele se perdeu. */
+  async function lost(text = "the date"): Promise<void> {
+    await voted("bad");
+    typeComment("t1", text);
+    void sendComment("t1");
+    await sent[1]!.drop();
+  }
+  const last = () => sent.at(-1)!;
+
+  it.each([["open", false], ["closed", true]])("goes with the bad button again, with the field %s", async (_name, closed) => {
+    await lost();
+    if (closed) closeComment("t1");
+    const outcome = rateAnswer("t1", "bad");
+    expect(last().body).toEqual({ comment: "the date", rating: "bad" });
+    await last().answer(200);
+    expect(await outcome).toBe("comment_kept");
+    expect(voteOf("t1")).toMatchObject({ comment: "kept", failure: null, open: false, text: "" });
+    expect(await rateAnswer("t1", "bad")).toBeNull();
+  });
+
+  it("goes in every try until the server answers, and a refusal does not end that", async () => {
+    await lost();
+    void rateAnswer("t1", "bad");
+    await last().answer(503, { code: "unavailable", error: "busy" });
+    void rateAnswer("t1", "bad");
+    await last().answer(429, { code: "day_full", error: "full" });
+    void rateAnswer("t1", "bad");
+    expect(sent.slice(1).map(({ body }) => body.comment)).toEqual(Array(4).fill("the date"));
+  });
+
+  it.each([["open", false], ["closed", true]])("edited after the failure: the button takes the sent text, the edited one waits (field %s)", async (_name, closed) => {
+    await lost();
+    typeComment("t1", "the date and the place");
+    if (closed) closeComment("t1");
+    void rateAnswer("t1", "bad");
+    expect(last().body.comment).toBe("the date");
+    await last().answer(200);
+    expect(voteOf("t1")).toMatchObject({ comment: "kept", open: true, sending: false, text: "the date and the place" });
+    void sendComment("t1");
+    await last().answer(200);
+    expect(last().body.comment).toBe("the date and the place");
+    expect(voteOf("t1")).toMatchObject({ comment: "kept", open: false, text: "" });
+  });
+
+  it("the edited text sent while the button's request travels goes next", async () => {
+    await lost();
+    void rateAnswer("t1", "bad");
+    typeComment("t1", "the place");
+    void sendComment("t1");
+    await sent[2]!.answer(200);
+    expect(voteOf("t1")).toMatchObject({ sending: true, text: "the place" });
+    expect(sent[3]!.body).toEqual({ comment: "the place", rating: "bad" });
+    await sent[3]!.answer(200);
+    expect(voteOf("t1")).toMatchObject({ open: false, sending: false, text: "" });
+  });
+
+  it("the same text sent while the button's request travels does not go twice", async () => {
+    await lost();
+    void rateAnswer("t1", "bad");
+    void sendComment("t1");
+    await sent[2]!.answer(200);
+    expect(sent).toHaveLength(3);
+    expect(voteOf("t1")).toMatchObject({ comment: "kept", failure: null, open: false, sending: false, text: "" });
+  });
+
+  it("good in between, without an answer, does not drop it; a kept good erases it", async () => {
+    await lost();
+    void rateAnswer("t1", "good");
+    expect(last().body).toEqual({ rating: "good" });
+    await last().drop();
+    void rateAnswer("t1", "bad");
+    expect(last().body).toEqual({ comment: "the date", rating: "bad" });
+    await last().drop();
+    void rateAnswer("t1", "good");
+    void rateAnswer("t1", "bad");
+    await last().answer(200);
+    expect(last().body).toEqual({ comment: "the date", rating: "bad" });
+    await last().answer(200);
+    await voted("good");
+    await voted("bad");
+    expect(last().body).toEqual({ rating: "bad" });
+  });
+
+  it("a kept good ends the wait of one that never got an answer", async () => {
+    await lost();
+    await voted("good");
+    await voted("bad");
+    expect(last().body).toEqual({ rating: "bad" });
+    expect(voteOf("t1")).toMatchObject({ open: true, text: "the date" });
+  });
+
+  it("lost after a quick good and bad, which took the mark back to good: bad takes it again", async () => {
+    await voted("bad");
+    typeComment("t1", "the date");
+    void sendComment("t1");
+    await last().answer(200);
+    void rateAnswer("t1", "good");
+    void rateAnswer("t1", "bad");
+    await sent[2]!.answer(200);
+    await sent[3]!.drop();
+    expect(marked()).toBe("good");
+    void rateAnswer("t1", "bad");
+    expect(last().body).toEqual({ comment: "the date", rating: "bad" });
+  });
+
+  it("the server answered another one: the lost one does not come back in its place", async () => {
+    await lost();
+    typeComment("t1", "the place");
+    void sendComment("t1");
+    await last().answer(200);
+    void rateAnswer("t1", "good");
+    void rateAnswer("t1", "bad");
+    await last().answer(200);
+    expect(last().body).toEqual({ comment: "the place", rating: "bad" });
+  });
+
+  it("refused without doubt, it goes only when the person sends it again", async () => {
+    await voted("bad");
+    typeComment("t1", "the date");
+    void sendComment("t1");
+    await last().answer(429, { code: "day_full", error: "full" });
+    void rateAnswer("t1", "good");
+    void rateAnswer("t1", "bad");
+    await last().answer(200);
+    expect(last().body).toEqual({ rating: "bad" });
+    await last().answer(200);
+    expect(voteOf("t1")).toMatchObject({ open: true, text: "the date" });
+  });
+
+  it("a case already analyzed, or an answer that is gone, ends it", async () => {
+    await lost();
+    const outcome = rateAnswer("t1", "bad");
+    await last().answer(200, { case_id: "c1", comment_kept: false, rating: "bad" });
+    expect([await outcome, voteOf("t1").comment]).toEqual(["comment_not_kept", "not_kept"]);
+    expect(await rateAnswer("t1", "bad")).toBeNull();
+    forgetVotes();
+    sent = [];
+    await lost();
+    void rateAnswer("t1", "bad");
+    await last().answer(404, { code: "turn_gone", error: "gone" });
+    expect(voteOf("t1")).toMatchObject({ failure: { why: "gone" }, text: "the date" });
+    expect(await rateAnswer("t1", "bad")).toBeNull();
+  });
+});
+
 describe("the comment", () => {
   it("goes with the bad vote, closes the field and is not lost by a later request", async () => {
     await voted("bad");

@@ -69,6 +69,29 @@ function reveal(form: HTMLElement): void {
   if (below > 0) log.scrollTop += Math.min(below, row.top - view.top);
 }
 
+/** O que houve com o voto ou com o último comentário. */
+function VoteLine(props: { turnId: string }) {
+  const vote = () => voteOf(props.turnId);
+  const line = () => {
+    const { comment, failure, rating, sending } = vote();
+    if (failure !== null) return voteFailureText(failure);
+    if (rating !== "bad" || comment === null || sending) return null;
+    return voteOutcomeText(comment === "kept" ? "comment_kept" : "comment_not_kept");
+  };
+  return (
+    <Show when={line()}>
+      {(text) => (
+        <p
+          class={cn("text-xs", vote().failure ? "text-destructive" : "text-muted-foreground")}
+          data-testid="assistant-vote-line"
+        >
+          {text()}
+        </p>
+      )}
+    </Show>
+  );
+}
+
 function CommentField(props: {
   onLeave: () => void;
   onOutcome: (outcome: VoteOutcome | null) => void;
@@ -145,13 +168,7 @@ function CommentField(props: {
       <p class="text-xs text-muted-foreground" id={`${labelId()}-note`}>
         {t(() => m.assistant_comment_note())}
       </p>
-      <Show when={vote().failure}>
-        {(failure) => (
-          <p class="text-xs text-destructive" data-testid="assistant-vote-line">
-            {voteFailureText(failure())}
-          </p>
-        )}
-      </Show>
+      <VoteLine turnId={props.turnId} />
       <div class="flex justify-end gap-2">
         <Button aria-label={t(() => m.assistant_comment_close())} onClick={leave} size="sm" type="button" variant="outline">
           {t(() => m.assistant_close())}
@@ -184,12 +201,6 @@ export function AnswerFeedback(props: {
   /** Sem poder enviar, o campo só continua para o texto escrito não se perder. */
   const asking = () =>
     vote().open && vote().rating === "bad" && (vote().failure?.why !== "gone" || vote().text.trim() !== "");
-  const line = () => {
-    const { comment, failure, rating } = vote();
-    if (failure !== null) return voteFailureText(failure);
-    if (rating !== "bad" || comment === null) return null;
-    return voteOutcomeText(comment === "kept" ? "comment_kept" : "comment_not_kept");
-  };
   return (
     <>
       {/* O botão o descreve ao leitor de tela, e a dica o mostra ao ponteiro. O toque não abre
@@ -203,21 +214,7 @@ export function AnswerFeedback(props: {
           {t(() => m.assistant_rate_bad_note())}
         </p>
       </Show>
-      <Show
-        fallback={
-          <Show when={line()}>
-            {(text) => (
-              <p
-                class={cn("text-xs", vote().failure ? "text-destructive" : "text-muted-foreground")}
-                data-testid="assistant-vote-line"
-              >
-                {text()}
-              </p>
-            )}
-          </Show>
-        }
-        when={asking()}
-      >
+      <Show fallback={<VoteLine turnId={props.turnId} />} when={asking()}>
         <CommentField onLeave={props.onLeave} onOutcome={props.onOutcome} turnId={props.turnId} />
       </Show>
     </>

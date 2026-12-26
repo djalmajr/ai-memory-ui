@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 
 import { describe, test } from "@e2e-dev/web";
 import type { Browser } from "@e2e-dev/web";
+import type { BrowserType } from "@playwright/test";
 import { credentials, expect } from "e2e";
 import type { App, Screen } from "e2e";
 
@@ -67,6 +69,12 @@ async function answered(app: App, screen: Screen, browser: Browser, text = "O co
   await chat.ask(question);
   await expect(good()).toBeVisible();
   return question;
+}
+
+/** O executor não simula toque: um Chromium à parte, do mesmo pacote, com o dedo como ponteiro. */
+function touchBrowser() {
+  const web = createRequire(createRequire(import.meta.url).resolve("@e2e-dev/web"));
+  return (web("playwright-core") as { chromium: BrowserType }).chromium.launch();
 }
 
 describe("assistant-rate-an-answer", () => {
@@ -218,6 +226,91 @@ describe("assistant-rate-an-answer", () => {
     await expect(line).toContainText("Comentário enviado.");
     await expect(bad()).toBeFocused();
     expect((await caseOf(api, question))?.case?.comment).toBe("a data");
+  });
+
+  test("assistant-rate-an-answer: the server kept the comment and its answer was lost: the bad button again does not erase it", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const api = await engine();
+    const question = await answered(app, screen, browser);
+    const { bad, field, line } = parts(screen, browser);
+    const comment = async () => (await caseOf(api, question))?.case?.comment;
+    /** O engine grava, e a resposta dele não chega. */
+    const lose = () =>
+      browser.route(/\/assistant\/turns\/[^/]+\/feedback$/, async (route) => {
+        await route.fetch();
+        await route.abort();
+      });
+    await bad().tap();
+    await field.fill("a data");
+    await lose();
+    await field.press("Enter");
+    await expect(line).toContainText("Não foi possível confirmar se o comentário foi guardado. Tente de novo.");
+    expect(await comment()).toBe("a data");
+    // Com o texto editado, o botão leva o que já tinha sido enviado.
+    await field.fill("a data e o lugar");
+    await browser.unrouteAll();
+    await bad().tap();
+    await expect(line).toContainText("Comentário enviado.");
+    expect(await comment()).toBe("a data");
+    await expect(field).toHaveValue("a data e o lugar");
+    // Com o campo fechado, o botão é o único jeito de tentar.
+    await lose();
+    await field.press("Enter");
+    await expect(line).toContainText("Não foi possível confirmar");
+    await field.press("Escape");
+    await expect(field).toHaveCount(0);
+    await browser.unrouteAll();
+    await bad().tap();
+    await expect(line).toContainText("Comentário enviado.");
+    await expect(field).toHaveCount(0);
+    expect(await comment()).toBe("a data e o lugar");
+  });
+
+  test("assistant-rate-an-answer: by touch, the line under the actions says what a bad rating keeps, until it is given", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await engine();
+    await app.open("/login");
+    const url = await browser.url();
+    const { password, username } = seededCredentials().users.common!;
+    const question = `Quando o contrato mudou? ${randomUUID()}`;
+    await script(question, { text: "O contrato mudou em maio." });
+    const chromium = await touchBrowser();
+    try {
+      const context = await chromium.newContext({
+        hasTouch: true,
+        isMobile: true,
+        locale: "pt-BR",
+        viewport: { height: 844, width: 390 },
+      });
+      const page = await context.newPage();
+      await page.goto(url);
+      await page.getByTestId("login-username").fill(username);
+      await page.getByTestId("login-password").fill(password);
+      await page.getByTestId("login-submit").tap();
+      await page.getByRole("button", { name: "Abrir o assistente" }).tap();
+      const panel = page.locator("#assistant-panel");
+      await panel.getByRole("textbox", { name: "Pergunte sobre a memória…" }).fill(question);
+      await page.keyboard.press("Enter");
+      const bad = panel.getByRole("button", { name: "Resposta ruim" });
+      const note = panel.getByTestId("assistant-rate-note");
+      await bad.waitFor();
+      await expect.poll(() => note.isVisible()).toBe(true);
+      expect(await note.textContent()).toContain("Marcar como ruim guarda a pergunta e a resposta por tempo limitado");
+      await panel.getByRole("button", { name: "Boa resposta" }).tap();
+      await panel.getByTestId("assistant-announcement").getByText("Avaliação guardada: boa resposta.").waitFor({ state: "attached" });
+      expect(await note.isVisible()).toBe(true);
+      await bad.tap();
+      await panel.getByRole("textbox", { name: "O que faltou? (opcional)" }).waitFor();
+      expect(await note.isVisible()).toBe(false);
+    } finally {
+      await chromium.close();
+    }
   });
 
   test("assistant-rate-an-answer: each version keeps its own vote, and the text waits for its version", async ({

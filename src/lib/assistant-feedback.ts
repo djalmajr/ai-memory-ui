@@ -50,6 +50,9 @@ interface Entry {
   unsure: boolean;
   /** O comentário que o servidor tem: um voto sem ele o apagaria. */
   said: string | undefined;
+  /** O último comentário enviado na dúvida: o servidor pode tê-lo, e todo "ruim" o leva
+   * junto até uma resposta certa. */
+  tried: string | undefined;
   /** O comentário a enviar no próximo pedido. */
   outgoing: string | undefined;
   running: boolean;
@@ -76,7 +79,7 @@ export function forgetVotes(): void {
 }
 
 function entryOf(turnId: string): Entry {
-  return entries.get(turnId) ?? { kept: null, outgoing: undefined, running: false, said: undefined, unsure: false, view: NO_VOTE };
+  return entries.get(turnId) ?? { kept: null, outgoing: undefined, running: false, said: undefined, tried: undefined, unsure: false, view: NO_VOTE };
 }
 
 function reasonOf(error: unknown): VoteFailure["why"] {
@@ -102,23 +105,36 @@ async function settleVote(turnId: string, entry: Entry): Promise<VoteOutcome | n
   while (entry.outgoing !== undefined || entry.view.rating !== entry.kept || entry.unsure) {
     const written = entry.outgoing;
     const rating: Rating = written === undefined ? entry.view.rating! : "bad";
+    // O que vai sem estar confirmado: o que a pessoa acaba de enviar, ou o que se perdeu.
+    const unconfirmed = written ?? (rating === "bad" ? entry.tried : undefined);
+    const comment = unconfirmed ?? (rating === "bad" ? entry.said : undefined);
     entry.outgoing = undefined;
     try {
-      const comment = written ?? (rating === "bad" ? entry.said : undefined);
       const saved = await rateTurn(turnId, { rating, ...(comment !== undefined && { comment }) });
       void queryClient.invalidateQueries({ queryKey: [CASES_KEY[0]] });
       if (entries.get(turnId) !== entry) return null;
       entry.kept = rating;
       entry.unsure = false;
-      if (written !== undefined) {
-        entry.said = saved.comment_kept ? written : undefined;
+      if (unconfirmed !== undefined) {
+        entry.said = saved.comment_kept ? unconfirmed : undefined;
+        entry.tried = undefined;
+        // O mesmo texto, enviado de novo no meio deste pedido, já teve a resposta.
+        if (entry.outgoing === unconfirmed) entry.outgoing = undefined;
         outcome = saved.comment_kept ? "comment_kept" : "comment_not_kept";
-        show(turnId, entry, { comment: saved.comment_kept ? "kept" : "not_kept", open: false, sending: false, text: "" });
+        // O texto editado depois do envio não foi junto: o campo continua com ele.
+        const { text } = entry.view;
+        const left = text.trim() !== "" && text.trim() !== unconfirmed;
+        show(turnId, entry, {
+          comment: saved.comment_kept ? "kept" : "not_kept",
+          // Enviado no meio deste pedido, o texto do campo segue no próximo.
+          ...(entry.outgoing === undefined && { open: left, sending: false, text: left ? text : "" }),
+        });
       } else if (rating === "good") {
         outcome = "good";
         // De volta a "ruim" no meio, o comentário segue no próximo pedido.
         if (entry.view.rating === "good") {
           entry.said = undefined;
+          entry.tried = undefined;
           show(turnId, entry, { comment: null, open: false });
         }
       } else {
@@ -137,6 +153,7 @@ async function settleVote(turnId: string, entry: Entry): Promise<VoteOutcome | n
       const why = reasonOf(error);
       // Uma recusa mantém o voto de antes, mas não diz qual é.
       entry.unsure ||= !isRefusal(error);
+      if (entry.unsure && comment !== undefined) entry.tried = comment;
       // A pessoa já pediu outra coisa enquanto este esperava: vale o que ela pediu.
       const moved = why !== "gone" && (entry.view.rating !== rating || entry.outgoing !== undefined);
       if (written !== undefined) show(turnId, entry, { open: true, sending: false });
@@ -145,7 +162,10 @@ async function settleVote(turnId: string, entry: Entry): Promise<VoteOutcome | n
       outcome = failure;
       entry.outgoing = undefined;
       // Volta ao que o servidor confirmou. Com "boa", ele não tem comentário.
-      if (entry.kept !== "bad") entry.said = undefined;
+      if (entry.kept !== "bad") {
+        entry.said = undefined;
+        if (!entry.unsure) entry.tried = undefined;
+      }
       show(turnId, entry, {
         failure,
         rating: entry.kept,

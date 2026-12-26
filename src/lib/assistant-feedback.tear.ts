@@ -21,6 +21,8 @@ type Act =
   | { op: "again"; rating: Rating; turn: string }
   | { op: "swap"; rating: Rating; turn: string }
   | { op: "type"; turn: string }
+  /** Mudou o texto depois de uma falha. */
+  | { op: "edit"; text: string; turn: string }
   | { op: "send"; turn: string }
   | { op: "close"; turn: string }
   | { op: "clear" }
@@ -59,6 +61,8 @@ interface State {
   ops: string[];
   /** A resposta que este passo mandou de novo. */
   again: string | null;
+  /** A resposta em que um "ruim" sem comentário apagou o que o servidor tinha. */
+  erased: string | null;
   /** O que este passo teve de interesse, para o relatório de alcance. */
   seen: string[];
   /** O que o servidor tem. */
@@ -177,6 +181,9 @@ const votes = host<Votes, Act, null, Snap>({
       case "type":
         typeComment(a.turn, `about ${a.turn}`);
         return null;
+      case "edit":
+        typeComment(a.turn, a.text);
+        return null;
       case "send":
         void sendComment(a.turn);
         return null;
@@ -223,7 +230,7 @@ export default test<Act, State, { votes: typeof votes }>({
   id: "assistant-feedback: any order of answers keeps each vote, comment and person in place",
   maxSteps: 30,
   hosts: { votes },
-  state: () => ({ again: null, clicked: {}, ops: [], seen: [], server: {}, unsure: {}, voted: [], written: {} }),
+  state: () => ({ again: null, clicked: {}, erased: null, ops: [], seen: [], server: {}, unsure: {}, voted: [], written: {} }),
   cover: { "comment-kept": 10, "late-reply": 10, "marked-again": 5, "session-changed": 5, "vote-changed": 15 },
   choices(w): Choice<Act>[] {
     const { owner, pending, rows, session, shown } = w.snapshots.votes;
@@ -240,6 +247,7 @@ export default test<Act, State, { votes: typeof votes }>({
       if (rating !== "bad" || !open) continue;
       if (!sending && text === "") add({ op: "type", turn: id }, 6);
       if (!sending && text !== "" && failure !== "gone") add({ op: "send", turn: id }, 6);
+      if (!sending && failure !== null && text !== "" && text.length < 14) add({ op: "edit", text: `${text}!`, turn: id }, 10);
       add({ op: "close", turn: id });
     }
     if (rows.length > 0) {
@@ -274,13 +282,16 @@ export default test<Act, State, { votes: typeof votes }>({
     if (a.op === "vote" || a.op === "again") state.clicked[a.turn] = a.rating;
     if (a.op === "swap") state.clicked[a.turn] = a.rating === "good" ? "bad" : "good";
     if (a.op === "type") state.written[a.turn] = `about ${a.turn}`;
+    if (a.op === "edit") state.written[a.turn] = a.text;
     if (a.op === "reply") {
       const { body, turn } = w.snapshots.votes.pending[a.at]!;
       if (a.how === "ok" || a.how === "lost-kept") {
         if (state.server[turn] && state.server[turn].rating !== body.rating) state.seen.push("vote-changed");
+        if (body.rating === "bad" && body.comment === undefined && state.server[turn]?.comment) state.erased = turn;
         state.server[turn] = { comment: body.rating === "bad" ? (body.comment ?? null) : null, rating: body.rating };
         if (a.how === "ok" && body.comment !== undefined) {
-          delete state.written[turn];
+          if (state.written[turn] === body.comment) delete state.written[turn];
+          else if (state.written[turn] !== undefined) state.seen.push("edited-text-stays");
           state.seen.push("comment-kept");
         }
       }
@@ -293,7 +304,7 @@ export default test<Act, State, { votes: typeof votes }>({
   },
   check(w) {
     const { left, owner, pending, rows, shown } = w.snapshots.votes;
-    const { again, clicked, ops, seen, server, unsure, voted, written } = w.state;
+    const { again, clicked, erased, ops, seen, server, unsure, voted, written } = w.state;
     for (const op of ops) w.collect(op, "actions");
     for (const one of seen) w.collect(one);
 
@@ -304,6 +315,8 @@ export default test<Act, State, { votes: typeof votes }>({
       w.collect("marked-again");
       assert(waiting.includes(again), "doubt-asks-again", `${again} is in doubt and the click sent nothing`);
     }
+
+    assert(erased === null, "bad-erases-no-comment", `a bad vote erased the comment of ${erased}`);
 
     for (const one of rows) {
       const { failure, id, rating, sending, text } = one;

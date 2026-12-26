@@ -17,7 +17,8 @@ Em qualquer ordem de respostas, com troca, comentário, Limpar e outra pessoa:
 - `mark-is-what-the-server-has`: sem nada em curso nem dúvida, a marca é a do servidor.
 - `doubt-is-shown`: a tela admite a dúvida enquanto ela existe, e só então.
 - `doubt-asks-again`: na dúvida, o clique em qualquer um dos dois botões envia de novo.
-- `text-is-not-lost`: o texto só sai do campo quando o servidor o guarda.
+- `bad-erases-no-comment`: com um comentário guardado no servidor, nenhum "ruim" o apaga.
+- `text-is-not-lost`: o texto só sai do campo quando o servidor o guarda; o editado depois do envio fica.
 - `comment-is-not-erased`: com "Comentário enviado" na tela, o servidor tem o comentário.
 - `late-reply-marks-nothing` e `vote-of-this-conversation`: nada do que chega depois marca
   outra conversa.

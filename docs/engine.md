@@ -105,7 +105,7 @@ a lista na hora. Se o navegador não deixar gravar, a marca vale até recarregar
 | `429` com `code: "day_full"` | volta à marca de antes e diz que o limite de hoje acabou |
 | `401` | a sessão acabou, e a conversa sai da tela |
 | `403` ou `404` | confere em `GET /auth/me` quem é a pessoa da sessão |
-| `5xx`, resposta perdida ou fora do contrato | volta à última marca confirmada e diz que não foi possível confirmar. O servidor pode ter guardado: clicar em qualquer um dos dois botões envia de novo, e só um `200` tira a dúvida |
+| `5xx`, resposta perdida ou fora do contrato | volta à última marca confirmada e diz que não foi possível confirmar. O servidor pode ter guardado: clicar em qualquer um dos dois botões envia de novo, e só um `200` tira a dúvida. Um `bad` sem `comment` apaga o comentário anterior, então o último enviado sem confirmação vai junto em todo `bad` até lá |
 
 ## Casos do assistente
 
