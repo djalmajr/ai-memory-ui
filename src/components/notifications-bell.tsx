@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createMemo, createSignal, createUniqueId, flush } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, flush } from "solid-js";
 
-import { DistinctFailure, DistinctLine, DistinctList, SavingButton, markedText, problemText, undoneText } from "~/components/distinct-projects";
+import { DistinctFailure, DistinctLine, DistinctList, SavingButton, alreadyText, markedText, openText, problemText, undoneText } from "~/components/distinct-projects";
 import { AlertTriangle, Bell, Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Badge } from "~/components/ui/badge";
@@ -26,6 +26,7 @@ import { t } from "~/lib/i18n";
 import { noticeText } from "~/lib/notice-text";
 import { quoted } from "~/lib/operation-text";
 import { queryClient } from "~/lib/query-client";
+import { identityEpoch } from "~/lib/query-state";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -199,7 +200,7 @@ export function NotificationsBell(props: {
 }) {
   const notices = useAssistantNotices();
   const thread = useAssistantThread();
-  const distinct = createDistinctProjects(queryClient, () => open());
+  const distinct = createDistinctProjects(queryClient, () => (open() ? showing() : null));
   const [open, setOpen] = createSignal(false);
   /** Perguntar leva o foco ao assistente; fechar de outro jeito, ao sino. */
   const [asking, setAsking] = createSignal(false);
@@ -232,6 +233,16 @@ export function NotificationsBell(props: {
     };
   });
   const canDecide = () => canAdminWrite(tier());
+  // Outra conta entrou com o painel aberto: a lista e o que se ouviu eram da anterior.
+  createEffect(
+    () => identityEpoch(),
+    (_, before) => {
+      if (before === undefined) return;
+      setShowing("notices");
+      setSaid([]);
+      if (open() && canDecide()) void distinct.load();
+    },
+  );
   /** O que a pessoa declarou diferente nesta abertura. O aviso que o servidor mandou depois
    * vale mais do que a linha: há outro projeto, ou alguém desfez. */
   const lines = createMemo(() => {
@@ -300,11 +311,15 @@ export function NotificationsBell(props: {
     const found = selectors.flatMap((selector) => [...(panel?.querySelectorAll<HTMLElement>(selector) ?? [])]);
     (found.find((one) => !one.closest("[hidden]")) ?? panel)?.focus();
   };
-  const inNotice = (id: string) => `:is([data-notice-id="${CSS.escape(id)}"], [data-distinct-line="${CSS.escape(id)}"]) [data-distinct]`;
+  /** O botão da linha ou do aviso; numa linha sem botão, o texto dela. */
+  const inNotice = (id: string) =>
+    ["[data-distinct]", "[data-distinct-text]"].map(
+      (part) => `:is([data-notice-id="${CSS.escape(id)}"], [data-distinct-line="${CSS.escape(id)}"]) ${part}`,
+    );
   const inPair = (key: string) => `[data-distinct-pair="${CSS.escape(key)}"] [data-distinct]`;
   /** O botão com o foco pode sair com a linha: ele passa para `next`. Quem já foi para outro
    * lugar, ou fechou o painel, fica onde está. */
-  const saving = async (button: EventTarget | null, saved: Promise<DistinctResult> | undefined, next: string[], said: string) => {
+  const saving = async (button: EventTarget | null, saved: Promise<DistinctResult> | undefined, next: string[], names: readonly string[], done: typeof markedText) => {
     let moved = false;
     const leave = ({ target }: FocusEvent) => {
       if (target !== button && target !== panel) moved = true;
@@ -317,7 +332,8 @@ export function NotificationsBell(props: {
     flush();
     document.removeEventListener("focusin", leave);
     if (!result || !open()) return;
-    say(result === "ok" ? said : problemText(result));
+    if (result === "ok") say(done(names));
+    else say(result === "already" ? alreadyText(names) : problemText(result));
     if (!moved && opening === openings()) focusOn(...next);
   };
   const declare = (notice: AssistantNotice, names: readonly string[], event: MouseEvent) => {
@@ -325,11 +341,11 @@ export function NotificationsBell(props: {
     ignoreSecondClick(event);
     const order = rows("all").map(({ id }) => id);
     const after = order.slice(0, order.indexOf(notice.id)).reverse();
-    void saving(event.currentTarget, distinct.mark(notice, after), [inNotice(notice.id)], markedText(names));
+    void saving(event.currentTarget, distinct.mark(notice, after), inNotice(notice.id), names, markedText);
   };
   const takeBack = ({ namesakes, notice }: DistinctEntry, event: MouseEvent) => {
     ignoreSecondClick(event);
-    void saving(event.currentTarget, distinct.undo(notice.id), [inNotice(notice.id)], undoneText(namesakes.names));
+    void saving(event.currentTarget, distinct.undo(notice.id), inNotice(notice.id), namesakes.names, undoneText);
   };
   const takePairBack = (decision: DistinctDecision, event: MouseEvent) => {
     ignoreSecondClick(event);
@@ -337,10 +353,11 @@ export function NotificationsBell(props: {
     const at = keys.indexOf(decisionKey(decision));
     // O mesmo par, se falhou; senão o seguinte, o anterior, ou a volta.
     const near = [keys[at], ...keys.slice(at + 1), ...keys.slice(0, at).reverse()].map((key) => inPair(key!));
-    void saving(event.currentTarget, distinct.undoDecision(decision), [...near, "[data-distinct-back]"], undoneText(decision.names));
+    void saving(event.currentTarget, distinct.undoDecision(decision), [...near, "[data-distinct-back]"], decision.names, undoneText);
   };
   const show = (what: "decisions" | "notices") => {
     setShowing(what);
+    if (what === "decisions") distinct.sawDecisions();
     flush();
     focusOn(what === "decisions" ? "[data-distinct-back]" : "[data-distinct-open]", '[data-testid="notifications-mark-all"]');
   };
@@ -401,7 +418,7 @@ export function NotificationsBell(props: {
                 undoing={distinct.undoing()}
               />
             }
-            when={showing() === "notices"}
+            when={showing() === "notices" || !canDecide()}
           >
             <Tabs
               class={`min-h-0 flex-1 gap-0 ${LOW.body}`}
@@ -480,7 +497,17 @@ export function NotificationsBell(props: {
                                 const namesakes = () => (canDecide() ? namesakesOf(notice()) : null);
                                 return (
                                   <Show
-                                    fallback={<DistinctLine entry={row().decided!} onUndo={(event) => takeBack(row().decided!, event)} />}
+                                    fallback={
+                                      <DistinctLine
+                                        count={distinct.decisions().length}
+                                        entry={row().decided!}
+                                        onOpenList={(event) => {
+                                          ignoreSecondClick(event);
+                                          show("decisions");
+                                        }}
+                                        onUndo={(event) => takeBack(row().decided!, event)}
+                                      />
+                                    }
                                     when={!row().decided}
                                   >
                                     <NoticeRow
@@ -557,7 +584,7 @@ export function NotificationsBell(props: {
               <div class="flex shrink-0 flex-wrap items-center gap-x-2 border-t border-hairline p-2">
                 <Show when={canDecide() && distinct.decisions().length > 0}>
                   <Button data-distinct-open onClick={() => show("decisions")} size="sm" type="button" variant="ghost">
-                    {t(() => m.distinct_projects_open({ count: distinct.decisions().length }))}
+                    {openText(distinct.decisions().length)}
                   </Button>
                 </Show>
                 <Button

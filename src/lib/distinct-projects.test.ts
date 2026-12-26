@@ -2,7 +2,7 @@ import { createRoot, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AssistantNotice } from "~/lib/assistant-notices";
-import { applyServerIdentity, type AuthMe } from "~/lib/auth";
+import { applyServerIdentity, authMe, type AuthMe } from "~/lib/auth";
 import { createDistinctProjects, type DistinctProjects } from "~/lib/distinct-projects";
 import { queryClient } from "~/lib/query-client";
 
@@ -36,6 +36,8 @@ const gate = () => {
 };
 
 let me: AuthMe;
+let onMe: () => Promise<Response> | Response;
+let onList: () => Promise<Response> | Response;
 let posts: number;
 let onPost: () => Promise<Response> | Response;
 let onProjects: () => Promise<Response> | Response;
@@ -50,25 +52,28 @@ const become = (next: AuthMe) => {
 
 beforeEach(() => {
   posts = 0;
+  onMe = () => json(me);
+  onList = () =>
+    json({ decisions: [{ decided_at: "2026-12-26T15:04:05Z", decided_by: null, project_ids: ["x", "y"], projects: ["x", "y"], workspace: "w", workspace_id: "w" }] });
   onPost = () => json({ changed: 1 });
   onProjects = () => json([{ project_id: "a", workspace_id: "ws-1" }]);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith("/auth/me")) return json(me);
+      if (url.endsWith("/auth/me")) return onMe();
       if (url.includes("/projects?")) return onProjects();
       if (init?.method === "POST") {
         posts += 1;
         return onPost();
       }
-      return json({ decisions: [{ decided_at: "2026-12-26T15:04:05Z", decided_by: null, project_ids: ["x", "y"], projects: ["x", "y"], workspace: "w", workspace_id: "w" }] });
+      return onList();
     }),
   );
   become(person("ana"));
   createRoot((end) => {
     dispose = end;
-    distinct = createDistinctProjects(queryClient, () => true);
+    distinct = createDistinctProjects(queryClient, () => "notices");
   });
 });
 afterEach(() => {
@@ -76,6 +81,57 @@ afterEach(() => {
   applyServerIdentity(null);
   queryClient.clear();
   vi.unstubAllGlobals();
+});
+
+describe("no answer in 30 seconds, in all", () => {
+  const never = () => new Promise<Response>(() => undefined);
+  const START = Date.now();
+  beforeEach(() => void vi.useFakeTimers({ now: START, toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  const waits = async (result: Promise<unknown>) => {
+    let answered: unknown = "waiting";
+    void result.then((value) => (answered = value));
+    await vi.advanceTimersByTimeAsync(29_900);
+    expect(answered).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(200);
+    return answered;
+  };
+
+  it.each([
+    ["who is here", () => (onMe = never), 0],
+    ["the workspace", () => (onProjects = never), 0],
+    ["the list before saving", () => (onList = never), 0],
+    ["the POST", () => (onPost = never), 1],
+  ])("%s: the person hears that it is not known, and nothing else is sent", async (_, hang, sent) => {
+    hang();
+    expect(await waits(distinct.mark(notice, [])!)).toBe("lost");
+    flush();
+    expect(distinct.entries().get("same")).toMatchObject({ busy: false, problem: "lost" });
+    expect(posts).toBe(sent);
+  });
+
+  it("an answer about the person that arrives late changes nobody and saves nothing", async () => {
+    const { answer, waits: late } = gate();
+    onMe = () => late;
+    expect(await waits(distinct.mark(notice, [])!)).toBe("lost");
+    answer(json(person("bia")));
+    await vi.advanceTimersByTimeAsync(100);
+    flush();
+    expect(authMe()?.username).toBe("ana");
+    expect(posts).toBe(0);
+  });
+
+  it("each step answers in 12 seconds: the limit is of the click, not of the request", async () => {
+    const slow = (answer: () => Response) => () => new Promise<Response>((resolve) => setTimeout(() => resolve(answer()), 12_000));
+    onMe = slow(() => json(me));
+    onProjects = slow(() => json([{ project_id: "a", workspace_id: "ws-1" }]));
+    onPost = slow(() => json({ changed: 1 }));
+    onList = slow(() => json({ decisions: [] }));
+    expect(await waits(distinct.mark(notice, [])!)).toBe("lost");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(posts).toBe(0);
+  });
 });
 
 describe("another person, with the same controller", () => {

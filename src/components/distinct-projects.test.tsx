@@ -295,28 +295,6 @@ describe("[D2] saying they are different", () => {
     expect(held(false)).toBe(false);
   });
 
-  it("[concurrency] another tab had already decided: same line, and Undo takes the whole decision back", async () => {
-    await start(A);
-    await openBell();
-    engine.decisions = [{ at: "2026-12-26T15:00:00Z", by: "bob", ids: ["b", "a"] }];
-    await declare();
-    expect(order()).toEqual(["first", "[same]", "last"]);
-    await undo();
-    expect(engine.decisions).toEqual([]);
-    expect(ids()).toContain("same");
-  });
-
-  it("[concurrency] already decided when the panel opened, with the notice still on the screen: Undo works too", async () => {
-    await start(A);
-    engine.decisions = [{ at: "2026-12-26T15:00:00Z", by: "bob", ids: ["a", "b"] }];
-    await openBell();
-    expect(text(listButton())).toBe("Different projects (1)");
-    await declare();
-    await undo();
-    expect(engine.decisions).toEqual([]);
-    expect(ids()).toContain("same");
-  });
-
   it("[concurrency] a third project with the name brings the notice back in place of the line", async () => {
     await start(A);
     await openBell();
@@ -370,6 +348,226 @@ describe("[D2] saying they are different", () => {
     await settle();
     expect(order()).toEqual(["first", "[same]", "last"]);
     expect(badge()).toBe("2");
+  });
+});
+
+describe("[F1] Undo takes back only what the click made", () => {
+  const byBob = (...pair: [string, string]): Decision => ({ at: "2026-12-20T15:00:00Z", by: "bob", ids: pair });
+  const three = () => (engine.names = { a: "acme-api", b: "beta-api", c: "gamma-api" });
+  /** Só o par de `bob` sobra, com o autor e a hora dele. */
+  const expectOnlyBobs = () => expect(engine.decisions).toEqual([byBob("a", "b")]);
+  const failing = (status = 503) => json({ code: "unavailable", error: "file" }, status);
+  const expectNoUndo = () => {
+    expect(button("Undo", line())).toBeUndefined();
+    expect(text(line())).toContain("are marked as different projects. This applies to everyone");
+  };
+
+  it("someone decided while the panel was open: the line says it was already so, and leads to the list", async () => {
+    await start(A);
+    await openBell();
+    engine.decisions = [byBob("a", "b")];
+    await declare();
+    expect(order()).toEqual(["first", "[same]", "last"]);
+    expect(text(line())).toContain("“acme-api” and “beta-api” were already marked as different projects. Nothing changed.");
+    expect(heard()).toContain("were already marked as different projects");
+    expect(button("Undo", line())).toBeUndefined();
+    const see = button("Different projects (1)", line())!;
+    expect(document.activeElement).toBe(see);
+    await click(see);
+    expect(text(pairRows()[0])).toContain("Marked by “bob”");
+    expect(document.activeElement).toBe(button("Back to the notifications", inbox()!));
+    expectOnlyBobs();
+  });
+
+  it("already decided when the panel opened, with the notice still on the screen: the same", async () => {
+    await start(A);
+    engine.decisions = [byBob("a", "b")];
+    await openBell();
+    await declare();
+    expect(text(line())).toContain("were already marked");
+    expect(button("Undo", line())).toBeUndefined();
+    expectOnlyBobs();
+  });
+
+  it("three projects, and someone decides two of them with the panel open: their pair stays", async () => {
+    three();
+    await start(A);
+    await openBell();
+    engine.decisions = [byBob("a", "b")];
+    await declare();
+    expect(engine.decisions).toHaveLength(3);
+    await undo();
+    expectOnlyBobs();
+    expect(ids()).toContain("same");
+  });
+
+  it("three projects, two decided before, and the list of the opening fails: their pair stays", async () => {
+    three();
+    engine.decisions = [byBob("a", "b")];
+    instead = (method) => (method === "GET" ? failing() : undefined);
+    await start(A);
+    await openBell();
+    instead = () => undefined;
+    await declare();
+    await undo();
+    expectOnlyBobs();
+  });
+
+  it("three projects, saved with the answer lost, opened again, repeated and undone: their pair stays, and ours leave", async () => {
+    three();
+    engine.decisions = [byBob("a", "b")];
+    await start(A);
+    await openBell();
+    instead = (method) => {
+      if (method !== "POST") return undefined;
+      apply("POST", sent.at(-1)!.body);
+      return Promise.reject(new TypeError("network"));
+    };
+    await declare();
+    expect(engine.decisions).toHaveLength(3);
+    instead = () => undefined;
+    await closeBell();
+    await openBell();
+    await declare();
+    await undo();
+    expectOnlyBobs();
+  });
+
+  it("three projects, two decided before and read: their pair stays", async () => {
+    three();
+    engine.decisions = [byBob("a", "b")];
+    await start(A);
+    await openBell();
+    await declare();
+    await undo();
+    expectOnlyBobs();
+    expect(sent.filter(({ method }) => method === "DELETE").map(({ body }) => body.project_ids)).toEqual([["a", "c"], ["b", "c"]]);
+  });
+
+  it("a click before the list of the opening arrives, which is older: their pair stays", async () => {
+    three();
+    engine.decisions = [byBob("a", "b")];
+    const { answer, waits } = gate();
+    let first = true;
+    instead = (method) => {
+      if (method !== "GET" || !first) return undefined;
+      first = false;
+      return waits;
+    };
+    await start(A);
+    await openBell();
+    await declare();
+    answer(json({ decisions: [] }));
+    await settle();
+    expect(text(listButton()), "the older list does not count").toBe("Different projects (3)");
+    await undo();
+    expectOnlyBobs();
+  });
+
+  it("someone decides between the reading and the saving: no Undo, and nothing of theirs is taken", async () => {
+    three();
+    await start(A);
+    await openBell();
+    instead = (method) => {
+      if (method === "POST") engine.decisions = [byBob("a", "b")];
+      return undefined;
+    };
+    await declare();
+    expectNoUndo();
+    expect(button("Different projects (3)", line())).toBeDefined();
+    expect(inbox()!.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(inbox());
+  });
+
+  it("the list cannot be read before saving: it is saved, without Undo", async () => {
+    await start(A);
+    await openBell();
+    instead = (method) => (method === "GET" ? failing() : undefined);
+    await declare();
+    expect(engine.decisions).toHaveLength(1);
+    expectNoUndo();
+    expect(line()!.querySelector("button"), "nor a way to a list that is not known").toBeNull();
+    expect(line()!.contains(document.activeElement), "the focus is on the sentence").toBe(true);
+  });
+
+  it("nor when the answer was lost after a list that could not be read", async () => {
+    await start(A);
+    await openBell();
+    instead = (method) => {
+      if (method === "GET") return failing();
+      if (method === "POST") apply("POST", sent.at(-1)!.body);
+      return Promise.reject(new TypeError("network"));
+    };
+    await declare();
+    instead = () => undefined;
+    await declare();
+    expectNoUndo();
+  });
+
+  it("a refusal saved nothing: the next click, with the list read, has its Undo", async () => {
+    await start(A);
+    await openBell();
+    instead = () => failing();
+    await declare();
+    expect(problem()).toContain("cannot read or save");
+    instead = () => undefined;
+    await declare();
+    expect(button("Undo", line())).toBeDefined();
+  });
+
+  it("the answer lost before it was saved, and someone decides then: it is theirs", async () => {
+    await start(A);
+    await openBell();
+    instead = (method) => (method === "POST" ? Promise.reject(new TypeError("network")) : undefined);
+    await declare();
+    instead = () => undefined;
+    engine.decisions = [byBob("a", "b")];
+    await declare();
+    expect(text(line())).toContain("were already marked");
+    expect(button("Undo", line())).toBeUndefined();
+    expectOnlyBobs();
+  });
+
+  it("someone undoes ours and marks it again before our Undo: it is theirs now, and the line says so", async () => {
+    await start(A);
+    await openBell();
+    await declare();
+    engine.decisions = [byBob("a", "b")];
+    await undo();
+    expect(sent.map(({ method }) => method)).toEqual(["POST"]);
+    expect(text(line())).toContain("were already marked");
+    expect(heard()).toContain("were already marked");
+    expect(document.activeElement).toBe(button("Different projects (1)", line()));
+    expectOnlyBobs();
+  });
+
+  it.each([null, "operator"])("a server without users: what is recorded as of %s is ours", async (by) => {
+    await become({ ...root, role: null, username: null, via: "anonymous", capabilities: { ...root.capabilities, user_management: false } });
+    await start(A);
+    await openBell();
+    await declare();
+    engine.decisions = engine.decisions.map((one) => ({ ...one, by }));
+    await undo();
+    expect(engine.decisions).toEqual([]);
+    expect(ids()).toContain("same");
+  });
+
+  it("the list of notices that never answers does not hold Undo, which is saved", async () => {
+    await start(A);
+    await openBell();
+    await declare();
+    const route = net.route!;
+    net.route = (url, init) => (url.endsWith("/assistant/notices") ? new Promise(() => undefined) : route(url, init));
+    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout"] });
+    button("Undo", line())!.click();
+    await vi.advanceTimersByTimeAsync(31_000);
+    flush();
+    vi.useRealTimers();
+    vi.setSystemTime(NOON);
+    await settle();
+    expect(engine.decisions).toEqual([]);
+    expect(line()).toBeUndefined();
+    expect(heard()).toContain("Undone.");
   });
 });
 
@@ -561,6 +759,31 @@ describe("[D5] in the middle of it", () => {
     expect(text(listButton())).toBe("Different projects (1)");
   });
 
+  it.each([
+    ["closed", async () => closeBell()],
+    ["back in the notices", async () => click(button("Back to the notifications", inbox()!)!)],
+  ])("[F4] an Undo of the list that fails with the panel %s is on the pair when the list is seen, once", async (_, leave) => {
+    engine.decisions = [{ at: "2026-12-26T15:04:05Z", by: "root", ids: ["a", "b"] }];
+    const { answer, waits } = gate();
+    instead = (method) => (method === "DELETE" ? waits : undefined);
+    await start(A);
+    await openBell();
+    await openList();
+    await click(button("Undo", pairRows()[0])!);
+    await leave();
+    answer(json({ code: "unavailable", error: "file" }, 503));
+    await settle();
+    if (inbox()) await closeBell();
+    await openBell();
+    await openList();
+    expect(text(pairRows()[0])).toContain("cannot read or save");
+    await closeBell();
+    await openBell();
+    await openList();
+    expect(pairRows()).toHaveLength(1);
+    expect(problem()).toBeNull();
+  });
+
   it("closed and it fails: the next opening says it, once", async () => {
     const { answer, waits } = gate();
     instead = (method) => (method === "POST" ? waits : undefined);
@@ -611,6 +834,21 @@ describe("[D5] in the middle of it", () => {
     expect(problem()).toBeNull();
     expect(line()).toBeDefined();
     expect(heard()).toBe(before);
+  });
+
+  it("[F2] the same person who may no longer decide does not keep the list", async () => {
+    const anonymous = (admin: boolean): AuthMe => ({ ...root, capabilities: { admin, normal_read: true, normal_write: true, user_management: false }, role: null, username: null, via: "anonymous" });
+    engine.decisions = [{ at: "2026-12-26T15:04:05Z", by: null, ids: ["a", "b"] }];
+    await become(anonymous(true));
+    await start(A);
+    await openBell();
+    await openList();
+    expect(pairRows()).toHaveLength(1);
+    await become(anonymous(false));
+    expect(inbox(), "the panel stays").not.toBeNull();
+    expect(pairRows()).toEqual([]);
+    expect(order()).toEqual(["first", "last"]);
+    expect(listButton()).toBeNull();
   });
 
   it("another account signed in in another tab: nothing is written in its name", async () => {

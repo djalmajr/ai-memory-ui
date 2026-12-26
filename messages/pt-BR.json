@@ -1163,6 +1163,7 @@
   "notifications_marked_all_n": "{count} avisos marcados como lidos.",
   "distinct_projects_mark": "São projetos diferentes",
   "distinct_projects_marked": "{projects} estão marcados como projetos diferentes. Vale para todos: ninguém mais recebe este aviso.",
+  "distinct_projects_already": "{projects} já estavam marcados como projetos diferentes. Nada mudou. A lista diz quem marcou.",
   "distinct_projects_undo": "Desfazer",
   "distinct_projects_undone": "Desfeito. {projects} não estão mais marcados como projetos diferentes.",
   "distinct_projects_open": "Projetos diferentes ({count})",

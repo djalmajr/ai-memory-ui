@@ -29,17 +29,21 @@ export const problemText = (problem: DistinctProblem): string => t(PROBLEMS[prob
 /** Todos os nomes, sem "e mais": é o que a pessoa decidiu. */
 const all = (names: readonly string[]) => listed(names, quoted, names.length);
 export const markedText = (names: readonly string[]): string => t(() => m.distinct_projects_marked({ projects: all(names) }));
+export const alreadyText = (names: readonly string[]): string => t(() => m.distinct_projects_already({ projects: all(names) }));
 export const undoneText = (names: readonly string[]): string => t(() => m.distinct_projects_undone({ projects: all(names) }));
+
+/** O mesmo na linha e no rodapé. */
+export const openText = (count: number): string => t(() => m.distinct_projects_open({ count }));
 
 /** Um botão que grava: fica com o foco e com a largura, e o giro só entra se demorar. */
 export function SavingButton(props: {
   /** De qual aviso ou par ele é, para o leitor de tela. */
   about: string;
-  busy: boolean;
+  busy?: boolean;
   label: string;
   onClick: (event: MouseEvent) => void;
 }) {
-  const spinning = createLasting(() => props.busy);
+  const spinning = createLasting(() => props.busy === true);
   return (
     <Button
       aria-busy={props.busy ? "true" : undefined}
@@ -89,8 +93,16 @@ export function DistinctFailure(props: { problem: DistinctProblem | null | undef
   );
 }
 
-/** No lugar do aviso, até o painel fechar. */
-export function DistinctLine(props: { entry: DistinctEntry; onUndo: (event: MouseEvent) => void }) {
+/** No lugar do aviso, até o painel fechar. "Desfazer" só quando se sabe quais pares são
+ * deste clique; senão, a lista diz de quem é cada um. */
+export function DistinctLine(props: {
+  /** Quantos pares há na lista. */
+  count: number;
+  entry: DistinctEntry;
+  onOpenList: (event: MouseEvent) => void;
+  onUndo: (event: MouseEvent) => void;
+}) {
+  const names = () => props.entry.namesakes.names;
   const about = createUniqueId();
   return (
     <li class="flex gap-3 border-b border-hairline p-4 last:border-b-0" data-distinct-line={props.entry.notice.id}>
@@ -98,14 +110,29 @@ export function DistinctLine(props: { entry: DistinctEntry; onUndo: (event: Mous
         <Check />
       </span>
       <div class="flex min-w-0 flex-1 flex-col items-start gap-2">
-        <div class="flex flex-col gap-1" id={about}>
-          <p class="text-sm wrap-anywhere">{markedText(props.entry.namesakes.names)}</p>
+        {/* Sem `w-full`, o WebKit deixa um nome longo com direção misturada passar da borda. */}
+        <div
+          class="flex w-full flex-col gap-1 rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          data-distinct-text
+          id={about}
+          tabindex="-1"
+        >
+          <p class="text-sm wrap-anywhere">{props.entry.own?.length === 0 ? alreadyText(names()) : markedText(names())}</p>
           <p class="text-xs text-muted-foreground wrap-anywhere">
             <bdi>{props.entry.namesakes.workspace}</bdi>
           </p>
         </div>
         <DistinctFailure problem={props.entry.problem} />
-        <SavingButton about={about} busy={props.entry.busy} label={t(() => m.distinct_projects_undo())} onClick={props.onUndo} />
+        <Show
+          fallback={
+            <Show when={props.count > 0}>
+              <SavingButton about={about} label={openText(props.count)} onClick={props.onOpenList} />
+            </Show>
+          }
+          when={props.entry.own?.length}
+        >
+          <SavingButton about={about} busy={props.entry.busy} label={t(() => m.distinct_projects_undo())} onClick={props.onUndo} />
+        </Show>
       </div>
     </li>
   );
@@ -154,7 +181,7 @@ export function DistinctList(props: {
                     class="flex flex-col items-start gap-2 border-b border-hairline p-4 last:border-b-0"
                     data-distinct-pair={decisionKey(decision())}
                   >
-                    <div class="flex flex-col gap-1" id={about}>
+                    <div class="flex w-full flex-col gap-1" id={about}>
                       <p class="text-sm font-medium wrap-anywhere">
                         <bdi>{decision().names[0]}</bdi> · <bdi>{decision().names[1]}</bdi>
                       </p>

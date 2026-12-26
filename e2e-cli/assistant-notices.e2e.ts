@@ -215,6 +215,39 @@ describe("notifications-projects-are-different (engine anterior)", { session: "r
   });
 });
 
+/** Uma segunda conta de administrador, com sessão própria fora do navegador. */
+async function withOtherAdmin(api: RootApi, run: (other: { call: RootApi["call"]; username: string }) => Promise<void>): Promise<void> {
+  const username = `e2e-outra-${randomUUID().slice(0, 8)}`;
+  const { temporary_password } = await api.call<{ temporary_password: string }>("POST", "/admin/human-users", { role: "root", username });
+  const jar = new Map<string, string>();
+  const call = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    const response = await fetch(`${api.base}${path}`, {
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: [...jar].map((pair) => pair.join("=")).join("; "),
+        "X-CSRF-Token": decodeURIComponent(jar.get("ai_memory_csrf") ?? ""),
+      },
+      method,
+    });
+    for (const cookie of response.headers.getSetCookie()) {
+      const [, name, value] = /^([^=]+)=([^;]*)/.exec(cookie)!;
+      jar.set(name, value);
+    }
+    if (!response.ok) throw new Error(`outra conta: ${method} ${path}: ${response.status}`);
+    return (await response.json().catch(() => undefined)) as T;
+  };
+  try {
+    await call("POST", "/auth/login", { password: temporary_password, username });
+    const password = randomUUID();
+    await call("POST", "/auth/password", { current_password: temporary_password, new_password: password, new_password_confirmation: password });
+    await run({ call, username });
+  } finally {
+    await api.call("POST", `/admin/users/${username}/disable`);
+    await api.call("DELETE", `/admin/users/${username}`);
+  }
+}
+
 describe("notifications-projects-are-different (engine)", () => {
   test.beforeEach(async () => test.skip(!(await knowsDecisions()), "o engine não tem a rota de projetos diferentes"));
 
@@ -275,6 +308,48 @@ describe("notifications-projects-are-different (engine)", () => {
       await expect(action).toBeVisible();
       await expect(bell).toHaveAccessibleName(named(urgent));
       expect((await read(api)).map(({ id }) => id)).toContain(notice.id);
+    });
+  });
+
+  test("notifications-projects-are-different: Undo leaves the pair another administrator marked with the panel open, with its author", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withSharedName(async ({ api, kept, old }) => {
+      const third = `outra-${old}`;
+      await createHookSessionIn(third, "Outra sessão.", `/tmp/${third}`, { repository: `github.com/outra/${old}` });
+      const route = "/api/v1/assistant/notices/distinct-projects";
+      interface Decision { decided_at: string; decided_by: string | null; project_ids: string[]; projects: string[] }
+      const decisions = async () =>
+        (await api.call<{ decisions: Decision[] }>("GET", route)).decisions.filter(({ projects }) => projects.some((one) => [kept, old, third].includes(one)));
+      try {
+        const ofThree = async () => (await read(api)).find(({ params }) => params.projects?.includes(third) && params.projects.length === 3);
+        await expect.poll(async () => (await ofThree()) !== undefined, { timeout: 45_000 }).toBe(true);
+        const projectIds = (await ofThree())!.params.project_ids!;
+        const rows = await api.call<{ project_id: string; workspace_id: string }[]>("GET", `/api/v1/projects?workspace=${workspace()}`);
+        const workspaceId = rows.find(({ project_id }) => project_id === projectIds[0])!.workspace_id;
+        await withOtherAdmin(api, async (other) => {
+          const { items, open } = parts(screen, browser);
+          const own = items.filter({ hasText: third });
+          const line = browser.locator('[data-testid="notifications"] [data-distinct-line]');
+          await signIn(app, screen, "root");
+          await open();
+          await expect(own.getByRole("button", "São projetos diferentes")).toBeVisible();
+
+          await other.call("POST", route, { project_ids: projectIds.slice(0, 2), workspace_id: workspaceId });
+          const [theirs] = await decisions();
+          expect(theirs.decided_by).toBe(other.username);
+          await own.getByRole("button", "São projetos diferentes").tap();
+          await expect(line.getByRole("button", "Desfazer")).toBeVisible();
+          expect(await decisions()).toHaveLength(3);
+          await line.getByRole("button", "Desfazer").tap();
+          await expect(own.getByRole("button", "São projetos diferentes")).toBeVisible();
+          expect(await decisions()).toEqual([theirs]);
+        });
+      } finally {
+        await purgeTestProject(api, third);
+      }
     });
   });
 });
@@ -576,6 +651,11 @@ describe("notifications-projects-are-different", { session: "root" }, () => {
     since: null,
   });
 
+  test.beforeEach(() => {
+    PAIR.names = ["acme-loja", "beta-loja"];
+    SAME.params = { ...SAME.params, projects: PAIR.names };
+  });
+
   /** O engine de mentira: guarda se o par foi decidido; `answer` responde no lugar dele. */
   async function engine(browser: Browser, answer: (method: string) => { body: unknown; status: number } | null = () => null) {
     const state = { decided: false, sent: [] as string[] };
@@ -590,7 +670,7 @@ describe("notifications-projects-are-different", { session: "root" }, () => {
       route.fulfill(
         json({
           decisions: state.decided
-            ? [{ decided_at: "2026-12-26T15:04:05Z", decided_by: "admin", project_ids: PAIR.ids, projects: PAIR.names, workspace: workspace(), workspace_id: "id-ws" }]
+            ? [{ decided_at: "2026-12-26T15:04:05Z", decided_by: credentials.user("root").username, project_ids: PAIR.ids, projects: PAIR.names, workspace: workspace(), workspace_id: "id-ws" }]
             : [],
         }),
       ),
@@ -690,6 +770,12 @@ describe("notifications-projects-are-different", { session: "root" }, () => {
       });
     await box.getByRole("button", "Desfazer").tap();
     await expect.poll(() => order(browser)).toEqual(["disk", "same", "z"]);
+    // Pelo teclado: o painel fica surdo por meio segundo no ponto do último clique, e as voltas
+    // deste laço caem no mesmo ponto antes disso.
+    const press = async (button: ReturnType<typeof box.getByRole>) => {
+      await button.focus();
+      await browser.keyboard.press("Enter");
+    };
     for (const [locale, [action, list]] of Object.entries(texts)) {
       await browser.evaluate((name) => localStorage.setItem("PARAGLIDE_LOCALE", name), locale);
       await app.open("/help");
@@ -700,18 +786,97 @@ describe("notifications-projects-are-different", { session: "root" }, () => {
         await browser.evaluate(() => document.querySelector<HTMLElement>('[data-testid="notifications-bell"]')!.click());
         await expect(box).toContainText(action);
         await expect.poll(fits, { message: at }).toEqual({ below: true, cut: [] });
-        await box.getByRole("button", action).tap();
+        await press(box.getByRole("button", action));
         await expect(box.getByRole("button", list)).toBeVisible();
         await expect.poll(fits, { message: `${at}, a linha` }).toEqual({ below: null, cut: [] });
-        await box.getByRole("button", list).tap();
+        await press(box.getByRole("button", list));
         const pair = browser.locator("[data-distinct-pair]");
         await expect(pair).toHaveCount(1);
         await expect.poll(fits, { message: `${at}, a lista` }).toEqual({ below: null, cut: [] });
-        await pair.getByRole("button").tap();
+        await press(pair.getByRole("button"));
         await expect(pair).toHaveCount(0);
         await browser.keyboard.press("Escape");
         await expect(box).toHaveCount(0);
       }
     }
   });
+
+  test("notifications-projects-are-different: long names of mixed direction stay inside the panel, in the notice, the line and the list", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const long = "x".repeat(400);
+    const names = [
+      [long, "\u202Eoãrdauq <img src=x>"],
+      [long, "\u05d0\u05d1\u05d2 1"],
+      ["\u0627\u0628 1", long],
+      [long, "evil\u2066 <img src=x>"],
+    ];
+    const state = await engine(browser);
+    const { box, open } = parts(screen, browser);
+    /** Quanto o texto passa da borda do painel, à esquerda ou à direita; no máximo, zero. */
+    const over = (within: string) =>
+      browser.evaluate((selector) => {
+        const panel = document.querySelector<HTMLElement>('[data-testid="notifications"]')!;
+        const edge = panel.getBoundingClientRect();
+        const texts = [...panel.querySelectorAll(`${selector} p`)];
+        const boxes = texts.flatMap((text) => {
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return [text.getBoundingClientRect(), ...range.getClientRects()].filter(({ width }) => width > 1);
+        });
+        return { found: texts.length > 0, images: panel.querySelectorAll("img").length, over: Math.max(0, ...boxes.map(({ left, right }) => Math.round(Math.max(edge.left - left, right - edge.right)))) };
+      }, within);
+    const inside = { found: true, images: 0, over: 0 };
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      for (const [at, pair] of names.entries()) {
+        PAIR.names = pair;
+        SAME.params = { ...SAME.params, projects: pair };
+        state.decided = false;
+        await browser.setViewport({ width, height });
+        await app.open("/help");
+        await open();
+        const message = `${width}, par ${at}`;
+        await expect.poll(() => over('[data-notice-id="same"]'), { message: `${message}, o aviso` }).toEqual(inside);
+        await box.getByRole("button", "São projetos diferentes").tap();
+        await expect(box.getByRole("button", "Projetos diferentes (1)")).toBeVisible();
+        await expect.poll(() => over("[data-distinct-line]"), { message: `${message}, a linha` }).toEqual(inside);
+        await box.getByRole("button", "Projetos diferentes (1)").tap();
+        await expect.poll(() => over("[data-distinct-pair]"), { message: `${message}, a lista` }).toEqual(inside);
+      }
+    }
+  });
+
+  for (const admin of [true, false]) {
+    test(`notifications-projects-are-different: another account, ${admin ? "an administrator" : "not an administrator"}, signed in elsewhere with the list open: the panel goes back to the notices`, async ({
+      app,
+      screen,
+      browser,
+    }) => {
+      const state = await engine(browser);
+      state.decided = true;
+      const { box, open } = parts(screen, browser);
+      await app.open("/help");
+      await open();
+      await box.getByRole("button", "Projetos diferentes (1)").tap();
+      const me = {
+        capabilities: { admin, normal_read: true, normal_write: true, user_management: admin },
+        must_change_password: false,
+        name: "Outra",
+        role: admin ? "root" : "user",
+        username: "outra",
+        via: "session",
+      };
+      await browser.route({ method: "GET", url: /\/auth\/me$/ }, (route) =>
+        route.fulfill({ body: JSON.stringify(me), headers: { "content-type": "application/json" }, status: 200 }),
+      );
+      await browser.locator("[data-distinct-pair]").getByRole("button", "Desfazer").tap();
+      await expect.poll(() => order(browser)).toEqual(["disk", "z"]);
+      await expect(box).not.toContainText("Nenhum projeto está marcado como diferente.");
+      await expect(box.getByRole("button", "Projetos diferentes (1)")).toHaveCount(admin ? 1 : 0);
+      expect(state.sent).toEqual([]);
+      expect(await browser.evaluate(() => document.querySelector('[data-testid="notifications"]')!.contains(document.activeElement))).toBe(true);
+    });
+  }
 });

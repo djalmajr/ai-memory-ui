@@ -1163,6 +1163,7 @@
   "notifications_marked_all_n": "{count} notices marked as read.",
   "distinct_projects_mark": "They are different projects",
   "distinct_projects_marked": "{projects} are marked as different projects. This applies to everyone: nobody gets this notice anymore.",
+  "distinct_projects_already": "{projects} were already marked as different projects. Nothing changed. The list says who marked them.",
   "distinct_projects_undo": "Undo",
   "distinct_projects_undone": "Undone. {projects} are no longer marked as different projects.",
   "distinct_projects_open": "Different projects ({count})",

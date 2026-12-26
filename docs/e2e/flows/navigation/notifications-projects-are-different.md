@@ -5,7 +5,7 @@ persona: root-admin
 entry: "/web/help"
 preconditions:
   - Engine real no ar pelo harness, com a rota de projetos diferentes, e dois projetos que respondem pelo mesmo nome. Num engine sem a rota, a parte do engine real é pulada.
-  - A recusa, o teclado e as medidas do painel usam uma lista escrita pelo teste.
+  - A recusa, o teclado, a troca de conta e as medidas do painel usam uma lista escrita pelo teste.
 ---
 
 ## User goal
@@ -20,6 +20,8 @@ Encerrar, para todos, um aviso que não é um problema, sem medo de errar.
 6. **Clica em "Voltar às notificações"** → o aviso voltou, com a ação, e o número do sino também.
 7. (o servidor recusa) **Aperta Enter em "São projetos diferentes"** → uma frase diz o motivo, o aviso e o foco ficam no lugar, e apertar de novo funciona.
 8. **Abre o painel em 1440, 390 e 320px, nos três idiomas** → a ação nova fica abaixo das outras e nenhum texto é cortado.
+9. (três projetos; outro administrador marca dois deles com o painel aberto) **Clica em "São projetos diferentes" e em "Desfazer"** → o aviso volta, e o par do outro continua com o nome dele.
+10. (outra conta entra em outra aba com a lista aberta) **Clica em "Desfazer"** → nada é gravado, e o painel volta aos avisos da conta nova; a lista só é oferecida se ela administra.
 
 ## Expected result
 A decisão vale para todos até alguém desfazer, e quem não administra não a vê nem a muda.
