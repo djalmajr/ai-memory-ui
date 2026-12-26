@@ -3,7 +3,7 @@ import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { A, B, ask, bob, button, card, commit, composer, draft, go, host, json, key, net, open, panel, root, settle, setUpApp, shown, start, tearDownApp, toggle } from "~/components/assistant-app.testkit";
-import { badge, bell, closeBell, ids, inbox, menuItems, openBell, openMenu, row, said, snooze, snoozedButton, snoozedIds } from "~/components/notifications.testkit";
+import { badge, bell, calendar, closeBell, day, ids, inbox, menuItems, month, openBell, openCalendar, openMenu, row, said, snooze, snoozedButton, snoozedIds } from "~/components/notifications.testkit";
 import { installViewport } from "~/lib/assistant-viewport.testkit";
 import { applyServerIdentity, authMe, signOut } from "~/lib/auth";
 import { switchLocale } from "~/lib/i18n";
@@ -53,6 +53,11 @@ const comeBack = async () => {
   focusManager.setFocused(true);
   await settle();
 };
+/** A aba volta à frente: os prazos são conferidos, sem outra leitura. */
+const wake = async () => {
+  document.dispatchEvent(new Event("visibilitychange"));
+  await settle();
+};
 /** A pessoa volta à aba depois de 5 minutos: outra leitura. */
 const readAgain = async () => {
   vi.setSystemTime(Date.now() + 6 * MIN);
@@ -77,7 +82,7 @@ const otherTab = async (key: string, hidden: unknown[]) => {
   window.dispatchEvent(new StorageEvent("storage", { key }));
   await settle();
 };
-/** Meio-dia no horário de quem usa: "amanhã" é no dia seguinte, às 9h. */
+/** Meio-dia no horário de quem usa. `TOMORROW` é o "amanhã" da versão anterior, às 9h. */
 const NOON = new Date(2026, 11, 25, 12, 0, 0).getTime();
 const TOMORROW = new Date(2026, 11, 26, 9, 0, 0).getTime();
 
@@ -425,7 +430,10 @@ describe("[E3] what each one says and does", () => {
 describe("[E4] remind me later", () => {
   it.each<[string, number]>([
     ["In 1 hour", NOON + HOUR],
-    ["Tomorrow", new Date(2026, 11, 26, 9, 0, 0).getTime()],
+    ["In 2 hours", NOON + 2 * HOUR],
+    ["In 4 hours", NOON + 4 * HOUR],
+    ["End of the day", new Date(2026, 11, 25, 18, 0, 0).getTime()],
+    ["In 1 day", NOON + DAY],
     ["In 1 week", NOON + 7 * DAY],
   ])("%s: it leaves the list and the number, and is back at its time with the screen open", async (choice, until) => {
     serve([notice("a"), notice("b")]);
@@ -484,23 +492,14 @@ describe("[E4] remind me later", () => {
     expect(ids()).toEqual(["a"]);
   });
 
-  it("tomorrow is the next day at nine, also after midnight", async () => {
-    vi.setSystemTime(new Date(2026, 11, 31, 0, 30, 0));
-    serve([notice("a")]);
+  it("the options are only their names, in order; a serious error has none past one day", async () => {
+    serve([failure, notice("p", { kind: "model_provider", params: { model: "gpt" }, severity: "error" }), notice("a"), suggestion("s")]);
     await start(A);
     await openBell();
-    await snooze("a", "Tomorrow");
-    expect(kept()[0].until).toBe(new Date(2027, 0, 1, 9, 0, 0).getTime());
-  });
-
-  it("a serious error is snoozed for one hour or until tomorrow, never a week", async () => {
-    serve([failure, notice("p", { kind: "model_provider", params: { model: "gpt" }, severity: "error" }), notice("a")]);
-    await start(A);
-    await openBell();
-    for (const [id, choices] of [["disk", 2], ["p", 2], ["a", 3]] as const) {
+    const all = ["In 1 hour", "In 2 hours", "In 4 hours", "End of the day", "In 1 day", "In 1 week", "Pick a date…"];
+    for (const [id, choices] of [["disk", 5], ["p", 5], ["a", 7], ["s", 7]] as const) {
       await openMenu(id);
-      const labels = menuItems().map((item) => item.firstElementChild!.textContent);
-      expect(labels).toEqual(["In 1 hour", "Tomorrow", "In 1 week"].slice(0, choices));
+      expect(menuItems().map((item) => item.textContent)).toEqual(all.slice(0, choices));
       key(document.activeElement!, "Escape");
       await settle();
       await vi.waitFor(() => expect(menuItems()).toEqual([]));
@@ -508,7 +507,57 @@ describe("[E4] remind me later", () => {
     }
   });
 
-  it("the menu works by keyboard, says each time, and the focus goes to the next notice", async () => {
+  it.each<[string, [number, number, number], boolean]>([
+    ["after midnight", [0, 30, 0], true],
+    ["one hour before", [17, 0, 0], true],
+    ["one second less than one hour before", [17, 0, 1], false],
+    ["at six", [18, 0, 0], false],
+    ["at seven in the evening", [19, 0, 0], false],
+    ["at the end of the night", [23, 59, 59], false],
+  ])("the end of the day is at six, and is offered up to one hour before: %s", async (_name, [hours, minutes, seconds], offered) => {
+    vi.setSystemTime(new Date(2026, 11, 25, hours, minutes, seconds));
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openMenu("a");
+    expect(menuItems().map((item) => item.textContent).includes("End of the day")).toBe(offered);
+    expect(menuItems()).toHaveLength(offered ? 7 : 6);
+  });
+
+  it("the hour passes with the menu open: the option leaves, and the focus stays in the menu", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 25, 16, 59, 50), shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openMenu("a");
+    menuItems()[3].focus();
+    expect(document.activeElement?.textContent).toBe("End of the day");
+    await vi.advanceTimersByTimeAsync(12_000);
+    await settle();
+    expect(menuItems().map((item) => item.textContent)).toEqual(["In 1 hour", "In 2 hours", "In 4 hours", "In 1 day", "In 1 week", "Pick a date…"]);
+    expect(menuItems()).toContain(document.activeElement);
+  });
+
+  it("the hour passes and the option is clicked before the menu knows: nothing is snoozed, and the menu stays", async () => {
+    vi.setSystemTime(new Date(2026, 11, 25, 16, 59, 59));
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openMenu("a");
+    const stale = menuItems()[3];
+    vi.setSystemTime(new Date(2026, 11, 25, 18, 30, 0));
+    stale.click();
+    await settle();
+    expect(ids()).toEqual(["a"]);
+    expect(kept()).toEqual([]);
+    expect(said()).toBe("");
+    expect(menuItems().map((item) => item.textContent)).not.toContain("End of the day");
+    menuItems()[0].click();
+    await settle();
+    expect(kept()[0].until, "and another one still works").toBe(new Date(2026, 11, 25, 19, 30, 0).getTime());
+  });
+
+  it("the menu works by keyboard, the time is said once chosen, and the focus goes to the next notice", async () => {
     serve([notice("a"), notice("b"), notice("c")]);
     await start(A);
     await openBell();
@@ -518,7 +567,6 @@ describe("[E4] remind me later", () => {
     key(trigger, "ArrowDown");
     await settle();
     expect(document.activeElement).toBe(menuItems()[0]);
-    expect(menuItems()[1].textContent).toMatch(/^TomorrowDec 26, 2026, 09:00/);
     key(menuItems()[0], "ArrowDown");
     await settle();
     expect(document.activeElement).toBe(menuItems()[1]);
@@ -526,7 +574,7 @@ describe("[E4] remind me later", () => {
     await settle();
     expect(ids()).toEqual(["a", "c"]);
     expect((document.activeElement as HTMLElement).closest<HTMLElement>("[data-notice-id]")?.dataset.noticeId).toBe("c");
-    expect(said()).toMatch(/^Snoozed until Dec 26, 2026, 09:00.*3 messages have been waiting/);
+    expect(said()).toMatch(/^Snoozed until Dec 25, 2026, 02:00.*3 messages have been waiting/);
   });
 
   it("[concurrency] the second click of a double, at the same point, does not reach the next notice", async () => {
@@ -572,6 +620,305 @@ describe("[E4] remind me later", () => {
       expect(one.getAttribute("aria-expanded")).toBe("false");
       expect(one.classList.contains("aria-expanded:bg-muted")).toBe(false);
     }
+  });
+});
+
+describe("pick a date", () => {
+  const pick = async (date: string) => {
+    day(date).click();
+    await settle();
+  };
+  const pickable = () =>
+    [...calendar()!.querySelectorAll<HTMLElement>("[data-value]")].filter((one) => !one.hasAttribute("data-disabled")).map((one) => one.dataset.value);
+
+  it("goes from tomorrow to thirty days ahead, and the notice comes back at nine of that day", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    expect(menuItems()).toEqual([]);
+    expect(calendar()!.getAttribute("role")).toBe("dialog");
+    expect(document.getElementById(calendar()!.getAttribute("aria-labelledby")!)!.textContent).toBe("Pick a date");
+    expect(calendar()!.textContent).toContain("The notice comes back at 9:00 AM on the day you pick.");
+    expect(month()).toBe("December 2026");
+    expect(document.activeElement).toBe(day("2026-12-26"));
+    expect(day("2026-12-26").getAttribute("aria-label")).toBe("Saturday, December 26, 2026");
+    expect(pickable()[0], "neither today nor before").toBe("2026-12-26");
+    button("Next month", calendar()!)!.click();
+    await settle();
+    expect(month()).toBe("January 2027");
+    expect(pickable().at(-1)).toBe("2027-01-24");
+    await pick("2027-01-24");
+    const until = new Date(2027, 0, 24, 9, 0, 0).getTime();
+    expect(kept()).toEqual([at("a", 3, "warning", until)]);
+    expect(ids()).toEqual(["b"]);
+    expect(said()).toMatch(/^Snoozed until Jan 24, 2027, 09:00.*3 messages/);
+    expect((document.activeElement as HTMLElement).closest<HTMLElement>("[data-notice-id]")?.dataset.noticeId).toBe("b");
+    await vi.waitFor(() => expect(calendar()).toBeNull());
+    await press("1 snoozed");
+    expect(row("a").textContent).toContain("Back on Jan 24, 2027, 09:00 AM");
+  });
+
+  it("today, the past and the day after the last one are refused", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    await pick("2026-12-25");
+    await pick("2026-12-24");
+    button("Next month", calendar()!)!.click();
+    await settle();
+    await pick("2027-01-25");
+    expect(kept()).toEqual([]);
+    expect(ids()).toEqual(["a"]);
+    expect(calendar()).not.toBeNull();
+  });
+
+  it("midnight passes with the calendar open: the day that became today is refused", async () => {
+    vi.setSystemTime(new Date(2026, 11, 25, 23, 59, 59));
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    const stale = day("2026-12-26");
+    vi.setSystemTime(new Date(2026, 11, 26, 0, 0, 1));
+    stale.click();
+    await settle();
+    expect(kept()).toEqual([]);
+    expect(calendar()).not.toBeNull();
+    expect(pickable()[0]).toBe("2026-12-27");
+    await pick("2026-12-27");
+    expect(kept()[0].until).toBe(new Date(2026, 11, 27, 9, 0, 0).getTime());
+  });
+
+  it("on the last day of the year it opens in January", async () => {
+    vi.setSystemTime(new Date(2026, 11, 31, 12, 0, 0));
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    expect(month()).toBe("January 2027");
+    expect(document.activeElement).toBe(day("2027-01-01"));
+    await pick("2027-01-01");
+    expect(kept()[0].until).toBe(new Date(2027, 0, 1, 9, 0, 0).getTime());
+  });
+
+  it("works by keyboard, and Escape goes back to the menu, then to the button, with the bell open", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    key(document.activeElement!, "ArrowDown");
+    await settle();
+    expect(document.activeElement).toBe(day("2027-01-02"));
+    key(document.activeElement!, "Escape");
+    await settle();
+    await vi.waitFor(() => expect(calendar()).toBeNull());
+    expect(menuItems()).toHaveLength(7);
+    expect(document.activeElement?.textContent).toBe("Pick a date…");
+    expect(inbox()).not.toBeNull();
+    key(document.activeElement!, "Enter");
+    await settle();
+    expect(document.activeElement).toBe(day("2026-12-26"));
+    key(document.activeElement!, "Escape");
+    await settle();
+    key(document.activeElement!, "Escape");
+    await settle();
+    await vi.waitFor(() => expect(menuItems()).toEqual([]));
+    expect(inbox()).not.toBeNull();
+    expect(document.activeElement).toBe(button("Remind me later", row("a")));
+    expect(kept()).toEqual([]);
+    await openCalendar("a");
+    key(document.activeElement!, "ArrowRight");
+    await settle();
+    key(document.activeElement!, "Enter");
+    await settle();
+    expect(kept()[0].until).toBe(new Date(2026, 11, 27, 9, 0, 0).getTime());
+  });
+
+  it("follows the language", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    switchLocale("pt-BR");
+    await settle();
+    expect(month()).toBe("dezembro de 2026");
+    expect(calendar()!.textContent).toContain("O aviso volta às 9h do dia escolhido.");
+    expect(button("Próximo mês", calendar()!)).toBeDefined();
+    switchLocale("es");
+    await settle();
+    expect(button("Mes siguiente", calendar()!)).toBeDefined();
+    expect(day("2026-12-26").getAttribute("aria-label")).toMatch(/^sábado, 26 de diciembre/);
+  });
+
+  it("[concurrency] two clicks on a day, or on two days, snooze once and only that notice", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    const [one, other] = [day("2026-12-28"), day("2026-12-30")];
+    one.click();
+    one.click();
+    other.click();
+    await settle();
+    expect(kept()).toEqual([at("a", 3, "warning", new Date(2026, 11, 28, 9, 0, 0).getTime())]);
+    expect(ids()).toEqual(["b"]);
+  });
+
+  it("[concurrency] the second click of a double, outside the panel, does not close the bell; a click elsewhere does", async () => {
+    const press = (target: Element, x: number, type = "click", detail = 1) =>
+      target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 600, detail }));
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openMenu("a");
+    press(menuItems().at(-1)!, 100);
+    await settle();
+    press(document.body, 100, "pointerdown", 0);
+    press(day("2026-12-29"), 102, "click", 2);
+    await settle();
+    expect(calendar(), "the second click picks no day").not.toBeNull();
+    expect(kept()).toEqual([]);
+    press(day("2026-12-29"), 300);
+    await settle();
+    expect(ids()).toEqual(["b"]);
+    press(document.body, 302, "pointerdown", 0);
+    await settle();
+    expect(inbox()).not.toBeNull();
+    press(document.body, 500, "pointerdown", 0);
+    await settle();
+    await vi.waitFor(() => expect(inbox()).toBeNull());
+  });
+
+  it("the notice becomes a serious error with the calendar open: back to the menu, without the date", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    const stale = day("2026-12-30");
+    serve([notice("a", { severity: "error" }), notice("b")]);
+    await readAgain();
+    stale.click();
+    await settle();
+    expect(kept()).toEqual([]);
+    await vi.waitFor(() => expect(calendar()).toBeNull());
+    expect(menuItems().map((item) => item.textContent)).toEqual(["In 1 hour", "In 2 hours", "In 4 hours", "End of the day", "In 1 day"]);
+    expect(menuItems()).toContain(document.activeElement);
+  });
+
+  it("the notice grows with the calendar open: it stays, and the new count is the one snoozed", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    serve([notice("a", { count: 9 })]);
+    await readAgain();
+    await pick("2026-12-28");
+    expect(kept()).toMatchObject([{ count: 9, id: "a" }]);
+  });
+
+  it("the notice ends with the calendar open: the calendar leaves, and the focus stays in the panel", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    serve([notice("b")]);
+    await readAgain();
+    expect(ids()).toEqual(["b"]);
+    await vi.waitFor(() => expect(calendar()).toBeNull());
+    expect(menuItems()).toEqual([]);
+    expect(inbox()!.contains(document.activeElement)).toBe(true);
+    expect(kept()).toEqual([]);
+  });
+
+  it("another person signs in with the calendar open: it closes, and nothing is snoozed for either", async () => {
+    serve([notice("a")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    const stale = day("2026-12-28");
+    await become(bob);
+    stale.click();
+    await settle();
+    await vi.waitFor(() => expect(calendar()).toBeNull());
+    expect(inbox()).toBeNull();
+    expect(menuItems()).toEqual([]);
+    expect([kept("root"), kept("bob")]).toEqual([[], []]);
+    expect(badge()).toBe("1");
+  });
+
+  it("the longest one does not come back at once, and comes back by itself on its day", async () => {
+    // Um temporizador do navegador não passa de 24 dias.
+    const until = new Date(2027, 0, 24, 9, 0, 0).getTime();
+    keep([at("a", 3, "warning", until)]);
+    serve([notice("a")]);
+    vi.useFakeTimers({ now: NOON, toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
+    await start(A);
+    await vi.advanceTimersByTimeAsync(MIN);
+    flush();
+    expect(badge()).toBeNull();
+    await vi.advanceTimersByTimeAsync(until - Date.now() - MIN);
+    flush();
+    expect(badge()).toBeNull();
+    await vi.advanceTimersByTimeAsync(2 * MIN);
+    flush();
+    expect(badge()).toBe("1");
+  });
+
+  describe("when the clocks change", () => {
+    const zone = process.env.TZ;
+    beforeEach(() => {
+      process.env.TZ = "America/New_York";
+    });
+    afterEach(() => {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    });
+
+    it.each<[string, string, string, string]>([
+      ["ahead", "2027-03-12T17:00:00Z", "2027-03-14", "2027-03-14T13:00:00Z"],
+      ["back", "2026-10-31T16:00:00Z", "2026-11-01", "2026-11-01T14:00:00Z"],
+    ])("%s on the day picked, it is still nine in the morning", async (_name, now, date, until) => {
+      vi.setSystemTime(new Date(now));
+      serve([notice("a")]);
+      await start(A);
+      await openBell();
+      await openCalendar("a");
+      await pick(date);
+      expect(kept()[0].until).toBe(Date.parse(until));
+      vi.setSystemTime(Date.parse(until) - 1000);
+      await wake();
+      expect(ids()).toEqual([]);
+      vi.setSystemTime(Date.parse(until));
+      await wake();
+      expect(ids()).toEqual(["a"]);
+    });
+  });
+});
+
+describe("[hostile] the limit of thirty days", () => {
+  it.each<[string, Record<string, unknown>, number | null]>([
+    ["the last day it can be picked", { until: new Date(2027, 0, 24, 9, 0, 0).getTime() }, new Date(2027, 0, 24, 9, 0, 0).getTime()],
+    ["a little past it", { until: NOON + 30 * DAY + 5 * HOUR }, new Date(2027, 0, 24, 9, 0, 0).getTime()],
+    ["counted from the choice, not from today", { from: NOON - 20 * DAY, until: NOON + 25 * DAY }, new Date(2027, 0, 4, 9, 0, 0).getTime()],
+    ["a choice older than thirty days", { from: NOON - 31 * DAY, until: NOON + DAY }, null],
+    ["far past it", { until: NOON + 40 * DAY }, null],
+    ["without the hour of the choice", { from: null, until: NOON + 40 * DAY }, null],
+    ["an hour of the choice that is no date", { from: Number.MAX_SAFE_INTEGER, until: NOON + DAY }, null],
+  ])("%s", async (_name, stored, until) => {
+    keep([{ ...at("a", 3), ...stored }]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    expect(ids()).toEqual(until === null ? ["a", "b"] : ["b"]);
+    if (until === null) return;
+    vi.setSystemTime(until - 1000);
+    await wake();
+    expect(ids()).toEqual(["b"]);
+    vi.setSystemTime(until);
+    await wake();
+    expect(ids()).toEqual(["a", "b"]);
   });
 });
 
@@ -708,17 +1055,17 @@ describe("[E8] what was hidden for good", () => {
     ["the first format", "disk"],
     ["only the count", { count: 1, id: "disk" }],
     ["count and severity", { count: 1, id: "disk", severity: "error" }],
-  ])("a serious error is back the next day at nine, not in a week: %s", async (_name, stored) => {
+  ])("a serious error is back in one day, not in a week: %s", async (_name, stored) => {
     keep([stored]);
     serve([failure]);
     await start(A);
-    expect(kept()).toEqual([at("disk", 1, "error", TOMORROW)]);
+    expect(kept()).toEqual([at("disk", 1, "error", NOON + DAY)]);
     expect(badge()).toBeNull();
-    vi.setSystemTime(TOMORROW - 1000);
+    vi.setSystemTime(NOON + DAY - 1000);
     document.dispatchEvent(new Event("visibilitychange"));
     await settle();
     expect(badge()).toBeNull();
-    vi.setSystemTime(TOMORROW);
+    vi.setSystemTime(NOON + DAY);
     document.dispatchEvent(new Event("visibilitychange"));
     await settle();
     expect(badge()).toBe("1");
@@ -901,15 +1248,30 @@ describe("what was kept before the time of the choice was", () => {
     expect(badge()).toBe("1");
   });
 
-  it("a serious error with more than until tomorrow gets until tomorrow", async () => {
+  it("a serious error with more than one day gets one day", async () => {
     keep([before("disk", "error", NOON + 6 * DAY)]);
     serve([failure]);
     await start(A);
     expect(badge()).toBeNull();
-    expect(kept()).toEqual([at("disk", 1, "error", TOMORROW)]);
-    vi.setSystemTime(TOMORROW);
+    expect(kept()).toEqual([at("disk", 1, "error", NOON + DAY)]);
+    vi.setSystemTime(NOON + DAY);
     await comeBack();
     expect(badge()).toBe("1");
+  });
+
+  it("tomorrow and one week of the version before last until their own time", async () => {
+    keep([at("disk", 1, "error", TOMORROW), at("a", 3, "warning", TOMORROW), at("b", 3, "warning", NOON + 7 * DAY)]);
+    serve([failure, notice("a"), notice("b")]);
+    await start(A);
+    expect(badge()).toBeNull();
+    expect(kept().map(({ until }) => until)).toEqual([TOMORROW, TOMORROW, NOON + 7 * DAY]);
+    vi.setSystemTime(TOMORROW);
+    await comeBack();
+    await openBell();
+    expect(ids()).toEqual(["disk", "a"]);
+    vi.setSystemTime(NOON + 7 * DAY);
+    await comeBack();
+    expect(ids()).toEqual(["disk", "a", "b"]);
   });
 });
 
@@ -985,7 +1347,7 @@ describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
     serve([failure]);
     await start(A);
     await openBell();
-    await snooze("disk", "Tomorrow");
+    await snooze("disk", "In 1 day");
     const until = kept()[0].until as number;
     await readAgain();
     expect(ids(), "the same occurrence").toEqual([]);
@@ -1391,6 +1753,28 @@ describe("another tab", () => {
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
     await settle();
     expect(ids(), "everything cleared").toEqual(["a", "b"]);
+  });
+});
+
+describe("[concurrency] a tab of the version before", () => {
+  const picked = new Date(2027, 0, 20, 9, 0, 0).getTime();
+
+  it("writes the list without a date it does not know, or with its own limit: the notice is back earlier, never later", async () => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await openCalendar("a");
+    button("Next month", calendar()!)!.click();
+    await settle();
+    day("2027-01-20").click();
+    await settle();
+    expect(kept()).toEqual([at("a", 3, "warning", picked)]);
+    // Ela limita a uma semana o que lê e, passada uma semana do prazo, nem lê.
+    await otherTab(`${HIDDEN}root`, [at("a", 3, "warning", NOON + 7 * DAY), at("b", 3, "warning", TOMORROW)]);
+    expect(ids()).toEqual([]);
+    await otherTab(`${HIDDEN}root`, [at("b", 3, "warning", TOMORROW)]);
+    expect(ids()).toEqual(["a"]);
+    expect(kept(), "and this tab does not answer").toEqual([at("b", 3, "warning", TOMORROW)]);
   });
 });
 

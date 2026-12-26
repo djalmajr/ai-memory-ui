@@ -52,12 +52,15 @@ segundos depois. Não há outra repetição.
 
 ### Adiar
 
-"Lembrar mais tarde" adia aquela ocorrência do problema por 1 hora, até amanhã às 9h no horário
-da pessoa, ou por 1 semana. Um aviso `error` não aceita 1 semana. A tela guarda o `id` com o
-`count`, a `severity`, `from`, a hora em que a pessoa adiou, e `until`, a hora em que o aviso
-volta, as duas em milissegundos no relógio do navegador. No prazo ele volta sozinho, mesmo com a
-tela aberta e sem outra consulta. Abrir o sino confere os prazos de novo. "Mostrar
-agora" o traz antes.
+"Lembrar mais tarde" adia aquela ocorrência do problema por 1, 2 ou 4 horas, até o final do dia,
+por 1 dia (24 horas), por 1 semana (7 dias) ou até um dia escolhido, de amanhã até 30 dias à
+frente. O final do dia é às 18h, e só é oferecido até as 17h; no dia escolhido o aviso volta às
+9h. As duas horas são as do navegador da pessoa. Um aviso `error` só aceita até 1 dia. O prazo é
+conferido de novo no clique: o que deixou de valer com o menu ou o calendário aberto não adia
+nada. A tela guarda o `id` com o `count`, a `severity`, `from`, a hora em que a pessoa adiou, e
+`until`, a hora em que o aviso volta, as duas em milissegundos no relógio do navegador. No prazo
+ele volta sozinho, mesmo com a tela aberta e sem outra consulta. Abrir o sino confere os prazos
+de novo. "Mostrar agora" o traz antes.
 
 Também volta antes do prazo quando o problema muda. A cada leitura, a tela compara:
 
@@ -71,15 +74,21 @@ Também volta antes do prazo quando o problema muda. A cada leitura, a tela comp
 
 Um `from` no futuro quer dizer que o relógio foi acertado para trás: o adiamento é descartado e o
 aviso aparece, em vez de durar mais do que a pessoa escolheu. O prazo também nunca passa do maior
-que a gravidade guardada aceita, contado de `from`. Um `from` ou um `until` que não é uma hora, ou
-um `until` mais de 8 dias à frente, é descartado.
+que a gravidade guardada aceita, contado de `from`: 1 dia para `error`, e para as outras as 9h do
+30º dia. Um `from` ou um `until` que não é uma hora é descartado, e também um `until` que passa em
+mais de 1 dia das 9h do 30º dia a contar de agora.
 
 Valores de versões anteriores continuam válidos, e a primeira leitura completa o que falta, com
 `from` na hora dela:
 
 - sem `from`: vale até o `until` que tinha, limitado ao maior prazo da gravidade;
-- sem `until`, de quando existia "Não avisar mais": 1 semana, ou o dia seguinte às 9h se for
-  `error`. O `count` e a `severity` que faltarem são os dessa leitura.
+- "amanhã" e "1 semana", de quando eram esses os prazos: valem até o `until` que tinham, com o
+  mesmo limite;
+- sem `until`, de quando existia "Não avisar mais": 1 semana, ou 1 dia se for `error`. O
+  `count` e a `severity` que faltarem são os dessa leitura.
+
+Uma aba ainda aberta na versão anterior não conhece prazos de mais de 8 dias: se ela gravar a
+lista, o aviso adiado para um dia mais longe volta antes, nunca depois.
 
 Nada fica escondido para sempre.
 

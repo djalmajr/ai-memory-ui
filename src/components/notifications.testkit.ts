@@ -46,8 +46,18 @@ export async function openMenu(id: string): Promise<void> {
 /** Pelo menu, como a pessoa. */
 export async function snooze(id: string, choice: string): Promise<void> {
   await openMenu(id);
-  const item = menuItems().find((one) => one.textContent?.startsWith(choice));
+  const item = menuItems().find((one) => one.textContent === choice);
   if (!item) throw new Error(`no choice ${choice}: ${menuItems().map((one) => one.textContent).join()}`);
   item.click();
   await settle();
+}
+
+export const calendar = () => document.querySelector<HTMLElement>('[data-testid="notice-calendar"]');
+export const day = (date: string) => calendar()!.querySelector<HTMLElement>(`[data-value="${date}"]`)!;
+export const month = () => calendar()!.querySelector("h2:not([data-slot='popover-title'])")!.textContent;
+
+/** "Escolher data…", pelo menu. */
+export async function openCalendar(id: string): Promise<void> {
+  await snooze(id, "Pick a date…");
+  if (!calendar()) throw new Error("the calendar did not open");
 }

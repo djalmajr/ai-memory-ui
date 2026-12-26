@@ -3,6 +3,7 @@
 // nada: quem vê o quê é decisão do servidor.
 
 import type { QueryClient } from "@tanstack/solid-query";
+import { isISODate, isoDate } from "@ui-sdk/solid/date";
 import { createEffect, createMemo, createSignal } from "solid-js";
 
 import { apiErrorFrom, isRecord, type TurnScope } from "~/lib/assistant-api";
@@ -147,27 +148,70 @@ export async function refreshNotices(client: QueryClient): Promise<void> {
   }, MEASURED_AGAIN_MS);
 }
 
-/** Por quanto tempo a pessoa pode adiar um aviso. */
-export type SnoozeFor = "hour" | "tomorrow" | "week";
+/** Os prazos prontos, na ordem do menu. */
+const PRESETS = ["1h", "2h", "4h", "today", "1d", "1w"] as const;
+export type SnoozePreset = (typeof PRESETS)[number];
+/** Por quanto tempo a pessoa pode adiar: um prazo pronto, ou um dia ("2026-12-31"). */
+export type SnoozeFor = SnoozePreset | { day: string };
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const WEEK_MS = 7 * DAY_MS;
-/** A que horas "amanhã" começa, no relógio da pessoa. */
-const TOMORROW_HOUR = 9;
+/** A que horas acaba o dia e a que horas volta o aviso no dia escolhido, no relógio da pessoa. */
+const TODAY_HOUR = 18;
+const DAY_TIME = "09:00:00";
+/** Até quantos dias à frente a pessoa pode escolher. */
+const DAYS_MAX = 30;
 
-/** Um erro grave não pode ficar uma semana fora da vista. */
-export function snoozeChoices({ severity }: Pick<AssistantNotice, "severity">): readonly SnoozeFor[] {
-  return severity === "error" ? ["hour", "tomorrow"] : ["hour", "tomorrow", "week"];
+const LENGTHS: Record<Exclude<SnoozePreset, "today">, number> = {
+  "1d": DAY_MS,
+  "1h": HOUR_MS,
+  "1w": WEEK_MS,
+  "2h": 2 * HOUR_MS,
+  "4h": 4 * HOUR_MS,
+};
+
+type Severity = Pick<AssistantNotice, "severity">;
+
+/** Só o que ainda faz sentido agora. Um erro grave não pode ficar mais de um dia fora da vista. */
+export function snoozePresets({ severity }: Severity, now = Date.now()): SnoozePreset[] {
+  return PRESETS.filter((preset) => {
+    if (preset === "today") return snoozeEnd(preset, now) - now >= HOUR_MS;
+    return preset !== "1w" || severity !== "error";
+  });
+}
+
+/** O dia no calendário da pessoa, tantos dias depois. */
+function dayAfter(now: number, days: number): string {
+  const date = new Date(now);
+  date.setDate(date.getDate() + days);
+  return isoDate(date.getFullYear(), date.getMonth() + 1, date.getDate())!;
+}
+
+/** Os dias que a pessoa pode escolher, de amanhã até o último; `null` num erro grave. */
+export function snoozeDays({ severity }: Severity, now = Date.now()): { first: string; last: string } | null {
+  if (severity === "error") return null;
+  return { first: dayAfter(now, 1), last: dayAfter(now, DAYS_MAX) };
 }
 
 /** A hora em que o aviso volta. */
 export function snoozeEnd(choice: SnoozeFor, now = Date.now()): number {
-  if (choice === "hour") return now + HOUR_MS;
-  if (choice === "week") return now + WEEK_MS;
-  const tomorrow = new Date(now);
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  return tomorrow.setHours(TOMORROW_HOUR, 0, 0, 0);
+  if (choice === "today") return new Date(now).setHours(TODAY_HOUR, 0, 0, 0);
+  if (typeof choice === "string") return now + LENGTHS[choice];
+  // Sem fuso no texto, a hora é a da pessoa, também na mudança do horário de verão.
+  return new Date(`${choice.day}T${DAY_TIME}`).getTime();
+}
+
+function canSnooze(notice: Severity, choice: SnoozeFor, now: number): boolean {
+  if (typeof choice === "string") return snoozePresets(notice, now).includes(choice);
+  const days = snoozeDays(notice, now);
+  return days !== null && isISODate(choice.day) && choice.day >= days.first && choice.day <= days.last;
+}
+
+/** O maior prazo que a gravidade aceita, para quem adiou em `from`. */
+function longestEnd(severity: NoticeSeverity | null, from: number): number {
+  const days = snoozeDays({ severity: severity ?? "warning" }, from);
+  return days === null ? from + DAY_MS : snoozeEnd({ day: days.last }, from);
 }
 
 /** A chave é a de quando se escondia para sempre: o que já estava lá ganha um prazo. */
@@ -202,11 +246,11 @@ const unsaved = new Map<string, Hidden>();
  * papel não traz de volta o que ela adiou. */
 const hiddenKey = () => `${HIDDEN_KEY}${BASE_PATH && `.${BASE_PATH}`}.${authMe()?.username ?? ""}`;
 
-/** O prazo dentro do maior que a gravidade aceita, a contar de quando a pessoa adiou. */
+/** O prazo dentro do maior que a gravidade aceita, a contar de quando a pessoa adiou. O que
+ * foi escondido sem prazo ganha uma semana, ou um dia se for um erro grave. */
 function bounded(at: HiddenAt, now: number): HiddenAt {
   const from = at.from ?? now;
-  const longest = snoozeEnd(snoozeChoices({ severity: at.severity ?? "warning" }).at(-1)!, from);
-  return { ...at, from, until: Math.min(at.until ?? longest, longest) };
+  return { ...at, from, until: Math.min(at.until ?? from + WEEK_MS, longestEnd(at.severity, from)) };
 }
 
 function parseHidden(raw: string | null): Hidden {
@@ -215,7 +259,7 @@ function parseHidden(raw: string | null): Hidden {
   // Mais longe que o maior prazo, com um dia de folga para o relógio acertado: não foi
   // a pessoa quem escolheu, e calaria o aviso.
   const now = Date.now();
-  const last = now + WEEK_MS + DAY_MS;
+  const last = longestEnd(null, now) + DAY_MS;
   return new Map(
     stored.flatMap((one: unknown): Array<[string, HiddenAt]> => {
       if (typeof one === "string") return [[one, { count: null, ended: null, from: null, severity: null, until: null }]];
@@ -287,13 +331,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") dropOver(hiddenKey());
 });
 
-/** Adia o aviso e diz até quando; `null` se ele não aceita esse prazo. */
+/** Adia o aviso e diz até quando; `null` se ele não aceita esse prazo, ou já não aceita. */
 function snoozeNotice(notice: AssistantNotice, choice: SnoozeFor): number | null {
-  if (!snoozeChoices(notice).includes(choice)) return null;
+  const from = Date.now();
+  if (!canSnooze(notice, choice, from)) return null;
   const { count, id, severity } = notice;
   const key = hiddenKey();
   const hidden = new Map(readHidden(key));
-  const from = Date.now();
   const until = snoozeEnd(choice, from);
   // Sai e entra: o último a ser adiado é o último da fila.
   hidden.delete(id);
@@ -330,8 +374,7 @@ const isSame = (a: HiddenAt | undefined, b: HiddenAt) =>
 /**
  * O guardado depois de uma leitura nova, ou `null` se nada muda: o que melhorou fica
  * como está agora, e o que acabou é marcado, para o aviso voltar se o problema voltar.
- * O que foi escondido sem prazo ganha o maior que a gravidade aceita, e o prazo vencido
- * sai.
+ * O que foi escondido sem prazo ganha um, e o prazo vencido sai.
  * O que não veio só acabou se a lista estiver completa. O que mudou depois do pedido
  * (`before`), nesta aba ou em outra, é mais novo que a resposta e fica como está.
  */
@@ -387,6 +430,8 @@ export interface AssistantNotices {
 
 /** Folga do temporizador, que em alguns navegadores dispara um pouco antes da hora. */
 const TIMER_SLACK_MS = 50;
+/** Um temporizador de mais de 24 dias dispara na hora: o prazo longo é esperado aos poucos. */
+const TIMER_MAX_MS = DAY_MS;
 
 /**
  * Os avisos de quem está na sessão. Consulta ao entrar, ao voltar para a aba
@@ -431,7 +476,8 @@ export function useAssistantNotices(): AssistantNotices {
     },
     ({ end, key }) => {
       if (end === null) return;
-      const timer = setTimeout(() => dropOver(key, end), end - Date.now() + TIMER_SLACK_MS);
+      const left = end - Date.now() + TIMER_SLACK_MS;
+      const timer = setTimeout(() => dropOver(key, left > TIMER_MAX_MS ? 0 : end), Math.min(left, TIMER_MAX_MS));
       return () => clearTimeout(timer);
     },
   );
