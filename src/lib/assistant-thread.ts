@@ -26,6 +26,7 @@ import {
   type TurnMessage,
   type TurnScope,
 } from "~/lib/assistant-api";
+import { forgetVotes } from "~/lib/assistant-feedback";
 import { closeImage, dropAllImages, type QuestionImage } from "~/lib/assistant-images";
 import { turnMentions, type PlacedMention } from "~/lib/assistant-mentions";
 import type { ProjectMove } from "~/lib/assistant-refresh";
@@ -105,6 +106,8 @@ export interface ThreadMessage {
   errorCode?: string;
   /** A pessoa parou esta resposta: o que está aqui pode estar pela metade. */
   stopped?: boolean;
+  /** O id do turno, quando o servidor aceita que a pessoa avalie esta resposta. */
+  turnId?: string;
   /** Quando a resposta terminou ou foi parada (epoch em ms). */
   at?: number;
   /** Só na pergunta editada: cada versão dela com tudo o que vem abaixo. O lugar
@@ -202,6 +205,7 @@ function resetConversation(): void {
   endTurn(controller);
   writeMessages([]);
   dropAllImages();
+  forgetVotes();
   setStreaming(false);
   ownerKey = null;
 }
@@ -512,6 +516,10 @@ function applyEvent(event: AssistantEvent): void {
       // O engine fecha o stream logo depois, mas o turno morre AQUI: aborta o
       // leitor (stream que não fecha não vaza nem contamina o próximo turno)
       // e libera o composer (F6).
+      if (event.turnId !== undefined) {
+        const { turnId } = event;
+        replaceLast((message) => (message.error ? message : { ...message, turnId }));
+      }
       settleRedo();
       replaceOlderProposals();
       endTurn(controller);

@@ -86,6 +86,11 @@ describe("parser SSE (fio do turno)", () => {
 
   it("done chega sem data", () => {
     expect(parse(["event: done\n\n"])).toEqual([{ type: "done" }]);
+    expect(parse(['event: done\ndata: {"turn_id":"t1"}\n\n'])).toEqual([{ turnId: "t1", type: "done" }]);
+    // Um id que não serve não impede o fim do turno.
+    for (const data of ['{"turn_id":7}', '{"turn_id":""}', "{}", "broken"]) {
+      expect(parse([`event: done\ndata: ${data}\n\n`]), data).toEqual([{ type: "done" }]);
+    }
     // E dentro de um fluxo maior, sem atrapalhar os anteriores.
     expect(parse(['event: delta\ndata: {"text":"a"}\n\nevent: done\n\n'])).toEqual([
       { type: "delta", text: "a" },

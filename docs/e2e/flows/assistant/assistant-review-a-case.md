@@ -23,6 +23,8 @@ Saber por que uma resposta deu errado e apagar o texto depois de analisar.
 8. **Volta pela trilha ou pelo navegador** → a mesma página da lista, com o caso "Analisado".
 9. **Abre o endereço de um caso de outra pessoa** → "Caso não encontrado".
 
+Uma resposta que a pessoa marcou como ruim também vira caso: ver `assistant-rate-an-answer`.
+
 ## Expected result
 Nada é apagado sem a confirmação. O texto do caso aparece como texto: HTML, imagem e link escritos nele
 não funcionam. Num servidor que não guarda casos, o menu não tem o item, e o endereço direto explica por quê.

@@ -37,6 +37,7 @@ export interface CaseView {
   /** `null` depois de analisado: o servidor apagou tudo isto. */
   text: {
     answer: string | null;
+    comment: string | null;
     conversation: Array<Passage & { who: string }>;
     error: string | null;
     pages: string[];
@@ -62,6 +63,8 @@ export function reasonLabel(reason: string): string {
       return t(() => m.cases_reason_slow());
     case "not_found":
       return t(() => m.cases_reason_not_found());
+    case "bad_answer":
+      return t(() => m.cases_reason_bad_answer());
     default:
       return reason;
   }
@@ -77,6 +80,8 @@ function reasonSentence(reason: string): string {
       return t(() => m.cases_why_slow());
     case "not_found":
       return t(() => m.cases_why_not_found());
+    case "bad_answer":
+      return t(() => m.cases_why_bad_answer());
     default:
       return t(() => m.cases_why_unknown({ reason }));
   }
@@ -212,6 +217,7 @@ export function describeCase(found: CaseDetail, asker: boolean): CaseView {
     technical: technical.flatMap(([label, value]) => (value === null ? [] : [{ label, value }])),
     text: text && {
       answer: text.answer === "" ? null : text.answer,
+      comment: text.comment === "" ? null : text.comment,
       conversation: text.conversation.map((message) => ({ ...passage(message), who: roleText(message.role) })),
       error: text.error === null ? null : errorSentence(text.error),
       pages: text.pages_read,
@@ -255,6 +261,7 @@ export function caseMarkdown(view: CaseView): string {
     if (text.error !== null) section(t(() => m.cases_section_error()), inline(text.error));
     if (text.answer !== null) section(t(() => m.cases_section_answer()), fenced(text.answer));
     else if (text.error === null) section(t(() => m.cases_section_answer()), t(() => m.cases_no_answer()));
+    if (text.comment !== null) section(t(() => m.cases_section_comment()), fenced(text.comment));
     if (text.conversation.length > 0) {
       section(
         t(() => m.cases_section_conversation()),
