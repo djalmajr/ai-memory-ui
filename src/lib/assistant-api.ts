@@ -6,7 +6,8 @@
 //   LLM configurado, `"not_configured"` num servidor zero-LLM);
 // - `POST /assistant/turn` com `{messages, scope}` responde SSE com os eventos
 //   `step {tool, summary}`, `delta {text}`, `answer {text, citations}`,
-//   `error {code, message}` e `done` — este último SEM `data`. Erros antes do
+//   `error {code, message}` e `done` — este último sem `data` ou, quando a
+//   resposta pode ser avaliada, com `{turn_id}`. Erros antes do
 //   primeiro modelo (400/401/403/503) vêm como JSON `{error}` no status HTTP.
 //
 // `EventSource` não faz POST, então o stream é `fetch` + `body.getReader()`
@@ -134,7 +135,7 @@ export type AssistantEvent =
   | { type: "answer"; text: string; citations: AssistantCitation[] }
   | { type: "error"; code: string; message: string }
   | ({ type: "proposal" } & AssistantProposalEvent)
-  | { type: "done" }
+  | { type: "done"; turnId?: string }
   | { type: "unknown"; event: string; data: string | null };
 
 /**
@@ -142,7 +143,7 @@ export type AssistantEvent =
  * caractere UTF-8 partido entre chunks sai certo), corta linhas em `\n`,
  * `\r\n` e `\r` (um `\r` no fim do buffer espera o próximo chunk decidir se é
  * `\r\n`), junta várias linhas `data:` com `\n`, ignora comentário (`:`) e
- * despacha um evento a cada linha em branco. `done` chega sem `data`.
+ * despacha um evento a cada linha em branco. `done` pode chegar sem `data`.
  *
  * Exportado para os testes alimentarem o parser com os chunks partidos que o
  * transporte real produz.
@@ -350,8 +351,11 @@ function toAssistantEvent(type: string, data: string | null): AssistantEvent {
       if (operation) return { type: "proposal", ...operation };
       return unknownEvent(type, data);
     }
-    case "done":
-      return { type: "done" };
+    case "done": {
+      // Sem um id que sirva, o turno termina do mesmo jeito.
+      const turnId = payload?.turn_id;
+      return { type: "done", ...(typeof turnId === "string" && turnId !== "" && { turnId }) };
+    }
     default:
       // Eventos futuros passam sem interpretar.
       return unknownEvent(type, data);
@@ -413,6 +417,26 @@ export async function transcribeAudio(recording: Blob, signal: AbortSignal): Pro
   const payload = (await response.json()) as { text?: unknown } | null;
   if (typeof payload?.text !== "string") throw new Error("transcription without text");
   return payload.text;
+}
+
+export type Rating = "bad" | "good";
+
+/** Diz se a resposta foi boa ou ruim. Cada pedido vale no lugar do anterior, com o
+ * comentário dele: sem `comment`, não fica nenhum. */
+export async function rateTurn(
+  turnId: string,
+  body: { comment?: string; rating: Rating },
+): Promise<{ comment_kept: boolean }> {
+  const response = await fetch(`${API_ROOT}/assistant/turns/${encodeURIComponent(turnId)}/feedback`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json", ...csrfHeaders() },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await apiErrorFrom(response);
+  const saved: unknown = await response.json();
+  if (!isRecord(saved) || saved.rating !== body.rating) throw new Error("rating out of contract");
+  return { comment_kept: saved.comment_kept === true };
 }
 
 export interface AssistantTurnOptions {

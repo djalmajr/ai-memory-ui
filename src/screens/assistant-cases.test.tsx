@@ -329,6 +329,26 @@ describe("assistant-review-a-case: the list", () => {
     await queryClient.invalidateQueries({ queryKey: ["assistant-cases"] });
     await vi.waitFor(() => expect(line()).toBe("Today (UTC): 50 cases kept · 2 not kept"));
   });
+
+  it("a bad answer has its label, and only an administrator reads how many were good and bad", async () => {
+    const feedback = { last_30_days: { bad: 9, good: 61 }, today: { bad: 1, good: 4 } };
+    let answer: Json = { cases: [summary("c1", { reasons: ["bad_answer"] })], feedback, next_cursor: null };
+    server.list = () => json(answer);
+    await open("/assistant-cases");
+    await see("Bad answer");
+    const line = () => document.querySelector('[data-testid="cases-ratings"]')?.textContent;
+    // Mesmo que o servidor a mandasse.
+    expect(line()).toBeUndefined();
+    applyServerIdentity(admin);
+    await vi.waitFor(() =>
+      expect(line()).toBe("Ratings today (UTC): good 4, bad 1 · last 30 days: good 61, bad 9"),
+    );
+    // Um engine sem as avaliações não manda a conta.
+    answer = { cases: [], next_cursor: null, today: { discarded: 0, recorded: 0 } };
+    await queryClient.invalidateQueries({ queryKey: ["assistant-cases"] });
+    await vi.waitFor(() => expect(line()).toBeUndefined());
+    expect(document.querySelector('[data-testid="cases-today"]')).not.toBeNull();
+  });
 });
 
 describe("assistant-review-a-case: the menu", () => {
@@ -401,6 +421,29 @@ describe("assistant-review-a-case: one case", () => {
     expect(part("pages")!.textContent).toContain("default/scratch/notes/gone.md");
     // De quem é, só quem administra precisa ler.
     expect(document.querySelector('[data-testid="assistant-case"]')!.textContent).not.toContain("alice");
+  });
+
+  it("a bad answer shows what the person said of it, on the screen and in the copy", async () => {
+    const said = "It moved in **March**. <b>not markup</b>";
+    const bad = detail("c1", { comment: said }, { reasons: ["bad_answer"] });
+    server.one.c1 = () => json(bad);
+    await open("/assistant-cases/c1");
+    await see("The person who asked said that the answer was bad.");
+    expect(part("comment")!.textContent).toBe(`What was missing, according to the person who asked${said}`);
+    expect(part("comment")!.querySelector("b, strong")).toBeNull();
+    expect(caseMarkdown(describeCase(parseCase(bad), false))).toContain(
+      `## What was missing, according to the person who asked\n\n\`\`\`text\n${said}\n\`\`\``,
+    );
+  });
+
+  it("a bad answer without a comment has no place for one", async () => {
+    const bad = detail("c1", { comment: null }, { reasons: ["bad_answer"] });
+    server.one.c1 = () => json(bad);
+    await open("/assistant-cases/c1");
+    await see("The person who asked said that the answer was bad.");
+    expect(part("answer")).not.toBeNull();
+    expect(part("comment")).toBeNull();
+    expect(caseMarkdown(describeCase(parseCase(bad), false))).not.toContain("What was missing");
   });
 
   it("an error takes the place of the answer", async () => {
