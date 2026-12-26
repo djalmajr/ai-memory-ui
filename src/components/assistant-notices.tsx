@@ -1,4 +1,4 @@
-import { For, Show, createSignal, createUniqueId } from "solid-js";
+import { For, Show, createEffect, createSignal, createUniqueId } from "solid-js";
 
 import { AlertTriangle, Info } from "~/components/icons";
 import { Button } from "~/components/ui/button";
@@ -88,7 +88,11 @@ function NoticeItem(props: { notice: AssistantNotice; onHide: () => void } & Omi
         <Button
           aria-describedby={about}
           data-notice-hide
-          onClick={() => props.onHide()}
+          onClick={(event: MouseEvent) => {
+            // O aviso seguinte sobe para cá: o segundo clique de um duplo seria dele.
+            if (event.detail > 1) return;
+            props.onHide();
+          }}
           size="sm"
           type="button"
           variant="ghost"
@@ -191,9 +195,10 @@ export function NoticeList(props: NoticesProps) {
   );
 }
 
-/** Com conversa, uma linha no topo do painel, que abre e fecha. */
-export function NoticeBar(props: NoticesProps) {
-  const [open, setOpen] = createSignal(false);
+/** Com conversa, uma linha no topo do painel, que abre e fecha. O painel sabe se
+ * ela está aberta: a lista e o cartão de ação não disputam a altura. */
+export function NoticeBar(props: NoticesProps & { onOpenChange: (open: boolean) => void; open: boolean }) {
+  let bar: HTMLElement | undefined;
   let line: HTMLButtonElement | undefined;
   /** Só restam escondidos: a linha fica, mais discreta, para trazê-los de volta. */
   const onlyHidden = () => props.notices.shown().length === 0;
@@ -205,12 +210,23 @@ export function NoticeBar(props: NoticesProps) {
     const count = props.notices.shown().length + props.notices.more();
     return t(() => (count === 1 ? m.assistant_notices_one({ count }) : m.assistant_notices_n({ count })));
   };
+  // Fechou com o foco num aviso: ele fica na linha.
+  createEffect(
+    () => props.open,
+    (open) => {
+      const active = document.activeElement;
+      if (!open && active !== line && bar?.contains(active)) line?.focus();
+    },
+  );
   return (
     <TraceCollapsible
-      class="max-h-1/2 shrink-0 border-b border-hairline"
+      class={cn("flex max-h-1/2 min-h-0 flex-col border-b border-hairline", props.open ? "shrink" : "shrink-0")}
       data-testid="assistant-notice-bar"
-      onOpenChange={setOpen}
-      open={open()}
+      onOpenChange={(open) => props.onOpenChange(open)}
+      open={props.open}
+      ref={(element: HTMLElement) => {
+        bar = element;
+      }}
     >
       <TraceCollapsibleTrigger
         class="mx-4 my-2 shrink-0"
@@ -227,7 +243,7 @@ export function NoticeBar(props: NoticesProps) {
           {...props}
           onAsk={(notice) => {
             // A resposta aparece embaixo: a lista sai da frente dela.
-            setOpen(false);
+            props.onOpenChange(false);
             props.onAsk(notice);
           }}
           onFocusLost={() => line?.focus()}

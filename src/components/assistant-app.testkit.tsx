@@ -187,7 +187,9 @@ export const shown = () => panel() !== null && !panel()!.hidden;
 export const composer = () => panel()!.querySelector("textarea")!;
 export const handle = () => host.querySelector<HTMLElement>('[role="separator"][aria-controls="assistant-panel"]');
 export const button = (label: string, scope: ParentNode = panel()!) =>
-  [...scope.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
+  [...scope.querySelectorAll("button")].find((item) => item.textContent?.trim() === label) ??
+  scope.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
+  undefined;
 export const card = () => panel()!.querySelector<HTMLElement>("[data-proposal-id]")!;
 export const writes = () => net.calls.filter((call) => call.url.includes("/management/v1/pages/"));
 

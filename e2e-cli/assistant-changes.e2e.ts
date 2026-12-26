@@ -80,12 +80,12 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       await expect(chat.card).toContainText("Criar página");
       await expect(chat.card).toContainText(`${workspace()}/${project}/${path}`);
       await expect(chat.card).toContainText("Guardar o fornecedor escolhido");
-      await chat.card.getByRole("button", "Prévia").tap();
+      await chat.decide("Prévia");
       await expect(chat.card).toContainText("A Papelmar entrega as embalagens.");
       await chat.settled();
       expect(await storedPage(api, project, path)).toBeNull();
 
-      await chat.card.getByRole("button", "Confirmar").tap();
+      await chat.decide("Confirmar");
       await expect(chat.card.getByRole("status")).toHaveText("feito");
       expect(await storedPage(api, project, path)).toContain("A Papelmar entrega as embalagens.");
       // A lista ao lado já mostra a página, e o cartão leva até ela.
@@ -115,7 +115,7 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       await chat.settled();
       expect(await storedPage(api, project, DECISAO)).not.toContain("Feriado soma um dia.");
 
-      await chat.card.getByRole("button", "Confirmar").tap();
+      await chat.decide("Confirmar");
       await expect(chat.card.getByRole("status")).toHaveText("feito");
       const stored = await storedPage(api, project, DECISAO);
       expect(stored).toContain("Feriado soma um dia.");
@@ -156,7 +156,7 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       expect(await storedPage(api, project, DECISAO)).not.toBeNull();
 
       await typed.fill(DECISAO);
-      await erase.tap();
+      await chat.decide("Apagar");
       await expect(chat.card.getByRole("status")).toHaveText("feito");
       expect(await storedPage(api, project, DECISAO)).toBeNull();
       await expect(screen.getByText("Este projeto ainda não tem páginas.")).toBeVisible();
@@ -182,8 +182,8 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       await chat.open();
       await chat.ask(question);
       await chat.settled();
-      await chat.card.getByRole("button", "Descartar").tap();
-      await expect(chat.card.getByRole("status")).toHaveText("descartada");
+      await chat.decide("Cancelar");
+      await expect(chat.card.getByRole("status")).toHaveText("cancelada");
       await expect(chat.card.getByRole("button")).toHaveCount(0);
 
       // Um turno inteiro depois, a página é a mesma e o modelo soube do descarte.
@@ -220,14 +220,14 @@ describe("assistant-confirm-page-proposals", { session: "common" }, () => {
       // Outra pessoa muda a página enquanto o cartão espera.
       await writeTestPage(api, project, DECISAO, "# Prazo de entrega\n\nO prazo agora é de 7 dias.\n");
       const theirs = await storedPage(api, project, DECISAO);
-      await chat.card.getByRole("button", "Confirmar").tap();
+      await chat.decide("Confirmar");
       await expect(chat.card.getByRole("alert")).toHaveText("a página mudou desde a proposta");
       expect(await storedPage(api, project, DECISAO)).toBe(theirs);
 
-      await chat.card.getByRole("button", "Pedir de novo ao assistente").tap();
-      await expect(chat.cards).toHaveCount(2);
+      await chat.decide("Pedir de novo ao assistente");
+      await expect(chat.answers.first().getByRole("status")).toHaveText("substituída por outra proposta");
       await chat.settled();
-      await chat.card.getByRole("button", "Confirmar").tap();
+      await chat.decide("Confirmar");
       await expect(chat.card.getByRole("status")).toHaveText("feito");
       const stored = await storedPage(api, project, DECISAO);
       expect(stored).toContain("O prazo agora é de 7 dias.");
@@ -269,12 +269,12 @@ describe("assistant-run-operation", { session: "root" }, () => {
       await expect(chat.card).toContainText(`${workspace()}/${project}/`);
       await chat.settled();
 
-      await chat.card.getByRole("button", "Prévia").tap();
+      await chat.decide("Prévia");
       await expect(chat.card).toContainText("1 problema");
       await expect(chat.card).toContainText("Multiple pages share title");
       expect(await storedPage(api, project, REPORT)).toBeNull();
 
-      await chat.card.getByRole("button", "Executar").tap();
+      await chat.decide("Executar");
       await expect(chat.card.getByRole("status")).toHaveText("concluído");
       await expect(chat.card).toContainText("1 problema");
       expect(await storedPage(api, project, REPORT)).toContain("notes/prazo-antigo.md");
@@ -297,8 +297,8 @@ describe("assistant-run-operation", { session: "root" }, () => {
       await chat.open();
       await chat.ask(question);
       await chat.settled();
-      await chat.card.getByRole("button", "Descartar").tap();
-      await expect(chat.card.getByRole("status")).toHaveText("descartada");
+      await chat.decide("Cancelar");
+      await expect(chat.card.getByRole("status")).toHaveText("cancelada");
       await chat.ask(next);
       await expect(chat.answer).toContainText("Não, você descartou.");
       expect(await storedPage(api, project, REPORT)).toBeNull();
@@ -368,10 +368,12 @@ describe("assistant-merge-projects", { session: "root" }, () => {
         await chat.settled();
         const execute = chat.card.getByRole("button", "Executar");
         const typed = chat.card.getByRole("textbox", `Digite ${gone} para confirmar`);
-        await typed.fill(gone);
         await expect(execute).toBeDisabled();
+        await typed.fill(gone);
+        await expect(execute).toBeEnabled();
 
-        await chat.card.getByRole("button", "Prévia").tap();
+        // A prévia é opcional; quem quer ver antes o que vai passar, vê.
+        await chat.decide("Prévia");
         const counts = browser.locator("[data-proposal-id] [data-operation-result] dl > div");
         await expect(counts).toHaveCount(4);
         const ids = await projectIds(api);
@@ -395,7 +397,7 @@ describe("assistant-merge-projects", { session: "root" }, () => {
         await typed.fill(kept);
         await expect(execute).toBeDisabled();
         await typed.fill(gone);
-        await execute.tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
         await expect(chat.card).toContainText("Páginas nos dois projetos: 1");
 
@@ -421,6 +423,62 @@ describe("assistant-merge-projects", { session: "root" }, () => {
       }
     });
   });
+
+  for (const renamed of [false, true]) {
+    test(`assistant-merge-projects: the merge runs without the preview${renamed ? ", by id, even when the project was renamed after the proposal" : ""}`, async ({
+      app,
+      screen,
+      browser,
+    }) => {
+      await withProject(async (kept, api) => {
+        const gone = `${kept}-antigo`;
+        const now = renamed ? `${kept}-outro` : gone;
+        try {
+          await writeTestPage(api, gone, DECISAO, "# Prazo de entrega\n\nEram 9 dias.\n");
+          const question = `Una ${gone} com ${kept}, sem prévia.`;
+          await script(question, {
+            plan: [
+              step("propose_operation", {
+                operation: "merge_project",
+                params: { workspace: workspace(), from: gone, into: kept },
+                summary: "Juntar os dois projetos",
+              }),
+            ],
+            text: "Preparei a união.",
+          });
+          const chat = assistantPanel(screen, browser);
+          await app.open(`/s/${workspace()}/${kept}`);
+          await chat.open();
+          await chat.ask(question);
+          await chat.settled();
+          const execute = chat.card.getByRole("button", "Executar");
+          await expect(chat.card.getByRole("button", "Prévia")).toBeEnabled();
+          await expect(execute).toBeDisabled();
+          if (renamed) {
+            await api.call("POST", "/admin/rename-project", {
+              workspace: workspace(),
+              project_id: (await projectIds(api)).get(gone),
+              to: now,
+            });
+          }
+          // O cartão pede o nome que ele mostra, que é o da proposta.
+          await chat.card.getByRole("textbox", `Digite ${gone} para confirmar`).fill(gone);
+          expect(await projectNames(api)).toContain(now);
+          await chat.decide("Executar");
+          await expect(chat.card.getByRole("status")).toHaveText("concluído");
+          await expect(chat.card).toContainText(now);
+          await expect(chat.card).toContainText("Páginas nos dois projetos: 1");
+          expect(await projectNames(api)).toContain(kept);
+          expect(await projectNames(api)).not.toContain(now);
+          const joined = await storedPage(api, kept, DECISAO);
+          expect(joined).toContain("O prazo é de 5 dias.");
+          expect(joined).toContain("Eram 9 dias.");
+        } finally {
+          for (const name of new Set([gone, now])) await purgeTestProject(api, name);
+        }
+      });
+    });
+  }
 
   test("assistant-merge-projects: a rename whose answer was lost is found again on the next try", async ({
     app,
@@ -455,12 +513,12 @@ describe("assistant-merge-projects", { session: "root" }, () => {
           expect((await intercepted.fetch()).status).toBe(200);
           await intercepted.fulfill({ status: 504, body: "" });
         });
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("alert")).toContainText("A operação pode ter sido feita");
         expect(await projectNames(api)).toContain(renamed);
         await browser.unroute(route);
 
-        await chat.card.getByRole("button", "Tentar de novo").tap();
+        await chat.decide("Tentar de novo");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
         await expect(browser).toHaveURL(new RegExp(`/s/${workspace()}/${renamed}$`));
         await expect(screen.getByRole("row").filter({ hasText: DECISAO })).toBeVisible();
@@ -526,7 +584,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
       const renamed = `${project}-novo`;
       try {
         const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
         await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
         await save(screen);
@@ -548,7 +606,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
       const other = `ws-${project}`;
       try {
         const chat = await editing({ app, browser, screen }, project, "move_project", { to_workspace: other });
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
         await save(screen);
         await expect(browser).toHaveURL(new RegExp(`/s/${other}/${project}/pages/${DECISAO}$`));
@@ -579,10 +637,10 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
             from: project,
             into: kept,
           });
-          await chat.card.getByRole("button", "Prévia").tap();
+          await chat.decide("Prévia");
           await expect(chat.card).toContainText("Nada mudou ainda.");
           await chat.card.getByRole("textbox", `Digite ${project} para confirmar`).fill(project);
-          await chat.card.getByRole("button", "Executar").tap();
+          await chat.decide("Executar");
           await expect(chat.card.getByRole("status")).toHaveText("concluído");
           await save(screen);
           if (joined) {
@@ -625,7 +683,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
           await held;
           await intercepted.fulfill({ status: done.status, body: await done.text() });
         });
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect.poll(() => addresses(api, project)).toEqual([`${workspace()}/${renamed}`]);
         await save(screen);
         await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(MISSING);
@@ -676,7 +734,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
           expect((await intercepted.fetch()).status).toBe(200);
           await intercepted.fulfill({ status: 504, body: "" });
         });
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("alert")).toContainText("A operação pode ter sido feita");
         await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
         await save(screen);
@@ -686,7 +744,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
         expect(await storedPage(api, renamed, DECISAO)).not.toContain("Texto que eu estava escrevendo.");
 
         await browser.unroute(route);
-        await chat.card.getByRole("button", "Tentar de novo").tap();
+        await chat.decide("Tentar de novo");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
         await expect(written(browser)).toContainText("Texto que eu estava escrevendo.");
         await save(screen);
@@ -708,7 +766,7 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
       const renamed = `${project}-novo`;
       try {
         const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
-        await chat.card.getByRole("button", "Executar").tap();
+        await chat.decide("Executar");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
         await screen.getByRole("link", workspace()).first().tap();
         await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace()}`));

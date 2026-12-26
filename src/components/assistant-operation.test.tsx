@@ -105,8 +105,12 @@ function typeInto(textarea: HTMLTextAreaElement, value: string): void {
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
 }
 function buttonByText(root: ParentNode, label: string): HTMLButtonElement | undefined {
-  return Array.from(root.querySelectorAll("button")).find(
+  return (
+    Array.from(root.querySelectorAll("button")).find(
     (element) => element.textContent?.trim() === label,
+  ) ??
+    root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
+    undefined
   );
 }
 function buttonsByText(root: ParentNode, label: string): HTMLButtonElement[] {
@@ -121,6 +125,10 @@ async function settleFake(times = 20): Promise<void> {
     flush();
   }
 }
+
+/** O cartão onde ele está agora: acima do campo ou, respondido, na conversa. */
+const now = (card: Element): HTMLElement =>
+  document.querySelector<HTMLElement>(`[data-proposal-id="${card.getAttribute("data-proposal-id")}"]`)!;
 
 const disposers: Array<() => void> = [];
 let lastClient: QueryClient | undefined;
@@ -174,6 +182,8 @@ async function mountProposal(
   textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   await settleFn();
   push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+  // O cartão aparece no fim da resposta.
+  push("event: done");
   await settleFn();
   const card = mounted.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`);
   if (!card) throw new Error(`proposal card not mounted: ${payload.id}`);
@@ -337,7 +347,7 @@ const operationCases = [
 ];
 
 describe("assistant operation cards in the mounted panel", () => {
-  for (const item of operationCases.filter((candidate) => candidate.name !== "forget_sweep")) {
+  for (const item of operationCases) {
     it(`${item.name}: Execute runs directly and sends one exact request`, async () => {
       h.adminReply = { body: item.response, status: 200 };
       const card = await mountProposal(item.payload);
@@ -351,18 +361,18 @@ describe("assistant operation cards in the mounted panel", () => {
       expect(init?.method).toBe("POST");
       if (item.body === undefined) expect(init?.body).toBeUndefined();
       else expect(JSON.parse(String(init?.body))).toEqual(item.body);
-      expect(card.getAttribute("data-status")).toBe("done");
-      expect(card.querySelector("[data-operation-result]")).not.toBeNull();
-      expect(document.activeElement).toBe(card);
+      expect(now(card).getAttribute("data-status")).toBe("done");
+      expect(now(card).querySelector("[data-operation-result]")).not.toBeNull();
+      expect(document.activeElement, "the card left with the focus").toBe(document.querySelector("textarea"));
     });
   }
 
-  it("[M4] sweep requires a successful preview and sends dry_run=true first", async () => {
+  it("[M4] the preview of a sweep is a choice: it sends dry_run=true, and Execute sends dry_run=false", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
     const execute = () => buttonByText(card, "Execute")!;
-    expect(execute().disabled).toBe(true);
+    expect(execute().disabled).toBe(false);
     buttonByText(card, "Preview")!.click();
     await settle();
     expect(h.adminCalls).toHaveLength(1);
@@ -375,7 +385,7 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(h.adminCalls[1]!.url).toBe(item.url);
     expect(JSON.parse(String(h.adminCalls[1]!.init?.body))).toEqual({ ...scope, dry_run: false });
     expect(document.querySelector('div[role="dialog"]')).toBeNull();
-    expect(card.querySelector("[data-operation-result]")).not.toBeNull();
+    expect(now(card).querySelector("[data-operation-result]")).not.toBeNull();
   });
 
   // Mudar o papel limpa a conversa, então a guarda do estado de falha é a
@@ -411,7 +421,7 @@ describe("assistant operation cards in the mounted panel", () => {
       (label) => buttonByText(host, label) !== undefined,
     );
     expect(shown).toEqual(expected);
-    expect(buttonByText(host, "Discard")).toBeDefined();
+    expect(buttonByText(host, "Close"), "it may have run").toBeDefined();
     dispose();
   });
 
@@ -435,16 +445,16 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(h.adminCalls).toHaveLength(0);
   });
 
-  it("[M3] discard leaves focus on the card and double execution sends one request", async () => {
+  it("[M3] ignoring takes the focus to the question field, and double execution sends one request", async () => {
     const item = operationCases[0]!;
     h.adminReply = { body: item.response, status: 200 };
     const discarded = await mountProposal({ ...item.payload, id: "discard-operation" });
-    const discard = buttonByText(discarded, "Discard")!;
+    const discard = buttonByText(discarded, "Cancel")!;
     discard.focus();
     discard.click();
     await settle();
-    expect(discarded.getAttribute("data-status")).toBe("dismissed");
-    expect(document.activeElement).toBe(discarded);
+    expect(now(discarded).getAttribute("data-status")).toBe("dismissed");
+    expect(document.activeElement).toBe(document.querySelector("textarea"));
     expect(h.adminCalls).toHaveLength(0);
 
     const card = await mountProposal({ ...item.payload, id: "double-operation" });
@@ -478,10 +488,10 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(card.textContent).toContain(payload.target.path);
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(card.querySelector("img")).toBeNull();
+    expect(now(card).querySelector("img")).toBeNull();
     // O cartão concluído vira uma linha: o alvo continua nela, o resumo não.
-    expect(card.getAttribute("data-status")).toBe("done");
-    expect(card.textContent).toContain(payload.target.path);
+    expect(now(card).getAttribute("data-status")).toBe("done");
+    expect(now(card).textContent).toContain(payload.target.path);
   });
 
   it("[3] actions follow the library order and the finished card keeps its result beside one line", async () => {
@@ -490,19 +500,21 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(card.querySelector('[data-slot="item-media"] svg')).not.toBeNull();
     const actions = [...card.querySelectorAll<HTMLElement>('[data-slot="item-actions"] button')];
     expect(actions.map((action) => [action.textContent, action.dataset.variant])).toEqual([
-      ["Discard", "outline"],
+      ["Cancel", "outline"],
       ["Execute", "default"],
     ]);
+    const header = [...card.querySelectorAll<HTMLElement>('[data-slot="action-header"] button')];
+    expect(header.map((action) => action.getAttribute("aria-label"))).toEqual(["Collapse"]);
     h.adminReply = { body: item.response, status: 200 };
     actions[1]!.click();
     await settle();
-    expect(card.isConnected).toBe(true);
-    expect(card.getAttribute("data-status")).toBe("done");
-    expect(document.activeElement).toBe(card);
-    expect(card.querySelector('[data-slot="item"]')).toBeNull();
-    expect(card.querySelectorAll('[data-slot="trace-line"]')).toHaveLength(1);
-    expect(card.querySelector('[role="status"]')!.textContent).toBe("done");
-    expect(card.querySelector("[data-operation-result]")).not.toBeNull();
+    expect(card.isConnected).toBe(false);
+    expect(now(card).getAttribute("data-status")).toBe("done");
+    expect(now(card).closest('[role="log"]')).not.toBeNull();
+    expect(now(card).querySelector('[data-slot="item"]')).toBeNull();
+    expect(now(card).querySelectorAll('[data-slot="trace-line"]')).toHaveLength(1);
+    expect(now(card).querySelector('[role="status"]')!.textContent).toBe("done");
+    expect(now(card).querySelector("[data-operation-result]")).not.toBeNull();
   });
 
   it("renders a malicious lint finding message as text", async () => {
@@ -524,9 +536,9 @@ describe("assistant operation cards in the mounted panel", () => {
     const card = await mountProposal(item.payload);
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(card.querySelector("img")).toBeNull();
-    expect(card.textContent).toContain('<img src=x onerror="globalThis.resultPwned=true">');
-    expect(card.querySelector("[data-operation-result] p")!.textContent).toBe("1 finding");
+    expect(now(card).querySelector("img")).toBeNull();
+    expect(now(card).textContent).toContain('<img src=x onerror="globalThis.resultPwned=true">');
+    expect(now(card).querySelector("[data-operation-result] p")!.textContent).toBe("1 finding");
   });
 
   it("offers direct retry after a network failure", async () => {
@@ -583,7 +595,7 @@ describe("assistant operation cards in the mounted panel", () => {
     const cardExecute = buttonByText(card, "Execute")!;
     cardExecute.click();
     await settle();
-    expect(card.getAttribute("data-status")).toBe("done");
+    expect(now(card).getAttribute("data-status")).toBe("done");
     card.appendChild(cardExecute);
     cardExecute.disabled = false;
     cardExecute.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -601,7 +613,7 @@ describe("assistant operation cards in the mounted panel", () => {
     lastClient!.setQueryData(["page", "default", "scratch", "_lint/report.md"], {});
     buttonByText(card, "Execute")!.click();
     await settle();
-    expect(card.getAttribute("data-status")).toBe("done");
+    expect(now(card).getAttribute("data-status")).toBe("done");
     expect(stale()).toEqual(["pages/default/scratch", "briefing/default/scratch"]);
     expect(lastClient!.getQueryState(["pages", "other", "scratch"])?.isInvalidated).toBe(false);
     expect(
@@ -620,7 +632,7 @@ describe("assistant operation cards in the mounted panel", () => {
     buttonByText(card, "Execute")!.click();
     await settle();
     expect(stale()).toEqual([...SCREENS_BUT_PAGES, "page/default/scratch/notes/a.md"]);
-    expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(1);
+    expect(now(card).querySelectorAll("[data-operation-result]")).toHaveLength(1);
   });
 
   it("refreshes every screen after a commit, without touching page bodies", async () => {
@@ -633,7 +645,7 @@ describe("assistant operation cards in the mounted panel", () => {
     expect(stale()).toEqual(SCREENS_BUT_PAGES);
   });
 
-  it("keeps sweep Execute disabled after a failed second preview", async () => {
+  it("a failed preview runs nothing and leaves sweep Execute as it was", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
@@ -643,8 +655,35 @@ describe("assistant operation cards in the mounted panel", () => {
     h.adminReply = { body: { error: "boom" }, status: 500 };
     buttonByText(card, "Preview")!.click();
     await settle();
-    expect(buttonByText(card, "Execute")!.disabled).toBe(true);
+    expect(buttonByText(card, "Execute")!.disabled).toBe(false);
+    expect(card.getAttribute("data-status")).toBe("pending");
     expect(h.adminCalls).toHaveLength(2);
+  });
+
+  it("a sweep refused for sure can be tried again at once; an uncertain one, only after a preview", async () => {
+    const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
+    const card = await mountProposal({ ...item.payload, id: "sweep-refused" });
+    h.adminReply = { body: { error: "busy" }, status: 409 };
+    buttonByText(card, "Execute")!.click();
+    await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
+    expect(buttonByText(card, "Preview")).toBeDefined();
+    h.adminReply = { body: { error: "boom" }, status: 500 };
+    buttonByText(card, "Try again")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(2);
+    expect(buttonByText(card, "Try again")).toBeUndefined();
+    expect(buttonByText(card, "Execute")!.disabled).toBe(true);
+
+    // A recusa certa que vem depois não desfaz a dúvida da anterior.
+    h.adminReply = { body: item.response, status: 200 };
+    buttonByText(card, "Preview")!.click();
+    await settle();
+    h.adminReply = { body: { error: "busy" }, status: 409 };
+    buttonByText(card, "Try again")!.click();
+    await settle();
+    expect(h.adminCalls).toHaveLength(4);
+    expect(buttonByText(card, "Execute")!.disabled).toBe(true);
   });
 
   it("invalidates sweep preview after a failed execute until a new preview", async () => {
@@ -686,7 +725,7 @@ describe("assistant operation cards in the mounted panel", () => {
       expect(buttonByText(card, "Try again")).toBeUndefined();
       expect(buttonsByText(card, "Execute")).toHaveLength(1);
       expect(buttonByText(card, "Execute")!.disabled).toBe(true);
-      expect(card.querySelectorAll("[data-operation-result]")).toHaveLength(0);
+      expect(now(card).querySelectorAll("[data-operation-result]")).toHaveLength(0);
 
       h.adminReply = { body: item.response, status: 200 };
       buttonByText(card, "Preview")!.click();
@@ -700,11 +739,11 @@ describe("assistant operation cards in the mounted panel", () => {
       await settle();
       expect(h.adminCalls.length - before).toBe(1);
       expect(JSON.parse(String(h.adminCalls.at(-1)!.init?.body))).toEqual({ ...scope, dry_run: false });
-      expect(card.getAttribute("data-status")).toBe("done");
+      expect(now(card).getAttribute("data-status")).toBe("done");
     },
   );
 
-  it("does not execute from a stale button after a failed second preview", async () => {
+  it("does not execute from a stale button after an uncertain failure", async () => {
     const item = operationCases.find((candidate) => candidate.name === "forget_sweep")!;
     h.adminReply = { body: item.response, status: 200 };
     const card = await mountProposal(item.payload);
@@ -712,15 +751,16 @@ describe("assistant operation cards in the mounted panel", () => {
     await settle();
     const stale = buttonByText(card, "Execute")!;
     h.adminReply = { body: { error: "boom" }, status: 500 };
-    buttonByText(card, "Preview")!.click();
+    stale.click();
     await settle();
+    expect(card.getAttribute("data-status")).toBe("failed");
     stale.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     await settle();
     expect(h.adminCalls).toHaveLength(2);
     expect(card.getAttribute("data-status")).not.toBe("done");
   });
 
-  it("[3] a focus inside a running operation moves to the card when its contents leave", async () => {
+  it("[3] a focus inside a running operation goes to the question field when the card leaves", async () => {
     const item = operationCases.find((candidate) => candidate.name === "commit")!;
     const card = await mountProposal({ ...item.payload, id: "focus-operation" });
     h.adminReply = { body: item.response, status: 200 };
@@ -739,9 +779,9 @@ describe("assistant operation cards in the mounted panel", () => {
       expect(document.activeElement).toBe(details);
       release();
       await settle();
-      expect(card.getAttribute("data-status")).toBe("done");
+      expect(now(card).getAttribute("data-status")).toBe("done");
       expect(details.isConnected).toBe(false);
-      expect(document.activeElement).toBe(card);
+      expect(document.activeElement).toBe(document.querySelector("textarea"));
     } finally {
       fetchMock.mockImplementation(defaultFetch);
     }
@@ -828,7 +868,7 @@ describe("assistant operation cards in the mounted panel", () => {
       buttonByText(card, "Execute")!.click();
       await settleFake();
       expect(card.getAttribute("data-status")).toBe("running");
-      expect(document.activeElement).toBe(card);
+      expect(document.activeElement).toBe(buttonByText(card, "Execute"));
       expect(h.adminCalls).toHaveLength(1);
       buttonByText(document, "Clear conversation")!.click();
       await settleFake();

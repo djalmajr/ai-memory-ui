@@ -19,6 +19,7 @@ import {
   openMentions,
   type MentionSource,
 } from "~/components/assistant-mentions";
+import { ASKING_SURFACE } from "~/components/assistant-surface";
 import { InputGroup, InputGroupTextarea } from "~/components/ui/input-group";
 import type { Mention, MentionDraft } from "~/lib/assistant-mentions";
 import type { Dictation, DictationError } from "~/lib/dictation";
@@ -240,7 +241,8 @@ export function AssistantComposer(props: {
           desabilitado; aqui só o campo travado esmaece, e por conta própria. */}
       <InputGroup
         class={cn(
-          "h-auto flex-col items-stretch rounded-xl bg-muted has-disabled:bg-muted has-disabled:opacity-100 dark:bg-muted dark:has-disabled:bg-muted",
+          "h-auto flex-col items-stretch rounded-xl has-disabled:bg-muted has-disabled:opacity-100 dark:has-disabled:bg-muted",
+          ASKING_SURFACE,
           drop.over() && "border-ring ring-3 ring-ring/50",
         )}
         ref={(box: HTMLDivElement) => {

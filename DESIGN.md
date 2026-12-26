@@ -245,11 +245,11 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 - Botão no cabeçalho da página: ícone na cor dos vizinhos (idioma e tema), aberto ou fechado; só o fundo diz que o painel está aberto.
 - Cabeçalho: só o título, sem ícone, na mesma altura da faixa de breadcrumb (`PAGE_BAR`), para os fios se encontrarem; botões de 32px, como as ações da página; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Depois de abrir, o painel não tira o foco da tela.
-- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda no fundo da página, com borda, para o código ficar igual ao da página. Só o texto vai no balão. A resposta usa a largura toda, como consulta, cartão, fontes e erro; a pergunta tem a largura do texto e vai até a largura toda.
+- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda no fundo da página, com borda, para o código ficar igual ao da página. Só o texto e o erro vão no balão: a resposta que termina em erro tem a mesma caixa, com o texto que já havia, e as ações embaixo não ficam soltas. "Resposta interrompida" também vai na caixa quando não há texto, sem cor de erro; com texto, é uma linha abaixo dela. A resposta usa a largura toda, como consulta, desfecho de ação e fontes; a pergunta tem a largura do texto e vai até a largura toda.
 - Perguntas prontas da conversa vazia quebram de linha: todas aparecem inteiras, sem rolagem lateral.
-- Avisos do servidor: o botão no cabeçalho mostra quantos erros e atenções há, até "9+"; sugestão não conta. No painel, com a conversa vazia, até três cartões `Item` acima das perguntas prontas, os mais graves primeiro, e "Ver todos" no mesmo lugar; com conversa, uma linha no topo que abre e fecha. Cada um tem ícone pela gravidade, uma frase com o número medido e dois botões: "Não avisar mais" e "Resolver" ou "Entender", que só enviam uma pergunta ao assistente.
-- Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Cartão de proposta é um `Item` com descartar e depois confirmar; feito ou descartado, encolhe para uma linha com a ação, a página e o desfecho.
-- Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar em toda pergunta; refazer na última resposta. Depois delas, a resposta diz há quanto tempo chegou, em `help`, com a data completa na dica. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Durante uma resposta ou um ditado, editar e refazer ficam no lugar, desabilitados; copiar continua valendo. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com o cartão descartado depois. A resposta antiga sai no clique e aparece "Pensando…", como na primeira vez; se a nova falhar ou for parada antes de ter texto, a antiga volta, com o erro embaixo.
+- Avisos do servidor: o botão no cabeçalho mostra quantos erros e atenções há, até "9+"; sugestão não conta. No painel, com a conversa vazia, até três cartões `Item` acima das perguntas prontas, os mais graves primeiro, e "Ver todos" no mesmo lugar; com conversa, uma linha no topo que abre e fecha, e que não fica aberta junto do cartão de ação. Cada um tem ícone pela gravidade, uma frase com o número medido e dois botões: "Não avisar mais" e "Resolver" ou "Entender", que só enviam uma pergunta ao assistente.
+- Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Uma ação que espera decisão fica fora da conversa, acima do campo: ver "Cartão de ação do assistente". Na conversa fica só a linha do desfecho, quando há um.
+- Ações sob a mensagem: ícones de 16px em botão de 28px, com o nome na dica. Copiar nas duas; editar em toda pergunta; refazer na última resposta. Depois delas, a resposta diz há quanto tempo chegou, em `help`, com a data completa na dica. As do último par ficam visíveis, as outras aparecem com ponteiro ou foco. Durante uma resposta ou um ditado, editar e refazer ficam no lugar, desabilitados; copiar continua valendo. Refazer some quando uma ação da resposta foi ou pode ter sido executada, mesmo com a ação cancelada depois. A resposta antiga sai no clique e aparece "Pensando…", como na primeira vez; se a nova falhar ou for parada antes de ter texto, a antiga volta, com o erro embaixo.
 - Editar troca o balão por um campo no próprio lugar, com Cancelar e Enviar e as teclas do composer; enviar tira da tela o que vinha abaixo e guarda como versão anterior. Com mais de uma versão, o seletor "‹ 1/2 ›" fica sempre visível sob a pergunta e troca a pergunta e tudo abaixo dela; ele e editar também esperam a ação de um cartão em curso.
 - Composer: caixa `muted`; o campo cresce até seis linhas; embaixo, microfone, "@" e imagem à esquerda e botão redondo `primary` à direita, que é enviar ou parar. Vazio, só o botão de enviar esmaece.
 - Menções: "@" no composer ou no campo de edição, ou o botão "@" ao lado do microfone, abre um menu com a largura da caixa e acima dela, em dois grupos, Projetos e Páginas. Cada opção tem ícone de 16px, nome e, na segunda linha, `workspace/projeto`. Vazio, mostra projetos e páginas recentes; com texto, busca pelo começo de qualquer palavra do título, do caminho, do projeto ou do workspace, sem contar acento, uma palavra por vez: o espaço encerra. Buscando, sem resultado e falha têm uma linha de texto cada. Setas, Enter e Tab escolhem; Enter com o menu aberto nunca envia, e Esc fecha só o menu. "@nome" fica no próprio texto, com fundo de destaque enquanto vale, e deixa de valer se o nome for estragado; Backspace logo depois dela, Delete logo antes e apagar por palavra a tiram inteira, num passo só do desfazer; projeto de nome repetido vira `@workspace/projeto`. Num mesmo campo cada nome cita um item só: escolher outro item de nome já usado escreve `@Overview (projeto)`, depois `(workspace/projeto)`, depois `(caminho)`, e o balão mostra o mesmo texto. O que se digita depois de uma menção não a troca por outra. A lista acompanha a palavra que o teclado ainda compõe, e nesse estado Enter e Tab são do teclado. Até 10 por pergunta: o seguinte é recusado, com uma linha de erro `help` e o texto intacto. No balão, a menção é um link sublinhado, com o fundo de uma etiqueta. Num servidor sem menções, nada disso aparece.
@@ -266,7 +266,7 @@ Não colocar breadcrumb, subtítulo de caminho ou hero no header.
 
 Plano. Cartão de dashboard e faixa de stat não têm sombra. A separação é o fio `border`.
 
-Overlay (`ConfirmDialog`, popover, menu) usa a superfície do primitivo. Não se redesenha a elevação na página. Ação irreversível abre `ConfirmDialog`, exceto no assistente: a confirmação fica no cartão. Não usar `window.alert`, `confirm` ou `prompt`.
+Overlay (`ConfirmDialog`, popover, menu) usa a superfície do primitivo. Não se redesenha a elevação na página. Ação irreversível abre `ConfirmDialog`, exceto no assistente: a confirmação fica no cartão de ação, acima do campo. Não usar `window.alert`, `confirm` ou `prompt`.
 
 ## Shapes
 
@@ -302,6 +302,36 @@ A tabela usa a altura que sobra na tela. A barra de ferramentas e a paginação 
 
 `op-card`: título `body-md` medium, descrição `help`, botão `button-outline` à direita com o rótulo Executar / Run. Enquanto corre, o rótulo é o estado pendente. Checkbox é o primitivo `Checkbox`, não o input nativo com `accent`.
 
+### Cartão de ação do assistente
+
+Modelo D do protótipo "Assistente · Confirmação em sequência" do Pinar.
+
+- **Quando usar:** em toda ação que o assistente propõe e que espera a decisão da pessoa, inclusive de tipos novos. Ação nova usa o `ActionCard`; não cria outro lugar nem outro formato.
+- **Onde fica:** fixo entre a conversa e o campo de pergunta, uma ação por vez. Nunca dentro da conversa, nunca em janela modal. O campo continua livre, e Enter nele nunca executa a ação.
+- **Anatomia:** cabeçalho com ícone, título, "1/2" com setas (só com mais de uma) e a seta que recolhe, nada mais; miolo que rola com os fatos (`dl`), a explicação, os detalhes e a prévia; parte fixa com o que falta para executar; rodapé com "Cancelar", "Prévia" e a ação, nessa ordem, à direita; se não couberem, quebram a linha. São opcionais: setas, aviso, confirmação digitada, prévia e detalhes.
+- **Cancelar** (`button-outline`) está no rodapé em todos os estados, também na falha que não se repete, e só desativa enquanto a ação corre. Não há × no cabeçalho: perto da seta, um clique errado descartava a ação. O rótulo é "Fechar" quando cancelar não evita nada: um segredo à vista ou uma ação que pode ter sido executada.
+- **A seta não anda:** mesma caixa, mesma distância da borda e mesma altura de linha com o cartão aberto ou recolhido, com ou sem "1/2". Quem recolhe reabre no mesmo ponto. O título fica numa linha só, cortado se preciso.
+- **Fundo e borda:** os do campo de pergunta (`muted`, `border-input`), aberto e recolhido, por `ASKING_SURFACE`, que os dois usam. O que é da pessoa fazer se separa das respostas do chat, que ficam sobre `card`. Dentro dele, o campo do nome e os quadros de resultado usam `background`; o texto secundário e o de perigo usam `--asking-muted-foreground` e `--asking-destructive`, porque os tokens de sempre ficam abaixo de 4,5 sobre `muted`.
+- **Botão que destrói:** liberado, vermelho cheio (`bg-destructive`, `text-background`). O vermelho claro dos diálogos parecia desativado ao lado de "Cancelar". Vale só neste cartão.
+- **Botão que decide, desativado:** borda e fundo cinza próprios (`foreground` a 15% e 5%), com o rótulo em texto secundário, para aparecer sobre o cartão cinza. Vale para todos, não só para o que destrói.
+- **Andamento:** um só, no botão clicado: o giro no lugar do rótulo, com a mesma largura, depois de 300 ms. O foco fica no botão, e o texto "Executando…" é só do leitor de tela. Recolhido, o giro fica ao lado da seta. "Carregando a operação…" também espera 300 ms e nunca aparece junto de outro.
+- **O que falta para executar fica sempre à vista:** "Sem volta", o que impede a ação, o motivo de uma falha e a confirmação digitada ficam numa parte fixa, logo acima dos botões, nunca no miolo que rola. Um botão desativado sem o motivo ao lado parece defeito.
+- **Nenhum clique executa o que a pessoa não mirou:** por 500 ms depois de qualquer mudança debaixo do ponteiro, os botões do rodapé não aceitam clique. O cartão abrir, chegar, sair ou trocar pelo "1/2" trava todos; um botão que libera, troca de rótulo ou de lugar trava só ele, e "Cancelar" continua respondendo durante a prévia. O giro não é mudança. Também não é o botão que a própria pessoa libera ao digitar o nome no teclado; colar pelo menu, soltar texto e correção automática não são digitar. O segundo clique de um duplo, e o botão apertado antes da mudança, também não valem. O teclado não espera; só a tecla Enter presa não repete. Quem cuida disso é o `assistant-click-guard.ts`, para todo cartão; ação nova não cria a própria trava.
+- **Aparece** no fim da resposta, também quando ela para, falha ou volta sem texto. Ação recebida não se perde. Enviar uma pergunta só recolhe o cartão.
+- **Recolhido:** uma linha com o título, o alvo curto, o estado quando há um e a quantidade quando há várias. Abre como estava, com o nome digitado e a prévia.
+- **Executa:** o cartão fica até o servidor responder, sem como cancelar. Se der certo, sai. Se falhar, fica com o motivo e o que ainda dá para fazer.
+- **Sai** executado, cancelado ou substituído. Uma resposta nova com outra ação substitui as que a pessoa não decidiu; nunca a que está executando nem a que pode ter sido executada.
+- **Na conversa** fica uma linha no lugar em que a ação foi proposta: ação, alvo, desfecho ("concluído", "cancelada", "pode ter sido executada", "substituída por outra proposta") e o resultado. Enquanto a ação espera, nada. Um segredo fica no cartão até a pessoa fechar, porque aparece uma vez só.
+- **Digitar o nome** só quando o catálogo pede ou para apagar uma página: não tem volta. Nos outros casos basta o botão.
+- **Prévia** é sempre opcional. Só volta a ser exigida depois de uma falha que não se pode repetir às cegas, ou de uma prévia que não deu para ler. Essa dúvida fica na proposta e só sai com uma prévia lida.
+- **Texto do assistente ao lado do cartão:** curto. Não repete os dados do cartão nem diz que está propondo.
+- **Altura:** até 60% do painel. Só o miolo rola, e o fim dele esmaece quando há mais embaixo. Faltando altura, o miolo encolhe primeiro, até sumir; a parte fixa, os botões e o campo de pergunta ficam. Serve de 1280×720 a 320×568.
+- **Avisos e cartão não disputam a altura:** abrir a lista de avisos recolhe o cartão, e abrir o cartão, ou chegar um, fecha a lista.
+- **Falha fora da vista:** a ação que falha atrás de outra, ou com o cartão recolhido, é anunciada. O "1/2" e a linha recolhida mostram um triângulo `destructive` enquanto a pessoa não resolver a falha.
+- **Foco e teclado:** o cartão não toma o foco ao aparecer. Esc dentro dele recolhe. Quando sai com o foco dentro, ou a pessoa o cancela, o foco vai para o campo de pergunta.
+- **Leitor de tela:** grupo com o nome da ação. O fim da resposta avisa quantas ações há, e a decisão é anunciada com o desfecho.
+- **Rolagem:** quem segue o fim é a biblioteca de rolagem (`stickToEnd`). O painel só intervém quando o cartão, o campo ou a janela mudam a altura da conversa: quem estava no fim continua nele, e quem não estava não se move. "Ir para o fim" fica acima do cartão.
+
 ### Botão
 
 `button-primary` uma vez por superfície, para a ação principal. O resto é `button-outline` ou `button-ghost`. Ação de linha (renomear, mover, apagar) é `button-ghost` de 28px, só ícone, com tooltip no nome da ação. Ícone 16px.
@@ -321,11 +351,13 @@ Botão secundário e gatilho de barra de ferramentas são o mesmo `button-outlin
 - Do usar `StatStrip` / `StatCell` para número de overview.
 - Do usar botão outline no cartão de operação e icon button com tooltip na linha.
 - Do usar `buttonVariants({ variant: "outline" })` (+ `font-normal`; `border-dashed` só na faceta) em todo gatilho de barra de ferramentas de tela — nunca classe de botão escrita à mão (exceção: o par paleta/cascader).
-- Do abrir `ConfirmDialog` antes de ação irreversível, exceto no assistente: a confirmação fica no cartão.
+- Do abrir `ConfirmDialog` antes de ação irreversível, exceto no assistente: a confirmação fica no cartão de ação.
+- Do usar o cartão de ação, acima do campo, para toda ação que o assistente propõe.
 - Do quebrar o layout do miolo pelo contêiner `@…/app`, para ele responder ao painel do assistente.
 - Don't limitar a altura de uma tabela na tela (`max-h-…`, `calc(100vh - …)`): a regra está em Tabela.
 - Don't inventar hex, segunda fonte, ou `text-[…]` fora da escala.
 - Don't colocar caminho de página no título do header.
+- Don't pôr uma ação do assistente à espera de decisão dentro da conversa ou numa janela modal.
 - Don't usar mono fora do CodeMirror da fonte markdown.
 - Don't usar `window.alert` / `confirm` / `prompt`.
 - Don't tratar este arquivo como licença para redesenhar tela que não é a tarefa.

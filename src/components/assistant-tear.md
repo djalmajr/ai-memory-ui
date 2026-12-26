@@ -12,6 +12,7 @@ Dois testes procuram defeitos de ordem e de tempo no assistente.
 | Invariante | Conversa | Painel |
 |---|---|---|
 | Uma proposta roda no máximo uma vez, e nunca depois de descartada ou de a conversa ser apagada. Repetir só depois de queda de rede ou erro 500. | `proposal-runs-once` | `panel-proposal-runs-once` |
+| Uma proposta recebida aparece no fim da resposta, seja qual for o fim: pronta, sem texto, com erro, parada ou com a rede caída. | não: só o painel mostra | `panel-proposal-shows` |
 | Texto, etapas, fontes e cartões são da pergunta acima deles e de um só turno, e nada é de outra pessoa. O que chega num turno aberto aparece; o que chega depois de parar ou apagar, não (só na conversa). A resposta refeita sai quando a nova tem texto. | `answer-under-its-question` | `panel-answer-under-its-question` |
 | Sem pedido em curso, a pessoa pode perguntar de novo. | `can-ask-again` | `panel-can-ask-again` |
 

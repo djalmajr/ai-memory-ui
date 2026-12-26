@@ -161,8 +161,10 @@ function press(textarea: HTMLTextAreaElement, init: KeyboardEventInit): boolean 
 }
 
 function buttonByText(root: ParentNode, label: string): HTMLButtonElement | undefined {
-  return Array.from(root.querySelectorAll("button")).find((element) =>
-    element.textContent?.trim() === label,
+  return (
+    Array.from(root.querySelectorAll("button")).find((element) => element.textContent?.trim() === label) ??
+    root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`) ??
+    undefined
   );
 }
 
@@ -268,6 +270,8 @@ async function mountProposal(
       String.fromCharCode(10) +
       String.fromCharCode(10),
   );
+  // O cartão aparece no fim da resposta.
+  push("event: done");
   await settle();
   return m.host.querySelector(`[data-proposal-id="${payload.id}"]`)!;
 }
@@ -398,6 +402,7 @@ describe("assistant-panel: streaming da resposta", () => {
         String.fromCharCode(10) +
         String.fromCharCode(10),
     );
+    push("event: done");
     await settle();
     const card = m.host.querySelector('[data-proposal-id="panel-proposal"]');
     expect(card).not.toBeNull();
@@ -430,6 +435,7 @@ describe("assistant-panel: streaming da resposta", () => {
         String.fromCharCode(10) +
         String.fromCharCode(10),
     );
+    push("event: done");
     await settle();
     const card = m.host.querySelector('[data-proposal-id="panel-confirm-proposal"]')!;
     buttonByText(card, "Confirm")!.click();
@@ -467,10 +473,11 @@ describe("assistant-panel: streaming da resposta", () => {
     h.managementStatus = 200;
     buttonByText(card(), "Try again")!.click();
     await settle();
-    expect(card()).toBe(card0);
+    expect(card(), "na conversa fica a linha do desfecho").not.toBe(card0);
+    expect(card().closest('[role="log"]')).not.toBeNull();
     expect(h.managementCalls).toHaveLength(2);
     expect(card().getAttribute("data-status")).toBe("done");
-    expect(card().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(m.host.querySelector("textarea"));
     expect(document.activeElement).not.toBe(document.body);
   });
 
@@ -532,7 +539,7 @@ describe("assistant-panel: streaming da resposta", () => {
     expect(input.value).toBe(payload.path);
   });
 
-  it("F7: Descartar em pending e em failed deixa o foco no cartão, dentro do painel", async () => {
+  it("F7: Cancelar em pending e em failed leva o foco ao campo de pergunta", async () => {
     const m = mountPanel();
     await settle();
     const base = {
@@ -544,22 +551,23 @@ describe("assistant-panel: streaming da resposta", () => {
       body: { content: "# Hello", create_only: true },
     };
     const pending = await mountProposal(m, { ...base, id: "f7-dismiss-pending" });
-    buttonByText(pending, "Discard")!.focus();
-    buttonByText(pending, "Discard")!.click();
+    buttonByText(pending, "Cancel")!.focus();
+    buttonByText(pending, "Cancel")!.click();
     await settle();
-    expect(pending.getAttribute("data-status")).toBe("dismissed");
-    expect(document.activeElement).toBe(pending);
+    const status = (id: string) => m.host.querySelector(`[data-proposal-id="${id}"]`)!.getAttribute("data-status");
+    expect(status("f7-dismiss-pending")).toBe("dismissed");
+    expect(document.activeElement).toBe(m.host.querySelector("textarea"));
 
     const failed = await mountProposal(m, { ...base, id: "f7-dismiss-failed" });
     h.managementStatus = 500;
     buttonByText(failed, "Confirm")!.click();
     await settle();
     expect(failed.getAttribute("data-status")).toBe("failed");
-    buttonByText(failed, "Discard")!.focus();
-    buttonByText(failed, "Discard")!.click();
+    buttonByText(failed, "Close")!.focus();
+    buttonByText(failed, "Close")!.click();
     await settle();
-    expect(failed.getAttribute("data-status")).toBe("dismissed");
-    expect(document.activeElement).toBe(failed);
+    expect(status("f7-dismiss-failed")).toBe("dismissed");
+    expect(document.activeElement).toBe(m.host.querySelector("textarea"));
   });
 
   it("E4: delete concluído não mostra link para a página apagada", async () => {
@@ -581,9 +589,10 @@ describe("assistant-panel: streaming da resposta", () => {
     await settle();
     buttonByText(card, "Delete")!.click();
     await settle();
-    expect(card.getAttribute("data-status")).toBe("done");
-    expect(card.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
-    expect(document.activeElement).toBe(card);
+    const line = m.host.querySelector(`[data-proposal-id="${payload.id}"]`)!;
+    expect(line.getAttribute("data-status")).toBe("done");
+    expect(line.querySelector('a[data-to="/s/$workspace/$project/pages/$"]')).toBeNull();
+    expect(document.activeElement).toBe(m.host.querySelector("textarea"));
   });
 
   it("E5: criação pendente não mostra link para a página", async () => {
@@ -618,8 +627,8 @@ describe("assistant-panel: streaming da resposta", () => {
     useAssistantThread().setProposalStatus(payload.id, "running");
     await settle();
     const confirm = buttonByText(card, "Confirm")!;
-    const discard = buttonByText(card, "Discard")!;
-    expect(confirm.disabled).toBe(true);
+    const discard = buttonByText(card, "Cancel")!;
+    expect(confirm.getAttribute("aria-disabled")).toBe("true");
     expect(discard.disabled).toBe(true);
     confirm.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     discard.dispatchEvent(new MouseEvent("click", { bubbles: true }));
@@ -818,6 +827,7 @@ describe("assistant-panel: ciclo de vida (UI lifecycle)", () => {
       body: { content: "# Hello", create_only: true },
     };
     push(`event: proposal\ndata: ${JSON.stringify(payload)}\n\n`);
+    push("event: done");
     await settle();
     const card = m.host.querySelector<HTMLElement>(`[data-proposal-id="${payload.id}"]`)!;
     let release!: () => void;

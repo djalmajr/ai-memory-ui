@@ -6,14 +6,14 @@ import type { JSX } from "@solidjs/web";
 
 export function StatStrip(props: { children: JSX.Element }) {
   return (
-    <div class="flex w-full rounded-lg border border-hairline @max-[48rem]/app:flex-col">{props.children}</div>
+    <div class="flex w-full rounded-lg border border-hairline in-[[data-action-card]]:bg-background @max-[48rem]/app:flex-col">{props.children}</div>
   );
 }
 
 /** Num cartão estreito: duas colunas, com o número junto do rótulo. */
 export function CompactStats(props: { children: JSX.Element }) {
   return (
-    <dl class="grid w-full grid-cols-2 gap-x-3 gap-y-1 rounded-lg border border-hairline px-3 py-2">{props.children}</dl>
+    <dl class="grid w-full grid-cols-2 gap-x-3 gap-y-1 rounded-lg border border-hairline px-3 py-2 in-[[data-action-card]]:bg-background">{props.children}</dl>
   );
 }
 

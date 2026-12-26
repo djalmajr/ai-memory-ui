@@ -101,6 +101,25 @@ describe("[E1] the number on the button", () => {
 });
 
 describe("[E2] the list", () => {
+  it("a double click on Hide takes one notice, not the one that moved into its place", async () => {
+    serve([notice("a"), notice("b"), notice("c")]);
+    await start(A);
+    await open();
+    const hide = (detail: number) =>
+      items()[0]!
+        .querySelector("[data-notice-hide]")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail }));
+    hide(1);
+    await settle();
+    expect(ids()).toEqual(["b", "c"]);
+    hide(2);
+    await settle();
+    expect(ids()).toEqual(["b", "c"]);
+    hide(1);
+    await settle();
+    expect(ids()).toEqual(["c"]);
+  });
+
   it("shows three, the most severe first even out of order, above the ready questions; the rest on request", async () => {
     serve([suggestion("s"), notice("a"), failure, notice("b")]);
     await start(A);

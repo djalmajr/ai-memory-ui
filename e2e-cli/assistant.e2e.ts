@@ -7,6 +7,7 @@ import { credentials, expect } from "e2e";
 import {
   LONG_START,
   NO_ASSISTANT,
+  answerBox,
   assistantPanel,
   hasAssistant,
   release,
@@ -260,6 +261,21 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
     await expect(chat.answer).toContainText("A chave está na recepção.");
     await expect(chat.answers.first()).toContainText("procura primeiro ali");
     await expect(chat.panel.getByText("Texto atrasado.")).toHaveCount(0);
+
+    // Parada antes de sair texto: o aviso fica na mesma caixa, com as ações abaixo.
+    await chat.settled();
+    const normal = await answerBox(browser);
+    const early = "E o que falta decidir?";
+    const plan = `parar-cedo-${randomUUID()}`;
+    await script(early, { holdPlan: plan, text: "Nunca aparece." });
+    await chat.ask(early);
+    await expect(chat.button("Parar")).toBeVisible();
+    await chat.button("Parar").tap();
+    await expect(chat.answer).toContainText("Resposta interrompida");
+    await expect(chat.answer.getByRole("button", "Refazer resposta")).toBeVisible();
+    expect(await answerBox(browser)).toEqual(normal);
+    await expect(chat.panel.getByRole("alert")).toHaveCount(0);
+    await release(plan);
   });
 
   test("assistant-control-the-conversation: redo takes the old answer away and thinks, as in the first time", async ({
@@ -616,11 +632,20 @@ describe("assistant-unavailable-or-failing", { session: "common" }, () => {
   }) => {
     const question = "O que há na caixa azul?";
     await script(question, { fail: 400 }, { text: "O contrato está lá." });
+    const usual = "O que há na caixa verde?";
+    await script(usual, { text: "Um caderno." });
     const chat = assistantPanel(screen, browser);
     await app.open("/help");
     await chat.open();
+    await chat.ask(usual);
+    await chat.settled();
+    await expect(chat.answer).toContainText("Um caderno.");
+    const normal = await answerBox(browser);
     await chat.ask(question);
     await expect(chat.answer.getByRole("alert")).toBeVisible();
+    await expect(chat.answer.getByRole("button", "Refazer resposta")).toBeVisible();
+    // Na mesma caixa de uma resposta, com as ações logo abaixo dela.
+    expect(await answerBox(browser)).toEqual({ ...normal, alertInside: true });
     await expect(chat.field).toBeEnabled();
     await chat.button("Refazer resposta").tap();
     await expect(chat.answer).toContainText("O contrato está lá.");

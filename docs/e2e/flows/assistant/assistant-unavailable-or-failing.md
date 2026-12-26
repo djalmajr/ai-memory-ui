@@ -15,7 +15,7 @@ esperando.
 
 ## Steps (each step is a UI ACTION + the expected result)
 1. Num servidor sem modelo, **abre o assistente** → "O assistente não está configurado neste servidor."; o campo e as perguntas prontas ficam travados e não há "Ditar".
-2. Num servidor com assistente, **faz uma pergunta e o provedor falha** → a falha aparece no lugar da resposta, no idioma da tela, e o campo volta.
+2. Num servidor com assistente, **faz uma pergunta e o provedor falha** → a falha aparece no lugar da resposta, na mesma caixa e com as ações logo abaixo, no idioma da tela, e o campo volta.
 3. (resposta) **clica em "Refazer resposta"** → a mesma pergunta é feita de novo; com o provedor de volta, a resposta toma o lugar do erro.
 
 ## Expected result

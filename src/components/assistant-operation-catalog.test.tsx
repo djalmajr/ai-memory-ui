@@ -122,7 +122,7 @@ describe("merging two projects, from the proposal to the lists", () => {
     );
     expect(button("Execute", card())!.disabled).toBe(true);
     type("beta");
-    expect(button("Execute", card())!.disabled, "the name alone is not enough").toBe(true);
+    expect(button("Execute", card())!.disabled, "the name is enough").toBe(false);
     type("");
 
     await press("Preview");
@@ -137,7 +137,7 @@ describe("merging two projects, from the proposal to the lists", () => {
       "When a page exists in both projects, the text of the page in “beta” goes at the end of the page in “alpha”.",
     );
     expect(live()).toBe("Preview ready");
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(button("Preview", card()));
     expect(button("Execute", card())!.disabled, "the preview alone is not enough").toBe(true);
 
     for (const wrong of ["bet", "Beta", "beta ", " beta", "alpha", "default/beta"]) {
@@ -165,7 +165,7 @@ describe("merging two projects, from the proposal to the lists", () => {
     expect(counts(), "the table of the preview is not repeated").toEqual([]);
     expect(plain()).toContain("Sessions: 7 · Handoffs: 3 · Pages in both projects: 1 · Page versions: 12");
     expect(card().querySelector("a")!.getAttribute("href")).toContain(ALPHA);
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(composer());
 
     expect(router.state.location.pathname).toBe(ALPHA);
     for (const key of [["api", "projects", "default"], ["shell", "projects"]]) {
@@ -188,13 +188,58 @@ describe("merging two projects, from the proposal to the lists", () => {
     expect(plain()).not.toContain("both projects");
   });
 
-  it("the field to type tells that the preview comes first, until it comes", async () => {
+  it("runs without the preview: the name releases the button, and two clicks send one request", async () => {
+    merging();
+    await mount(mergeProposal, BETA);
+    expect(field()!.hasAttribute("aria-describedby"), "nothing asks for the preview first").toBe(false);
+    for (const wrong of ["", "bet", "Beta", "alpha"]) {
+      type(wrong);
+      expect(button("Execute", card())!.disabled, wrong).toBe(true);
+      field()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+      await settle();
+    }
+    expect(sent()).toEqual([]);
+    type("beta");
+    expect(button("Preview", card())!.disabled, "still there for who wants it").toBe(false);
+    const execute = button("Execute", card())!;
+    expect(execute.dataset.variant).toBe("destructive");
+    net.calls = [];
+    execute.click();
+    execute.click();
+    await settle(40);
+    expect(sent()).toEqual([["/admin/merge-project", mergeProposal.body]]);
+    const order = net.calls.map(({ url }) => url).filter((url) => /auth\/me$|merge-project$/.test(url));
+    expect(order.slice(0, 2).map((url) => url.split("/").at(-1)), "the session is checked first").toEqual(["me", "merge-project"]);
+    expect(status()).toBe("done");
+    expect(router.state.location.pathname).toBe(ALPHA);
+  });
+
+  it("without the preview, another person in the session runs nothing", async () => {
     merging();
     await mount(mergeProposal);
-    const hint = document.getElementById(field()!.getAttribute("aria-describedby")!);
-    expect(hint!.textContent).toBe("See the preview before running it.");
+    type("beta");
+    net.me = bob;
+    await press("Execute");
+    expect(sent()).toEqual([]);
+    expect(panel()?.querySelector("[data-proposal-id]") ?? null).toBeNull();
+    net.me = root;
+  });
+
+  it("changing the name keeps the preview, and a preview on its way holds Execute", async () => {
+    const held = gate();
+    merging({ preview: () => held.wait.then(() => json(mergeReport)) });
+    await mount(mergeProposal);
+    type("beta");
     await press("Preview");
-    expect(field()!.hasAttribute("aria-describedby")).toBe(false);
+    expect(button("Execute", card())!.disabled).toBe(true);
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    held.release();
+    await settle(30);
+    expect(sent()).toHaveLength(1);
+    expect(button("Execute", card())!.disabled).toBe(false);
+    type("bet");
+    type("beta");
+    expect(counts()).toHaveLength(4);
   });
 
   it("the model is told the outcome and nothing of the answer", async () => {
@@ -236,7 +281,27 @@ describe("merging two projects, from the proposal to the lists", () => {
     );
   });
 
-  it("a failed run asks for another preview, and then it works", async () => {
+  it("a failure that cannot be repeated still needs a preview, and Enter does not go around it", async () => {
+    let refuse = true;
+    merging({
+      run: () => (refuse ? json({ error: "project not found in workspace" }, 404) : json({ ...mergeReport, dry_run: false })),
+    });
+    await mount(mergeProposal);
+    type("beta");
+    await press("Execute");
+    expect(status()).toBe("failed");
+    expect(button("Try again", card())).toBeUndefined();
+    expect(button("Execute", card())!.disabled).toBe(true);
+    field()!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" }));
+    await settle();
+    expect(sent()).toHaveLength(1);
+    refuse = false;
+    await press("Preview");
+    await press("Execute");
+    expect(status()).toBe("done");
+  });
+
+  it("a failed run can be tried again without a preview, and the preview is still offered", async () => {
     let refuse = true;
     merging({
       run: () =>
@@ -245,17 +310,19 @@ describe("merging two projects, from the proposal to the lists", () => {
           : json({ ...mergeReport, dry_run: false }),
     });
     await mount(mergeProposal);
-    await press("Preview");
     type("beta");
     await press("Execute");
     expect(status()).toBe("failed");
     expect(alert()).toBe("There is an open session in this project. Finish it and try again.");
-    expect(document.activeElement).toBe(card());
-    expect(button("Execute", card())!.disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Try again", card()));
+    expect(button("Preview", card())!.disabled).toBe(false);
+    type("bet");
+    expect(button("Try again", card())!.disabled, "the name is still checked").toBe(true);
+    type("beta");
     refuse = false;
-    await press("Preview");
     await press("Try again");
     expect(status()).toBe("done");
+    expect(sent().map(([, body]) => (body as { confirm: boolean }).confirm)).toEqual([true, true]);
   });
 
   it.each([
@@ -380,7 +447,7 @@ describe("renaming and moving", () => {
     const name = `${"long-".repeat(30)}end`;
     await mount({ ...proposal, target: { ...proposal.target, [key]: name } });
     expect([...card().querySelectorAll("dd")].map((value) => value.textContent)).toContain(name);
-    await press("Discard");
+    await press("Cancel");
     expect(card().textContent).toContain(name);
   });
 
@@ -405,8 +472,8 @@ describe("the catalog behind the card", () => {
       url.endsWith("/assistant/operations") ? held.wait.then(() => json(CATALOG)) : undefined;
     await mount(commit);
     expect(live()).toBe("Loading the operation…");
-    expect(button("Execute", card())).toBeUndefined();
-    expect(button("Discard", card())).toBeDefined();
+    expect(button("Execute", card())!.disabled, "in its place from the start").toBe(true);
+    expect(button("Cancel", card())).toBeDefined();
     held.release();
     await settle();
     expect(button("Execute", card())!.disabled).toBe(false);
@@ -450,14 +517,14 @@ describe("the catalog behind the card", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("an operation the server does not have is explained, and can be discarded", async () => {
+  it("an operation the server does not have is explained, and can be cancelled", async () => {
     await mount({ ...commit, operation: "launch_rocket" });
     expect(card().textContent).toContain("Server operation: launch_rocket");
     expect(card().textContent).toContain("This server does not offer this operation");
     expect(button("Execute", card())).toBeUndefined();
-    await press("Discard");
+    await press("Cancel");
     expect(status()).toBe("dismissed");
-    expect(document.activeElement).toBe(card());
+    expect(document.activeElement).toBe(composer());
   });
 
   it("an operation of a server updated after the last look is found", async () => {
@@ -567,14 +634,14 @@ describe("clicks, people and cards that change in the middle", () => {
     await mount(mergeProposal);
     await press("Preview");
     expect(live()).toBe("Previewing…");
-    expect(button("Preview", card())).toBeUndefined();
-    await press("Discard");
+    expect(button("Preview", card())!.getAttribute("aria-busy")).toBe("true");
+    await press("Cancel");
     expect(status()).toBe("dismissed");
     held.release();
     await settle(30);
     expect(status()).toBe("dismissed");
     expect(card().querySelector("[data-operation-result]")).toBeNull();
-    expect(live()).toBe("discarded");
+    expect(live()).toBe("cancelled");
     expect(sent()).toHaveLength(1);
   });
 
@@ -590,7 +657,7 @@ describe("clicks, people and cards that change in the middle", () => {
     net.me = root;
   });
 
-  it("an old card brought back by its version needs a new preview", async () => {
+  it("an old card brought back by its version comes without its preview, and still runs", async () => {
     merging();
     await mount(mergeProposal);
     await press("Preview");
@@ -607,8 +674,10 @@ describe("clicks, people and cards that change in the middle", () => {
     expect(thread.selectVersion(thread.messages()[0]!.id!, 0)).toBe(true);
     await settle();
     expect(status()).toBe("pending");
+    expect(counts()).toEqual([]);
+    expect(button("Execute", card())!.disabled, "the name is typed again").toBe(true);
     type("beta");
-    expect(button("Execute", card())!.disabled).toBe(true);
+    expect(button("Execute", card())!.disabled).toBe(false);
     expect(sent()).toHaveLength(1);
   });
 
@@ -869,7 +938,7 @@ describe("what the card says when it does not know", () => {
     expect(plain()).toContain("This screen cannot run this operation yet.");
     expect(plain()).not.toContain("does not offer this operation");
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Discard", card())).toBeDefined();
+    expect(button("Cancel", card())).toBeDefined();
   });
 
   it("a card that does not show the project the body names cannot run", async () => {
@@ -936,6 +1005,17 @@ describe("a project whose name changed between the proposal and the answer", () 
     expect(scopes()[0]).toEqual(["user", "default", kept]);
   });
 
+  it("without the preview, a merge of a project renamed meanwhile runs by id and ends on its new name", async () => {
+    merging({ run: () => json({ ...mergeReport, dry_run: false, from: "default/beta-2" }) });
+    await mount(mergeProposal, BETA);
+    type("beta");
+    await press("Execute");
+    expect(sent()).toEqual([["/admin/merge-project", mergeProposal.body]]);
+    expect(status()).toBe("done");
+    expect(plain()).toContain("“beta-2” is now part of “alpha”.");
+    expect(router.state.location.pathname).toBe(ALPHA);
+  });
+
   it("a move of a project renamed meanwhile leaves nobody on the old name", async () => {
     net.route = (url) =>
       url.endsWith("/admin/move-project") ? json({ from: "default/beta-2", to: "archive/beta-2" }) : undefined;
@@ -956,7 +1036,7 @@ describe("an attempt whose end is not known", () => {
     expect(alert()).toBe("This proposal was already decided.");
     expect(button("Try again", card())).toBeUndefined();
     expect(button("Execute", card())).toBeUndefined();
-    expect(button("Discard", card())).toBeDefined();
+    expect(button("Cancel", card())).toBeDefined();
   });
 
   it("a move that timed out may have been done, and the next refusal does not say the project is gone", async () => {
@@ -1014,8 +1094,10 @@ describe("an answer with a secret", () => {
     await mount(proposal);
     await press("Execute");
     expect(status()).toBe("done");
-    expect(card().querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
-    await press("Copy");
+    expect(panel()!.querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
+    expect(card().textContent, "the conversation does not say it is gone").not.toContain("no longer here");
+    button("Copy", panel()!.querySelector("[data-operation-secret]")!)!.click();
+    await settle(30);
     expect(copied).toHaveBeenCalledWith(SECRET);
 
     const next = await ask("what is the key?");
@@ -1051,7 +1133,7 @@ describe("an answer with a secret", () => {
     held.release();
     await settle(30);
     expect(dialog()).toBeNull();
-    expect(card().querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
+    expect(panel()!.querySelector("[data-operation-secret] pre")!.textContent).toBe(SECRET);
     clear();
     await settle();
     expect(dialog(), "nothing is running any more").toBeNull();

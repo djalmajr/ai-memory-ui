@@ -419,8 +419,8 @@ describe("[D6] focus", () => {
     net.gate = new Promise((resolve) => (release = resolve));
     button("Execute", card())!.click();
     await settle();
-    expect(document.activeElement, "the person's own action").toBe(card());
-    card().blur();
+    expect(document.activeElement, "the person's own action").toBe(button("Execute", card()));
+    button("Execute", card())!.blur();
     release();
     await settle();
     expect(card().getAttribute("data-status")).toBe("done");
@@ -551,7 +551,7 @@ describe("[D8] state that survives navigation and closing", () => {
     release();
     await settle();
     await open();
-    expect(card()).toBe(element);
+    expect(element.isConnected, "the line of the conversation took its place").toBe(false);
     expect(card().getAttribute("data-status")).toBe("done");
     expect(composer().value).toBe("half a thought");
     expect(writes()).toHaveLength(1);
@@ -727,6 +727,22 @@ async function propose(operation: string, body: object, target: object, preview 
   await settle();
   return panel()!.querySelector<HTMLElement>(`[data-proposal-id="${id}"]`)!;
 }
+/** Várias ações numa resposta só: as de uma resposta nova substituem as antigas. */
+async function proposeTogether(...asked: [operation: string, body: object, target: object][]): Promise<HTMLElement[]> {
+  const turn = await ask("all of them");
+  const ids = asked.map(([operation, body, target]) => {
+    proposals += 1;
+    const id = `op-${proposals}`;
+    turn.push("proposal", { action: "operation", body, id, operation, preview: true, summary: operation, target });
+    return id;
+  });
+  turn.push("done");
+  await settle();
+  return ids.map((id) => panel()!.querySelector<HTMLElement>(`[data-proposal-id="${id}"]`)!);
+}
+/** O cartão onde ele está agora: acima do campo ou, respondido, na conversa. */
+const now = (element: HTMLElement): HTMLElement =>
+  panel()!.querySelector<HTMLElement>(`[data-proposal-id="${element.dataset.proposalId}"]`)!;
 const proposeCommit = () => propose("commit", { message: "save" }, {});
 const proposeDecision = (operation: "approve_pending" | "reject_pending", project: string) =>
   propose(
@@ -829,14 +845,16 @@ describe("[F1] an action does not repeat the request per project", () => {
     await open();
     await loaded(server);
     expect(server.peak).toBeLessThanOrEqual(6);
-    const first = await proposeCommit();
-    const second = await proposeCommit();
+    const [first, second] = await proposeTogether(
+      ["commit", { message: "save" }, {}],
+      ["commit", { message: "save" }, {}],
+    );
     net.calls = [];
-    execute(first);
-    execute(second);
+    execute(first!);
+    execute(second!);
     await settle(40);
-    expect(first.getAttribute("data-status")).toBe("done");
-    expect(second.getAttribute("data-status")).toBe("done");
+    expect(now(first!).getAttribute("data-status")).toBe("done");
+    expect(now(second!).getAttribute("data-status")).toBe("done");
     expect(server.fanOut()).toHaveLength(0);
     expect(net.calls.filter((call) => call.url.endsWith("/admin/projects"))).toHaveLength(0);
     expect(net.calls.some((call) => call.url.includes("/admin/checkpoints"))).toBe(true);
@@ -855,11 +873,14 @@ describe("[F1] an action does not repeat the request per project", () => {
     await loaded(server);
     expect(pendingOf("p3")).toBe("2");
     expect(screenText()).toContain("default/p200");
-    const approve = await proposeDecision("approve_pending", "p3");
-    const reject = await proposeDecision("reject_pending", "p200");
+    const at = (project: string) => ({ project, workspace: "default" });
+    const [approve, reject] = await proposeTogether(
+      ["approve_pending", { id: "w1", ...at("p3") }, { path: "notes/x.md", ...at("p3") }],
+      ["reject_pending", { id: "w1", reason: "no", ...at("p200") }, { path: "notes/x.md", ...at("p200") }],
+    );
     net.calls = [];
-    execute(approve);
-    execute(reject);
+    execute(approve!);
+    execute(reject!);
     await settle(40);
     expect(server.fanOut().map((call) => new URL(call.url, "http://x").searchParams.get("project")).sort()).toEqual([
       "p200",
@@ -881,7 +902,7 @@ describe("[F1] an action does not repeat the request per project", () => {
     const approve = await proposeDecision("approve_pending", "p3");
     execute(approve);
     await settle();
-    expect(approve.getAttribute("data-status")).toBe("done");
+    expect(now(approve).getAttribute("data-status")).toBe("done");
     release();
     await settle(40);
     expect(pendingOf("p3")).toBe("1");
@@ -917,7 +938,7 @@ describe("[F1] an action does not repeat the request per project", () => {
     net.calls = [];
     execute(lint);
     await settle(40);
-    expect(lint.getAttribute("data-status")).toBe("done");
+    expect(now(lint).getAttribute("data-status")).toBe("done");
     expect(net.calls.map((call) => call.url).filter((url) => url.includes("/admin/"))).toEqual([
       expect.stringMatching(/\/admin\/lint$/),
     ]);
@@ -929,22 +950,24 @@ describe("[F1] an action does not repeat the request per project", () => {
     await start("/sessions");
     await open();
     await loaded(server, kind);
-    const commitCard = await proposeCommit();
-    const first = await propose("reorg", { dry_run: false }, {}, true);
-    const second = await propose("reorg", { dry_run: false }, {}, true);
+    const [commitCard, first, second] = await proposeTogether(
+      ["commit", { message: "save" }, {}],
+      ["reorg", { dry_run: false }, {}],
+      ["reorg", { dry_run: false }, {}],
+    );
     net.calls = [];
-    execute(commitCard);
+    execute(commitCard!);
     await settle(30);
     expect(server.fanOut(kind)).toHaveLength(0);
 
     server.peak = 0;
     const never = new Promise<void>(() => undefined);
     server.hold = () => never;
-    execute(first);
+    execute(first!);
     await settle(30);
     expect(server.fanOut(kind)).toHaveLength(6);
     server.hold = undefined;
-    execute(second);
+    execute(second!);
     await vi.waitFor(() => {
       flush();
       expect(server.fanOut(kind)).toHaveLength(6 + PROJECTS);
@@ -1047,7 +1070,7 @@ describe("[F2] a refresh that fails", () => {
     execute(element);
     await settle(30);
     expect(listCalls()).toBe(before + 1);
-    expect(element.getAttribute("data-status")).toBe("done");
+    expect(now(element).getAttribute("data-status")).toBe("done");
     release();
     await settle();
   });
@@ -1171,7 +1194,7 @@ describe("[Identity] a card checks the session before it executes", () => {
     release();
     await settle(30);
     expect(executed()).toHaveLength(1);
-    expect(element.getAttribute("data-status")).toBe("done");
+    expect(now(element).getAttribute("data-status")).toBe("done");
   });
 });
 

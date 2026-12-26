@@ -72,6 +72,10 @@ interface Snap {
 
 interface State {
   arrived: string | null;
+  /** Ações recebidas na resposta em curso: aparecem no fim dela. */
+  expected: string[];
+  /** A resposta em curso terminou neste passo. */
+  over: boolean;
   /** Cartões descartados ou de uma conversa apagada, antes do passo atual. */
   gone: string[];
   marks: number;
@@ -188,18 +192,36 @@ export const ui = browser<void, Ui, Snap>({
           );
           return;
         }
-        case "card":
-          for (const click of action.clicks) {
-            const card = panel!.querySelector(`[data-proposal-id="${action.id}"]`);
-            if (click === "discard") press("Discard", card);
-            else if (card?.getAttribute("data-status") === "failed") press("Try again", card);
-            else press("Confirm", card);
-            await new Promise<void>((resolve) => {
+        case "card": {
+          const tick = () =>
+            new Promise<void>((resolve) => {
               const next = new MessageChannel();
               next.port1.onmessage = () => resolve();
               next.port2.postMessage(0);
             });
+          const dock = () => panel!.querySelector('[data-testid="assistant-actions"]');
+          // Como a pessoa: abre o cartão recolhido e anda com as setas até a ação.
+          for (let tries = 0; tries < 12; tries += 1) {
+            const cards = [...(dock()?.querySelectorAll<HTMLElement>("[data-proposal-id]") ?? [])];
+            const at = cards.findIndex((one) => !one.hidden);
+            const wanted = cards.findIndex((one) => one.dataset.proposalId === action.id);
+            const row = cards[at]?.querySelector<HTMLElement>('[data-testid="assistant-action-expand"]');
+            if (wanted < 0 || (at === wanted && !row)) break;
+            if (row) row.click();
+            else press(at < wanted ? "Next action" : "Previous action", cards[at]!);
+            await tick();
           }
+          for (const click of action.clicks) {
+            const card = dock()?.querySelector(`[data-proposal-id="${action.id}"]`) ?? null;
+            if (click === "discard") {
+              press("Cancel", card);
+              press("Close", card);
+            }
+            else if (card?.getAttribute("data-status") === "failed") press("Try again", card);
+            else press("Confirm", card);
+            await tick();
+          }
+        }
       }
     }, a),
   observe: (page) =>
@@ -215,8 +237,8 @@ export const ui = browser<void, Ui, Snap>({
         canType: field ? !field.disabled : false,
         cards: [...(panel?.querySelectorAll("[data-proposal-id]") ?? [])].map((card) => ({
           buttons: [...card.querySelectorAll("button")]
-            .filter((item) => !item.disabled)
-            .map((item) => (item.textContent ?? "").trim()),
+            .filter((item) => !item.disabled && item.getAttribute("aria-disabled") !== "true")
+            .map((item) => (item.getAttribute("aria-label") ?? item.textContent ?? "").trim()),
           id: card.getAttribute("data-proposal-id")!,
           status: card.getAttribute("data-status")!,
         })),
@@ -277,7 +299,7 @@ export default test<Act, State, { ui: typeof ui }>({
   // `arrived-while-closed` e `redone-with-sources` só aparecem no relatório: um
   // `cover: 0` exige ao menos uma vez e reprova a semente que não chega lá.
   cover: { "answer-under-question": 40, "proposal-ran": 5 },
-  state: () => ({ arrived: null, gone: [], marks: 0, opened: [], ops: [], session: "ana", writesBefore: 0 }),
+  state: () => ({ arrived: null, expected: [], gone: [], marks: 0, over: false, opened: [], ops: [], session: "ana", writesBefore: 0 }),
   choices(w): Choice<Act>[] {
     const snap = w.snapshots.ui as Snap;
     const { marks, opened, session } = w.state;
@@ -319,7 +341,7 @@ export default test<Act, State, { ui: typeof ui }>({
           act({ clicks: ["confirm", "confirm"], id, op: "card" }, 2);
           act({ clicks: ["confirm", "discard"], id, op: "card" }, 2);
           act({ clicks: ["discard", "confirm"], id, op: "card" });
-        } else if (buttons.includes("Discard")) {
+        } else if (buttons.includes("Cancel") || buttons.includes("Close")) {
           act({ clicks: ["discard"], id, op: "card" });
         }
       }
@@ -370,8 +392,8 @@ export default test<Act, State, { ui: typeof ui }>({
         event(["step"]);
         event(["text"], 2);
         event(["blank"]);
-        event(["proposal"], 4);
-        event(["proposal", "answer", "done"], 4);
+        event(["proposal"], 3);
+        event(["proposal", "answer", "done"], 8);
         event(["answer", "done"], redone ? 16 : 5);
         event(["error", "done"]);
         answer(call.id, reply.end());
@@ -384,6 +406,8 @@ export default test<Act, State, { ui: typeof ui }>({
     const snap = w.snapshots.ui as Snap;
     const state = w.state;
     state.arrived = null;
+    if (state.over) state.expected = [];
+    state.over = false;
     state.writesBefore = snap.writes.length;
     for (const card of snap.cards) {
       if (card.status === "dismissed" && !state.gone.includes(card.id)) state.gone.push(card.id);
@@ -396,7 +420,9 @@ export default test<Act, State, { ui: typeof ui }>({
           : action.op === "card"
             ? [action.clicks.join("+")]
             : [action.op];
+      if (action.op === "press" && action.label === "Stop") state.over = true;
       if (action.op === "press" && action.label === "Clear conversation") {
+        state.expected = [];
         state.gone.push(...snap.cards.map((card) => card.id));
       }
       w.hosts.ui.send(action);
@@ -418,7 +444,10 @@ export default test<Act, State, { ui: typeof ui }>({
       const events = [...text.matchAll(/^event: (\w+)/gm)].map((match) => `event ${match[1]}`);
       state.ops = events.length > 0 ? events : ["status" in part ? `turn ${part.status}` : `turn ${(part as { kind: string }).kind}`.replace("turn send", "turn 200")];
       state.marks += events.length;
-      const mark = /"(?:text|id)":"(t\d+\.\d+)/.exec(text)?.[1];
+      const offered = [...text.matchAll(/"id":"(t\d+\.\d+)"/g)].map((match) => match[1]!);
+      state.expected.push(...offered);
+      state.over = events.includes("event done") || ("kind" in part && (part.kind === "end" || part.kind === "cut"));
+      const mark = /"text":"(t\d+\.\d+)/.exec(text)?.[1];
       if (mark) state.arrived = mark;
     }
     w.services.engine.reply(id, part);
@@ -497,6 +526,14 @@ export default test<Act, State, { ui: typeof ui }>({
         `${arrived} arrived and is missing`,
       );
       if (!snap.open) w.collect("arrived-while-closed");
+    }
+
+    // Uma ação recebida não se perde, seja como for que a resposta acabe.
+    if (w.state.over && shown !== "nobody" && lines.length > 0) {
+      for (const id of w.state.expected) {
+        assert(cards.some((card) => card.id === id), "panel-proposal-shows", `${id} arrived and never showed`);
+        w.collect("proposal-shown");
+      }
     }
 
     // 3. Sem conferência nem resposta em curso, a pessoa pode perguntar de novo.
