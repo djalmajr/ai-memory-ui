@@ -9,7 +9,7 @@ import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { EmptyState } from "~/components/ui-bits";
 import { durationText, projectText, reasonLabel, statusText } from "~/lib/assistant-case-text";
-import { afterOf, casesProblem, cursorsOf, useCasePage, type CaseSummary, type CasesProblem } from "~/lib/assistant-cases";
+import { afterOf, casesProblem, cursorsOf, useCasePage, type CasePage, type CaseSummary, type CasesProblem } from "~/lib/assistant-cases";
 import { isAdminTier, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
 import { t } from "~/lib/i18n";
@@ -57,6 +57,18 @@ function Today(props: { discarded: number; recorded: number }) {
   return (
     <p class="text-xs leading-8 text-muted-foreground" data-testid="cases-today">
       {props.discarded > 0 ? `${kept()} · ${lost()}` : kept()}
+    </p>
+  );
+}
+
+/** O que as pessoas disseram das respostas do servidor inteiro, também só para um
+ * administrador. */
+function Ratings(props: { feedback: NonNullable<CasePage["feedback"]> }) {
+  return (
+    <p class="text-xs text-muted-foreground" data-testid="cases-ratings">
+      {t(() => m.cases_ratings_today(props.feedback.today))}
+      {" · "}
+      {t(() => m.cases_ratings_month(props.feedback.last30Days))}
     </p>
   );
 }
@@ -194,8 +206,13 @@ export function AssistantCasesScreen(props: {
             }
             items={shown()?.cases ?? []}
             leading={
-              <Show when={admin() && shown()?.today}>
-                {(today) => <Today discarded={today().discarded} recorded={today().recorded} />}
+              <Show when={admin()}>
+                <div class="flex min-w-0 flex-col">
+                  <Show when={shown()?.today}>
+                    {(today) => <Today discarded={today().discarded} recorded={today().recorded} />}
+                  </Show>
+                  <Show when={shown()?.feedback}>{(feedback) => <Ratings feedback={feedback()} />}</Show>
+                </div>
               </Show>
             }
             pager={false}

@@ -55,6 +55,8 @@ export interface CaseText {
   /** `workspace/projeto/caminho`. */
   pages_read: string[];
   answer: string | null;
+  /** O que a pessoa disse da resposta que ela marcou como ruim. */
+  comment: string | null;
   error: string | null;
   truncated: boolean;
 }
@@ -63,11 +65,18 @@ export interface CaseDetail extends CaseSummary {
   case: CaseText | null;
 }
 
+export interface RatingCount {
+  bad: number;
+  good: number;
+}
+
 export interface CasePage {
   cases: CaseSummary[];
   next_cursor: string | null;
   /** Só um administrador recebe. */
   today: { discarded: number; recorded: number } | null;
+  /** Só um administrador recebe, e só de um engine com as avaliações. */
+  feedback: { last30Days: RatingCount; today: RatingCount } | null;
 }
 
 export const CASES_PAGE_SIZE = 50;
@@ -157,11 +166,22 @@ function parseStep(value: unknown): CaseStep {
   };
 }
 
+function parseRatings(from: Fields, name: string): RatingCount {
+  const count = fields(from[name], name);
+  return { bad: optionalNumber(count, "bad") ?? 0, good: optionalNumber(count, "good") ?? 0 };
+}
+
 export function parseCasePage(value: unknown): CasePage {
   const from = fields(value, "list");
   const today = from.today === null || from.today === undefined ? null : fields(from.today, "today");
+  const feedback =
+    from.feedback === null || from.feedback === undefined ? null : fields(from.feedback, "feedback");
   return {
     cases: list(from, "cases", parseSummary),
+    feedback: feedback && {
+      last30Days: parseRatings(feedback, "last_30_days"),
+      today: parseRatings(feedback, "today"),
+    },
     next_cursor: optionalText(from, "next_cursor"),
     today: today && {
       discarded: optionalNumber(today, "discarded") ?? 0,
@@ -179,6 +199,7 @@ export function parseCase(value: unknown): CaseDetail {
     ...summary,
     case: {
       answer: optionalText(written, "answer"),
+      comment: optionalText(written, "comment"),
       conversation: list(written, "conversation", parseMessage),
       error: optionalText(written, "error"),
       mentions: texts(written, "mentions"),
@@ -192,7 +213,7 @@ export function parseCase(value: unknown): CaseDetail {
 
 /** A sessão pode ter acabado, ou ser de outra pessoa que entrou noutra aba. Trocar a
  * identidade apaga o que as consultas guardavam e tira o caso da tela. */
-async function confirmIdentity(): Promise<void> {
+export async function confirmIdentity(): Promise<void> {
   try {
     applyServerIdentity(await fetchAuthMe());
   } catch {

@@ -28,6 +28,8 @@ import {
   RotateCw,
   Search,
   Settings2,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Wrench,
   X,
@@ -40,6 +42,7 @@ import {
 } from "~/components/assistant-branch";
 import { AssistantActions, openActions } from "~/components/assistant-actions";
 import { AssistantComposer } from "~/components/assistant-composer";
+import { AnswerFeedback, voteFailureText, voteOutcomeText } from "~/components/assistant-feedback";
 import { SentImages, holdStrayFiles, type ImageSource } from "~/components/assistant-images";
 import { MentionedText, type MentionSource } from "~/components/assistant-mentions";
 import { ActionRecord, decisionText } from "~/components/assistant-proposal";
@@ -72,7 +75,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip
 import { useIsMobile } from "~/hooks/use-mobile";
 import { ApiError } from "~/lib/api";
 import { ASSISTANT_STATUS_KEY, assistantStatus, transcriptionLimits } from "~/lib/assistant-api";
-import type { AssistantCitation, AssistantStep, TurnScope } from "~/lib/assistant-api";
+import type { AssistantCitation, AssistantStep, Rating, TurnScope } from "~/lib/assistant-api";
+import { rateAnswer, voteOf, type VoteOutcome } from "~/lib/assistant-feedback";
 import { createImageDrafts, imageLimits, isPreparing, readyImages, type QuestionImage } from "~/lib/assistant-images";
 import {
   EMPTY_DRAFT,
@@ -356,9 +360,13 @@ function AssistantMarkdown(props: { source: string; scope: TurnScope | null }) {
 function MessageAction(props: {
   children: JSX.Element;
   disabled?: boolean;
+  /** Na dica, no lugar do nome: por que o último clique não valeu. */
+  hint?: string;
   label: string;
   name?: string;
   onClick: () => void;
+  /** Só num botão que fica marcado. */
+  pressed?: boolean;
 }) {
   return (
     <Tooltip>
@@ -367,6 +375,7 @@ function MessageAction(props: {
           <Button
             {...part}
             aria-label={props.label}
+            aria-pressed={props.pressed === undefined ? undefined : props.pressed ? "true" : "false"}
             // Só cores: a transição de tudo levaria junto a visibilidade, e o lápis
             // ainda estaria invisível, sem aceitar foco, ao cancelar uma edição.
             class="transition-colors"
@@ -382,8 +391,41 @@ function MessageAction(props: {
           </Button>
         )}
       />
-      <TooltipContent side="top">{props.label}</TooltipContent>
+      <TooltipContent side="top">{props.hint ?? props.label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Boa ou ruim. Quando não dá mais para avaliar, os botões saem e o lugar fica: as
+ * ações vizinhas não andam. */
+function VoteActions(props: { onRate: (rating: Rating) => void; turnId: string }) {
+  const vote = () => voteOf(props.turnId);
+  const hint = (rating: Rating) => {
+    const { failure } = vote();
+    return failure?.on === rating ? voteFailureText(failure) : undefined;
+  };
+  const fill = (rating: Rating) => (vote().rating === rating ? "currentColor" : "none");
+  return (
+    <Show fallback={<div class="h-7 w-14.5" data-testid="assistant-vote-gone" />} when={vote().failure?.why !== "gone"}>
+      <MessageAction
+        hint={hint("good")}
+        label={t(() => m.assistant_rate_good())}
+        name="good"
+        onClick={() => props.onRate("good")}
+        pressed={vote().rating === "good"}
+      >
+        <ThumbsUp fill={fill("good")} />
+      </MessageAction>
+      <MessageAction
+        hint={hint("bad")}
+        label={t(() => m.assistant_rate_bad())}
+        name="bad"
+        onClick={() => props.onRate("bad")}
+        pressed={vote().rating === "bad"}
+      >
+        <ThumbsDown fill={fill("bad")} />
+      </MessageAction>
+    </Show>
   );
 }
 
@@ -401,9 +443,12 @@ function MessageActions(props: {
   /** Relógio do painel: faz o "há 5 minutos" andar. */
   now: number;
   onEdit?: () => void;
+  onRate: (rating: Rating) => void;
   onRedo?: () => void;
   onVersion: (version: number, step: VersionStep) => void;
   text: string;
+  /** Só na resposta que o servidor aceita avaliar. */
+  turnId?: string;
   version: number;
   versions: number;
 }) {
@@ -441,12 +486,13 @@ function MessageActions(props: {
           data-testid="assistant-message-actions"
         >
           <Show when={props.text !== ""}>
-            <MessageAction label={copyLabel()} onClick={() => void feedback.copy(props.text)}>
+            <MessageAction label={copyLabel()} name="copy" onClick={() => void feedback.copy(props.text)}>
               <Show fallback={<Copy />} when={feedback.state() === "copied"}>
                 <Check />
               </Show>
             </MessageAction>
           </Show>
+          <Show when={props.turnId}>{(turnId) => <VoteActions onRate={props.onRate} turnId={turnId()} />}</Show>
           <Show when={props.onEdit}>
             <MessageAction
               disabled={props.locked}
@@ -960,6 +1006,20 @@ export function AssistantPanel(props: {
     focusInMessage(at, `[data-version-step="${step}"]`);
   };
 
+  /** O botão clicado sai quando não dá mais para avaliar. */
+  const announceVote = (id: string, outcome: VoteOutcome | null) => {
+    if (outcome === null) return;
+    setAnnouncement(voteOutcomeText(outcome));
+    if (typeof outcome !== "object" || outcome.why !== "gone") return;
+    // O foco estava no botão que saiu.
+    if (document.activeElement === document.body && ownsFocus()) focusInMessage(placeOf(id), '[data-action="copy"]');
+  };
+  const rate = (id: string, turnId: string, rating: Rating) => {
+    // O mesmo texto duas vezes seguidas não seria lido de novo.
+    if (voteOf(turnId).rating !== rating) setAnnouncement("");
+    void rateAnswer(turnId, rating).then((outcome) => announceVote(id, outcome));
+  };
+
   const askQuestion = (text: string) => {
     if (!canAct()) return;
     if (thread.send(text, props.scope ?? null)) {
@@ -1261,12 +1321,23 @@ export function AssistantPanel(props: {
                               latest={lastQuestion() || fromEnd() === 1}
                               onEdit={own() ? () => startEdit(message().id!, message().text, message().mentions, message().images) : undefined}
                               now={now()}
+                              onRate={(rating) => rate(message().id!, message().turnId!, rating)}
                               onRedo={redoable() ? () => void thread.redo() : undefined}
                               onVersion={(version, step) => showVersion(message().id!, version, step)}
                               text={message().text}
+                              turnId={message().turnId}
                               version={message().version ?? 0}
                               versions={message().versions?.length ?? 0}
                             />
+                          </Show>
+                          <Show when={message().turnId}>
+                            {(turnId) => (
+                              <AnswerFeedback
+                                onLeave={() => focusInMessage(placeOf(message().id!), '[data-action="bad"]')}
+                                onOutcome={(outcome) => announceVote(message().id!, outcome)}
+                                turnId={turnId()}
+                              />
+                            )}
                           </Show>
                         </MessageContent>
                       </Message>

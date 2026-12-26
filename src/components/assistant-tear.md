@@ -1,11 +1,28 @@
 # Tear do assistente
 
-Dois testes procuram defeitos de ordem e de tempo no assistente.
+Três testes procuram defeitos de ordem e de tempo no assistente.
 
 | Teste | O que é real | O que é simulado |
 |---|---|---|
 | `src/lib/assistant-thread.tear.ts` | o módulo da conversa, a leitura do stream, a conferência de sessão e a chamada que executa a proposta | a rede (`fetch`), que obedece ao cancelamento |
 | `src/components/assistant.tear.tsx` | o app no Chromium: roteador, cache, `Shell`, painel, cartões, ditado, `fetch` | o engine (serviço do Tear) e o microfone |
+| `src/lib/assistant-feedback.tear.ts` | os votos, a conversa e a conferência de sessão | a rede; o servidor dela guarda o que recebe, também quando a resposta se perde |
+
+## Os votos
+
+Em qualquer ordem de respostas, com troca, comentário, Limpar e outra pessoa:
+
+- `one-request-at-a-time`: uma resposta não tem dois pedidos em curso.
+- `mark-is-the-last-click`: a marca é a do último clique, até uma falha a devolver.
+- `mark-is-what-the-server-has`: sem nada em curso nem dúvida, a marca é a do servidor.
+- `text-is-not-lost`: o texto só sai do campo quando o servidor o guarda.
+- `comment-is-not-erased`: com "Comentário enviado" na tela, o servidor tem o comentário.
+- `late-reply-marks-nothing` e `vote-of-this-conversation`: nada do que chega depois marca
+  outra conversa.
+
+```sh
+npx tear test src/lib/assistant-feedback.tear.ts --conditions browser --runs 200
+```
 
 ## O que cada um afirma
 
