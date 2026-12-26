@@ -167,3 +167,22 @@ export async function callAs(
 }
 
 export { rootApi };
+
+/** A caixa da última resposta, e a distância dela às ações. */
+export const answerBox = (browser: Browser) =>
+  browser.evaluate(() => {
+    const answer = [...document.querySelectorAll('#assistant-panel [data-role="assistant"]')].at(-1)!;
+    const bubbles = [...answer.querySelectorAll('[data-slot="bubble-content"]')];
+    const alert = answer.querySelector('[role="alert"]');
+    const { backgroundColor, borderTopColor, borderTopWidth, borderRadius, padding } = getComputedStyle(bubbles[0]!);
+    const place = bubbles[0]!.getBoundingClientRect();
+    const redo = answer.querySelector('button[aria-label="Refazer resposta"]')!.getBoundingClientRect();
+    return {
+      alertInside: alert !== null && bubbles[0]!.contains(alert),
+      count: bubbles.length,
+      look: [backgroundColor, borderTopColor, borderTopWidth, borderRadius, padding].join(" "),
+      toActions: Math.round(redo.top - place.bottom),
+      width: Math.round(place.width),
+      x: Math.round(place.x),
+    };
+  });

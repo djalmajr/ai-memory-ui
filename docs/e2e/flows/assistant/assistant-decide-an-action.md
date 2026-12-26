@@ -25,8 +25,9 @@ deixar de conversar.
 9. (cartão, com uma e com duas ações, em 1280 e 320 px) **recolhe e abre** → a seta fica no mesmo ponto: mesma distância da borda, mesmo tamanho e mesma altura de linha.
 10. (cartão recolhido, com `commit`, varredura, união e página) **clica duas vezes na seta** → o cartão abre e nada executa, mesmo com "Executar" debaixo do ponteiro.
 11. (1280×720, 1280×500, 320×700 e 320×568, com quatro avisos e nome repetido) **abre o cartão, abre a lista de avisos e volta** → um fecha o outro; o campo de pergunta, os botões, "Sem volta" e o nome a digitar ficam sempre à vista, também com o motivo de uma falha.
-12. **Muda a altura da janela e pergunta de novo** → a conversa segue mostrando o fim; depois de rolar para cima com a roda, ela fica onde a pessoa a deixou.
+12. **Muda a altura da janela e pergunta de novo** → a conversa segue mostrando o fim, também quando o cartão chega, cresce ou sai; depois de rolar para cima com a roda, ela fica onde a pessoa a deixou.
 13. Com uma resposta longa chegando, **rola para cima** por programa (como a busca na página), pela roda ou com PageUp → a conversa fica ali até o fim da resposta; "Ir para o fim" volta a segui-la.
+14. **Pede uma resposta com lista, tabela ou bloco de código** → sem gesto, a conversa termina no fim, também na pergunta seguinte; quem subiu para o meio fica onde estava. No WebKit, com tabela ou código, e às vezes no fim da resposta, a conversa volta ao topo: defeito conhecido, anterior ao cartão.
 
 ## Expected result
 Uma ação só sai do lugar decidida pela pessoa ou substituída por outra que ainda

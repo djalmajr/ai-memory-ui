@@ -245,7 +245,7 @@ Há um painel só, na rota raiz, ao lado da tela. Navegar não o desmonta.
 - Botão no cabeçalho da página: ícone na cor dos vizinhos (idioma e tema), aberto ou fechado; só o fundo diz que o painel está aberto.
 - Cabeçalho: só o título, sem ícone, na mesma altura da faixa de breadcrumb (`PAGE_BAR`), para os fios se encontrarem; botões de 32px, como as ações da página; mensagens; campo de texto no pé. As ações são limpar e fechar.
 - Depois de abrir, o painel não tira o foco da tela.
-- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda no fundo da página, com borda, para o código ficar igual ao da página. Só o texto e o erro vão no balão: a resposta que termina em erro tem a mesma caixa, com o texto que já havia, e as ações embaixo não ficam soltas. A resposta usa a largura toda, como consulta, desfecho de ação e fontes; a pergunta tem a largura do texto e vai até a largura toda.
+- Balões: o da pessoa à direita em `primary`; o da resposta à esquerda no fundo da página, com borda, para o código ficar igual ao da página. Só o texto e o erro vão no balão: a resposta que termina em erro tem a mesma caixa, com o texto que já havia, e as ações embaixo não ficam soltas. "Resposta interrompida" também vai na caixa quando não há texto, sem cor de erro; com texto, é uma linha abaixo dela. A resposta usa a largura toda, como consulta, desfecho de ação e fontes; a pergunta tem a largura do texto e vai até a largura toda.
 - Perguntas prontas da conversa vazia quebram de linha: todas aparecem inteiras, sem rolagem lateral.
 - Avisos do servidor: o botão no cabeçalho mostra quantos erros e atenções há, até "9+"; sugestão não conta. No painel, com a conversa vazia, até três cartões `Item` acima das perguntas prontas, os mais graves primeiro, e "Ver todos" no mesmo lugar; com conversa, uma linha no topo que abre e fecha, e que não fica aberta junto do cartão de ação. Cada um tem ícone pela gravidade, uma frase com o número medido e dois botões: "Não avisar mais" e "Resolver" ou "Entender", que só enviam uma pergunta ao assistente.
 - Etapas, "pensando", fontes, "Resposta interrompida" e erro são linhas `Trace`; duas fontes de mesmo título mostram também o caminho; as etapas ficam numa linha só, em curso até o texto começar. Uma ação que espera decisão fica fora da conversa, acima do campo: ver "Cartão de ação do assistente". Na conversa fica só a linha do desfecho, quando há um.
@@ -330,7 +330,7 @@ Modelo D do protótipo "Assistente · Confirmação em sequência" do Pinar.
 - **Falha fora da vista:** a ação que falha atrás de outra, ou com o cartão recolhido, é anunciada. O "1/2" e a linha recolhida mostram um triângulo `destructive` enquanto a pessoa não resolver a falha.
 - **Foco e teclado:** o cartão não toma o foco ao aparecer. Esc dentro dele recolhe. Quando sai com o foco dentro, ou a pessoa o cancela, o foco vai para o campo de pergunta.
 - **Leitor de tela:** grupo com o nome da ação. O fim da resposta avisa quantas ações há, e a decisão é anunciada com o desfecho.
-- **Rolagem:** a conversa segue no fim quando o cartão aparece, cresce ou sai e quando a janela muda, sem puxar quem rolou para cima. Só a pessoa a tira do fim; uma mudança de altura, nunca. "Ir para o fim" fica acima do cartão.
+- **Rolagem:** quem segue o fim é a biblioteca de rolagem (`stickToEnd`). O painel só intervém quando o cartão, o campo ou a janela mudam a altura da conversa: quem estava no fim continua nele, e quem não estava não se move. "Ir para o fim" fica acima do cartão.
 
 ### Botão
 

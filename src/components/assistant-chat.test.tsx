@@ -188,6 +188,12 @@ describe("a stopped answer says so", () => {
     action("Stop")!.click();
     await settle();
     expect(notice()).toEqual([true]);
+    const boxes = (answer: Element) => [...answer.querySelectorAll('[data-slot="bubble-content"]')];
+    const [stopped] = messages("assistant");
+    expect(boxes(stopped!).map((one) => one.textContent), "without text, in the box").toEqual(["Answer stopped"]);
+    expect(panel()!.querySelector('[role="alert"]'), "the person chose it").toBeNull();
+    expect(boxes(stopped!)[0]!.querySelector('[data-status="error"]')).toBeNull();
+    expect(boxes(stopped!)[0]!.contains(action("Redo answer"))).toBe(false);
     await ask("two");
     net.turns.at(-1)!.push("delta", { text: "half of the" });
     await settle();
@@ -195,6 +201,9 @@ describe("a stopped answer says so", () => {
     await settle();
     expect(panel()!.textContent).toContain("half of the");
     expect(notice()).toEqual([true, true]);
+    const partial = messages("assistant")[1]!;
+    expect(boxes(partial).map((one) => one.textContent!.trim()), "with text, under the box").toEqual(["half of the"]);
+    expect(boxes(partial)[0]!.className).toBe(boxes(stopped!)[0]!.className);
     action("Redo answer")!.click();
     await settle();
     net.turns.at(-1)!.push("answer", { citations: [], text: "whole" });
