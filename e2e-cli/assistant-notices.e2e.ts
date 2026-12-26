@@ -25,12 +25,20 @@ interface Notice {
   kind: string;
   severity: string;
   operation: { id: string; arguments: Record<string, string> } | null;
-  params: { projects?: string[] };
+  params: { project_ids?: string[]; projects?: string[] };
 }
 
 const workspace = () => seededCredentials().workspace;
 const read = async (api: RootApi): Promise<Notice[]> =>
   (await api.call<{ notices: Notice[] }>("GET", "/api/v1/assistant/notices")).notices;
+
+/** O mesmo, com a chave de outra pessoa. */
+async function readAs(key: string): Promise<Notice[]> {
+  const base = seededCredentials().baseUrl.replace(/\/?web\/?$/, "");
+  const response = await fetch(`${base}/api/v1/assistant/notices`, { headers: { Authorization: `Bearer ${key}` } });
+  if (!response.ok) throw new Error(`avisos com chave: ${response.status}`);
+  return ((await response.json()) as { notices: Notice[] }).notices;
+}
 
 /** O aviso do nome repetido, quando o engine mede de novo (ele guarda 30 s). */
 async function sameNameNotice(api: RootApi, name: string): Promise<Notice> {
@@ -178,6 +186,95 @@ describe("assistant-resolve-a-notice (lidos)", () => {
       await own.getByRole("button", "Marcar como não lido").tap();
       await expect(own.getByRole("button", "Marcar como lido")).toBeVisible();
       await expect(own.getByRole("button", "Resolver")).toBeVisible();
+    });
+  });
+});
+
+/** Um engine sem a rota responde a página da tela, ou 404 quando ela não está na raiz. */
+async function knowsDecisions(): Promise<boolean> {
+  const base = seededCredentials().baseUrl.replace(/\/?web\/?$/, "");
+  const response = await fetch(`${base}/api/v1/assistant/notices/distinct-projects`);
+  return response.status !== 404 && !response.headers.get("content-type")?.includes("text/html");
+}
+
+describe("notifications-projects-are-different (engine anterior)", { session: "root" }, () => {
+  test.beforeEach(async () => test.skip(await knowsDecisions(), "o engine tem a rota de projetos diferentes"));
+
+  test("notifications-projects-are-different: with an engine without the route, nothing changes in the bell", async ({ app, screen, browser }) => {
+    await withSharedName(async ({ old }) => {
+      const { box, items, open } = parts(screen, browser);
+      const own = items.filter({ hasText: old });
+      await app.open("/help");
+      await open();
+      await expect(own.getByRole("button", "Resolver")).toBeVisible();
+      await expect(own.getByRole("button", "Marcar como lido")).toBeVisible();
+      await expect(own.getByRole("button")).toHaveCount(2);
+      await expect(box.getByRole("button", /^Projetos diferentes/)).toHaveCount(0);
+      await expect(box.getByRole("button", "Marcar todos como lidos")).toBeVisible();
+    });
+  });
+});
+
+describe("notifications-projects-are-different (engine)", () => {
+  test.beforeEach(async () => test.skip(!(await knowsDecisions()), "o engine não tem a rota de projetos diferentes"));
+
+  test("notifications-projects-are-different: marked once by an administrator, gone for everyone after a reload, and back when undone in the list", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withSharedName(async ({ api, kept, notice, old }) => {
+      const { bell, box, items, open } = parts(screen, browser);
+      const own = items.filter({ hasText: old });
+      const action = own.getByRole("button", "São projetos diferentes");
+      const line = browser.locator('[data-testid="notifications"] [data-distinct-line]');
+      const pair = browser.locator("[data-distinct-pair]").filter({ hasText: old });
+      const urgent = (await read(api)).filter(({ severity }) => severity !== "suggestion").length;
+      const named = (count: number) => (count === 0 ? "Notificações" : new RegExp(`^Notificações, ${count} avisos?$`));
+
+      // Quem não é administrador vê o aviso, sem a ação e sem a lista. O engine guarda por
+      // 30 s o que mediu para cada pessoa: a tela só entra quando ele já mede o nome novo.
+      const seenByCommon = async () => (await readAs(seededCredentials().users.common!.apiKey!)).map(({ id }) => id);
+      await expect.poll(seenByCommon, { timeout: 45_000 }).toContain(notice.id);
+      await signIn(app, screen, "common");
+      await open();
+      await expect(own.getByRole("button", "Marcar como lido")).toBeVisible();
+      await expect(action).toHaveCount(0);
+      await expect(box.getByRole("button", /^Projetos diferentes/)).toHaveCount(0);
+      await browser.keyboard.press("Escape");
+      await expect(box).toHaveCount(0);
+      await signOutViaAvatar(screen, new RegExp(credentials.user("common").username));
+
+      await signIn(app, screen, "root");
+      await expect(bell).toHaveAccessibleName(named(urgent));
+      await open();
+      await action.tap();
+      await expect(line).toContainText("estão marcados como projetos diferentes. Vale para todos");
+      await expect(line).toContainText(kept);
+      await expect(own).toHaveCount(0);
+      await expect(box.getByRole("status")).toContainText("estão marcados como projetos diferentes");
+      await expect(bell).toHaveAccessibleName(named(urgent - 1));
+      expect(await browser.evaluate(() => document.activeElement?.textContent)).toBe("Desfazer");
+      expect((await read(api)).map(({ id }) => id)).not.toContain(notice.id);
+      expect(await seenByCommon(), "nem para quem não decidiu").not.toContain(notice.id);
+
+      await browser.reload();
+      await expect(bell).toHaveAccessibleName(named(urgent - 1));
+      await open();
+      await expect(box.getByRole("button", /^Projetos diferentes \(\d+\)$/)).toBeVisible();
+      await expect(own).toHaveCount(0);
+      await expect(line).toHaveCount(0);
+      await box.getByRole("button", /^Projetos diferentes/).tap();
+      await expect(pair).toContainText(kept);
+      await expect(pair).toContainText(workspace());
+      await expect(pair).toContainText(credentials.user("root").username);
+      await pair.getByRole("button", "Desfazer").tap();
+      await expect(pair).toHaveCount(0);
+      await expect(box.getByRole("status")).toContainText(/^Desfeito\. /);
+      await box.getByRole("button", "Voltar às notificações").tap();
+      await expect(action).toBeVisible();
+      await expect(bell).toHaveAccessibleName(named(urgent));
+      expect((await read(api)).map(({ id }) => id)).toContain(notice.id);
     });
   });
 });
@@ -464,6 +561,157 @@ describe("notifications-mark-as-read", { session: "root" }, () => {
         });
       await expect.poll(scroll, { message: `${width}x${height}` }).toEqual({ footer: true, header: !whole, list: !whole, panel: whole });
       await browser.keyboard.press("Escape");
+    }
+  });
+});
+
+describe("notifications-projects-are-different", { session: "root" }, () => {
+  const PAIR = { ids: ["id-a", "id-b"], names: ["acme-loja", "beta-loja"] };
+  const SAME = fake("same", {
+    count: 2,
+    kind: "shared_project_name",
+    operation: { arguments: {}, id: "merge_project" },
+    params: { name: "loja", project_ids: PAIR.ids, projects: PAIR.names },
+    project: null,
+    since: null,
+  });
+
+  /** O engine de mentira: guarda se o par foi decidido; `answer` responde no lugar dele. */
+  async function engine(browser: Browser, answer: (method: string) => { body: unknown; status: number } | null = () => null) {
+    const state = { decided: false, sent: [] as string[] };
+    const json = (body: unknown, status = 200) => ({ body: JSON.stringify(body), headers: { "content-type": "application/json" }, status });
+    await browser.route({ method: "GET", url: /\/assistant\/notices$/ }, (route) =>
+      route.fulfill(json({ more: 0, notices: [DISK, ...(state.decided ? [] : [SAME]), fake("z")] })),
+    );
+    await browser.route({ method: "GET", url: /\/api\/v1\/projects\?workspace=/ }, (route) =>
+      route.fulfill(json(PAIR.ids.map((id, at) => ({ page_count: 0, project_id: id, project_name: PAIR.names[at], workspace_id: "id-ws", workspace_name: workspace() })))),
+    );
+    await browser.route({ method: "GET", url: /\/distinct-projects$/ }, (route) =>
+      route.fulfill(
+        json({
+          decisions: state.decided
+            ? [{ decided_at: "2026-12-26T15:04:05Z", decided_by: "admin", project_ids: PAIR.ids, projects: PAIR.names, workspace: workspace(), workspace_id: "id-ws" }]
+            : [],
+        }),
+      ),
+    );
+    for (const method of ["POST", "DELETE"] as const) {
+      await browser.route({ method, url: /\/distinct-projects$/ }, (route) => {
+        state.sent.push(method);
+        const instead = answer(method);
+        if (instead) return route.fulfill(json(instead.body, instead.status));
+        state.decided = method === "POST";
+        return route.fulfill(json({ changed: 1 }));
+      });
+    }
+    return state;
+  }
+  const order = (browser: Browser) =>
+    browser.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-testid="notifications"] :is([data-notice-id], [data-distinct-line])')].map(
+        ({ dataset }) => dataset.noticeId ?? `[${dataset.distinctLine}]`,
+      ),
+    );
+  const active = (browser: Browser) => browser.evaluate(() => document.activeElement?.textContent || document.activeElement?.getAttribute("aria-label"));
+
+  test("notifications-projects-are-different: by the keyboard alone, the focus stays, and a refusal keeps the notice", async ({ app, screen, browser }) => {
+    let refuse = true;
+    const state = await engine(browser, () => (refuse ? { body: { code: "unavailable", error: "file" }, status: 503 } : null));
+    const { box, count, open } = parts(screen, browser);
+    await app.open("/help");
+    await expect(count).toHaveText("3");
+    await open();
+    await browser.evaluate(() => document.querySelector<HTMLElement>('[data-notice-id="same"] [data-distinct]')!.focus());
+    await browser.keyboard.press("Enter");
+    await expect(box.getByRole("status")).toContainText("O servidor não consegue ler nem gravar estas decisões agora.");
+    expect(await order(browser)).toEqual(["disk", "same", "z"]);
+    expect(await active(browser)).toBe("São projetos diferentes");
+    await expect(count).toHaveText("3");
+
+    refuse = false;
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => order(browser)).toEqual(["disk", "[same]", "z"]);
+    await expect.poll(() => active(browser)).toBe("Desfazer");
+    await expect(count).toHaveText("2");
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => order(browser)).toEqual(["disk", "same", "z"]);
+    await expect.poll(() => active(browser)).toBe("São projetos diferentes");
+
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => active(browser)).toBe("Desfazer");
+    await browser.evaluate(() => document.querySelector<HTMLElement>("[data-distinct-open]")!.focus());
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => active(browser)).toBe("Voltar às notificações");
+    await browser.evaluate(() => document.querySelector<HTMLElement>("[data-distinct-pair] [data-distinct]")!.focus());
+    await browser.keyboard.press("Enter");
+    await expect(box).toContainText("Nenhum projeto está marcado como diferente.");
+    await expect.poll(() => active(browser)).toBe("Voltar às notificações");
+    await browser.keyboard.press("Enter");
+    await expect.poll(() => order(browser)).toEqual(["disk", "same", "z"]);
+    await browser.keyboard.press("Escape");
+    await expect(box).toHaveCount(0);
+    expect(await focused(browser)).toBe("notifications-bell");
+    expect(state.sent).toEqual(["POST", "POST", "DELETE", "POST", "DELETE"]);
+  });
+
+  test("notifications-projects-are-different: a double click marks once, the panel stays open, and nothing is cut at 1440, 390 and 320 in three languages", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    const state = await engine(browser);
+    const { box, count, open } = parts(screen, browser);
+    await app.open("/help");
+    await open();
+    await expect
+      .poll(() => browser.evaluate(() => document.querySelector('[data-testid="notifications"]')!.getAnimations().length))
+      .toBe(0);
+    await browser.locator('[data-notice-id="same"] [data-distinct]').dblclick();
+    await expect.poll(() => order(browser)).toEqual(["disk", "[same]", "z"]);
+    expect(state.sent).toEqual(["POST"]);
+    const texts = {
+      en: ["They are different projects", "Different projects (1)"],
+      es: ["Son proyectos diferentes", "Proyectos diferentes (1)"],
+      "pt-BR": ["São projetos diferentes", "Projetos diferentes (1)"],
+    };
+    /** Todo texto do painel cabe, e a ação nova fica abaixo das outras. */
+    const fits = () =>
+      browser.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>('[data-testid="notifications"]')!;
+        const edge = panel.getBoundingClientRect();
+        const cut = [...panel.querySelectorAll<HTMLElement>("button, p, h2")].filter((one) => {
+          if (one.closest(".sr-only")) return false;
+          const box = one.getBoundingClientRect();
+          return box.width > 0 && (box.left < edge.left || box.right > edge.right || one.scrollWidth > one.clientWidth + 1);
+        });
+        const added = panel.querySelector('[data-notice-id="same"] [data-distinct]')?.getBoundingClientRect();
+        const others = panel.querySelector('[data-notice-id="same"] [data-notice-mark]')?.getBoundingClientRect();
+        return { below: added && others ? added.top >= others.bottom : null, cut: cut.map((one) => one.textContent) };
+      });
+    await box.getByRole("button", "Desfazer").tap();
+    await expect.poll(() => order(browser)).toEqual(["disk", "same", "z"]);
+    for (const [locale, [action, list]] of Object.entries(texts)) {
+      await browser.evaluate((name) => localStorage.setItem("PARAGLIDE_LOCALE", name), locale);
+      await app.open("/help");
+      for (const [width, height] of [[1440, 900], [390, 844], [320, 640]] as const) {
+        const at = `${locale} ${width}`;
+        await browser.setViewport({ width, height });
+        await expect(count).toHaveText("3");
+        await browser.evaluate(() => document.querySelector<HTMLElement>('[data-testid="notifications-bell"]')!.click());
+        await expect(box).toContainText(action);
+        await expect.poll(fits, { message: at }).toEqual({ below: true, cut: [] });
+        await box.getByRole("button", action).tap();
+        await expect(box.getByRole("button", list)).toBeVisible();
+        await expect.poll(fits, { message: `${at}, a linha` }).toEqual({ below: null, cut: [] });
+        await box.getByRole("button", list).tap();
+        const pair = browser.locator("[data-distinct-pair]");
+        await expect(pair).toHaveCount(1);
+        await expect.poll(fits, { message: `${at}, a lista` }).toEqual({ below: null, cut: [] });
+        await pair.getByRole("button").tap();
+        await expect(pair).toHaveCount(0);
+        await browser.keyboard.press("Escape");
+        await expect(box).toHaveCount(0);
+      }
     }
   });
 });

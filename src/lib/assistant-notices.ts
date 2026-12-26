@@ -147,6 +147,17 @@ export async function refreshNotices(client: QueryClient): Promise<void> {
   }, MEASURED_AGAIN_MS);
 }
 
+/** Lê os avisos de novo; a leitura que estava em curso, de antes, não vale mais. */
+export const rereadNotices = (client: QueryClient): Promise<void> => client.invalidateQueries({ queryKey: NOTICES_KEY });
+
+/** O aviso acabou por uma decisão da pessoa: sai da lista e do número sem esperar a
+ * próxima leitura, e uma pedida antes não o traz de volta. */
+export async function dropNotice(client: QueryClient, id: string): Promise<void> {
+  const queryKey = [...NOTICES_KEY, identityKey(authMe())];
+  await client.cancelQueries({ queryKey });
+  client.setQueryData<Reading>(queryKey, (reading) => reading && { ...reading, notices: reading.notices.filter((one) => one.id !== id) });
+}
+
 const DAY_MS = 24 * 60 * 60_000;
 /** Uma falha grave que continua volta a não lida depois disso: não pode ficar esquecida. */
 const ERROR_READ_MS = DAY_MS;

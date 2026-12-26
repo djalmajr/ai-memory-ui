@@ -1,6 +1,7 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show, createMemo, createSignal, createUniqueId } from "solid-js";
+import { For, Show, createMemo, createSignal, createUniqueId, flush } from "solid-js";
 
+import { DistinctFailure, DistinctLine, DistinctList, SavingButton, markedText, problemText, undoneText } from "~/components/distinct-projects";
 import { AlertTriangle, Bell, Info } from "~/components/icons";
 import { Tooltip } from "~/components/tooltip";
 import { Badge } from "~/components/ui/badge";
@@ -18,10 +19,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isProblem, noticeScope, useAssistantNotices, type AssistantNotice, type NoticeSeverity } from "~/lib/assistant-notices";
 import { askAboutNotice, assistantDictating } from "~/lib/assistant-panel-state";
 import { useAssistantThread } from "~/lib/assistant-thread";
+import { canAdminWrite, tier } from "~/lib/auth";
 import { formatDateTime, fromRfc3339 } from "~/lib/datetime";
+import { createDistinctProjects, decisionKey, namesakesOf, type DistinctDecision, type DistinctEntry, type DistinctResult } from "~/lib/distinct-projects";
 import { t } from "~/lib/i18n";
 import { noticeText } from "~/lib/notice-text";
 import { quoted } from "~/lib/operation-text";
+import { queryClient } from "~/lib/query-client";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
@@ -89,13 +93,20 @@ const TAB_TEXTS: Record<Tab, () => string> = {
   suggestions: () => m.notifications_tab_suggestions(),
 };
 
+/** Uma linha da lista: um aviso, ou o que a pessoa decidiu no lugar dele. */
+interface Row {
+  id: string;
+  notice: AssistantNotice;
+  decided: DistinctEntry | null;
+}
+
 /** `workspace/projeto`, ou só o workspace; `null` nos do servidor. */
 function placeOf(notice: AssistantNotice): string | null {
   const scope = noticeScope(notice);
   return scope ? `${scope.workspace}/${scope.project}` : notice.workspace;
 }
 
-function NoticeRow(props: { about: string; children: JSX.Element; notice: AssistantNotice; read: boolean }) {
+function NoticeRow(props: { about: string; below?: JSX.Element; children: JSX.Element; notice: AssistantNotice; read: boolean }) {
   const place = () => placeOf(props.notice);
   const task = () => {
     const { kind, params } = props.notice;
@@ -147,7 +158,10 @@ function NoticeRow(props: { about: string; children: JSX.Element; notice: Assist
             </p>
           </Show>
         </div>
-        <div class="flex flex-wrap items-center gap-2">{props.children}</div>
+        <div class="flex flex-wrap items-center gap-2">
+          {props.children}
+          {props.below}
+        </div>
       </div>
       {/* O lugar do ponto fica: sem ele, o texto quebra de outro jeito e o botão sai de baixo do ponteiro. */}
       <span aria-hidden="true" class="mt-1.5 size-2 shrink-0">
@@ -185,15 +199,19 @@ export function NotificationsBell(props: {
 }) {
   const notices = useAssistantNotices();
   const thread = useAssistantThread();
+  const distinct = createDistinctProjects(queryClient, () => open());
   const [open, setOpen] = createSignal(false);
   /** Perguntar leva o foco ao assistente; fechar de outro jeito, ao sino. */
   const [asking, setAsking] = createSignal(false);
   const [tab, setTab] = createSignal<Tab>("all");
+  /** O painel mostra os avisos ou as decisões de "São projetos diferentes". */
+  const [showing, setShowing] = createSignal<"decisions" | "notices">("notices");
   const [openings, setOpenings] = createSignal(0);
   /** O que o leitor de tela ouve. Um objeto por anúncio: o mesmo texto é dito de novo. */
   const [said, setSaid] = createSignal<readonly { text: string }[]>([]);
   const say = (text: string) => setSaid([{ text }]);
   let bell: HTMLElement | undefined;
+  let panel: HTMLElement | undefined;
   let scroller: HTMLElement | undefined;
   let pressedOutside = false;
 
@@ -213,14 +231,32 @@ export function NotificationsBell(props: {
       read: new Map(notices.list().map((notice) => [notice.id, kept?.get(notice.id) ?? notices.isRead(notice)])),
     };
   });
+  const canDecide = () => canAdminWrite(tier());
+  /** O que a pessoa declarou diferente nesta abertura. O aviso que o servidor mandou depois
+   * vale mais do que a linha: há outro projeto, ou alguém desfez. */
+  const lines = createMemo(() => {
+    const listed = new Set(notices.list().map(({ id }) => id));
+    return [...distinct.entries().values()].filter(({ done, holds, notice }) => done && (holds || !listed.has(notice.id)));
+  });
   /** Não lidos primeiro; dentro de cada grupo, a ordem do servidor. */
-  const rows = (of: Tab) => {
+  const sorted = (of: Tab) => {
     const list = notices.list().filter((notice) => inTab(notice, of));
     const wasRead = ({ id }: AssistantNotice) => seen().read.get(id) === true;
     return [...list.filter((notice) => !wasRead(notice)), ...list.filter(wasRead)];
   };
+  const rows = (of: Tab): Row[] => {
+    const decided = lines().filter(({ notice }) => inTab(notice, of));
+    const taken = new Set(decided.map(({ notice }) => notice.id));
+    const all: Row[] = sorted(of).flatMap((notice) => (taken.has(notice.id) ? [] : [{ decided: null, id: notice.id, notice }]));
+    for (const entry of decided) {
+      const before = entry.after.map((id) => all.findIndex((row) => row.id === id)).find((at) => at >= 0) ?? -1;
+      all.splice(before + 1, 0, { decided: entry, id: entry.notice.id, notice: entry.notice });
+    }
+    return all;
+  };
   const unread = (of: Tab) => notices.list().filter((notice) => inTab(notice, of) && !notices.isRead(notice));
   const hasNotices = () => notices.state() === "read" && notices.list().length > 0;
+  const hasRows = () => hasNotices() || lines().length > 0;
   const unreadText = (count: number) =>
     t(() => (count === 1 ? m.notifications_unread_one() : m.notifications_unread_n({ count })));
   const change = (next: boolean, { reason, source }: { reason: string; source: string }) => {
@@ -231,6 +267,9 @@ export function NotificationsBell(props: {
       notices.refresh();
       setAsking(false);
       setTab("all");
+      setShowing("notices");
+      distinct.reopen();
+      if (canDecide()) void distinct.load();
       setOpenings((count) => count + 1);
       setSaid([]);
     }
@@ -256,6 +295,54 @@ export function NotificationsBell(props: {
     if (left.length === 1) return mark(left[0]!, true);
     notices.mark(left, true);
     say(t(() => m.notifications_marked_all_n({ count: left.length })));
+  };
+  const focusOn = (...selectors: string[]) => {
+    const found = selectors.flatMap((selector) => [...(panel?.querySelectorAll<HTMLElement>(selector) ?? [])]);
+    (found.find((one) => !one.closest("[hidden]")) ?? panel)?.focus();
+  };
+  const inNotice = (id: string) => `:is([data-notice-id="${CSS.escape(id)}"], [data-distinct-line="${CSS.escape(id)}"]) [data-distinct]`;
+  const inPair = (key: string) => `[data-distinct-pair="${CSS.escape(key)}"] [data-distinct]`;
+  /** O botão com o foco pode sair com a linha: ele passa para `next`. Quem já foi para outro
+   * lugar, ou fechou o painel, fica onde está. */
+  const saving = async (button: EventTarget | null, saved: Promise<DistinctResult> | undefined, next: string[], said: string) => {
+    let moved = false;
+    const leave = ({ target }: FocusEvent) => {
+      if (target !== button && target !== panel) moved = true;
+    };
+    document.addEventListener("focusin", leave);
+    const opening = openings();
+    const result = await saved;
+    // O cache avisa a tela na volta seguinte.
+    await new Promise((resolve) => setTimeout(resolve));
+    flush();
+    document.removeEventListener("focusin", leave);
+    if (!result || !open()) return;
+    say(result === "ok" ? said : problemText(result));
+    if (!moved && opening === openings()) focusOn(...next);
+  };
+  const declare = (notice: AssistantNotice, names: readonly string[], event: MouseEvent) => {
+    // O "Desfazer" entra no lugar deste botão.
+    ignoreSecondClick(event);
+    const order = rows("all").map(({ id }) => id);
+    const after = order.slice(0, order.indexOf(notice.id)).reverse();
+    void saving(event.currentTarget, distinct.mark(notice, after), [inNotice(notice.id)], markedText(names));
+  };
+  const takeBack = ({ namesakes, notice }: DistinctEntry, event: MouseEvent) => {
+    ignoreSecondClick(event);
+    void saving(event.currentTarget, distinct.undo(notice.id), [inNotice(notice.id)], undoneText(namesakes.names));
+  };
+  const takePairBack = (decision: DistinctDecision, event: MouseEvent) => {
+    ignoreSecondClick(event);
+    const keys = distinct.decisions().map(decisionKey);
+    const at = keys.indexOf(decisionKey(decision));
+    // O mesmo par, se falhou; senão o seguinte, o anterior, ou a volta.
+    const near = [keys[at], ...keys.slice(at + 1), ...keys.slice(0, at).reverse()].map((key) => inPair(key!));
+    void saving(event.currentTarget, distinct.undoDecision(decision), [...near, "[data-distinct-back]"], undoneText(decision.names));
+  };
+  const show = (what: "decisions" | "notices") => {
+    setShowing(what);
+    flush();
+    focusOn(what === "decisions" ? "[data-distinct-back]" : "[data-distinct-open]", '[data-testid="notifications-mark-all"]');
   };
   const ask = (notice: AssistantNotice) => {
     notices.mark([notice], true);
@@ -295,70 +382,84 @@ export function NotificationsBell(props: {
           data-testid="notifications"
           finalFocus={asking() ? "none" : "trigger"}
           initialFocus="content"
+          ref={(element: HTMLElement) => {
+            panel = element;
+          }}
           side="bottom"
           sideOffset={6}
         >
-          <Tabs
-            class={`min-h-0 flex-1 gap-0 ${LOW.body}`}
-            onValueChange={(next) => {
-              setTab(TABS.find((one) => one === next) ?? "all");
-              scroller?.scrollTo?.({ top: 0 });
-            }}
-            value={tab()}
+          <p class="sr-only" role="status">
+            <For each={said()}>{(one) => <span>{one.text}</span>}</For>
+          </p>
+          <Show
+            fallback={
+              <DistinctList
+                bodyClass={LOW.list}
+                decisions={distinct.decisions()}
+                onBack={() => show("notices")}
+                onUndo={takePairBack}
+                undoing={distinct.undoing()}
+              />
+            }
+            when={showing() === "notices"}
           >
-            <div class="flex shrink-0 flex-col gap-3 border-b border-hairline p-4">
-              <PopoverHeader>
-                <PopoverTitle>{t(() => m.notifications_title())}</PopoverTitle>
-                <PopoverDescription class="text-xs">{t(() => m.notifications_description())}</PopoverDescription>
-              </PopoverHeader>
-              <Show when={hasNotices()}>
-                <TabsList aria-label={t(() => m.notifications_title())} class="w-full">
-                  <For each={TABS}>
-                    {(one) => (
-                      <TabsTrigger value={one}>
-                        {t(TAB_TEXTS[one])}
-                        <Show when={one !== "all" && unread(one).length > 0}>
-                          <Badge aria-hidden="true" class="h-4 min-w-4 px-1 tabular-nums" data-testid={`notifications-unread-${one}`}>
-                            {unread(one).length}
-                          </Badge>
-                          <span class="sr-only">, {unreadText(unread(one).length)}</span>
-                        </Show>
-                      </TabsTrigger>
-                    )}
-                  </For>
-                </TabsList>
-              </Show>
-            </div>
-            <p class="sr-only" role="status">
-              <For each={said()}>{(one) => <span>{one.text}</span>}</For>
-            </p>
-            <div
-              class={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain ${LOW.list}`}
-              data-testid="notifications-list"
-              ref={(element: HTMLElement) => {
-                scroller = element;
+            <Tabs
+              class={`min-h-0 flex-1 gap-0 ${LOW.body}`}
+              onValueChange={(next) => {
+                setTab(TABS.find((one) => one === next) ?? "all");
+                scroller?.scrollTo?.({ top: 0 });
               }}
+              value={tab()}
             >
-              <Show when={notices.state() === "loading"}>
-                <p class="p-4 text-sm text-muted-foreground" role="status">
-                  {t(() => m.state_loading())}
-                </p>
-              </Show>
-              <Show when={notices.state() === "failed"}>
-                <div class="flex flex-col items-start gap-2 p-4">
-                  <p class="text-sm text-destructive" role="alert">
-                    {t(() => m.notifications_error())}
+              <div class="flex shrink-0 flex-col gap-3 border-b border-hairline p-4">
+                <PopoverHeader>
+                  <PopoverTitle>{t(() => m.notifications_title())}</PopoverTitle>
+                  <PopoverDescription class="text-xs">{t(() => m.notifications_description())}</PopoverDescription>
+                </PopoverHeader>
+                <Show when={hasRows()}>
+                  <TabsList aria-label={t(() => m.notifications_title())} class="w-full">
+                    <For each={TABS}>
+                      {(one) => (
+                        <TabsTrigger value={one}>
+                          {t(TAB_TEXTS[one])}
+                          <Show when={one !== "all" && unread(one).length > 0}>
+                            <Badge aria-hidden="true" class="h-4 min-w-4 px-1 tabular-nums" data-testid={`notifications-unread-${one}`}>
+                              {unread(one).length}
+                            </Badge>
+                            <span class="sr-only">, {unreadText(unread(one).length)}</span>
+                          </Show>
+                        </TabsTrigger>
+                      )}
+                    </For>
+                  </TabsList>
+                </Show>
+              </div>
+              <div
+                class={`relative min-h-0 flex-1 overflow-y-auto overscroll-contain ${LOW.list}`}
+                data-testid="notifications-list"
+                ref={(element: HTMLElement) => {
+                  scroller = element;
+                }}
+              >
+                <Show when={notices.state() === "loading"}>
+                  <p class="p-4 text-sm text-muted-foreground" role="status">
+                    {t(() => m.state_loading())}
                   </p>
-                  <Button onClick={notices.retry} size="sm" type="button" variant="outline">
-                    {t(() => m.state_retry())}
-                  </Button>
-                </div>
-              </Show>
-              <Show when={notices.state() === "read"}>
-                <Show when={notices.list().length === 0 && notices.more() === 0}>
+                </Show>
+                <Show when={notices.state() === "failed"}>
+                  <div class="flex flex-col items-start gap-2 p-4">
+                    <p class="text-sm text-destructive" role="alert">
+                      {t(() => m.notifications_error())}
+                    </p>
+                    <Button onClick={notices.retry} size="sm" type="button" variant="outline">
+                      {t(() => m.state_retry())}
+                    </Button>
+                  </div>
+                </Show>
+                <Show when={notices.state() === "read" && !hasRows() && notices.more() === 0}>
                   <Message hint={t(() => m.notifications_empty_hint())} title={t(() => m.notifications_empty())} />
                 </Show>
-                <Show when={hasNotices()}>
+                <Show when={hasRows()}>
                   <For each={TABS}>
                     {(one) => (
                       <TabsContent value={one}>
@@ -371,46 +472,73 @@ export function NotificationsBell(props: {
                           when={rows(one).length > 0}
                         >
                           <ul>
-                            <For each={rows(one)} keyed={(notice) => notice.id}>
-                              {(notice) => {
+                            <For each={rows(one)} keyed={({ decided, id }) => `${decided ? "decided" : "notice"} ${id}`}>
+                              {(row) => {
                                 const about = createUniqueId();
+                                const notice = () => row().notice;
+                                const entry = () => distinct.entries().get(row().id);
+                                const namesakes = () => (canDecide() ? namesakesOf(notice()) : null);
                                 return (
-                                  <NoticeRow about={about} notice={notice()} read={notices.isRead(notice())}>
-                                    <Show when={props.canAsk}>
+                                  <Show
+                                    fallback={<DistinctLine entry={row().decided!} onUndo={(event) => takeBack(row().decided!, event)} />}
+                                    when={!row().decided}
+                                  >
+                                    <NoticeRow
+                                      about={about}
+                                      below={
+                                        <Show when={namesakes()}>
+                                          {(same) => (
+                                            <>
+                                              <SavingButton
+                                                about={about}
+                                                busy={entry()?.busy === true}
+                                                label={t(() => m.distinct_projects_mark())}
+                                                onClick={(event) => declare(notice(), same().names, event)}
+                                              />
+                                              <DistinctFailure problem={entry()?.done ? null : entry()?.problem} />
+                                            </>
+                                          )}
+                                        </Show>
+                                      }
+                                      notice={notice()}
+                                      read={notices.isRead(notice())}
+                                    >
+                                      <Show when={props.canAsk}>
+                                        <Button
+                                          aria-describedby={about}
+                                          disabled={busy()}
+                                          focusableWhenDisabled
+                                          onClick={(event: MouseEvent) => {
+                                            ignoreSecondClick(event);
+                                            ask(notice());
+                                          }}
+                                          size="sm"
+                                          type="button"
+                                          variant="outline"
+                                        >
+                                          {notice().operation === null
+                                            ? t(() => m.assistant_notice_details())
+                                            : t(() => m.assistant_notice_resolve())}
+                                        </Button>
+                                      </Show>
                                       <Button
                                         aria-describedby={about}
-                                        disabled={busy()}
-                                        focusableWhenDisabled
+                                        class={cn(!props.canAsk && "-ml-2.5")}
+                                        data-notice-mark
                                         onClick={(event: MouseEvent) => {
-                                          ignoreSecondClick(event);
-                                          ask(notice());
+                                          // O segundo clique de um duplo desfaria a marca.
+                                          if (event.detail < 2) mark(notice(), !notices.isRead(notice()));
                                         }}
                                         size="sm"
                                         type="button"
-                                        variant="outline"
+                                        variant="ghost"
                                       >
-                                        {notice().operation === null
-                                          ? t(() => m.assistant_notice_details())
-                                          : t(() => m.assistant_notice_resolve())}
+                                        {notices.isRead(notice())
+                                          ? t(() => m.assistant_notice_mark_unread())
+                                          : t(() => m.assistant_notice_mark_read())}
                                       </Button>
-                                    </Show>
-                                    <Button
-                                      aria-describedby={about}
-                                      class={cn(!props.canAsk && "-ml-2.5")}
-                                      data-notice-mark
-                                      onClick={(event: MouseEvent) => {
-                                        // O segundo clique de um duplo desfaria a marca.
-                                        if (event.detail < 2) mark(notice(), !notices.isRead(notice()));
-                                      }}
-                                      size="sm"
-                                      type="button"
-                                      variant="ghost"
-                                    >
-                                      {notices.isRead(notice())
-                                        ? t(() => m.assistant_notice_mark_unread())
-                                        : t(() => m.assistant_notice_mark_read())}
-                                    </Button>
-                                  </NoticeRow>
+                                    </NoticeRow>
+                                  </Show>
                                 );
                               }}
                             </For>
@@ -420,27 +548,33 @@ export function NotificationsBell(props: {
                     )}
                   </For>
                 </Show>
-                <Show when={notices.more() > 0}>
+                <Show when={notices.state() === "read" && notices.more() > 0}>
                   <p class="border-t border-hairline p-4 text-xs text-muted-foreground">
                     {t(() => m.assistant_notices_more({ count: notices.more() }))}
                   </p>
                 </Show>
-              </Show>
-            </div>
-            <div class="flex shrink-0 justify-end border-t border-hairline p-2">
-              <Button
-                data-testid="notifications-mark-all"
-                disabled={unread(tab()).length === 0}
-                focusableWhenDisabled
-                onClick={markAll}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                {t(() => m.notifications_mark_all())}
-              </Button>
-            </div>
-          </Tabs>
+              </div>
+              <div class="flex shrink-0 flex-wrap items-center gap-x-2 border-t border-hairline p-2">
+                <Show when={canDecide() && distinct.decisions().length > 0}>
+                  <Button data-distinct-open onClick={() => show("decisions")} size="sm" type="button" variant="ghost">
+                    {t(() => m.distinct_projects_open({ count: distinct.decisions().length }))}
+                  </Button>
+                </Show>
+                <Button
+                  class="ms-auto"
+                  data-testid="notifications-mark-all"
+                  disabled={unread(tab()).length === 0}
+                  focusableWhenDisabled
+                  onClick={markAll}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {t(() => m.notifications_mark_all())}
+                </Button>
+              </div>
+            </Tabs>
+          </Show>
         </PopoverContent>
       </Popover>
     </Show>

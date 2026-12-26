@@ -50,6 +50,42 @@ mais, e quando uma ação de um cartão termina. O engine reaproveita por 30 seg
 mediu; por isso, se ainda houver aviso depois da ação, a tela consulta mais uma vez, 31
 segundos depois. Não há outra repetição.
 
+### Projetos diferentes
+
+Quando os projetos de um `shared_project_name` são mesmo diferentes, quem administra encerra o
+aviso para todos (`src/lib/distinct-projects.ts` e `src/components/distinct-projects.tsx`). A
+decisão fica no servidor, não no navegador.
+
+| Rota | Para quê |
+|---|---|
+| `GET /api/v1/projects?workspace=` | achar o `workspace_id`, que o aviso não traz, pelo `project_id` |
+| `POST /api/v1/assistant/notices/distinct-projects` | "São projetos diferentes", com os `params.project_ids` do aviso |
+| `DELETE`, na mesma rota | "Desfazer", na linha que fica no lugar do aviso ou na lista |
+| `GET`, na mesma rota | a lista e o número "Projetos diferentes (N)". A cada abertura do painel e depois de cada mudança |
+
+A ação só aparece para quem a tela trata como administrador e quando o aviso traz de 2 a 10
+`project_ids`. **Um engine sem a rota não manda os ids, e nada muda no sino**: a lista responde
+`404` uma vez e não é pedida de novo até a pessoa entrar outra vez.
+
+Antes de gravar, a tela confirma em `GET /auth/me` que a sessão ainda é da mesma pessoa. Se outra
+conta entrou em outra aba, nada é gravado e a tela passa a ser a dela. Entre essa conferência e a
+gravação resta uma janela: uma conta que entra nela assina a decisão.
+
+| Resposta | O que a tela diz |
+|---|---|
+| `401`, ou `GET /auth/me` sem ninguém | a sessão acabou |
+| `403` | só um administrador pode |
+| `404` | um dos projetos não existe mais, ou a pessoa não tem mais acesso |
+| `409` | o servidor já guarda o máximo de decisões |
+| `503` | as decisões não podem ser lidas nem gravadas agora |
+| nenhuma em 30 segundos, conexão perdida ou corpo ilegível | pode ou não ter sido gravado, e tentar de novo não tem risco |
+| outra | não foi possível gravar |
+
+Em todas o aviso continua na lista. Gravado, ele sai da lista e do número na hora, e a tela lê os
+avisos de novo. Se vier outra vez, há um terceiro projeto com o nome, ou alguém desfez: o aviso
+toma o lugar da linha. "Desfazer" na linha só tira os pares que aquela decisão criou, um pedido
+por par quando já havia outros.
+
 ### Lido e não lido
 
 "Marcar como lido" vale para aquela ocorrência do problema, e o aviso continua na lista. A tela
