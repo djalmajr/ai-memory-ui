@@ -1176,7 +1176,6 @@
   "notifications_no_problems": "No problems in this list.",
   "notifications_no_suggestions": "No suggestions in this list.",
   "notifications_mark_all": "Mark all as read",
-  "notifications_marked_all_one": "1 notice marked as read.",
   "notifications_marked_all_n": "{count} notices marked as read.",
   "assistant_notice_mark_read": "Mark as read",
   "assistant_notice_mark_unread": "Mark as unread",
