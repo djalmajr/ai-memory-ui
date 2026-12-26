@@ -38,10 +38,11 @@ import { quoted } from "~/lib/operation-text";
 import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
-const TONES: Record<NoticeSeverity, string> = {
+export const TONES: Record<NoticeSeverity, string> = {
   error: "bg-destructive/10 text-destructive",
   suggestion: "bg-muted text-muted-foreground",
-  warning: "bg-warning text-warning-foreground",
+  // No tema claro, `warning-foreground` fica abaixo de 3:1 sobre o quadro.
+  warning: "bg-warning text-primary dark:text-warning-foreground",
 };
 
 /** O `ghost` pinta o fundo de quem está aberto. Nesta lista, um botão aberto parece
@@ -238,6 +239,8 @@ export function NotificationsBell(props: {
     // Numa área que rola, o foco sai antes de o clique contar como fora.
     pressedOutside = !next && (reason === "outside-press" || (reason === "focus-out" && source !== "keyboard"));
     if (next) {
+      // O temporizador de um prazo pode não ter disparado.
+      notices.refresh();
       setAsking(false);
       setShowingSnoozed(false);
       setSaid("");

@@ -3,7 +3,7 @@
 // nada: quem vê o quê é decisão do servidor.
 
 import type { QueryClient } from "@tanstack/solid-query";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 
 import { apiErrorFrom, isRecord, type TurnScope } from "~/lib/assistant-api";
 import { MAX_MENTIONS, type Mention, type PlacedMention } from "~/lib/assistant-mentions";
@@ -186,6 +186,9 @@ interface HiddenAt {
   /** Quando se viu que o problema acabou. Continua escondido nas listas pedidas até
    * essa hora, que outra aba pode ter; numa posterior, o problema voltou. */
   ended: number | null;
+  /** Quando a pessoa adiou. `null` no que um formato antigo não guardava, até a próxima
+   * leitura, que passa a ser o começo do prazo. */
+  from: number | null;
   /** Quando o aviso volta. `null` no que foi escondido sem prazo, até a próxima leitura. */
   until: number | null;
 }
@@ -199,20 +202,30 @@ const unsaved = new Map<string, Hidden>();
  * papel não traz de volta o que ela adiou. */
 const hiddenKey = () => `${HIDDEN_KEY}${BASE_PATH && `.${BASE_PATH}`}.${authMe()?.username ?? ""}`;
 
+/** O prazo dentro do maior que a gravidade aceita, a contar de quando a pessoa adiou. */
+function bounded(at: HiddenAt, now: number): HiddenAt {
+  const from = at.from ?? now;
+  const longest = snoozeEnd(snoozeChoices({ severity: at.severity ?? "warning" }).at(-1)!, from);
+  return { ...at, from, until: Math.min(at.until ?? longest, longest) };
+}
+
 function parseHidden(raw: string | null): Hidden {
   const stored: unknown = JSON.parse(raw ?? "[]");
   if (!Array.isArray(stored)) return new Map();
   // Mais longe que o maior prazo, com um dia de folga para o relógio acertado: não foi
   // a pessoa quem escolheu, e calaria o aviso.
-  const last = Date.now() + WEEK_MS + DAY_MS;
+  const now = Date.now();
+  const last = now + WEEK_MS + DAY_MS;
   return new Map(
     stored.flatMap((one: unknown): Array<[string, HiddenAt]> => {
-      if (typeof one === "string") return [[one, { count: null, ended: null, severity: null, until: null }]];
+      if (typeof one === "string") return [[one, { count: null, ended: null, from: null, severity: null, until: null }]];
       if (!isRecord(one) || typeof one.id !== "string") return [];
-      const { count, ended = null, id, severity, until = null } = one;
+      const { count, ended = null, from = null, id, severity, until = null } = one;
       if (ended !== null && !isCount(ended)) return [];
       if (until !== null && (!isCount(until) || until > last)) return [];
-      return [[id, { count: isCount(count) ? count : null, ended, severity: isSeverity(severity) ? severity : null, until }]];
+      if (from !== null && !isCount(from)) return [];
+      const at = { count: isCount(count) ? count : null, ended, from, severity: isSeverity(severity) ? severity : null, until };
+      return [[id, from === null ? at : bounded(at, now)]];
     }),
   );
 }
@@ -252,12 +265,27 @@ const readHiddenAgain = () => setHiddenChanged((count) => count + 1);
 window.addEventListener("storage", ({ key }) => {
   if (key === null || key.startsWith(HIDDEN_KEY)) readHiddenAgain();
 });
+
+/** O prazo venceu, ou a hora em que a pessoa adiou ainda não chegou: o relógio foi
+ * acertado para trás, e o prazo duraria mais do que ela escolheu. */
+function isOver({ from, until }: HiddenAt): boolean {
+  const now = Date.now();
+  return (until !== null && until <= now) || (from !== null && from > now);
+}
+
+/** Tira do guardado o que venceu e refaz a lista e o número. `passed`: um prazo que o
+ * temporizador esperou inteiro, mesmo que o relógio tenha voltado no meio. */
+function dropOver(key: string, passed = 0): void {
+  const hidden = [...readHidden(key)];
+  const left = hidden.filter(([, at]) => !isOver(at) && (at.until === null || at.until > passed));
+  if (left.length < hidden.length) saveHidden(key, new Map(left));
+  else readHiddenAgain();
+}
+
 // O computador dormiu, ou o relógio foi acertado: o temporizador do prazo atrasa.
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") readHiddenAgain();
+  if (document.visibilityState === "visible") dropOver(hiddenKey());
 });
-
-const isOver = ({ until }: HiddenAt) => until !== null && until <= Date.now();
 
 /** Adia o aviso e diz até quando; `null` se ele não aceita esse prazo. */
 function snoozeNotice(notice: AssistantNotice, choice: SnoozeFor): number | null {
@@ -265,10 +293,11 @@ function snoozeNotice(notice: AssistantNotice, choice: SnoozeFor): number | null
   const { count, id, severity } = notice;
   const key = hiddenKey();
   const hidden = new Map(readHidden(key));
-  const until = snoozeEnd(choice);
+  const from = Date.now();
+  const until = snoozeEnd(choice, from);
   // Sai e entra: o último a ser adiado é o último da fila.
   hidden.delete(id);
-  saveHidden(key, hidden.set(id, { count, ended: null, severity, until }));
+  saveHidden(key, hidden.set(id, { count, ended: null, from, severity, until }));
   return until;
 }
 
@@ -289,18 +318,20 @@ function eased({ count, severity }: AssistantNotice, at: HiddenAt): HiddenAt {
   return {
     count: Math.min(count, at.count ?? count),
     ended: null,
+    from: at.from,
     severity: at.severity === null || rank(severity) > rank(at.severity) ? severity : at.severity,
     until: at.until,
   };
 }
 
 const isSame = (a: HiddenAt | undefined, b: HiddenAt) =>
-  a?.count === b.count && a.ended === b.ended && a.severity === b.severity && a.until === b.until;
+  a?.count === b.count && a.ended === b.ended && a.from === b.from && a.severity === b.severity && a.until === b.until;
 
 /**
  * O guardado depois de uma leitura nova, ou `null` se nada muda: o que melhorou fica
  * como está agora, e o que acabou é marcado, para o aviso voltar se o problema voltar.
- * O que foi escondido sem prazo ganha uma semana, e o prazo vencido sai.
+ * O que foi escondido sem prazo ganha o maior que a gravidade aceita, e o prazo vencido
+ * sai.
  * O que não veio só acabou se a lista estiver completa. O que mudou depois do pedido
  * (`before`), nesta aba ou em outra, é mais novo que a resposta e fica como está.
  */
@@ -322,7 +353,7 @@ function settled(key: string, before: Hidden, { complete, notices }: NoticeList)
     if (!isSame(before.get(id), at)) continue;
     const notice = found.get(id);
     const seen = notice ? eased(notice, at) : { ...at, ended: complete ? now : null };
-    const next = { ...seen, until: at.until ?? snoozeEnd("week", now) };
+    const next = bounded(seen, now);
     if (isSame(next, at)) continue;
     hidden.set(id, next);
     changed = true;
@@ -348,6 +379,8 @@ export interface AssistantNotices {
   backAt: (notice: AssistantNotice) => number | null;
   /** Traz um adiado de volta antes do prazo. */
   show: (notice: AssistantNotice) => void;
+  /** Confere os prazos agora, sem consultar o servidor. */
+  refresh: () => void;
   /** Consulta de novo, depois de uma falha. */
   retry: () => void;
 }
@@ -380,22 +413,32 @@ export function useAssistantNotices(): AssistantNotices {
     if (at === undefined || isOver(at)) return false;
     return at.ended === null ? !isWorse(notice, at) : list().readAt <= at.ended;
   };
-  const shown = () => list().notices.filter((notice) => !isSnoozed(notice));
+  // Uma conta só para o número e a lista: feitas em horas diferentes, discordariam de um
+  // prazo que venceu entre elas.
+  const split = createMemo(() => {
+    const [shown, snoozed]: AssistantNotice[][] = [[], []];
+    for (const notice of list().notices) (isSnoozed(notice) ? snoozed : shown).push(notice);
+    return { shown, snoozed };
+  });
+  const shown = () => split().shown;
   // O prazo pode vencer com a tela aberta, sem outra leitura do servidor.
   createEffect(
     () => {
-      const ends = [...readHidden(hiddenKey()).values()].flatMap((at) => (at.until === null || isOver(at) ? [] : [at.until]));
-      return ends.length > 0 ? Math.min(...ends) : null;
+      const key = hiddenKey();
+      const ends = [...readHidden(key).values()].flatMap((at) => (at.until === null || isOver(at) ? [] : [at.until]));
+      // Sempre um objeto novo: a cada releitura o temporizador é armado de novo.
+      return { end: ends.length > 0 ? Math.min(...ends) : null, key };
     },
-    (end) => {
+    ({ end, key }) => {
       if (end === null) return;
-      const timer = setTimeout(readHiddenAgain, end - Date.now() + TIMER_SLACK_MS);
+      const timer = setTimeout(() => dropOver(key, end), end - Date.now() + TIMER_SLACK_MS);
       return () => clearTimeout(timer);
     },
   );
   return {
     backAt: ({ id }) => readHidden(hiddenKey()).get(id)?.until ?? null,
     more: () => list().more,
+    refresh: () => dropOver(hiddenKey()),
     retry: () => {
       setRetrying(true);
       void query.refetch().finally(() => setRetrying(false));
@@ -403,7 +446,7 @@ export function useAssistantNotices(): AssistantNotices {
     show: showNotice,
     shown,
     snooze: snoozeNotice,
-    snoozed: () => list().notices.filter(isSnoozed),
+    snoozed: () => split().snoozed,
     state: () => (retrying() ? "loading" : (query.data?.outcome ?? "loading")),
     urgent: () => shown().filter(({ severity }) => severity !== "suggestion").length,
   };

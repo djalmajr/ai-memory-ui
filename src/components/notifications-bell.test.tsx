@@ -70,7 +70,7 @@ const HIDDEN = "ai-memory-ui.notices-hidden.";
 const kept = (person = "root") => JSON.parse(localStorage.getItem(`${HIDDEN}${person}`) ?? "[]") as Array<Record<string, unknown>>;
 const keep = (value: unknown[], person = "root") => localStorage.setItem(`${HIDDEN}${person}`, JSON.stringify(value));
 /** Adiado, com muito prazo pela frente. */
-const at = (id: string, count: number | null, severity: string | null = "warning", until: number | null = NOON + 6 * DAY) => ({ count, id, severity, until });
+const at = (id: string, count: number | null, severity: string | null = "warning", until: number = severity === "error" ? TOMORROW : NOON + 6 * DAY, from: number = NOON) => ({ count, from, id, severity, until });
 /** Outra aba gravou: o navegador já mudou o armazenamento quando avisa esta. */
 const otherTab = async (key: string, hidden: unknown[]) => {
   localStorage.setItem(key, JSON.stringify(hidden));
@@ -79,6 +79,7 @@ const otherTab = async (key: string, hidden: unknown[]) => {
 };
 /** Meio-dia no horário de quem usa: "amanhã" é no dia seguinte, às 9h. */
 const NOON = new Date(2026, 11, 25, 12, 0, 0).getTime();
+const TOMORROW = new Date(2026, 11, 26, 9, 0, 0).getTime();
 
 beforeEach(() => {
   setUpApp();
@@ -685,6 +686,26 @@ describe("[E8] what was hidden for good", () => {
     expect(kept(), "and leaves the storage").toEqual([]);
   });
 
+  it.each<[string, unknown]>([
+    ["the first format", "disk"],
+    ["only the count", { count: 1, id: "disk" }],
+    ["count and severity", { count: 1, id: "disk", severity: "error" }],
+  ])("a serious error is back the next day at nine, not in a week: %s", async (_name, stored) => {
+    keep([stored]);
+    serve([failure]);
+    await start(A);
+    expect(kept()).toEqual([at("disk", 1, "error", TOMORROW)]);
+    expect(badge()).toBeNull();
+    vi.setSystemTime(TOMORROW - 1000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(badge()).toBeNull();
+    vi.setSystemTime(TOMORROW);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(badge()).toBe("1");
+  });
+
   it("one the list did not bring gets its week too, when the list is not complete", async () => {
     keep(["a"]);
     serve([notice("b")], 3);
@@ -771,12 +792,106 @@ describe("[F2] the limits of what is kept", () => {
     expect(kept(), "and does not stay in the storage").toEqual([at("b", 3, "warning", NOON + HOUR)]);
   });
 
-  it("the clock set back a little keeps what was snoozed for a week", async () => {
-    keep([at("a", 3, "warning", NOON + 7 * DAY)]);
-    vi.setSystemTime(NOON - 10 * MIN);
+  it.each<[string, unknown]>([
+    ["years ahead", NOON + 3650 * DAY],
+    ["one second ahead", NOON + 1000],
+    ["text", "today"],
+    ["negative", -1],
+    ["long ago", 0],
+  ])("a stored time of the choice that is not one does not silence the notice: %s", async (_name, from) => {
+    keep([{ ...at("a", 3), from }]);
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    expect(ids()).toEqual(["a", "b"]);
+    await snooze("b", "In 1 hour");
+    expect(kept(), "and does not stay in the storage").toEqual([at("b", 3, "warning", NOON + HOUR)]);
+  });
+});
+
+describe("the clock of the computer is set", () => {
+  it.each<[string, number, boolean]>([
+    ["back ten minutes", -10 * MIN, false],
+    ["back three days", -3 * DAY, false],
+    ["ahead, before the time", 30 * MIN, true],
+    ["ahead, past the time", 2 * HOUR, false],
+  ])("%s, with the page open", async (_name, by, stays) => {
     serve([notice("a")]);
     await start(A);
+    await openBell();
+    await snooze("a", "In 1 hour");
     expect(badge()).toBeNull();
+    vi.setSystemTime(NOON + by);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(ids()).toEqual(stays ? [] : ["a"]);
+    expect(badge()).toBe(stays ? null : "1");
+    // O relógio volta ao certo: o que saiu não se esconde de novo.
+    vi.setSystemTime(NOON + 10 * MIN);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    expect(ids()).toEqual(stays ? [] : ["a"]);
+  });
+
+  it("back, before the page is opened", async () => {
+    keep([at("a", 3, "warning", NOON + HOUR)]);
+    vi.setSystemTime(NOON - 3 * DAY);
+    serve([notice("a")]);
+    await start(A);
+    expect(badge()).toBe("1");
+    expect(kept()).toEqual([]);
+  });
+});
+
+describe("opening the bell checks the times again", () => {
+  it.each<[string, number]>([
+    ["the time passed and the timer did not fire", 2 * HOUR],
+    ["the clock went back", -2 * HOUR],
+  ])("the number and the list agree: %s", async (_name, by) => {
+    serve([notice("a"), notice("b")]);
+    await start(A);
+    await openBell();
+    await snooze("a", "In 1 hour");
+    await closeBell();
+    expect(badge()).toBe("1");
+    vi.setSystemTime(NOON + by);
+    await settle();
+    expect(badge(), "nothing told the screen").toBe("1");
+    await openBell();
+    expect(ids()).toEqual(["a", "b"]);
+    expect(badge()).toBe("2");
+    expect(snoozedButton()).toBeNull();
+    expect(asked(), "without asking the server").toBe(1);
+  });
+});
+
+describe("what was kept before the time of the choice was", () => {
+  const before = (id: string, severity: string, until: number) => ({ count: 1, id, severity, until });
+
+  it("stays until its own time, and the time does not move", async () => {
+    keep([before("a", "warning", NOON + 2 * DAY)]);
+    serve([notice("a", { count: 1 })]);
+    await start(A);
+    expect(kept()).toEqual([at("a", 1, "warning", NOON + 2 * DAY)]);
+    // Uma aba da versão anterior grava de novo, sem a hora.
+    await otherTab(`${HIDDEN}root`, [before("a", "warning", NOON + 2 * DAY)]);
+    expect(badge()).toBeNull();
+    await readAgain();
+    expect(kept()[0].until).toBe(NOON + 2 * DAY);
+    vi.setSystemTime(NOON + 2 * DAY);
+    await comeBack();
+    expect(badge()).toBe("1");
+  });
+
+  it("a serious error with more than until tomorrow gets until tomorrow", async () => {
+    keep([before("disk", "error", NOON + 6 * DAY)]);
+    serve([failure]);
+    await start(A);
+    expect(badge()).toBeNull();
+    expect(kept()).toEqual([at("disk", 1, "error", TOMORROW)]);
+    vi.setSystemTime(TOMORROW);
+    await comeBack();
+    expect(badge()).toBe("1");
   });
 });
 
@@ -799,7 +914,7 @@ describe("[E4] a snoozed notice and its count", () => {
     expect(ids()).toEqual(["a"]);
     expect(badge()).toBe("1");
     await snooze("a", "In 1 hour");
-    expect(kept()).toEqual([at("a", 4, "warning", Date.now() + HOUR)]);
+    expect(kept()).toEqual([at("a", 4, "warning", Date.now() + HOUR, Date.now())]);
     await now(4);
     expect(ids()).toEqual([]);
   });
@@ -895,7 +1010,7 @@ describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
     await readAgain();
     expect(ids()).toEqual(["b", "a"]);
     await snooze("b", "In 1 hour");
-    expect(kept()).toContainEqual(at("b", 3, "error", Date.now() + HOUR));
+    expect(kept()).toContainEqual(at("b", 3, "error", Date.now() + HOUR, Date.now()));
     expect(ids()).toEqual(["a"]);
   });
 
@@ -923,7 +1038,7 @@ describe("[E4] a snoozed notice whose problem ends or gets worse", () => {
     await start(A);
     await openBell();
     expect(ids()).toEqual([]);
-    expect(kept()).toEqual([at("a", 3, "warning")]);
+    expect(kept()).toEqual([at("a", 3, "warning", TOMORROW)]);
     serve([notice("a", { severity: "error" })]);
     await readAgain();
     expect(ids()).toEqual(["a"]);
@@ -1237,7 +1352,7 @@ describe("[F4] the clock goes back after the problem ended", () => {
     }
     // O que ficou em memória passa para o armazenamento, e não para o próximo teste.
     await snooze("a", "In 1 hour");
-    expect(kept()).toEqual([at("a", 3, "warning", Date.now() + HOUR)]);
+    expect(kept()).toEqual([at("a", 3, "warning", Date.now() + HOUR, Date.now())]);
   });
 });
 

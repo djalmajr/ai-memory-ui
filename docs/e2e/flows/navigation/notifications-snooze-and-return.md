@@ -17,7 +17,7 @@ Tirar da frente um aviso que não dá para resolver agora, sem o risco de esquec
 4. (outro aviso) **com o teclado, abre o menu e escolhe "Em 1 semana"** → o aviso sai da lista e do número, o foco vai para o seguinte, e o leitor de tela ouve até quando.
 5. **Espera o prazo com a tela aberta** → o aviso volta sozinho à lista e ao número.
 6. **Dá um clique duplo numa opção do menu** → só um aviso é adiado, e o seguinte não reage.
-7. **Entra com um aviso que tinha marcado "Não avisar mais"** → ele está em "adiadas", com prazo de uma semana.
+7. **Entra com um aviso que tinha marcado "Não avisar mais"** → ele está em "adiadas", com prazo de uma semana, ou até o dia seguinte às 9h se for um erro grave.
 8. **Abre o sino sem nenhum aviso** → "Tudo em ordem", e o sino sem número.
 
 ## Expected result

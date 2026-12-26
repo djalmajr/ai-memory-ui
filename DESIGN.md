@@ -286,7 +286,7 @@ O que o servidor avisa, por pessoa e por navegador. Fica no sino do cabeçalho, 
 
 - **Sino:** ícone na cor dos vizinhos, com a quantidade de erros e atenções até "9+"; sugestão não conta. O nome do botão diz a quantidade exata. Sem a rota no servidor, não aparece.
 - **Painel:** popover ancorado no sino, 384px, até 36rem de altura; abaixo de 640px, a largura da janela menos 8px de cada lado. Cabeçalho fixo com título e uma linha `help`; só a lista rola. Ao abrir, o foco vai para o painel; ao fechar, para o sino.
-- **Item:** separado do seguinte por um fio, sem cartão. Ícone de 16px num quadro de 32px, no tom da gravidade (`destructive`, `warning`, `muted`); a frase em `body-md` medium; onde e desde quando em `help`; as ações embaixo, à esquerda.
+- **Item:** separado do seguinte por um fio, sem cartão. Ícone de 16px num quadro de 32px, no tom da gravidade (`destructive`, `warning`, `muted`), e no tema claro o de atenção usa `primary`, porque `warning-foreground` fica abaixo de 3:1 sobre o quadro; a frase em `body-md` medium; onde e desde quando em `help`; as ações embaixo, à esquerda.
 - **Ações:** a principal em `outline`, "Ver detalhes", ou "Resolver" quando há uma operação que resolve; "Lembrar mais tarde" em `ghost`. As que perguntam ao assistente não aparecem sem ele, e ficam no lugar, desabilitadas, durante uma resposta. Nenhum botão da lista muda de fundo por estar aberto.
 - **Adiar:** em 1 hora, amanhã (9h da pessoa) ou em 1 semana, com a data ao lado; erro grave não tem "em 1 semana". Nada se esconde sem prazo. As adiadas ficam no fim da lista, em "N adiadas".
 - **Vazio, carregando e falha** são estados diferentes: "Tudo em ordem" só quando o servidor respondeu e não há nada adiado.

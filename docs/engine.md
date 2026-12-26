@@ -54,8 +54,9 @@ segundos depois. Não há outra repetição.
 
 "Lembrar mais tarde" adia aquela ocorrência do problema por 1 hora, até amanhã às 9h no horário
 da pessoa, ou por 1 semana. Um aviso `error` não aceita 1 semana. A tela guarda o `id` com o
-`count`, a `severity` e `until`, a hora em que o aviso volta, em milissegundos no relógio do
-navegador. No prazo ele volta sozinho, mesmo com a tela aberta e sem outra consulta. "Mostrar
+`count`, a `severity`, `from`, a hora em que a pessoa adiou, e `until`, a hora em que o aviso
+volta, as duas em milissegundos no relógio do navegador. No prazo ele volta sozinho, mesmo com a
+tela aberta e sem outra consulta. Abrir o sino confere os prazos de novo. "Mostrar
 agora" o traz antes.
 
 Também volta antes do prazo quando o problema muda. A cada leitura, a tela compara:
@@ -68,10 +69,19 @@ Também volta antes do prazo quando o problema muda. A cada leitura, a tela comp
   aparece se vier numa leitura posterior. É o que conta nos avisos de estado, como disco cheio,
   que têm sempre o mesmo `id`. O marcado sai do guardado depois de 1 dia, ou no prazo.
 
-O que foi guardado sem `until`, de quando existia "Não avisar mais", fica adiado por 1 semana a
-partir da primeira leitura, qualquer que seja a gravidade, e ganha nela o `count` e a `severity`
-que faltarem. Um `until` que não é uma hora, ou está mais de 8 dias à frente, é descartado, e o
-aviso aparece. Nada fica escondido para sempre.
+Um `from` no futuro quer dizer que o relógio foi acertado para trás: o adiamento é descartado e o
+aviso aparece, em vez de durar mais do que a pessoa escolheu. O prazo também nunca passa do maior
+que a gravidade guardada aceita, contado de `from`. Um `from` ou um `until` que não é uma hora, ou
+um `until` mais de 8 dias à frente, é descartado.
+
+Valores de versões anteriores continuam válidos, e a primeira leitura completa o que falta, com
+`from` na hora dela:
+
+- sem `from`: vale até o `until` que tinha, limitado ao maior prazo da gravidade;
+- sem `until`, de quando existia "Não avisar mais": 1 semana, ou o dia seguinte às 9h se for
+  `error`. O `count` e a `severity` que faltarem são os dessa leitura.
+
+Nada fica escondido para sempre.
 
 Uma leitura é completa com `more` igual a 0, nenhum `source_unavailable` e nenhum item fora do
 contrato. A que falhou, a de um engine sem a rota e a de outra pessoa não mudam o guardado. O
