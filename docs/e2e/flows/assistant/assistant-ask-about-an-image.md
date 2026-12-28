@@ -6,6 +6,9 @@ entry: "/web/s/e2e-ws/e2e-proj"
 preconditions:
   - Engine com `assistant_images` ligado, um provedor que lê imagens e o campo `images` em `GET /api/v1/assistant/status`. Sem esse campo, nem o botão aparece e colar uma imagem não faz nada.
   - Na suíte (`e2e-fixtures/assistant-dock.e2e.ts`), as imagens são desenhadas pelo teste e a resposta é simulada; o corpo do pedido é conferido.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/components/assistant-images.tsx", "src/lib/assistant-images.ts"]
+surfaces:
+  - screen:/s/:workspace/:project
 ---
 
 ## User goal

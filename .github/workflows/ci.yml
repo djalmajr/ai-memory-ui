@@ -78,6 +78,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node scripts/check-counters.mjs --expect no-counters dist
       - run: npm test
       - run: npm run design:lint
       # A prévia mascarada (`aim_…XXXX`) não casa; uma chave de verdade, sim.

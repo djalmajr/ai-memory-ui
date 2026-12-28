@@ -93,6 +93,21 @@ passou.
   tela; com 60 s, uma tela travada ainda falha.
   Os scripts rodam com `TEAR_NO_BUILD_CACHE=1`: o cache de build do Tear 0.4.0
   corrompeu quatro vezes sob carga (`0 steps`, `finalizing build cache`).
+- coverage: medida das quatro fontes (`unit`, `e2e`, `fixtures`, `tear`) pelo
+  workflow `.github/workflows/coverage.yml` (prova no workflow, não aqui: o
+  workflow roda cada fonte e o job final junta os `run.json` e imprime o
+  relatório no resumo da rodada). Não entra no `ci.yml` e não trava merge:
+  só falha configuração inválida ou fonte cuja suíte passou sem coletar
+  nada; suíte vermelha deixa o relatório marcado como incompleto. Rodar à
+  mão só a fonte afetada, por exemplo
+  `node tools/coverage/coverage.mjs run --only unit -- <teste>`, e conferir
+  o que falta com `node tools/coverage/coverage.mjs report --missing` (exit
+  3 = algo não medido, o relatório diz o quê). O build medido tem
+  contadores e o `npm run build` normal não tem: conferir com
+  `node scripts/check-counters.mjs --expect no-counters dist` depois de
+  `npm run build` e `--expect counters .tmp/coverage-dist` depois de um
+  build medido (`COVERAGE_DIR=.tmp/x npx vite build --outDir .tmp/coverage-dist --emptyOutDir`).
+  O `ci.yml` confere o primeiro em todo PR.
 - mutation: n/a como camada de rotina — mutantes pontuais só para provar
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.

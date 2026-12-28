@@ -7,6 +7,9 @@ preconditions:
   - Engine real no ar pelo harness com o binário local (`AIMUI_E2E_ENGINE_BIN=<ai-memory> scripts/e2e-engine.sh up` + `seed`), com o assistente e o ditado ligados. O binário precisa responder `GET /api/v1/assistant/operations`.
   - Na suíte, o modelo é o stub do harness e responde pelo texto da pergunta. Com um modelo real, o texto varia; os estados e os dados abaixo não.
   - Um projeto próprio da rodada com uma página. Para unir, um segundo projeto, com e sem uma página de mesmo caminho.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/components/assistant-proposal.tsx"]
+surfaces:
+  - screen:/
 ---
 
 ## User goal

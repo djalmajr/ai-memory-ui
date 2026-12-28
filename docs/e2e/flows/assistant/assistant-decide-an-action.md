@@ -7,6 +7,9 @@ preconditions:
   - Engine real no ar pelo harness com o binário local (`AIMUI_E2E_ENGINE_BIN=<ai-memory> scripts/e2e-engine.sh up` + `seed`), com o assistente e o ditado ligados.
   - Na suíte, o modelo é o stub do harness e responde pelo texto da pergunta. Com um modelo real, o texto varia; os estados e os dados abaixo não.
   - Projeto próprio da rodada, com `decisions/prazo-de-entrega.md`.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/components/assistant-action-card.tsx", "src/components/assistant-actions.tsx"]
+surfaces:
+  - screen:/
 ---
 
 ## User goal

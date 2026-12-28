@@ -1,3 +1,7 @@
+# Cobertura medida (tools/coverage): as rodadas ficam fora do Git;
+# só os registros de `coverage-records/` são versionados.
+.coverage-runs/
+
 # Logs
 logs
 *.log

@@ -8,6 +8,9 @@ preconditions:
   - Na suíte, o modelo é o stub do harness e responde pelo texto da pergunta. Com um modelo real, o texto varia; os estados e os dados abaixo não.
   - Projeto próprio da rodada, aberto (qualquer conta escreve), com `decisions/prazo-de-entrega.md` ("O prazo é de 5 dias.").
   - O teste relê cada página no engine com a conta root, antes e depois.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/components/assistant-proposal.tsx"]
+surfaces:
+  - screen:/
 ---
 
 ## User goal

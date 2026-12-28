@@ -7,6 +7,9 @@ preconditions:
   - Engine com o assistente ligado e `"mentions": true` em `GET /api/v1/assistant/status`. Sem esse campo, nem o botão nem o menu aparecem.
   - Pelo menos dois projetos visíveis para a pessoa, com páginas.
   - Na suíte (`e2e-fixtures/assistant-dock.e2e.ts`), projetos e páginas são os de exemplo e a resposta é simulada; o corpo do pedido é conferido.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/components/assistant-mentions.tsx", "src/lib/assistant-mentions.ts"]
+surfaces:
+  - screen:/s/:workspace/:project
 ---
 
 ## User goal

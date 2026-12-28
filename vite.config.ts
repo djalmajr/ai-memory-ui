@@ -4,6 +4,7 @@ import solid from '@solidjs/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { defineConfig } from 'vite'
+import { countCoverage } from './tools/coverage/vite-istanbul.mjs'
 
 export default defineConfig({
   // Relative asset URLs: the server injects a `<base href>` (e.g. `/wiki/web/`
@@ -11,6 +12,17 @@ export default defineConfig({
   // slug without a per-deployment rebuild. See ai-memory `--base-path`.
   base: './',
   plugins: [
+    // Contadores só numa rodada de cobertura ($COVERAGE_DIR, definido pelo
+    // coverage.mjs): o build normal nunca instrumenta. O ignore espelha o
+    // de `platforms.page` em `coverage.config.json`.
+    ...(process.env.COVERAGE_DIR
+      ? [
+          countCoverage({
+            files: /^src\/.*\.[jt]sx?$/,
+            ignore: /\.(?:test|spec)\.|\.d\.ts$|(?:\.tear|\.system)\.[tj]sx?$|^src\/paraglide\/|routeTree\.gen\.ts$|fixtures\.ts$/,
+          }),
+        ]
+      : []),
     tailwindcss(),
     // i18n via inlang Paraglide — compila messages/{locale}.json p/ src/paraglide.
     paraglideVitePlugin({

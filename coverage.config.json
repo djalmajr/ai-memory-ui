@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "platforms": {
+    "page": {
+      "title": "page",
+      "format": "istanbul",
+      "files": ["src/**/*.{ts,tsx}"],
+      "ignore": [
+        "**/*.test.{ts,tsx}",
+        "**/*.spec.{ts,tsx}",
+        "**/*.d.ts",
+        "**/*.tear.{ts,tsx}",
+        "**/*.system.ts",
+        "src/paraglide/**",
+        "src/routeTree.gen.ts",
+        "src/lib/fixtures.ts"
+      ]
+    }
+  },
+  "surfaces": {
+    "screen": {
+      "title": "screens",
+      "match": "path",
+      "list": { "command": ["node", "tools/coverage/list-screens.mjs"] },
+      "report": {
+        "files": "surface-*.jsonl",
+        "pattern": "^\\{\"surface\":\\s*\"screen\",\\s*\"id\":\\s*\"(?:/web)?(?<id>/(?:s/[^/\"]+/[^/\"]+/pages/[^/\"]+(?=[/\"])|[^\"]*?(?=/?\"\\})))(?:/[^\"]*)?\"\\}$"
+      }
+    }
+  },
+  "notMeasured": [
+    { "surface": "screen", "ids": ["/projects/$"], "reason": "rota legada de cutover: só redireciona para as telas novas, não serve tela" }
+  ],
+  "sources": {
+    "unit": {
+      "title": "unit",
+      "command": ["npx", "vitest", "run"],
+      "inputs": [{ "platform": "page", "files": "vitest-*.json" }],
+      "built": false
+    },
+    "e2e": {
+      "title": "e2e",
+      "command": ["sh", "scripts/coverage-e2e.sh"],
+      "inputs": [{ "platform": "page", "files": "browser-*.json" }],
+      "surfaces": ["screen"],
+      "built": { "page": [".tmp/coverage-dist/**/*.js"] }
+    },
+    "fixtures": {
+      "title": "fixtures",
+      "command": ["sh", "scripts/coverage-fixtures.sh"],
+      "inputs": [{ "platform": "page", "files": "browser-*.json" }],
+      "surfaces": ["screen"],
+      "built": false
+    },
+    "tear": {
+      "title": "tear",
+      "command": ["sh", "scripts/coverage-tear.sh"],
+      "inputs": [{ "platform": "page", "files": "browser-*.json" }],
+      "surfaces": ["screen"],
+      "built": { "page": [".tmp/tear/spa-dist/**/*.js"] }
+    }
+  },
+  "journeys": { "path": "docs/e2e/flows", "personas": "docs/e2e/personas" }
+}

@@ -1,5 +1,45 @@
 # Mapa de cobertura — jornadas × testes
 
+## Cobertura medida
+
+Além do mapa abaixo (jornadas × testes, por rota), o projeto mede o que
+nenhum teste usa com o padrão da skill `qa-workflow`: `tools/coverage/`
+(scripts verbatim da skill, versão em `tools/coverage/SKILL_VERSION`) +
+`coverage.config.json`. Uma plataforma `page` (istanbul sobre
+`src/**/*.{ts,tsx}`, menos testes, Tear, modelos `.system`, `src/paraglide`,
+`routeTree.gen.ts` e `src/lib/fixtures.ts`) e uma superfície `screen`,
+listada das rotas de `src/routes/` por `tools/coverage/list-screens.mjs`
+(`$parametro` vira `:parametro`, para casar com o caminho concreto que o
+navegador reporta). Fontes, todas com o mesmo instrumentador
+(`tools/coverage/vite-istanbul.mjs`): `unit` (Vitest), `e2e` (só
+Chromium, engine real, `scripts/coverage-e2e.sh`), `fixtures`
+(`scripts/coverage-fixtures.sh`) e `tear` (`scripts/coverage-tear.sh`).
+O build medido vai para `.tmp/coverage-dist` (e2e) ou
+`.tmp/tear/spa-dist` (Tear) e nunca é o `dist` publicado; conferir com
+`node scripts/check-counters.mjs --expect counters <dir>` e
+`--expect no-counters dist` depois do `npm run build` normal.
+
+A prova roda no workflow próprio `.github/workflows/coverage.yml`
+(`workflow_dispatch`, toda segunda e em PR que mexa em `tools/coverage/**`,
+`coverage.config.json` ou no próprio workflow): um job por fonte, enviando
+só os `run.json`; o job final junta e imprime o relatório no resumo da
+rodada. Não entra no `ci.yml` e não trava merge: porcentagem nunca falha;
+configuração inválida ou fonte cuja suíte passou sem coletar nada falha,
+suíte vermelha deixa o relatório marcado como incompleto. As rodadas
+ficam em `.coverage-runs/` (fora do Git). À mão:
+`node tools/coverage/coverage.mjs run --only unit -- <teste>` e
+`node tools/coverage/coverage.mjs report --missing`.
+
+`notMeasured` (em `coverage.config.json`): a rota legada `/projects/$`
+(só redireciona). O ditado conta pelos testes unitários e pelo Chromium; no
+WebKit do Linux as jornadas dele são puladas. As jornadas de `docs/e2e/flows/`
+ganham `files` e `surfaces` só nas do assistente (17 arquivos); as outras
+ainda não têm esses campos — o programa aceita jornada sem eles (vale
+como não medido, não erro), então a fatia seguinte pode acrescentar sem
+mexer no que já está medido. O leitor de página é a rota splat
+`/s/$workspace/$project/pages/$`: na lista ele é `pages/:page`, e o padrão da
+superfície guarda só o primeiro segmento do caminho.
+
 Uma linha por rota de `src/routes/`. Colunas: jornada (`docs/e2e/flows/`,
 persona), teste da CLI e2e (`e2e-cli/<arquivo>.e2e.ts`, título
 `<flow-id>: <critério>` — contrato do `VALIDATION.md` item 9), camadas e
