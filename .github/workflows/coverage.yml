@@ -14,6 +14,10 @@ on:
     paths:
       - "tools/coverage/**"
       - "scripts/coverage-*.sh"
+      - "scripts/engine-from-image.sh"
+      - "scripts/check-counters.mjs"
+      - "e2e.fixtures.config.ts"
+      - "e2e.graph.config.ts"
       - "coverage.config.json"
       - "vite.config.ts"
       - "vitest.config.ts"

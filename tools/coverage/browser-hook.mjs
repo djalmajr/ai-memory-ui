@@ -13,7 +13,7 @@
 //         BUN_OPTIONS='"--preload=<absolute path of this file>"'
 //
 // The page must carry the counters of Istanbul (vite-istanbul.mjs, or the
-// instrumenter of the project). They are read just before the page closes, so
+// instrumenter of the project). They are read just before the page closes or goes elsewhere, so
 // nothing here changes what a test sees. Input of the source:
 //   { "platform": "...", "files": "browser-*.json" }
 // COVERAGE_SCREENS=<surface> also reports the path of every page opened as a

@@ -4,7 +4,8 @@
 
 Além do mapa abaixo (jornadas × testes, por rota), o projeto mede o que
 nenhum teste usa com o padrão da skill `qa-workflow`: `tools/coverage/`
-(scripts verbatim da skill, versão em `tools/coverage/SKILL_VERSION`) +
+(scripts da skill, versão em `tools/coverage/SKILL_VERSION`; próprios daqui são
+`list-screens.mjs` e o `browser-hook.mjs`, adaptado do modelo dela) +
 `coverage.config.json`. Uma plataforma `page` (istanbul sobre
 `src/**/*.{ts,tsx}`, menos testes, Tear, modelos `.system`, `src/paraglide`,
 `routeTree.gen.ts` e `src/lib/fixtures.ts`) e uma superfície `screen`,
@@ -20,12 +21,13 @@ O build medido vai para `.tmp/coverage-dist` (e2e) ou
 `--expect no-counters dist` depois do `npm run build` normal.
 
 A prova roda no workflow próprio `.github/workflows/coverage.yml`
-(`workflow_dispatch`, toda segunda e em PR que mexa em `tools/coverage/**`,
-`coverage.config.json` ou no próprio workflow): um job por fonte, enviando
+(`workflow_dispatch`, toda segunda e em PR que mexa na própria medição; a lista
+está no workflow): um job por fonte, enviando
 só os `run.json`; o job final junta e imprime o relatório no resumo da
 rodada. Não entra no `ci.yml` e não trava merge: porcentagem nunca falha;
 configuração inválida ou fonte cuja suíte passou sem coletar nada falha,
-suíte vermelha deixa o relatório marcado como incompleto. As rodadas
+suíte vermelha também falha o job da fonte dela e deixa o relatório marcado como
+incompleto. As rodadas
 ficam em `.coverage-runs/` (fora do Git). À mão:
 `node tools/coverage/coverage.mjs run --only unit -- <teste>` e
 `node tools/coverage/coverage.mjs report --missing`.

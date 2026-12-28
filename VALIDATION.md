@@ -97,8 +97,9 @@ passou.
   workflow `.github/workflows/coverage.yml` (prova no workflow, não aqui: o
   workflow roda cada fonte e o job final junta os `run.json` e imprime o
   relatório no resumo da rodada). Não entra no `ci.yml` e não trava merge:
-  só falha configuração inválida ou fonte cuja suíte passou sem coletar
-  nada; suíte vermelha deixa o relatório marcado como incompleto. Rodar à
+  falha com configuração inválida, com suíte vermelha ou com fonte que não
+  coletou nada; porcentagem nunca falha. Fonte que falta deixa o relatório
+  marcado como incompleto. Rodar à
   mão só a fonte afetada, por exemplo
   `node tools/coverage/coverage.mjs run --only unit -- <teste>`, e conferir
   o que falta com `node tools/coverage/coverage.mjs report --missing` (exit
