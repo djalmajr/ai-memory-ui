@@ -555,11 +555,6 @@ function SidebarItems(props: {
 
 function AboutButton() {
   const [open, setOpen] = createSignal(false);
-  const status = useQuery(() => ({
-    queryKey: ["admin", "status"],
-    queryFn: adminStatus,
-    enabled: open(),
-  }));
 
   return (
     <>
@@ -576,13 +571,16 @@ function AboutButton() {
       </Button>
       </Tooltip>
       <Show when={open()}>
-        <AboutDialog version={status.data?.version} onClose={() => setOpen(false)} />
+        <AboutDialog onClose={() => setOpen(false)} />
       </Show>
     </>
   );
 }
 
-function AboutDialog(props: { version?: string; onClose: () => void }) {
+function AboutDialog(props: { onClose: () => void }) {
+  // A consulta vive com a janela. No botão, ligada e desligada por `enabled`,
+  // fechar antes da resposta deixava pedidos abandonados.
+  const status = useQuery(() => ({ queryKey: ["admin", "status"], queryFn: adminStatus }));
   return (
     <Modal
       title={t(() => m.brand_name())}
@@ -606,7 +604,7 @@ function AboutDialog(props: { version?: string; onClose: () => void }) {
         <p class="text-sm text-muted-foreground">{t(() => m.brand_subtitle())}</p>
       </div>
       <div class="order-4">
-        <Show when={props.version}>
+        <Show when={status.data?.version}>
             {(version) => (
               <Tooltip content={t(() => m.overview_engine_status_hint())}>
                 <span class="cursor-default rounded-full border border-hairline px-2.5 py-0.5 text-xs text-muted-foreground">
