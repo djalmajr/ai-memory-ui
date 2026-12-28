@@ -8,6 +8,10 @@ set -eu
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
 
+# Sem o binário, o motor sobe sem o assistente, as jornadas dele são puladas e o
+# relatório sairia baixo sem dizer por quê.
+: "${AIMUI_E2E_ENGINE_BIN:?rode antes scripts/engine-from-image.sh e aponte para .tmp/engine/ai-memory}"
+
 npm run i18n >/dev/null
 npx tsr generate >/dev/null
 npx vite build --outDir .tmp/coverage-dist --emptyOutDir

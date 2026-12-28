@@ -1,3 +1,8 @@
+// From the template of the skill, with three changes: it also finds the copy of
+// playwright-core of @e2e-dev/web, it looks for the copies from the root of the
+// project, because Tear starts its hosts in another folder, and it reads a page before it goes to another
+// address, reloads, or goes back or forward, and not only when it closes.
+//
 // Reads the counters of every page of a browser that Playwright opens, in
 // Playwright Test, in Tear and in any program over playwright-core, without a
 // change in the tests. Load it before the runner:
@@ -14,7 +19,8 @@
 // COVERAGE_SCREENS=<surface> also reports the path of every page opened as a
 // use of that surface; COVERAGE_ORIGIN=<origin> limits it to one site.
 //
-// A page that loads another document loses the counters of the first one.
+// A page that leaves by itself, by a link or a form, loses the counters of the
+// document it left.
 import { appendFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { join, resolve } from "node:path"
@@ -63,16 +69,15 @@ function watchPage(page) {
       appendFileSync(join(dir, `surface-browser-${process.pid}.jsonl`), `${JSON.stringify({ surface: screens, id: url.pathname })}\n`)
     })
   }
-  const close = page.close.bind(page)
-  let collected = false
   page.collectCoverage = async () => {
-    if (collected || page.isClosed()) return
-    collected = true
-    if (/^https?:/.test(page.url())) await collect(page)
+    if (!page.isClosed() && /^https?:/.test(page.url())) await collect(page)
   }
-  page.close = async (...args) => {
-    await page.collectCoverage()
-    return close(...args)
+  for (const name of ["goto", "reload", "goBack", "goForward", "close"]) {
+    const act = page[name].bind(page)
+    page[name] = async (...args) => {
+      await page.collectCoverage()
+      return act(...args)
+    }
   }
 }
 
@@ -103,10 +108,10 @@ function watchBrowser(browser) {
 if (dir) {
   // The copies of playwright-core a runner of this folder may use.
   const cores = new Set()
-  for (const start of ["package.json", "node_modules/@playwright/test/package.json", "node_modules/playwright/package.json", "node_modules/@anomaly/tear-browser/package.json"]) {
+  for (const start of ["package.json", "node_modules/@playwright/test/package.json", "node_modules/playwright/package.json", "node_modules/@anomaly/tear-browser/package.json", "node_modules/@e2e-dev/web/package.json"]) {
     try {
       // Through its real folder, as the runner itself finds it.
-      cores.add(createRequire(realpathSync(resolve(start)))("playwright-core"))
+      cores.add(createRequire(realpathSync(resolve(import.meta.dirname, "../..", start)))("playwright-core"))
     } catch {
       // not installed there
     }

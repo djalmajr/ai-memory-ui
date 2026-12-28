@@ -68,7 +68,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx @e2e-dev/web install chromium --with-deps
+      - name: Take the engine out of the pinned image
+        run: sh scripts/engine-from-image.sh
       - run: node tools/coverage/coverage.mjs run --only e2e
+        env:
+          AIMUI_E2E_ENGINE_BIN: ${{ github.workspace }}/.tmp/engine/ai-memory
       - name: Stage only the run.json
         if: always()
         run: |

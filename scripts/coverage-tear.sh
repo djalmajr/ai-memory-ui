@@ -13,6 +13,8 @@ cd "$ROOT_DIR"
 export NODE_OPTIONS="--import=$ROOT_DIR/tools/coverage/browser-hook.mjs"
 export BUN_OPTIONS='"--preload='"$ROOT_DIR"'/tools/coverage/browser-hook.mjs"'
 export COVERAGE_SCREENS=screen
+# O Tear troca parte do ambiente dos processos que abre; estas passam como estão.
+export TEAR_PASSTHROUGH_ENV=BUN_OPTIONS,NODE_OPTIONS,COVERAGE_DIR,COVERAGE_SCREENS
 
 TEAR_NO_BUILD_CACHE=1 NODE_ENV=development VITE_FIXTURES=1 \
   npx vite build --mode development \
