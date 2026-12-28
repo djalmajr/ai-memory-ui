@@ -8,8 +8,33 @@ NOT RUN. O resultado geral é o pior item: FAIL > BLOCKED > NOT RUN > PASS.
 ## Scope
 
 Vale para toda mudança na SPA (`src/`), nos testes e na configuração. Não
-substitui a revisão. O projeto não tem CI: decisão do dono (15/12/2026),
-toda a validação roda localmente, antes do PR.
+substitui a revisão. A completa roda uma vez por entrega, no CI
+(`.github/workflows/ci.yml`), com o PR pronto e já junto com a `main`: decisão
+do dono (28/12/2026), que revoga a de 15/12/2026, sem CI. Só o job `ci` verde
+libera o merge. Na `main`, o CI compara a árvore do Git e não repete a que já
+passou.
+
+## When to run what
+
+1. **Durante o trabalho, só o afetado:** `npx vitest run <arquivos>` e, se a
+   tela mudou, a jornada dela com `npx e2e run --target chromium <arquivo>`. O
+   relatório lista o que não rodou.
+2. **A completa:** o job `ci`, que roda todas as camadas abaixo menos
+   `e2e-agent-replay`. Um rascunho não a dispara.
+3. **Obriga a rodar tudo:** `package.json` e `package-lock.json`,
+   `.tool-versions`, configurações da raiz, `messages/`, `public/`, `index.html`,
+   `scripts/e2e-engine*` (inclusive o digest do engine), `e2e-cli/helpers.ts`,
+   `e2e-cli/assistant-helpers.ts`, `vitest.setup.ts` e o próprio CI. Na dúvida,
+   tudo. Não há etapa cara declarada: todas rodam em todo PR pronto.
+4. **Sensíveis a tempo e concorrência:** a camada `tear` e as jornadas
+   `assistant-*`. A busca longa com sementes novas (`npm run test:tear`) é sob
+   demanda.
+5. **Nenhuma suíte cobre:** a lista de "What this does not prove". Quem publica
+   confere no servidor as telas que mudaram.
+6. **Só no macOS:** o ditado no WebKit, porque o do Linux não grava áudio; o CI
+   pula essas quatro jornadas com o motivo. Se `src/lib/dictation.ts` ou o botão
+   de ditar mudar, rode-as no Mac, pela fila: `npx e2e run --target webkit
+   e2e-cli/assistant.e2e.ts`.
 
 ## Preconditions
 
@@ -37,8 +62,9 @@ toda a validação roda localmente, antes do PR.
   stub determinístico do modelo e da transcrição (`scripts/e2e-engine/stub.py`)
   e um segundo engine sem provedor, nas portas `AIMUI_E2E_PORT`, +1 e +2. Sem
   modelo e sem rede. `seed`, `down` e `reset` seguem o modo do último `up`.
-  A imagem publicada não tem o assistente atual: no container essas jornadas
-  aparecem como puladas, com o motivo, e a camada e2e delas é NOT RUN.
+  No container o assistente não é ligado: essas jornadas aparecem como puladas,
+  com o motivo, e a camada e2e delas é NOT RUN. O CI usa o binário tirado da
+  imagem fixada em `scripts/e2e-engine/compose.yml`, com o assistente ligado.
 - Antes de compartilhar relatórios de teste (`.e2e/`, `test-results/`), rode
   `scripts/e2e-engine/sanitize-artifact.py`: redige `aim_[A-Za-z0-9_-]+` e as
   senhas do seed nos textos de `.e2e/`/`test-results/`, remove capturas de
@@ -69,8 +95,7 @@ toda a validação roda localmente, antes do PR.
   regressão nova, numa cópia descartável (`soho mutation-copy`), nunca na
   árvore compartilhada.
 - decisionFilter (`@e2e-dev/decision`): não instalado — decisão do dono
-  (card C2): sem CI, o filtro de decisão não tem gate automático onde
-  agir; a validação é toda local (seção Scope).
+  (card C2), tomada quando o projeto não tinha CI.
 
 ## Items
 
@@ -79,8 +104,7 @@ toda a validação roda localmente, antes do PR.
 3. `npm run build` (required) — i18n + geração de rotas + `tsc -b` + vite.
 4. `npm run design:lint` (required) — `DESIGN.md` confere com os tokens.
 5. `npm run test:e2e:cli` (required) — suíte determinística da CLI e2e verde
-   contra o engine real do harness, após `up` + `seed` frescos, rodada
-   localmente antes do PR.
+   contra o engine real do harness, após `up` + `seed` frescos.
    Mudança no assistente exige a rodada com `AIMUI_E2E_ENGINE_BIN`; jornada
    `assistant-*` pulada não conta como verde.
 6. `npm run test:e2e:fixtures` (required) — suíte da CLI e2e em modo fixtures

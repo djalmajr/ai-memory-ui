@@ -196,7 +196,11 @@ const graphLogCollector = () => {
     const originalWarn = console.warn;
     console.warn = (...args: unknown[]) => {
       try {
-        push("warn", format(args));
+        // A biblioteca só olha o gatilho da dica, que aqui é um invólucro neutro
+        // (`src/components/tooltip.tsx`): quem precisa de nome é o controle
+        // dentro dele, conferido por `unnamedControls`.
+        const text = format(args);
+        if (!/^\[ui-sdk\] tooltip#\S+: The trigger has no accessible name\./.test(text)) push("warn", text);
       } catch {
         // o coletor nunca derruba a página.
       }
@@ -257,6 +261,20 @@ async function readAllLogs(browser: Browser): Promise<string[]> {
       .map((entry) => `network: ${entry.responseStatus} ${entry.name}`);
     return [...logs, ...failed];
   }, GRAPH_LOGS_KEY);
+}
+
+/** Botões e links à vista sem texto, `aria-label`, `aria-labelledby` ou `title`. */
+async function unnamedControls(browser: Browser): Promise<string[]> {
+  return browser.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("button, a[href]")]
+      .filter((control) => control.checkVisibility() && !control.closest('[aria-hidden="true"]'))
+      .filter(
+        (control) =>
+          !["aria-label", "aria-labelledby", "title"].some((name) => control.getAttribute(name)?.trim()) &&
+          !control.innerText.trim(),
+      )
+      .map((control) => control.outerHTML.slice(0, 200)),
+  );
 }
 
 async function resetGraphLogs(browser: Browser) {
@@ -759,10 +777,11 @@ async function expectMapDrawn(app: App, screen: Screen, browser: Browser, theme:
     expect(edgeProbe.veryDark, probeText).toBeGreaterThanOrEqual(8);
     expect(edgeProbe.veryLight, probeText).toBeGreaterThanOrEqual(100);
   }
-  // Qualquer aviso reprova — sem exceções. O par recíproco de nomes longos
+  // Qualquer aviso reprova; a única exceção está em `graphLogCollector`. O par recíproco de nomes longos
   // da fixture faz este portão cair sem o `preset`+posições (F6); o
   // `animate: false` sozinho só cuidava dos frames animados do fcose.
   expect(await readAllLogs(browser)).toEqual([]);
+  expect(await unnamedControls(browser)).toEqual([]);
 }
 
 // Pins do Djalma (roda, minimapa, popover do nó) num navegador de verdade:

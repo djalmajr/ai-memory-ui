@@ -468,6 +468,12 @@ describe("assistant-control-the-conversation", { session: "common" }, () => {
  * navegador grava de verdade. `refuse` responde como a pessoa que nega.
  */
 async function microphone(browser: Browser, refuse = false): Promise<void> {
+  // O WebKit do Playwright no Linux vem sem gravação de áudio; o do macOS tem.
+  // Só ali é pulado: em qualquer outro, a falta é defeito.
+  const records = await browser.evaluate(
+    () => typeof MediaRecorder !== "undefined" && navigator.mediaDevices !== undefined,
+  );
+  test.skip(!records && process.platform === "linux", "o WebKit do Linux não grava áudio: o ditado só roda no do macOS");
   await browser.evaluate((denied: boolean) => {
     const tracks: MediaStreamTrack[] = [];
     Object.assign(window, { dictationTracks: tracks });
