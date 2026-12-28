@@ -20,7 +20,9 @@ passou.
    tela mudou, a jornada dela com `npx e2e run --target chromium <arquivo>`. O
    relatório lista o que não rodou.
 2. **A completa:** o job `ci`, que roda todas as camadas abaixo menos
-   `e2e-agent-replay`. Um rascunho não a dispara.
+   `e2e-agent-replay` (item 11), que continua na máquina. Um rascunho não a
+   dispara. O número de jornadas puladas em cada navegador é fixo no workflow:
+   pular uma a mais reprova.
 3. **Obriga a rodar tudo:** `package.json` e `package-lock.json`,
    `.tool-versions`, configurações da raiz, `messages/`, `public/`, `index.html`,
    `scripts/e2e-engine*` (inclusive o digest do engine), `e2e-cli/helpers.ts`,

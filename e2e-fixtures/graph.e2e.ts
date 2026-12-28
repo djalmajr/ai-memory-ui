@@ -263,18 +263,23 @@ async function readAllLogs(browser: Browser): Promise<string[]> {
   }, GRAPH_LOGS_KEY);
 }
 
-/** Botões e links à vista sem texto, `aria-label`, `aria-labelledby` ou `title`. */
+/** Botões e links à vista sem texto, `aria-label`, `title` ou um `aria-labelledby` que aponte para um texto. */
 async function unnamedControls(browser: Browser): Promise<string[]> {
-  return browser.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>("button, a[href]")]
+  return browser.evaluate(() => {
+    const labelled = (control: HTMLElement) =>
+      (control.getAttribute("aria-labelledby") ?? "")
+        .split(/\s+/)
+        .some((id) => id && document.getElementById(id)?.textContent?.trim());
+    return [...document.querySelectorAll<HTMLElement>("button, a[href]")]
       .filter((control) => control.checkVisibility() && !control.closest('[aria-hidden="true"]'))
       .filter(
         (control) =>
-          !["aria-label", "aria-labelledby", "title"].some((name) => control.getAttribute(name)?.trim()) &&
+          !["aria-label", "title"].some((name) => control.getAttribute(name)?.trim()) &&
+          !labelled(control) &&
           !control.innerText.trim(),
       )
-      .map((control) => control.outerHTML.slice(0, 200)),
-  );
+      .map((control) => control.outerHTML.slice(0, 200));
+  });
 }
 
 async function resetGraphLogs(browser: Browser) {

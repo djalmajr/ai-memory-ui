@@ -80,6 +80,9 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npm run design:lint
+      # A prévia mascarada (`aim_…XXXX`) não casa; uma chave de verdade, sim.
+      - name: No API key in the versioned agent cache
+        run: "! grep -rEn 'aim_[A-Za-z0-9_-]+' .e2e/cache"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
@@ -95,7 +98,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, firefox, webkit]
+        # `skips`: quantos testes cada navegador pula de propósito, com o motivo no
+        # próprio teste. Um a mais reprova: sem isso, o assistente que não subisse
+        # deixaria as jornadas dele puladas e o job verde.
+        include:
+          - { browser: chromium, skips: 1 }
+          - { browser: firefox, skips: 1 }
+          - { browser: webkit, skips: 5 }
     env:
       AIMUI_E2E_DIST: ${{ github.workspace }}/dist
       AIMUI_E2E_ENGINE_BIN: ${{ github.workspace }}/.tmp/engine/ai-memory
@@ -127,12 +136,25 @@ jobs:
           .tmp/engine/ai-memory --version
       - run: npm run e2e:engine -- up
       - run: npm run e2e:engine -- seed
-      - run: npx e2e run --target ${{ matrix.browser }}
+      - name: Run the journeys
+        env:
+          NO_COLOR: "1"
+          SKIPS: ${{ matrix.skips }}
+        run: |
+          set -o pipefail
+          npx e2e run --target ${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/journeys.log"
+          summary=$(perl -pe 's/\e\[[0-9;]*m//g' "$RUNNER_TEMP/journeys.log" | grep -E '^ +Tests +[0-9]+ passed' | tail -n 1 || true)
+          skipped=$(printf '%s' "$summary" | sed -nE 's/.* ([0-9]+) skipped.*/\1/p')
+          if [ -z "$summary" ] || [ "${skipped:-0}" != "$SKIPS" ]; then
+            echo "::error::expected $SKIPS skipped journeys, got '${skipped:-0}' (${summary:-no summary line})"
+            exit 1
+          fi
       - name: Redact the reports
+        id: redact
         if: failure()
         run: python3 scripts/e2e-engine/sanitize-artifact.py .e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && steps.redact.outcome == 'success'
         with:
           name: e2e-${{ matrix.browser }}
           path: .e2e
@@ -160,10 +182,11 @@ jobs:
       - run: npx @e2e-dev/web install chromium firefox webkit --with-deps
       - run: npm run test:e2e:fixtures
       - name: Redact the reports
+        id: redact
         if: failure()
         run: python3 scripts/e2e-engine/sanitize-artifact.py .e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && steps.redact.outcome == 'success'
         with:
           name: e2e-fixtures
           path: .e2e
