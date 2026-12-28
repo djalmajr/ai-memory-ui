@@ -37,7 +37,12 @@ export default {
         command: {
           executable: "npm",
           args: ["run", "dev", "--", "--port", String(PORT), "--strictPort"],
-          env: { VITE_FIXTURES: "1" },
+          env: {
+            VITE_FIXTURES: "1",
+            // A CLI não repassa o ambiente ao servidor; com isto a página sai com
+            // os contadores da cobertura (vite.config.ts).
+            ...(process.env.COVERAGE_DIR ? { COVERAGE_DIR: process.env.COVERAGE_DIR } : {}),
+          },
         },
       },
     },

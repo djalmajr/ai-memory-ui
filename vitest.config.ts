@@ -17,7 +17,7 @@ export default defineConfig({
       ? [
           countCoverage({
             files: /^src\/.*\.[jt]sx?$/,
-            ignore: /\.(?:test|spec)\.|\.d\.ts$|(?:\.tear|\.system)\.[tj]sx?$|^src\/paraglide\/|routeTree\.gen\.ts$|fixtures\.ts$/,
+            ignore: /\.(?:test|spec|testkit)\.|\.d\.ts$|(?:\.tear|\.system)\.[tj]sx?$|^src\/paraglide\/|routeTree\.gen\.ts$|fixtures\.ts$/,
           }),
         ]
       : []),

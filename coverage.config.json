@@ -8,6 +8,7 @@
       "ignore": [
         "**/*.test.{ts,tsx}",
         "**/*.spec.{ts,tsx}",
+        "**/*.testkit.{ts,tsx}",
         "**/*.d.ts",
         "**/*.tear.{ts,tsx}",
         "**/*.system.ts",
@@ -24,6 +25,7 @@
       "list": { "command": ["node", "tools/coverage/list-screens.mjs"] },
       "report": {
         "files": "surface-*.jsonl",
+        "skip": "\"id\":\\s*\"(?:/web)?(?:/projects(?:/[^\"]*)?|/s/[^/\"]+/[^/\"]+/pages/?|/web)\"\\}$",
         "pattern": "^\\{\"surface\":\\s*\"screen\",\\s*\"id\":\\s*\"(?:/web)?(?<id>/(?:s/[^/\"]+/[^/\"]+/pages/[^/\"]+(?=[/\"])|[^\"]*?(?=/?\"\\})))(?:/[^\"]*)?\"\\}$"
       }
     }
