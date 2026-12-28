@@ -1,0 +1,219 @@
+# Validação completa da tela: as camadas de VALIDATION.md, uma vez por entrega.
+#
+# - No PR pronto, roda tudo sobre o PR já junto com a main. Rascunho não roda.
+# - Na main, compara a árvore do Git com as que já passaram aqui. Igual, não
+#   repete; diferente, ou sem resposta na consulta, roda tudo.
+# - Sem segredos e sem modelo: o engine sai da imagem pública fixada em
+#   scripts/e2e-engine/compose.yml, e o assistente é respondido pelo stub.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Um push novo no PR substitui a rodada anterior. Na main, nunca cancela.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NODE_VERSION: "24.23.0"
+
+jobs:
+  tree:
+    name: tree
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      passed: ${{ steps.passed.outputs.passed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      # A marca é um artefato que só o job `ci` grava, depois de tudo verde. Vale
+      # 14 dias, porque a imagem do runner muda sem aparecer na árvore. A de um
+      # fork não conta: o PR dele pode ter mudado este arquivo.
+      - id: passed
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.tree.outputs.tree }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=green-$TREE&per_page=100" \
+            --jq "[.artifacts[] | select(.expired == false and .workflow_run.head_repository_id == $REPO_ID)] | length") || found=0
+          if [ "${found:-0}" -gt 0 ] 2>/dev/null; then
+            echo "A árvore $TREE já passou; nada a repetir."
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A árvore $TREE ainda não passou; roda tudo."
+          fi
+
+  unit:
+    name: unit, build and design
+    needs: tree
+    if: needs.tree.outputs.passed != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - run: npm run design:lint
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          retention-days: 1
+          if-no-files-found: error
+
+  e2e:
+    name: e2e (${{ matrix.browser }})
+    needs: [tree, unit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      AIMUI_E2E_DIST: ${{ github.workspace }}/dist
+      AIMUI_E2E_ENGINE_BIN: ${{ github.workspace }}/.tmp/engine/ai-memory
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run i18n
+      - run: npx @e2e-dev/web install ${{ matrix.browser }} --with-deps
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - name: Take the engine out of the pinned image
+        run: |
+          set -euo pipefail
+          image=$(sed -nE 's/^ +image: (ghcr\.io\/djalmajr\/ai-memory@sha256:[0-9a-f]{64})$/\1/p' scripts/e2e-engine/compose.yml)
+          test -n "$image"
+          mkdir -p .tmp/engine
+          container=$(docker create "$image")
+          docker cp "$container:/usr/local/bin/ai-memory" .tmp/engine/ai-memory
+          docker rm "$container" > /dev/null
+          .tmp/engine/ai-memory --version
+      - run: npm run e2e:engine -- up
+      - run: npm run e2e:engine -- seed
+      - run: npx e2e run --target ${{ matrix.browser }}
+      - name: Redact the reports
+        if: failure()
+        run: python3 scripts/e2e-engine/sanitize-artifact.py .e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-${{ matrix.browser }}
+          path: .e2e
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
+
+  fixtures:
+    name: e2e (fixtures)
+    needs: tree
+    if: needs.tree.outputs.passed != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run i18n && npx tsr generate
+      - run: npx @e2e-dev/web install chromium --with-deps
+      - run: npm run test:e2e:fixtures
+      - name: Redact the reports
+        if: failure()
+        run: python3 scripts/e2e-engine/sanitize-artifact.py .e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: e2e-fixtures
+          path: .e2e
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: ignore
+
+  tear:
+    name: tear
+    needs: tree
+    if: needs.tree.outputs.passed != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      - run: npm ci
+      - run: npm run i18n && npx tsr generate
+      - run: npx playwright-core@1.62.1 install --with-deps chromium-headless-shell
+      - run: npm run test:tear:short
+
+  # Um resultado só para o merge olhar.
+  ci:
+    name: ci
+    needs: [tree, unit, e2e, fixtures, tear]
+    if: ${{ always() && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every layer passed, or this tree already had
+        env:
+          PASSED: ${{ needs.tree.outputs.passed }}
+          TREE: ${{ needs.tree.outputs.tree }}
+          RESULTS: ${{ needs.tree.result }} ${{ needs.unit.result }} ${{ needs.e2e.result }} ${{ needs.fixtures.result }} ${{ needs.tear.result }}
+        run: |
+          echo "tree=$TREE passed=${PASSED:-false} results=$RESULTS"
+          if [ "$PASSED" = true ]; then exit 0; fi
+          [ "$RESULTS" = "success success success success success" ]
+          printf '%s\n' "$TREE" > green.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.tree.outputs.passed != 'true'
+        with:
+          name: green-${{ needs.tree.outputs.tree }}
+          path: green.txt
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
