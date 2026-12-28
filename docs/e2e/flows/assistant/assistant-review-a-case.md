@@ -7,6 +7,9 @@ preconditions:
   - Engine real no ar pelo harness com o binário local e os casos ligados (`AI_MEMORY_ASSISTANT_CASES__ENABLED=true AIMUI_E2E_ENGINE_BIN=<ai-memory> scripts/e2e-engine.sh up` + `seed`). O binário precisa responder `GET /api/v1/assistant/cases`.
   - Na suíte, o modelo é o stub do harness, que recusa a pergunta (`fail`) ou para no limite de tokens (`cut`). O caso, a permissão e o que é apagado são do engine.
   - Para os passos do administrador, o root e mais de 50 casos.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/screens/assistant-cases.tsx", "src/lib/assistant-cases.ts"]
+surfaces:
+  - screen:/assistant-cases
 ---
 
 ## User goal

@@ -78,6 +78,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: node scripts/check-counters.mjs --expect no-counters dist
       - run: npm test
       - run: npm run design:lint
       # A prévia mascarada (`aim_…XXXX`) não casa; uma chave de verdade, sim.
@@ -125,15 +126,7 @@ jobs:
           name: dist
           path: dist
       - name: Take the engine out of the pinned image
-        run: |
-          set -euo pipefail
-          image=$(sed -nE 's/^ +image: (ghcr\.io\/djalmajr\/ai-memory@sha256:[0-9a-f]{64})$/\1/p' scripts/e2e-engine/compose.yml)
-          test -n "$image"
-          mkdir -p .tmp/engine
-          container=$(docker create "$image")
-          docker cp "$container:/usr/local/bin/ai-memory" .tmp/engine/ai-memory
-          docker rm "$container" > /dev/null
-          .tmp/engine/ai-memory --version
+        run: sh scripts/engine-from-image.sh
       - run: npm run e2e:engine -- up
       - run: npm run e2e:engine -- seed
       - name: Run the journeys

@@ -39,6 +39,8 @@ export default {
         command: {
           executable: "npm",
           args: ["run", "dev", "--", "--port", String(PORT), "--strictPort"],
+          // Igual ao e2e.fixtures.config.ts: sem isto a página sai sem contadores.
+          ...(process.env.COVERAGE_DIR ? { env: { COVERAGE_DIR: process.env.COVERAGE_DIR } } : {}),
         },
       },
     },

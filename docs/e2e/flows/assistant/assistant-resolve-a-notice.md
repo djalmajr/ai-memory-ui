@@ -7,6 +7,9 @@ preconditions:
   - Engine real no ar pelo harness com o binário local (`AIMUI_E2E_ENGINE_BIN=<ai-memory> scripts/e2e-engine.sh up` + `seed`). O binário precisa responder `GET /api/v1/assistant/notices`.
   - Na suíte, o modelo é o stub do harness e responde pelo texto da pergunta. Com um modelo real, o texto varia; os estados e os dados abaixo não.
   - Dois projetos próprios da rodada que respondem pelo mesmo nome no workspace — um simples, `<nome>`, e o de um repositório, `acme-<nome>`, criado por uma sessão com `identity=github.com/acme/<nome>`.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/lib/assistant-notices.ts"]
+surfaces:
+  - screen:/
 ---
 
 ## User goal

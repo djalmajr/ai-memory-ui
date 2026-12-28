@@ -7,6 +7,9 @@ preconditions:
   - Engine real no ar pelo harness com o binário local, os casos ligados e as avaliações também (`feedback_minutes` diferente de 0, o padrão). O `done` do turno precisa trazer `turn_id`.
   - Na suíte, o texto da resposta é do stub do harness. O voto, o caso, a contagem e a recusa são do engine.
   - Para o passo do administrador, o root e pelo menos um voto ruim no dia.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts", "src/components/assistant-feedback.tsx", "src/lib/assistant-feedback.ts"]
+surfaces:
+  - screen:/my-sessions
 ---
 
 ## User goal

@@ -8,6 +8,9 @@ preconditions:
   - Na suíte, o modelo é o stub do harness e responde pelo texto da pergunta. Com um modelo real, o texto varia; os estados e os dados abaixo não.
   - Projeto próprio da rodada com as páginas de `assistant-ask-and-compare-sources`.
   - Na suíte, a resposta fica presa no meio até o teste soltar; numa exploração, use uma pergunta que peça texto longo.
+files: ["src/components/assistant-dock.tsx", "src/components/assistant-panel.tsx", "src/lib/assistant-thread.ts"]
+surfaces:
+  - screen:/
 ---
 
 ## User goal
