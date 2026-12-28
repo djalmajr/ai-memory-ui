@@ -143,7 +143,7 @@ jobs:
         run: |
           set -o pipefail
           npx e2e run --target ${{ matrix.browser }} 2>&1 | tee "$RUNNER_TEMP/journeys.log"
-          summary=$(sed -E 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/journeys.log" | grep -E '^ +Tests +[0-9]+ passed' | tail -n 1 || true)
+          summary=$(perl -pe 's/\e\[[0-9;]*m//g' "$RUNNER_TEMP/journeys.log" | grep -E '^ +Tests +[0-9]+ passed' | tail -n 1 || true)
           skipped=$(printf '%s' "$summary" | sed -nE 's/.* ([0-9]+) skipped.*/\1/p')
           if [ -z "$summary" ] || [ "${skipped:-0}" != "$SKIPS" ]; then
             echo "::error::expected $SKIPS skipped journeys, got '${skipped:-0}' (${summary:-no summary line})"
