@@ -1124,7 +1124,10 @@ test("assistant-mention-projects-and-pages: a menção que quebra num espaço te
     await page.click(FIELD);
     await page.keyboard.type("Compare the plan of this week with ");
     await pickOnly(page, "oauth", "ADR-0012 — Auth OAuth PKCE");
-    expect((await markedTexts(page)).map((text) => text.trim())).toEqual(["@ADR-0012 —", "Auth OAuth PKCE"]);
+    // Em que espaço ela quebra depende da fonte do sistema.
+    const lines = (await markedTexts(page)).map((text) => text.trim());
+    expect(lines).toHaveLength(2);
+    expect(lines.join(" ")).toBe("@ADR-0012 — Auth OAuth PKCE");
     expect(await aligned(page, FIELD, "ADR-0012 — Auth OAuth PKCE")).toEqual(ALIGNED);
   });
 });

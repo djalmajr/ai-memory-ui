@@ -109,7 +109,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run i18n
-      - run: npx @e2e-dev/web install ${{ matrix.browser }} --with-deps
+      # Um teste de toque abre um Chromium à parte nos três alvos.
+      - run: npx @e2e-dev/web install ${{ matrix.browser == 'chromium' && 'chromium' || format('chromium {0}', matrix.browser) }} --with-deps
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
@@ -155,7 +156,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run i18n && npx tsr generate
-      - run: npx @e2e-dev/web install chromium --with-deps
+      # As jornadas do "@" abrem também Firefox e WebKit.
+      - run: npx @e2e-dev/web install chromium firefox webkit --with-deps
       - run: npm run test:e2e:fixtures
       - name: Redact the reports
         if: failure()
@@ -188,7 +190,7 @@ jobs:
           bun-version: "1.5.0"
       - run: npm ci
       - run: npm run i18n && npx tsr generate
-      - run: npx playwright-core@1.62.1 install --with-deps chromium-headless-shell
+      - run: npm run test:tear:install -- --with-deps
       - run: npm run test:tear:short
 
   # Um resultado só para o merge olhar.

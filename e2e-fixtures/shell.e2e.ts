@@ -96,7 +96,7 @@ test("password-change-from-avatar-menu: o menu do avatar abre o diálogo de troc
 }) => {
   await app.open("/");
   await screen.getByRole("button", /Root Operator/i).click();
-  await screen.getByRole("button", "Change password").click();
+  await screen.getByRole("menuitem", "Change password").click();
   await expect(screen.getByRole("dialog")).toBeVisible();
   // O rótulo do campo envolve também o botão de mostrar senha, então o nome
   // acessível é "Current password Show password"; o regex casa o fragmento
@@ -122,7 +122,7 @@ test("shell: mobile oferece navegação por drawer e fecha com Escape", async ({
 test("shell: entrar num escopo troca a sidebar e mostra a back row", async ({ app, screen }) => {
   await app.open("/s/centralit/smart-city");
 
-  const nav = screen.getByRole("navigation");
+  const nav = screen.getByRole("navigation", "Primary navigation");
   await expect(nav.getByRole("link", "Wiki")).toBeVisible();
   await expect(nav.getByRole("link", "Handoffs")).toBeVisible();
   // back row com o escopo ativo (o link da sidebar, não a faixa de breadcrumb)
@@ -140,7 +140,7 @@ test("shell: entrar num escopo troca a sidebar e mostra a back row", async ({ ap
 test("shell: o gatilho de busca abre a paleta", async ({ app, screen }) => {
   await app.open("/");
   await screen.getByTestId("search-trigger").click();
-  await expect(screen.getByRole("textbox", /Search memory/i)).toBeVisible();
+  await expect(screen.getByRole("combobox", /Search memory/i)).toBeVisible();
 });
 
 test("shell: atalho de teclado abre a paleta de qualquer tela", async ({ app, screen, browser }) => {
@@ -153,7 +153,7 @@ test("shell: atalho de teclado abre a paleta de qualquer tela", async ({ app, sc
   // runner entregar a tecla ao documento e não ao chrome do browser.
   await browser.locator("body").tap({ position: { x: 5, y: 5 } });
   await browser.keyboard.press("ControlOrMeta+k");
-  await expect(screen.getByRole("textbox", /Search memory/i)).toBeVisible();
+  await expect(screen.getByRole("combobox", /Search memory/i)).toBeVisible();
 });
 
 // Cutover: bookmarks da IA antiga continuam abrindo o alvo equivalente.

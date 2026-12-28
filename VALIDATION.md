@@ -31,6 +31,10 @@ passou.
    demanda.
 5. **Nenhuma suíte cobre:** a lista de "What this does not prove". Quem publica
    confere no servidor as telas que mudaram.
+6. **Só no macOS:** o ditado no WebKit, porque o do Linux não grava áudio; o CI
+   pula essas quatro jornadas com o motivo. Se `src/lib/dictation.ts` ou o botão
+   de ditar mudar, rode-as no Mac, pela fila: `npx e2e run --target webkit
+   e2e-cli/assistant.e2e.ts`.
 
 ## Preconditions
 
