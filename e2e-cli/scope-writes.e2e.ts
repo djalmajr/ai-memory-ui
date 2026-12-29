@@ -922,3 +922,68 @@ describe("scope-page-mention", { session: "root" }, () => {
     });
   });
 });
+
+describe("scope-page-format", { session: "root" }, () => {
+  const PATH = "notes/format.md";
+
+  async function withPage(
+    body: string,
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wfmt-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, body);
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-format: selecting with the keyboard, bold and link, saving writes the Markdown and the reader shows the link", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage("# Preços\n\nOs preços são altos.\n", async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      const editor = browser.locator('[data-testid="markdown-editor"] [contenteditable]');
+      await editor.click();
+      // Teclado: vai ao parágrafo, ao começo dele e seleciona "Os preços"
+      // (9 setas com Shift: "Os " + "preços").
+      await browser.keyboard.press("ArrowDown");
+      await browser.keyboard.press("Home");
+      for (let i = 0; i < 9; i += 1) await browser.keyboard.press("Shift+ArrowRight");
+      const barLocator = browser.locator('[data-testid="editor-selection-bar"]');
+      await barLocator.waitFor();
+      // A barra fica dentro do painel visível do editor.
+      const inside = await browser.evaluate(() => {
+        const bar = document.querySelector('[data-testid="editor-selection-bar"]')!.getBoundingClientRect();
+        const panel = document.querySelector('[data-testid="markdown-editor"]')!.closest(".relative")!.getBoundingClientRect();
+        return bar.top >= panel.top && bar.bottom <= panel.bottom && bar.left >= panel.left && bar.right <= panel.right;
+      });
+      expect(inside).toBe(true);
+      await barLocator.getByRole("button", "Negrito").tap();
+      await expect.poll(async () => barLocator.getByRole("button", "Negrito").getAttribute("aria-pressed")).toBe("true");
+      await barLocator.getByRole("button", "Link").tap();
+      const address = browser.locator('[data-testid="editor-selection-bar"] input[aria-label="Endereço"]');
+      await address.waitFor();
+      await address.fill("exemplo.com");
+      await browser.keyboard.press("Enter");
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      const body = await stored();
+      expect(body).toContain("https://exemplo.com");
+      expect(body).toMatch(/\*\*\[preços\]\(https:\/\/exemplo\.com\)\*\*|\[\*\*preços\*\*\]\(https:\/\/exemplo\.com\)/);
+      // O leitor mostra o texto com o link clicável.
+      await expect(screen.getByRole("link", "preços")).toBeVisible();
+    });
+  });
+});

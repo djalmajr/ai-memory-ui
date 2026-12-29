@@ -616,6 +616,15 @@ export function Italic(props: IconProps) {
   );
 }
 
+export function Strikethrough(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M16 4H9a3 3 0 0 0-2.83 4H5a2 2 0 0 0-2 2v.17a2 2 0 0 1-.35 1.12L6 15h6l3.65 3.88A2 2 0 0 1 15 20H9a3 3 0 0 0-2.83-4H5a2 2 0 0 0-2-2v-.17a2 2 0 0 1 .35-1.12L6 9h6l3.65-3.88A2 2 0 0 1 15 4Z" />
+      <line x1="4" x2="20" y1="12" y2="12" />
+    </IconBase>
+  );
+}
+
 export function Heading(props: IconProps) {
   return (
     <IconBase {...props}>
