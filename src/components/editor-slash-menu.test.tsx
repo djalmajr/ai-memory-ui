@@ -8,6 +8,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditorMenu } from "~/components/editor-menu";
+import { taskExtensions } from "~/lib/editor-tasks";
 import { tableExtensions } from "~/lib/editor-table";
 import { linksAsText } from "~/lib/editor-mention";
 import { restoreWikilinks } from "~/lib/visual-fit";
@@ -26,7 +27,7 @@ function makeEditor(content: string): { editor: Editor; element: HTMLDivElement 
     content,
     contentType: "markdown",
     element,
-    extensions: [StarterKit, Markdown, ...tableExtensions],
+    extensions: [StarterKit, Markdown, ...taskExtensions, ...tableExtensions],
   });
   return { editor, element };
 }
@@ -121,13 +122,13 @@ afterEach(() => {
 });
 
 describe("editor-menu: /", () => {
-  it("abre com / no começo do bloco e lista as dez opções na ordem", async () => {
+  it("abre com / no começo do bloco e lista as onze opções na ordem", async () => {
     const made = makeEditor("");
     const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/");
-      await until(() => expect(options()).toHaveLength(10));
+      await until(() => expect(options()).toHaveLength(11));
       expect(options()).toEqual([
         "Text",
         "Heading 1",
@@ -135,12 +136,33 @@ describe("editor-menu: /", () => {
         "Heading 3",
         "Bullet list",
         "Ordered list",
+        "Task list",
         "Quote",
         "Code",
         "Table",
         "Divider",
       ]);
       expect(menu()!.querySelector('[role="listbox"]')).not.toBeNull();
+    } finally {
+      mounted.dispose();
+      destroy(made);
+    }
+  });
+
+  it("/tarefa e Enter insere a tarefa desmarcada", async () => {
+    const made = makeEditor("");
+    const mounted = mountMenu(made.editor, () => true);
+    try {
+      focusEnd(made.editor);
+      typeText(made.editor, "/tarefa");
+      await until(() => expect(options()).toEqual(["Task list"]));
+      key(made.editor, "Enter");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      flush();
+      expect(menu()).toBeNull();
+      expect(written(made.editor)).toBe("- [ ]");
+      expect(made.editor.state.doc.child(0).type.name).toBe("taskList");
+      expect(made.editor.state.doc.child(0).child(0).attrs.checked).toBe(false);
     } finally {
       mounted.dispose();
       destroy(made);
@@ -330,7 +352,7 @@ describe("editor-menu: /", () => {
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/");
-      await until(() => expect(options()).toHaveLength(10));
+      await until(() => expect(options()).toHaveLength(11));
       setEnabled(false);
       flush();
       expect(menu()).toBeNull();

@@ -684,6 +684,20 @@ export function Heading3(props: IconProps) {
   );
 }
 
+export function ListTodo(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 12h.01" />
+      <path d="M3 18h.01" />
+      <path d="M3 6h.01" />
+      <path d="M11 6h10" />
+      <path d="M11 12h10" />
+      <path d="M11 18h10" />
+      <path d="m16 17 2 2 4-4" />
+    </IconBase>
+  );
+}
+
 export function ListOrdered(props: IconProps) {
   return (
     <IconBase {...props}>

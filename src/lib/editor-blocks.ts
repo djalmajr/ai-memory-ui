@@ -25,6 +25,7 @@ export type SlashBlockId =
   | "horizontalRule"
   | "orderedList"
   | "table"
+  | "taskList"
   | "text";
 
 export interface SlashBlockChoice {
@@ -43,6 +44,7 @@ export function slashBlocks(): SlashBlockChoice[] {
     { aliases: ["h3"], id: "h3", label: m.page_edit_slash_h3(), value: "h3" },
     { aliases: [], id: "bulletList", label: m.page_edit_slash_list(), value: "bulletList" },
     { aliases: [], id: "orderedList", label: m.page_edit_slash_ordered_list(), value: "orderedList" },
+    { aliases: ["todo", "tarefa", "checkbox"], id: "taskList", label: m.page_edit_task_list(), value: "taskList" },
     { aliases: [], id: "blockquote", label: m.page_edit_slash_quote(), value: "blockquote" },
     { aliases: [], id: "codeBlock", label: m.page_edit_code(), value: "codeBlock" },
     { aliases: [], id: "table", label: m.page_edit_table(), value: "table" },
@@ -126,7 +128,7 @@ export function applySlashPick(editor: Editor, { end, start }: TextRange, id: Sl
     return true;
   }
 
-  const { blockquote, bulletList, codeBlock, heading, horizontalRule, listItem, orderedList, paragraph } =
+  const { blockquote, bulletList, codeBlock, heading, horizontalRule, listItem, orderedList, paragraph, taskItem, taskList } =
     schema.nodes;
   const textNode = hasRemaining ? remaining : null;
   let replacement: ProseNode[];
@@ -138,6 +140,10 @@ export function applySlashPick(editor: Editor, { end, start }: TextRange, id: Sl
     const list = id === "bulletList" ? bulletList : orderedList;
     replacement = [list!.create(id === "orderedList" ? { start: 1 } : null, [
       listItem!.create(null, [paragraph!.create(null, textNode)]),
+    ])];
+  } else if (id === "taskList") {
+    replacement = [taskList!.create(null, [
+      taskItem!.create({ checked: false }, [paragraph!.create(null, textNode)]),
     ])];
   } else if (id === "blockquote") {
     replacement = [blockquote!.create(null, [paragraph!.create(null, textNode)])];

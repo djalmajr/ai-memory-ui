@@ -478,6 +478,19 @@ describe("editor-block-handle: teclado", () => {
     expect(lastVisualWrite(fallback.onChange)).toBe("- um\n- dois\n\nAntes\n\nDepois");
   });
 
+  it("tarefa: move o item com a marca e, sem vizinho, a lista inteira", async () => {
+    const mounted = mount("Antes\n\n- [ ] um\n- [x] dois\n\nDepois");
+    await ready(mounted);
+    focusText(mounted.host, "dois");
+    await tick();
+    modShift(mounted.host, "ArrowUp");
+    await tick();
+    expect(lastVisualWrite(mounted.onChange)).toBe("Antes\n\n- [x] dois\n- [ ] um\n\nDepois");
+    modShift(mounted.host, "ArrowUp");
+    await tick();
+    expect(lastVisualWrite(mounted.onChange)).toBe("- [x] dois\n- [ ] um\n\nAntes\n\nDepois");
+  });
+
   it("no primeiro bloco o atalho é consumido mesmo sem para onde ir", async () => {
     const mounted = mount("Antes\n\nMeio\n\nDepois");
     await ready(mounted);

@@ -658,23 +658,23 @@ describe("scope-page-visual-limited", { session: "root" }, () => {
     }
   }
 
-  test("scope-page-visual-limited: a task list opens in the Markdown tab with the warning and editing it keeps the list", async ({
+  test("scope-page-visual-limited: an image opens in the Markdown tab with the warning and editing it keeps the image", async ({
     app,
     screen,
     browser,
   }) => {
-    await withPage("# Tarefas\n\n- [ ] pendente\n- [x] feita\n", async ({ address, stored }) => {
+    await withPage("# Mapa\n\n![o mapa](mapa.png)\n", async ({ address, stored }) => {
       await app.open(`${address}${PATH}?mode=edit`);
       await screen.getByTestId("page-editor").waitFor();
       await expect(screen.getByRole("tab", "Markdown", { selected: true })).toBeVisible();
       await expect(
         browser.locator('[data-testid="page-editor"] [role="status"]'),
       ).toContainText("modo visual não mantém");
-      await source(browser).fill("# Tarefas\n\n- [ ] pendente\n- [x] feita\n\n- [ ] nova\n");
+      await source(browser).fill("# Mapa\n\n![o mapa](mapa.png)\n\nTexto novo.\n");
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
-      expect(await stored()).toContain("- [ ] nova");
-      expect(await stored()).toContain("- [x] feita");
+      expect(await stored()).toContain("Texto novo.");
+      expect(await stored()).toContain("![o mapa](mapa.png)");
     });
   });
 
@@ -972,6 +972,61 @@ describe("scope-page-slash", { session: "root" }, () => {
       expect(body).toMatch(/^\|.*\|.*\|.*\|$/m);
       expect(body).not.toContain("/h2");
       expect(body).not.toContain("/tab");
+    });
+  });
+});
+
+describe("scope-page-tasks", { session: "root" }, () => {
+  const PATH = "notes/tarefas.md";
+
+  async function withPage(
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wtasks-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, "# Tarefas\n\nTexto.\n");
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-tasks: typing /tarefa, writing two tasks, marking the first and saving writes the checkboxes and the reader shows them", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      // Clica no parágrafo (sem Control+End, que não anda no Firefox do Mac).
+      await browser.locator('[data-testid="markdown-editor"] p').click();
+      await browser.keyboard.press("Enter");
+      await browser.keyboard.type("/tarefa");
+      await screen.getByRole("option", "Lista de tarefas").tap();
+      await browser.keyboard.type("comprar");
+      await browser.keyboard.press("Enter");
+      await browser.keyboard.type("pagar");
+      await browser.locator('[data-testid="markdown-editor"] input[type="checkbox"]').first().click();
+      await expect(
+        browser.locator('[data-testid="markdown-editor"] input[type="checkbox"]').first(),
+      ).toBeChecked();
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      const body = await stored();
+      expect(body).toContain("- [x] comprar");
+      expect(body).toContain("- [ ] pagar");
+      expect(body.indexOf("- [x] comprar")).toBeLessThan(body.indexOf("- [ ] pagar"));
+      // O leitor mostra as duas caixas, a primeira marcada.
+      await expect(browser.locator('[data-testid="markdown"] input[type="checkbox"]')).toHaveCount(2);
+      await expect(browser.locator('[data-testid="markdown"] input[type="checkbox"]').first()).toBeChecked();
     });
   });
 });
