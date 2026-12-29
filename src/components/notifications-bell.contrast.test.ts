@@ -11,21 +11,35 @@ import { DOT, READ_TEXT, TONES } from "~/components/notifications-bell";
 type Triple = [number, number, number];
 const files = ["src/solid-ui.css", "src/index.css"].map((path) => readFileSync(path, "utf8"));
 
-/** O token no tema, em sRGB, e quanto dele se vê. */
-function token(theme: ":root" | ".dark", name: string): { alpha: number; rgb: Triple } {
-  for (const css of files) {
-    for (const [, block] of css.matchAll(new RegExp(`^\\${theme} \\{([^}]*)\\}`, "gm"))) {
-      const found = new RegExp(`--${name}: oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)(?: / ([\\d.]+)%)?\\)`).exec(block!);
-      if (!found) continue;
-      const angle = (Number(found[3]) * Math.PI) / 180;
-      const chroma = Number(found[2]);
-      return {
-        alpha: Number(found[4] ?? 100) / 100,
-        rgb: toSrgb([Number(found[1]), chroma * Math.cos(angle), chroma * Math.sin(angle)]),
-      };
-    }
+/** O token no tema, em Oklab, e quanto dele se vê. */
+function oklab(theme: ":root" | ".dark", name: string): { alpha: number; lab: Triple } {
+  const blocks = (at: string) =>
+    files.flatMap((css) => [...css.matchAll(new RegExp(`^\\${at} \\{([^}]*)\\}`, "gm"))].map(([, block]) => block!));
+  for (const block of blocks(theme)) {
+    const found = new RegExp(`--${name}: oklch\\(([\\d.]+) ([\\d.]+) ([\\d.]+)(?: / ([\\d.]+)%)?\\)`).exec(block);
+    if (!found) continue;
+    const angle = (Number(found[3]) * Math.PI) / 180;
+    const chroma = Number(found[2]);
+    return {
+      alpha: Number(found[4] ?? 100) / 100,
+      lab: [Number(found[1]), chroma * Math.cos(angle), chroma * Math.sin(angle)],
+    };
+  }
+  // A mistura fica só no `:root`: as cores dela é que mudam com o tema.
+  for (const block of blocks(":root")) {
+    const mix = new RegExp(`--${name}: color-mix\\(in oklab, var\\(--([a-z-]+)\\), var\\(--([a-z-]+)\\) ([\\d.]+)%\\)`).exec(block);
+    if (!mix) continue;
+    const [base, other] = [oklab(theme, mix[1]!).lab, oklab(theme, mix[2]!).lab];
+    const share = Number(mix[3]) / 100;
+    return { alpha: 1, lab: base.map((value, at) => value * (1 - share) + other[at]! * share) as Triple };
   }
   throw new Error(`no token ${name} in ${theme}`);
+}
+
+/** O token no tema, em sRGB, e quanto dele se vê. */
+function token(theme: ":root" | ".dark", name: string): { alpha: number; rgb: Triple } {
+  const { alpha, lab } = oklab(theme, name);
+  return { alpha, rgb: toSrgb(lab) };
 }
 
 function toSrgb([l, a, b]: Triple): Triple {
