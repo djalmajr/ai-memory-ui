@@ -174,7 +174,7 @@ function Callout(props: {
       <span
         class={cn(
           "mt-0.5 shrink-0",
-          warning ? "text-warning-foreground" : "text-muted-foreground",
+          warning ? "text-warning-foreground" : "text-on-muted",
         )}
       >
         <Show
@@ -492,13 +492,13 @@ export function HelpScreen() {
               <Table class="min-w-[640px]">
                 <TableHeader>
                   <TableRow class="border-b border-hairline bg-muted">
-                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-muted-foreground">
+                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-on-muted">
                       {t(() => m.help_trouble_col_symptom())}
                     </TableHead>
-                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-muted-foreground">
+                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-on-muted">
                       {t(() => m.help_trouble_col_cause())}
                     </TableHead>
-                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-muted-foreground">
+                    <TableHead class="h-auto px-3 py-2 whitespace-normal text-left text-xs font-medium text-on-muted">
                       {t(() => m.help_trouble_col_fix())}
                     </TableHead>
                   </TableRow>

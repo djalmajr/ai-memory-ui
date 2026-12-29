@@ -155,6 +155,16 @@ const status = () => card().dataset.status;
 const names = () => [...server.keys()].sort();
 const path = () => router.latestLocation.pathname;
 const icon = (label: string) => host.querySelector<HTMLButtonElement>(`#page-body-actions button[aria-label="${label}"]`)!;
+const leaveDialogs = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')];
+/** Confirma a pergunta de saída com texto não salvo. */
+async function confirmLeave(): Promise<void> {
+  await settle(20);
+  expect(leaveDialogs()).toHaveLength(1);
+  leaveDialogs()
+    .flatMap((dialog) => [...dialog.querySelectorAll<HTMLButtonElement>("button")])
+    .find((one) => one.textContent?.trim() === "Leave without saving")!.click();
+  await settle(60);
+}
 
 function type(text: string): void {
   const area = editor()!.querySelector<HTMLElement>('[contenteditable="true"]')!;
@@ -510,9 +520,9 @@ describe("leaving while the text is being written", () => {
     expect(editor()!.textContent).toContain("MINE");
     expect(said()).toContain(CHANGED);
     expect(icon("Save").querySelector(".animate-spin")).toBeNull();
-    // Sem gravação em curso, sair é livre.
+    // Sem gravação em curso, sair pergunta: o texto continua não salvo.
     leaveTo(to);
-    await settle(20);
+    await confirmLeave();
     expect(path()).toBe(to);
   });
 
@@ -531,8 +541,9 @@ describe("leaving while the text is being written", () => {
     await settle(40);
     expect(editor()!.textContent).toContain("MINE");
     expect(said()).not.toBeNull();
+    // Sem gravação em curso, sair pergunta: o texto continua não salvo.
     leaveTo(A);
-    await settle(20);
+    await confirmLeave();
     expect(path()).toBe(A);
   });
 
@@ -547,8 +558,9 @@ describe("leaving while the text is being written", () => {
     release();
     await settle(40);
     expect(editor()!.textContent).toContain("MINE");
+    // Depois da recusa, sair pergunta: confirma para abrir a versão atual.
     icon("Cancel").click();
-    await settle();
+    await confirmLeave();
     icon("Edit").click();
     await settle();
     await typeText(" AGAIN");
@@ -635,8 +647,9 @@ describe("leaving while the text is being written", () => {
     expect(said()).toBe("The server did not answer. Your text is still here.");
     expect(editor()!.textContent).toContain("OLDER");
     expect(icon("Save").disabled).toBe(false);
+    // A espera acabou, mas o texto continua não salvo: sair pergunta.
     leaveTo(A);
-    await settle();
+    await confirmLeave();
     expect(path(), "the wait is over").toBe(A);
     await back();
     await typeText(" NEWER");
@@ -676,8 +689,10 @@ describe("leaving while the text is being written", () => {
     const left = editor() === null;
     expect(left ? path() : said()).toBe(left ? A : "The server did not answer. Your text is still here.");
     expect(bodyAt("default/beta")).toContain("MINE");
+    // Ninguém fica retido; se o editor ficou aberto, sair pergunta.
     leaveTo("/workspaces");
     await settle(20);
+    if (!left) await confirmLeave();
     expect(path(), "nobody is held").toBe("/workspaces");
   });
 
@@ -786,9 +801,34 @@ describe("leaving while the text is being written", () => {
       expect(editor()).toBe(before);
       expect(said()).toContain(CHANGED);
       expect([address(), path()]).toEqual([`/s/default/beta/pages/${PAGE}`, `/s/default/beta/pages/${PAGE}`]);
+      // Sem gravação em curso, o Voltar pergunta: o texto continua não salvo.
+      if (steps === 1) {
+        await pops(1);
+        await confirmLeave();
+        expect([address(), path()]).toEqual(["/workspaces", "/workspaces"]);
+        return;
+      }
+      // Dois Voltar durante a gravação recusada dessincronizam navegador e
+      // roteador: o primeiro Voltar depois da recusa abre a pergunta e o
+      // navegador já está em `/workspaces`, mas o roteador fica no editor.
+      // Confirmar ali não move o roteador: o navegador já tinha voltado, e o
+      // segundo Voltar volta para a entrada do editor, com a pergunta de novo.
+      // O texto não some sem pergunta em nenhum dos passos.
       await pops(1);
-      await settle(20);
-      expect([address(), path()]).toEqual(["/workspaces", "/workspaces"]);
+      expect(leaveDialogs()).toHaveLength(1);
+      expect(editor()).toBe(before);
+      expect(editor()!.textContent).toContain("MINE");
+      await confirmLeave();
+      expect(editor()).toBe(before);
+      expect(editor()!.textContent).toContain("MINE");
+      await pops(1);
+      expect(leaveDialogs()).toHaveLength(1);
+      expect(editor()).toBe(before);
+      expect(editor()!.textContent).toContain("MINE");
+      await confirmLeave();
+      expect(editor()).toBeNull();
+      // A dessincronização pula `/workspaces`: o destino é a entrada anterior.
+      expect([address(), path()]).toEqual([A, A]);
     });
 
     it("Back and then a link: the link wins", async () => {
@@ -803,10 +843,11 @@ describe("leaving while the text is being written", () => {
       expect([address(), path()]).toEqual([A, A]);
     });
 
-    it("closing the tab asks first only while the text is being written", async () => {
+    it("closing the tab asks first with unsaved text, also while the text is being written", async () => {
       await editFrom();
       const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
-      expect(asks()).toBe(false);
+      // `editFrom` já digitou: texto não salvo avisa, mesmo sem gravação em curso.
+      expect(asks()).toBe(true);
       const release = stall(WRITE);
       await save();
       expect(asks()).toBe(true);
@@ -814,6 +855,18 @@ describe("leaving while the text is being written", () => {
       release();
       await settle(40);
       expect(editor()).not.toBeNull();
+      expect(asks()).toBe(true);
+    });
+
+    it("closing the tab does not ask without new text", async () => {
+      window.history.pushState(null, "", EDIT);
+      history = createBrowserHistory();
+      await start(EDIT, history);
+      await vi.waitFor(() => {
+        flush();
+        expect(editor()).not.toBeNull();
+      }, { timeout: 5000 });
+      const asks = () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true }));
       expect(asks()).toBe(false);
     });
   });
@@ -928,8 +981,9 @@ describe("saving over the version that was read", () => {
     await settle();
     expect(editor()!.textContent, "the open text does not change").toContain("MINE");
     expect(said()).toContain(CHANGED);
+    // Depois da recusa, sair pergunta: confirma para abrir a versão atual.
     icon("Cancel").click();
-    await settle();
+    await confirmLeave();
     expect(host.textContent).toContain("Theirs");
     icon("Edit").click();
     await settle();
@@ -952,6 +1006,7 @@ describe("saving over the version that was read", () => {
     expect(answers()).toEqual([["gamma", 409]]);
     const release = stall(/\/projects\/gamma\/pages\/notes/);
     icon("Cancel").click();
+    await confirmLeave();
     await settle();
     expect(icon("Edit"), "nothing to edit until the current version is read").toBeNull();
     release();

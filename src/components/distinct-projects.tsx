@@ -106,7 +106,7 @@ export function DistinctLine(props: {
   const about = createUniqueId();
   return (
     <li class="flex gap-3 border-b border-hairline p-4 last:border-b-0" data-distinct-line={props.entry.notice.id}>
-      <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-4">
+      <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-on-muted [&_svg]:size-4">
         <Check />
       </span>
       <div class="flex min-w-0 flex-1 flex-col items-start gap-2">

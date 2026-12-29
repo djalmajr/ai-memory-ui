@@ -287,6 +287,8 @@ function AdminOverviewScreen(props: OverviewProps) {
     meta: { fanOut: "pending-writes" },
     queryFn: ({ signal }) => loadAttention(signal),
     queryKey: ATTENTION_KEY,
+    // Chave composta: um separador fixo confundiria `a/b` + `c` com `a` + `b/c`.
+    reconcile: (row: AttentionRow) => JSON.stringify([row.workspace, row.project]),
   }));
 
   const backup = () => checkpointsQ.data?.[0] ?? null;

@@ -117,7 +117,7 @@ export function HealthRow(props: {
         <span
           class={cn(
             "grid min-w-6 place-items-center rounded-full px-1.5 text-xs font-semibold",
-            props.value > 0 ? "bg-warning text-warning-foreground" : "bg-muted text-muted-foreground",
+            props.value > 0 ? "bg-warning text-warning-foreground" : "bg-muted text-on-muted",
           )}
         >
           {props.value}

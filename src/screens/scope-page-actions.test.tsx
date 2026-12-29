@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
 vi.mock("@tanstack/solid-router", () => ({
   useBlocker: () => undefined,
   useNavigate: () => h.navigate,
+  useRouter: () => ({ history: { back: vi.fn(), forward: vi.fn(), location: { href: "/s/ws/alpha/pages/notes/a.md" } } }),
 }));
 
 vi.mock("~/lib/query", () => ({

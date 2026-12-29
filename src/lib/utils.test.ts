@@ -1,9 +1,32 @@
-import { describe, expect, it } from "vitest";
+import { render } from "@solidjs/web";
+import { createEffect, flush } from "solid-js";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/vitest";
 
+import { switchLocale, type Locale } from "~/lib/i18n";
 import { cn, formatBytes, highlightSegments } from "~/lib/utils";
+
+const LOCALES = ["en", "pt-BR", "es"] as const;
+
+/** Troca o idioma, espera o flush do Solid 2 e restaura `en` ao fim. */
+function withLocale<T>(locale: Locale, run: () => T): T {
+  switchLocale(locale);
+  flush();
+  try {
+    return run();
+  } finally {
+    switchLocale("en");
+    flush();
+  }
+}
+
+afterEach(() => {
+  switchLocale("en");
+  flush();
+  document.body.innerHTML = "";
+});
 
 describe("cn", () => {
   it("junta nomes de classe", () => {
@@ -17,6 +40,14 @@ describe("cn", () => {
   it("resolve conflitos do tailwind mantendo a última classe", () => {
     expect(cn("p-2", "p-4")).toBe("p-4");
     expect(cn("text-sm", "text-lg")).toBe("text-lg");
+  });
+
+  it("`text-on-muted` vence a cor de base do componente e não apaga o tamanho", () => {
+    // O `Chip`/`Badge` entra com `text-secondary-foreground` + `text-xs`.
+    expect(cn("text-xs text-secondary-foreground bg-secondary", "bg-muted text-on-muted")).toBe(
+      "text-xs bg-muted text-on-muted",
+    );
+    expect(cn("text-muted-foreground", "text-on-muted")).toBe("text-on-muted");
   });
 
   it("aceita arrays e objetos (api do clsx)", () => {
@@ -56,14 +87,51 @@ describe("highlightSegments", () => {
 });
 
 describe("formatBytes: casos determinísticos", () => {
-  it("forma atual: B sem decimal, acima de 1024 com 1 decimal; degenerados viram travessão", () => {
-    expect(formatBytes(0)).toBe("0 B");
-    expect(formatBytes(1023)).toBe("1023 B");
-    expect(formatBytes(1024)).toBe("1.0 KB");
-    expect(formatBytes(1536)).toBe("1.5 KB");
-    expect(formatBytes(null)).toBe("—");
-    expect(formatBytes(-5)).toBe("—");
-    expect(formatBytes(Number.NaN)).toBe("—");
+  it("en: B sem decimal, acima de 1024 com 1 decimal; degenerados viram travessão", () => {
+    withLocale("en", () => {
+      expect(formatBytes(0)).toBe("0 B");
+      expect(formatBytes(1023)).toBe("1023 B");
+      expect(formatBytes(1024)).toBe("1.0 KB");
+      expect(formatBytes(1536)).toBe("1.5 KB");
+      expect(formatBytes(null)).toBe("—");
+      expect(formatBytes(-5)).toBe("—");
+      expect(formatBytes(Number.NaN)).toBe("—");
+    });
+  });
+
+  it.each(["pt-BR", "es"] as const)("%s: separador decimal é vírgula", (locale) => {
+    withLocale(locale, () => {
+      expect(formatBytes(1024)).toBe("1,0 KB");
+      expect(formatBytes(1536)).toBe("1,5 KB");
+    });
+  });
+
+  it("1023 fica `1023 B` nos três idiomas", () => {
+    for (const locale of LOCALES) {
+      withLocale(locale, () => expect(formatBytes(1023)).toBe("1023 B"));
+    }
+  });
+
+  it("trocar de idioma com a tela aberta atualiza o número montado", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    function Size() {
+      const element = document.createElement("p");
+      createEffect(
+        () => formatBytes(1536),
+        (text) => {
+          element.textContent = text;
+        },
+      );
+      return element;
+    }
+    const dispose = render(() => Size(), host);
+    try {
+      withLocale("en", () => expect(host.textContent).toBe("1.5 KB"));
+      withLocale("pt-BR", () => expect(host.textContent).toBe("1,5 KB"));
+      withLocale("es", () => expect(host.textContent).toBe("1,5 KB"));
+    } finally {
+      dispose();
+    }
   });
 });
 
@@ -93,7 +161,9 @@ const bytesGen = gen.oneOf(
 );
 
 const unitOf = (s: string) => s.slice(s.lastIndexOf(" ") + 1);
-const numOf = (s: string) => Number.parseFloat(s.slice(0, s.lastIndexOf(" ")));
+// O separador decimal é o do idioma (vírgula em pt-BR/es): normaliza antes
+// de ler, senão parseFloat("1,5") leria 1 e a monotonicidade perderia força.
+const numOf = (s: string) => Number.parseFloat(s.slice(0, s.lastIndexOf(" ")).replace(",", "."));
 
 propTest(
   "formatBytes: monotônico no valor numérico dentro da mesma unidade",
@@ -107,10 +177,14 @@ propTest(
       .map(([base, delta]) => [base, base + delta] as const),
     ([a, b]) => {
       const [lo, hi] = a <= b ? [a, b] : [b, a];
-      const sLo = formatBytes(lo);
-      const sHi = formatBytes(hi);
-      if (unitOf(sLo) !== unitOf(sHi)) return; // mudou de unidade: numérico não compara
-      expect(numOf(sLo), `${lo} vs ${hi} (${sLo} / ${sHi})`).toBeLessThanOrEqual(numOf(sHi));
+      for (const locale of LOCALES) {
+        withLocale(locale, () => {
+          const sLo = formatBytes(lo);
+          const sHi = formatBytes(hi);
+          if (unitOf(sLo) !== unitOf(sHi)) return; // mudou de unidade: numérico não compara
+          expect(numOf(sLo), `${locale}: ${lo} vs ${hi} (${sLo} / ${sHi})`).toBeLessThanOrEqual(numOf(sHi));
+        });
+      }
     },
   ),
 );
@@ -124,22 +198,26 @@ propTest(
       gen.constantFrom(null, undefined, Number.NaN, Number.NEGATIVE_INFINITY, -1, -0.5, -0),
     ),
     (value) => {
-      const out = formatBytes(value as number | null | undefined);
-      expect(out).not.toContain("NaN");
-      expect(out).not.toContain("undefined");
-      const degenerate =
-        value === null ||
-        value === undefined ||
-        typeof value !== "number" ||
-        !Number.isFinite(value) ||
-        value < 0;
-      if (degenerate) {
-        // Contrato do código atual: travessão. -0 não é < 0 => cai na forma.
-        expect(out).toBe("—");
-      } else {
-        expect(out, `formatBytes(${value})`).toMatch(
-          /^(\d+(\.\d+)?|\d+(\.\d+)?e[+-]\d+) (B|KB|MB|GB|TB)$/,
-        );
+      for (const locale of LOCALES) {
+        withLocale(locale, () => {
+          const out = formatBytes(value as number | null | undefined);
+          expect(out).not.toContain("NaN");
+          expect(out).not.toContain("undefined");
+          const degenerate =
+            value === null ||
+            value === undefined ||
+            typeof value !== "number" ||
+            !Number.isFinite(value) ||
+            value < 0;
+          if (degenerate) {
+            // Contrato do código atual: travessão. -0 não é < 0 => cai na forma.
+            expect(out).toBe("—");
+          } else {
+            expect(out, `${locale}: formatBytes(${value})`).toMatch(
+              /^(\d+([\.,]\d+)?|\d+([\.,]\d+)?e[+-]\d+) (B|KB|MB|GB|TB)$/,
+            );
+          }
+        });
       }
     },
   ),

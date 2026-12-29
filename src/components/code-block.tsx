@@ -50,7 +50,7 @@ export function CodeBlock(props: {
                 <Button
                   aria-selected={active()?.id === snippet.id ? "true" : "false"}
                   class={cn(
-                    "h-auto justify-center rounded-none border-0 px-2 py-1.5 font-normal whitespace-normal text-xs text-muted-foreground outline-none transition-colors hover:bg-transparent dark:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                    "h-auto justify-center rounded-none border-0 px-2 py-1.5 font-normal whitespace-normal text-xs text-on-muted outline-none transition-colors hover:bg-transparent dark:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                     active()?.id === snippet.id &&
                       "font-medium text-foreground underline decoration-primary decoration-2 underline-offset-4",
                   )}
@@ -69,7 +69,7 @@ export function CodeBlock(props: {
           aria-label={
             feedback.state() === "copied" ? props.copiedLabel : props.copyLabel
           }
-          class="h-auto shrink-0 justify-center rounded-md border-0 px-2 py-1.5 font-normal whitespace-normal text-xs text-muted-foreground outline-none transition-colors hover:bg-transparent dark:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          class="h-auto shrink-0 justify-center rounded-md border-0 px-2 py-1.5 font-normal whitespace-normal text-xs text-on-muted outline-none transition-colors hover:bg-transparent dark:hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           variant="ghost"
           onClick={() => void copy()}
           type="button"

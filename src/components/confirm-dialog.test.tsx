@@ -88,6 +88,26 @@ describe("ConfirmDialog: o Esc é do diálogo (preventDefault) e fecha", () => {
   });
 });
 
+describe("ConfirmDialog: o rótulo de cancelar", () => {
+  it("usa o rótulo padrão quando não há cancelLabel", async () => {
+    const { dispose } = mount();
+    await tick();
+    await tick();
+    const buttons = Array.from(document.querySelector('[role="dialog"]')!.querySelectorAll<HTMLElement>("button"));
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Cancel", "Confirmar"]);
+    dispose();
+  });
+
+  it("usa o cancelLabel quando ele é dado", async () => {
+    const { dispose } = mount({ cancelLabel: "Continuar editando" });
+    await tick();
+    await tick();
+    const buttons = Array.from(document.querySelector('[role="dialog"]')!.querySelectorAll<HTMLElement>("button"));
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Continuar editando", "Confirmar"]);
+    dispose();
+  });
+});
+
 describe("ConfirmDialog: o foco prende dentro do diálogo (F5)", () => {
   it("Tab no último foco volta ao primeiro; Shift+Tab no primeiro volta ao último", async () => {
     const { dispose } = mount();

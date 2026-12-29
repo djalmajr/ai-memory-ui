@@ -85,6 +85,99 @@ describe("useQuery", () => {
     expect(host.textContent).toBe("true");
   });
 
+  // Decisão 2 do foco: `reconcile` mantém o elemento da linha quando a
+  // refetch traz uma linha nova no topo, mesmo com o `freshCopy` do wrapper
+  // montando objetos novos a cada carga. Sem `reconcile` (chave por posição,
+  // default `'id'` ausente) o `<For>` casa pela posição e o foco muda de linha.
+  it("keeps the focused row when a refetch inserts a row at the top (reconcile)", async () => {
+    const client = new QueryClient();
+    let sessions: { session_id: string }[] = [
+      { session_id: "s1" },
+      { session_id: "s2" },
+    ];
+    const host = document.body.appendChild(document.createElement("div"));
+    function Screen() {
+      const query = useQuery(() => ({
+        queryKey: ["sessions-reconcile"],
+        queryFn: async () => ({ sessions }),
+        reconcile: (item: { session_id?: string }) => item.session_id,
+      }));
+      return (
+        <For each={query.data?.sessions}>
+          {(session) => <button>{session.session_id}</button>}
+        </For>
+      );
+    }
+    dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <Screen />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    const before = host.querySelectorAll("button");
+    expect(before[1]?.textContent).toBe("s2");
+    sessions = [{ session_id: "s0" }, { session_id: "s1" }, { session_id: "s2" }];
+    await client.invalidateQueries({ queryKey: ["sessions-reconcile"] });
+    await settle();
+    const after = host.querySelectorAll("button");
+    expect([...after].map((button) => button.textContent)).toEqual(["s0", "s1", "s2"]);
+    expect(after[2], "the focused row keeps its element, now at index 2").toBe(before[1]);
+    expect(after[1]).toBe(before[0]);
+  });
+
+  it("renders every row when reconcile keys are duplicated or missing", async () => {
+    const client = new QueryClient();
+    let sessions: { session_id?: string }[] = [
+      { session_id: "dup" },
+      { session_id: "dup" },
+      { session_id: undefined },
+    ];
+    const host = document.body.appendChild(document.createElement("div"));
+    function Screen() {
+      const query = useQuery(() => ({
+        queryKey: ["sessions-duplicate-keys"],
+        queryFn: async () => ({ sessions }),
+        reconcile: (item: { session_id?: string }) => item.session_id,
+      }));
+      return (
+        <For each={query.data?.sessions}>
+          {(session) => <button>{session.session_id ?? "missing"}</button>}
+        </For>
+      );
+    }
+    dispose = render(
+      () => (
+        <QueryClientProvider client={client}>
+          <Screen />
+        </QueryClientProvider>
+      ),
+      host,
+    );
+    await settle();
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+      "dup",
+      "dup",
+      "missing",
+    ]);
+    sessions = [
+      { session_id: "dup" },
+      { session_id: "other" },
+      { session_id: "dup" },
+      { session_id: undefined },
+    ];
+    await client.invalidateQueries({ queryKey: ["sessions-duplicate-keys"] });
+    await settle();
+    expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+      "dup",
+      "other",
+      "dup",
+      "missing",
+    ]);
+  });
+
   it("keeps the row of an item that a refetch brings again", async () => {
     const client = new QueryClient();
     let name = "before";

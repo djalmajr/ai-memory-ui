@@ -1,4 +1,4 @@
-import { Link, useBlocker, useNavigate } from "@tanstack/solid-router";
+import { Link, useBlocker, useNavigate, useRouter } from "@tanstack/solid-router";
 import { useInvalidate, useQuery } from "~/lib/query";
 import { Ellipsis, History, Loader2, Pencil, Save, Trash2, X } from "~/components/icons";
 import { Portal } from "@solidjs/web";
@@ -136,13 +136,17 @@ export function ScopePageScreen(props: {
 
   // Com o assistente ao lado, a consulta pode ser refeita durante a edição e
   // falhar (rede, página apagada). O editor segura o último corpo lido: sem
-  // isto ele desmontaria e o texto digitado se perderia.
+  // isto ele desmontaria e o texto digitado se perderia. Só quem está no
+  // editor segura: quem só lê, com `?mode=edit` no endereço, vê o erro. E um
+  // 403 solta o corpo também para quem edita — o acesso acabou.
   const held = createMemo<HeldPage | undefined>((previous) => {
     const { path, project, workspace } = props;
     if (page$.data) return { page: page$.data, path, project, workspace };
     const same =
       previous?.path === path && previous.project === project && previous.workspace === workspace;
-    return props.editing && same ? previous : undefined;
+    if (!props.editing || !canAdminWrite(tier())) return undefined;
+    if (page$.error instanceof ApiError && page$.error.status === 403) return undefined;
+    return same ? previous : undefined;
   });
 
   // Página apagada (404): o motor ainda tem histórico deste caminho? Os
@@ -464,10 +468,23 @@ function PageEditor(props: {
   const front = frontmatterBlock(initial.body);
   const [path, setPath] = createSignal(initial.path);
   const [markdown, setMarkdown] = createSignal(stripFrontmatter(initial.body));
+  // O que foi lido ou gravado com sucesso, em dois textos: o literal que
+  // chegou e o normalizado que o editor devolve sem a pessoa digitar. Sair
+  // só pergunta quando o texto difere dos dois, por igualdade literal, ou
+  // quando o caminho de uma página nova difere do gravado. Variáveis comuns,
+  // não sinais: a gravação atualiza e o blocker lê no mesmo tick.
+  let savedMarkdown = stripFrontmatter(initial.body);
+  let loadedNormalized: string | undefined;
+  let savedPath = initial.path;
+  /** A pessoa mudou o texto na aba Markdown. O normalizado pode ser menor que o
+   * lido (o editor visual não conhece tabelas): escrito à mão, é uma mudança. */
+  let changedInSource = false;
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);
   const [actionSlot, setActionSlot] = createSignal<HTMLElement>();
+  const [leaveOpen, setLeaveOpen] = createSignal(false);
+  const [leaveReturnFocus, setLeaveReturnFocus] = createSignal<HTMLElement | null>(null);
 
   /** A versão que esta tela leu ou gravou: o servidor só grava por cima dela. */
   let stored = initial.path ? { id: initial.version, path: initial.path } : null;
@@ -483,26 +500,118 @@ function PageEditor(props: {
   let leaving = 0;
   onCleanup(onIdentityChange(() => endWriting("dropped")));
   const navigate = useNavigate();
+  const router = useRouter();
+  /** Ouve um `popstate` só para conferir se o Voltar/Avançar andou. */
+  let popstateWatch: ((event: PopStateEvent) => void) | undefined;
+  onCleanup(() => unwatchPopstate());
+  /** A saída pedida enquanto o texto não estava salvo: o diálogo decide. */
+  let pendingLeave:
+    | {
+        action: string;
+        next: {
+          fullPath: string;
+          params: Record<string, unknown>;
+          pathname: string;
+          search: Record<string, unknown>;
+        };
+      }
+    | undefined;
+  let leaveMovesAt = 0;
+  // Sem os brancos das pontas: a gravação os descarta, e o editor visual deixa
+  // linhas vazias no fim depois de uma mudança desfeita.
+  const dirty = () => {
+    const text = markdown().trim();
+    return (
+      (text !== savedMarkdown.trim() && (changedInSource || text !== loadedNormalized?.trim())) ||
+      path().trim() !== savedPath.trim()
+    );
+  };
+  const unwatchPopstate = () => {
+    if (popstateWatch) window.removeEventListener("popstate", popstateWatch);
+    popstateWatch = undefined;
+  };
+  const stay = () => {
+    pendingLeave = undefined;
+    unwatchPopstate();
+    setLeaveOpen(false);
+  };
+  const confirmLeave = () => {
+    const attempt = pendingLeave;
+    pendingLeave = undefined;
+    setLeaveOpen(false);
+    if (!attempt) return;
+    // Voltar e Avançar usam o histórico, não uma navegação nova: um novo
+    // Voltar depois não pode cair no editor. `ignoreBlocker` refaz a saída
+    // sem perguntar de novo, e nada sobra ligado se ela não acontecer.
+    const params = attempt.next.params as unknown as ProjectAddress;
+    const byHistory = attempt.action === "BACK" || attempt.action === "FORWARD";
+    // O link já nasce com o nome atual do projeto; o histórico guarda o nome de
+    // quando a pessoa passou por lá, antes de um cartão mudá-lo com o editor aberto.
+    const moved = projectMoves.slice(byHistory ? movesBefore : leaveMovesAt).reduce(afterMove, params);
+    if (byHistory) {
+      // Só depois do próprio `popstate` se confere se o roteador andou: sem
+      // espera fixa, um `popstate` tardio não é substituído por navegação.
+      // O endereço completo decide: leitura e edição da mesma página têm o
+      // mesmo caminho e diferem em `?mode=edit`.
+      const beforeHref = router.history.location.href;
+      unwatchPopstate();
+      popstateWatch = () => {
+        popstateWatch = undefined;
+        queueMicrotask(() => {
+          if (router.history.location.href === beforeHref || moved !== params) {
+            void navigate({
+              ignoreBlocker: true,
+              params: moved,
+              replace: true,
+              search: attempt.next.search,
+              to: attempt.next.fullPath,
+            } as never);
+          }
+        });
+      };
+      window.addEventListener("popstate", popstateWatch, { once: true });
+      if (attempt.action === "BACK") router.history.back({ ignoreBlocker: true });
+      else router.history.forward({ ignoreBlocker: true });
+      return;
+    }
+    void navigate({
+      ignoreBlocker: true,
+      params: moved,
+      replace: attempt.action !== "PUSH",
+      search: attempt.next.search,
+      to: attempt.next.fullPath,
+    } as never);
+  };
   useBlocker({
-    enableBeforeUnload: () => writing !== undefined,
+    enableBeforeUnload: () => writing !== undefined || dirty(),
     shouldBlockFn: async ({ action, next }) => {
-      if (!writing || next.fullPath === "/login") return false;
-      const attempt = (leaving += 1);
-      const text = markdown();
-      const moves = projectMoves.length;
-      const how = await writing;
-      // O Voltar e o Avançar já mudaram o endereço: só uma recusa os desfaz.
-      const link = action === "PUSH" || action === "REPLACE";
-      if (how === "dropped") return link;
-      // Quem voltou a escrever enquanto esperava desistiu de sair.
-      if (how === "refused" || markdown() !== text) return true;
-      if (!link) return false;
-      if (attempt !== leaving) return true;
-      const params = next.params as unknown as ProjectAddress;
-      const moved = projectMoves.slice(moves).reduce(afterMove, params);
-      if (moved === params) return false;
-      // Um cartão mudou o projeto durante a espera: o endereço antigo não existe mais.
-      void navigate({ params: moved, search: next.search, to: next.fullPath } as never);
+      if (next.fullPath === "/login") return false;
+      if (writing) {
+        const attempt = (leaving += 1);
+        const text = markdown();
+        const moves = projectMoves.length;
+        const how = await writing;
+        // O Voltar e o Avançar já mudaram o endereço: só uma recusa os desfaz.
+        const link = action === "PUSH" || action === "REPLACE";
+        if (how === "dropped") return link;
+        // Quem voltou a escrever enquanto esperava desistiu de sair.
+        if (how === "refused" || markdown() !== text) return true;
+        if (!link) return false;
+        if (attempt !== leaving) return true;
+        const params = next.params as unknown as ProjectAddress;
+        const moved = projectMoves.slice(moves).reduce(afterMove, params);
+        if (moved === params) return false;
+        // Um cartão mudou o projeto durante a espera: o endereço antigo não existe mais.
+        void navigate({ params: moved, search: next.search, to: next.fullPath } as never);
+        return true;
+      }
+      if (!dirty()) return false;
+      // Duas tentativas com o diálogo aberto não abrem dois: vale a última.
+      pendingLeave = { action, next };
+      leaveMovesAt = projectMoves.length;
+      const active = document.activeElement;
+      setLeaveReturnFocus(active instanceof HTMLElement && active !== document.body ? active : null);
+      setLeaveOpen(true);
       return true;
     },
   });
@@ -557,6 +666,10 @@ function PageEditor(props: {
         ...(known ? { expected_page_id: known.id } : { create_only: true }),
       });
       stored = { id: written.page_id, path: nextPath };
+      savedMarkdown = text;
+      loadedNormalized = text;
+      changedInSource = false;
+      savedPath = nextPath;
       const stays = closed || leaving > 0 || markdown() !== text || path().trim() !== nextPath;
       endWriting("saved");
       props.onSaved(written.path, destination(), stays);
@@ -620,7 +733,16 @@ function PageEditor(props: {
           </Portal>
         )}
       </Show>
-      <MarkdownEditor initial={stripFrontmatter(initial.body)} onChange={setMarkdown} />
+      <MarkdownEditor
+        initial={stripFrontmatter(initial.body)}
+        onChange={(text, by) => {
+          if (by === "source") changedInSource = text.trim() !== savedMarkdown.trim();
+          setMarkdown(text);
+        }}
+        onLoaded={(normalized) => {
+          loadedNormalized = normalized;
+        }}
+      />
       <Show when={refusal()}>
         {(why) => (
           <p class="text-sm wrap-anywhere text-destructive" role="alert">
@@ -647,6 +769,18 @@ function PageEditor(props: {
           </p>
         )}
       </Show>
+      <Show when={leaveOpen()}>
+        <ConfirmDialog
+          body={t(() => m.page_leave_body())}
+          cancelLabel={t(() => m.page_leave_stay())}
+          confirmLabel={t(() => m.page_leave_confirm())}
+          destructive
+          returnFocusTo={leaveReturnFocus()}
+          title={t(() => m.page_leave_title())}
+          onClose={stay}
+          onConfirm={confirmLeave}
+        />
+      </Show>
     </div>
   );
 }
@@ -661,6 +795,7 @@ function RestoreDialog(props: {
   const checkpoints$ = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
+    reconcile: "oid",
   }));
   const [confirmRestore, setConfirmRestore] = createSignal<Checkpoint | null>(null);
   const [restoringOid, setRestoringOid] = createSignal<string | null>(null);

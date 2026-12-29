@@ -147,7 +147,7 @@ export function CommandPalette(props: {
                 <X class="size-3.5" />
               </Button>
             </Show>
-            <kbd class="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.7rem] text-muted-foreground sm:inline-block">
+            <kbd class="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.7rem] text-on-muted sm:inline-block">
               esc
             </kbd>
           </div>

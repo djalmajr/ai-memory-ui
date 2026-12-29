@@ -18,6 +18,7 @@
   --color-warning-foreground: var(--warning-foreground);
   --color-error: var(--error);
   --color-error-foreground: var(--error-foreground);
+  --color-on-muted: var(--on-muted);
   /* Aliases herdados do shell/protótipo Paper: apontam para a paleta acima,
      então `border-hairline`, `bg-hover`, `bg-sidebar-bg`… seguem funcionando
      sem uma paleta paralela. */
@@ -41,9 +42,11 @@
   --warning-foreground: oklch(0.666 0.179 58.318);
   --error: oklch(0.577 0.245 27.325 / 10%);
   --error-foreground: oklch(0.577 0.245 27.325);
-  /* Texto secundário e de perigo sobre `muted`, no cartão de ação: os tokens de
-     sempre ficam abaixo de 4,5 ali no tema claro. */
-  --asking-muted-foreground: color-mix(in oklab, var(--muted-foreground), var(--foreground) 25%);
+  /* Texto sobre `muted` fixo: `muted-foreground` fica abaixo de 4,5 ali no
+     claro. Definido no `:root`, resolve com o `--muted-foreground` do tema
+     atual porque `.dark` é aplicada no mesmo `<html>`. */
+  --on-muted: color-mix(in oklab, var(--muted-foreground), var(--foreground) 25%);
+  --asking-muted-foreground: var(--on-muted);
   --asking-destructive: color-mix(in oklab, var(--destructive), var(--foreground) 15%);
 }
 

@@ -536,6 +536,36 @@ export function DataGrid<T>(props: {
     },
   );
 
+  // Foco dentro de uma linha: sem `moveBefore` (Safari), mover o nó no DOM
+  // numa reordenação tira o foco dele. Guarda o elemento focado da linha; se a
+  // atualização dos itens deixar o foco no `body` e o elemento ainda estiver
+  // na tabela, devolve-o — ao mesmo elemento, sem rolar a tela. Se a pessoa
+  // levou o foco para outro lugar, ou a linha saiu da página visível, nada
+  // acontece: o elemento desconectado ou o foco fora do `body` bloqueiam.
+  let focusedRowElement: HTMLElement | null = null;
+  const captureRowFocus = (event: FocusEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (target instanceof HTMLElement && target.closest("tbody tr")) {
+      focusedRowElement = target;
+    }
+  };
+  const releaseRowFocus = (event: FocusEvent) => {
+    const related = event.relatedTarget as HTMLElement | null;
+    // Uma linha de outra tabela da mesma tela também é "outro lugar".
+    if (!related || !root?.contains(related) || !related.closest?.("tbody tr")) {
+      focusedRowElement = null;
+    }
+  };
+  createEffect(
+    () => visible(),
+    () => {
+      const captured = focusedRowElement;
+      if (!captured || document.activeElement !== document.body) return;
+      if (!captured.isConnected || !captured.closest("tbody tr")) return;
+      captured.focus({ preventScroll: true });
+    },
+  );
+
   const usedSortIds = () => new Set(sort().map((criterion) => criterion.id));
   const sortIndexOf = (id: string) => sort().findIndex((criterion) => criterion.id === id);
   const addableColumns = () => sortable().filter((column) => !usedSortIds().has(column.id));
@@ -758,6 +788,8 @@ export function DataGrid<T>(props: {
           : "max-h-(--grid-height) flex-auto",
       )}
       data-slot="data-grid"
+      onFocusIn={captureRowFocus}
+      onFocusOut={releaseRowFocus}
       ref={(element) => {
         root = element;
       }}

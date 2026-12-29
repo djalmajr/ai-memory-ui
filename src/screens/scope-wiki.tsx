@@ -35,6 +35,7 @@ export function ScopeWikiScreen(props: {
   const pages$ = useQuery(() => ({
     queryFn: () => listPages({ project: props.project, workspace: props.workspace }),
     queryKey: ["pages", props.workspace, props.project],
+    reconcile: "path",
   }));
 
   const pending$ = useQuery(() => ({

@@ -325,6 +325,7 @@ export function MySessionsScreen(props: {
       return mySessions(s.workspace, s.project, offset());
     },
     queryKey: ["management", "sessions", selectedKey(), offset()],
+    reconcile: "session_id",
   }));
 
   // Trocar o projeto (ou a página do OffsetPager) muda a chave da consulta.

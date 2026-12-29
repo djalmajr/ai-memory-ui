@@ -228,7 +228,7 @@ export function PageReader(props: {
           </p>
           <div class="flex flex-wrap items-center gap-2">
             <KindBadge kind={props.page.kind} />
-            <Chip class="bg-muted text-muted-foreground">{props.page.tier}</Chip>
+            <Chip class="bg-muted text-on-muted">{props.page.tier}</Chip>
             <Show when={props.page.pinned}>
               <Chip class="bg-primary/15 text-primary">{t(() => m.reader_pinned())}</Chip>
             </Show>
@@ -352,7 +352,7 @@ function looksLikeTag(value: string): boolean {
 export function FrontmatterValue(props: { name: string; value: unknown }) {
   const chips = (items: string[]) => (
     <div class="flex flex-wrap gap-1.5">
-      <For each={items}>{(item) => <Chip class="bg-muted text-muted-foreground">{item}</Chip>}</For>
+      <For each={items}>{(item) => <Chip class="bg-muted text-on-muted">{item}</Chip>}</For>
     </div>
   );
   return (
