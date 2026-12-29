@@ -231,7 +231,9 @@ describe("scope-page-save-over-read-version", { session: "root" }, () => {
       await expect(screen.getByTestId("page-editor").getByRole("alert")).toContainText(CHANGED);
       await expect(source(browser)).toContainText("MEU TEXTO");
 
+      // Com texto não salvo, o Cancelar pergunta antes de descartar.
       await screen.getByRole("button", "Cancelar").tap();
+      await screen.getByRole("dialog").getByRole("button", "Sair sem salvar").tap();
       await expect(screen.getByText("DE OUTRA PESSOA")).toBeVisible();
       await screen.getByRole("button", "Editar").tap();
       await openSource(screen);
@@ -268,8 +270,10 @@ describe("scope-page-save-over-read-version", { session: "root" }, () => {
           await expect(browser).toHaveURL(new RegExp(`${address}${PATH}\\?mode=edit$`));
           expect(await stored()).toContain("DE OUTRA PESSOA");
 
-          // Sem gravação em curso, sair é livre.
-          await screen.getByRole("link", workspace).first().tap();
+          // Sem gravação em curso, sair pergunta: o texto continua não salvo.
+          if (way === "a link") await screen.getByRole("link", workspace).first().tap();
+          else await browser.back();
+          await screen.getByRole("dialog").getByRole("button", "Sair sem salvar").tap();
           await expect(screen.getByTestId("page-editor")).toHaveCount(0);
         } finally {
           answer();
@@ -628,5 +632,93 @@ describe("scope-ops-actions", { session: "root" }, () => {
     } finally {
       await purgeTestProject(api, project);
     }
+  });
+});
+
+describe("scope-page-leave-unsaved", { session: "root" }, () => {
+  const PATH = "notes/prazo.md";
+  const source = (browser: Browser) => browser.locator('[data-testid="markdown-source"] .cm-content');
+  const text = (line: string) => `# Prazo\n\n${line}\n`;
+
+  async function withPage(
+    run: (at: { address: string; project: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wleave-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, text("ORIGINAL"));
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, project, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  async function openSource(screen: Screen): Promise<void> {
+    await screen.getByTestId("page-editor").waitFor();
+    await screen.getByRole("tab", "Markdown").tap();
+  }
+
+  test("scope-page-leave-unsaved: Cancel asks, staying keeps the text, and confirming discards it", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}`);
+      await screen.getByRole("button", "Editar").tap();
+      await openSource(screen);
+      await source(browser).fill(text("MEU TEXTO"));
+
+      await screen.getByRole("button", "Cancelar").tap();
+      const dialog = screen.getByRole("dialog");
+      await expect(dialog).toContainText("Sair sem salvar?");
+      await expect(dialog).toContainText("O texto que você escreveu nesta página ainda não foi salvo e será perdido.");
+      await dialog.getByRole("button", "Continuar editando").tap();
+      await expect(screen.getByTestId("page-editor")).toBeVisible();
+      await expect(source(browser)).toContainText("MEU TEXTO");
+      await expect(browser).toHaveURL(new RegExp(`${address}${PATH}\\?mode=edit$`));
+
+      await screen.getByRole("button", "Cancelar").tap();
+      await screen.getByRole("dialog").getByRole("button", "Sair sem salvar").tap();
+      await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+      await expect(screen.getByText("ORIGINAL")).toBeVisible();
+      expect(await stored()).toContain("ORIGINAL");
+      expect(await stored()).not.toContain("MEU TEXTO");
+    });
+  });
+
+  test("scope-page-leave-unsaved: the browser Back asks too, and confirming goes back", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address }) => {
+      await app.open(`${address}${PATH}`);
+      await screen.getByRole("button", "Editar").tap();
+      await openSource(screen);
+      await source(browser).fill(text("MEU TEXTO"));
+
+      await browser.back();
+      const dialog = screen.getByRole("dialog");
+      await expect(dialog).toContainText("Sair sem salvar?");
+      await expect(browser).toHaveURL(new RegExp(`${address}${PATH}\\?mode=edit$`));
+      await dialog.getByRole("button", "Continuar editando").tap();
+      await expect(source(browser)).toContainText("MEU TEXTO");
+
+      await browser.back();
+      await screen.getByRole("dialog").getByRole("button", "Sair sem salvar").tap();
+      await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+      await expect(screen.getByText("ORIGINAL")).toBeVisible();
+
+      // Um novo Voltar não volta ao editor: o histórico não cresceu.
+      await browser.back();
+      await expect(screen.getByTestId("page-editor")).toHaveCount(0);
+      await expect(browser).not.toHaveURL(/mode=edit/);
+    });
   });
 });
