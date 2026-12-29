@@ -7,7 +7,7 @@ import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EditorMentionMenu } from "~/components/editor-mention-menu";
+import { EditorMenu } from "~/components/editor-menu";
 import { tableExtensions } from "~/lib/editor-table";
 import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { restoreWikilinks } from "~/lib/visual-fit";
@@ -90,7 +90,7 @@ function mountMenu(editor: Editor, enabled: () => boolean) {
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <EditorMentionMenu
+        <EditorMenu
           editor={() => editor}
           enabled={enabled}
           pagePath={env.pagePath}
@@ -150,7 +150,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("editor-mention-menu", () => {
+describe("editor-menu: @", () => {
   it("abre com @ e lista as páginas recentes com o lugar na segunda linha", async () => {
     const made = makeEditor("Texto ");
     const [enabled] = createSignal(true);

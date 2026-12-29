@@ -7,7 +7,7 @@ import type { Editor } from "@tiptap/core";
 import type { JSONContent } from "@tiptap/core";
 import { Node } from "@tiptap/core";
 import type { Node as ProseNode } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { TextEditorAdapter, TextRange } from "@ui-sdk/solid/trigger-menu";
 
 import { resolveWikilink } from "~/components/markdown";
@@ -244,8 +244,12 @@ function changeBetween(before: ProseNode, after: ProseNode): { inserted: string;
   return { inserted, range: { end: ends.a + overlap, start } };
 }
 
-/** O campo do TriggerMenu sobre o TipTap. */
-export function tiptapMentionAdapter(getEditor: () => Editor | undefined): TextEditorAdapter {
+/** O campo do TriggerMenu sobre o TipTap. `takesBlocks` diz se o bloco do
+ * cursor pode virar outro pelo `/`; em código, nenhum gatilho vale. */
+export function tiptapMentionAdapter(
+  getEditor: () => Editor | undefined,
+  takesBlocks: (state: EditorState) => boolean = () => false,
+): TextEditorAdapter {
   let composing = false;
   return {
     get element() {
@@ -258,7 +262,10 @@ export function tiptapMentionAdapter(getEditor: () => Editor | undefined): TextE
       if (!empty || $from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
       // Só o bloco do cursor. A abertura dele, que ocupa uma posição, lê como
       // quebra: o `@` no começo do bloco também abre a lista.
-      const text = `\n${$from.parent.textBetween(0, $from.parentOffset, null, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"))}`;
+      const read = `\n${$from.parent.textBetween(0, $from.parentOffset, null, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"))}`;
+      // O `/` só vale no começo de um bloco que pode virar outro. Os demais
+      // começos de linha leem como outro caractere, do mesmo tamanho.
+      const text = read.replace(/\n\//g, (found, at: number) => (at === 0 && takesBlocks(editor.state) ? found : "\n\uFFFC"));
       const cut = Math.max(0, text.length - length);
       return { offset: $from.start() - 1 + cut, text: text.slice(cut) };
     },
