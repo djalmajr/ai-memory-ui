@@ -254,3 +254,21 @@ describe("MarkdownEditor: cálculo pendente no Dividido", () => {
     expect(statuses(mounted.host)).toHaveLength(1);
   });
 });
+
+describe("MarkdownEditor: o parágrafo do fim da página", () => {
+  it.each([
+    ["a table", "# T\n\n| A |\n|---|\n| 1 |"],
+    ["a list", "# T\n\n- one\n- two"],
+    ["code", "```\ncode\n```"],
+  ])("a page that ends in %s has it before the first click, and nothing counts as a change", async (_name, text) => {
+    const mounted = mount(text);
+    await ready(mounted);
+    const last = visual(mounted.host).lastElementChild!;
+    expect([last.tagName, last.textContent]).toEqual(["P", ""]);
+    expect(mounted.onChange).not.toHaveBeenCalled();
+    tab(mounted.host, "Markdown").click();
+    await tick();
+    const source = mounted.host.querySelector<HTMLElement>('[data-testid="markdown-source"] .cm-content')!;
+    expect(EditorView.findFromDOM(source)!.state.doc.toString()).toBe(text);
+  });
+});

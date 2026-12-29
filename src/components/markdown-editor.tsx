@@ -148,6 +148,9 @@ export function MarkdownEditor(props: {
     setEditor(instance);
     onLoaded?.(editorMarkdown(instance));
     calculateFit(instance, true);
+    // O parágrafo no fim da página, onde se continua a escrever, nasce já aqui.
+    // Criado no primeiro clique, ele levaria o cursor do Firefox para o começo.
+    if (instance.isEditable) instance.view.dispatch(instance.state.tr.setMeta("addToHistory", false));
     return () => {
       clearFitTimer();
       instance.destroy();
