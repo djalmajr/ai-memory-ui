@@ -299,7 +299,7 @@ describe("leaving with unsaved text asks first", () => {
   it("changing only a table column alignment in the Markdown tab asks", async () => {
     await editRaw(`/s/default/beta/pages/${LIST}?mode=edit`);
     // Só o alinhamento da tabela muda: nem o literal nem o normalizado do editor batem.
-    replaceRaw(LIST_BODY.replace("| A | B |", "|A|B|"));
+    replaceRaw(LIST_BODY.replace("|---|---|", "|:---|---|"));
     await settle();
     icon("Cancel").click();
     await settle();
@@ -321,21 +321,28 @@ describe("leaving with unsaved text asks first", () => {
     expect(editor()).not.toBeNull();
   });
 
-  it("typing and undoing in the visual mode of a page with a list and a table leaves without asking", async () => {
+  it("changing and undoing in the visual mode of a page with a list and a table leaves without asking", async () => {
     await edit(`/s/default/beta/pages/${LIST}?mode=edit`);
-    await typeText(" MINE");
-    expect(editor()!.textContent).toContain("MINE");
-    const area = editor()!.querySelector<HTMLElement>('[contenteditable="true"]')!;
-    area.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    const visual = editor()!.querySelector<HTMLElement>('[data-testid="markdown-editor"] [contenteditable="true"]')!;
+    editor()!.querySelector<HTMLButtonElement>('button[aria-label="Heading"]')!.click();
     await settle();
-    expect(editor()!.textContent).not.toContain("MINE");
+    expect(visual.querySelector("h2"), "the visual editor changed the text").not.toBeNull();
+    icon("Cancel").click();
+    await settle();
+    expect(dialogs()).toHaveLength(1);
+    dialogButton("Keep editing").click();
+    await settle();
+    visual.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(visual.querySelector("h1")?.textContent).toBe("List");
+    // O desfazer devolve o texto como o editor visual o escreve, e não o literal.
     icon("Cancel").click();
     await settle();
     expect(dialogs()).toHaveLength(0);
     expect(editor()).toBeNull();
   });
 
-  it("typing and deleting again in the visual mode leaves without asking, even normalized", async () => {
+  it("typing and deleting again in the Markdown source leaves without asking", async () => {
     await edit(`/s/default/beta/pages/${LIST}?mode=edit`);
     await typeText(" MINE");
     expect(editor()!.textContent).toContain("MINE");
@@ -653,5 +660,44 @@ describe("a card that moves the project while the editor is open", () => {
     await settle();
     expect(path()).toBe(`/s/default/gamma/pages/${PAGE}`);
     expect(editor()).toBeNull();
+  });
+
+  it.each(["before", "after"])("Back confirmed, with the project moved %s the question, goes to the new name", async (when) => {
+    window.history.pushState(null, "", A);
+    const history = createBrowserHistory();
+    await start(A, history);
+    leaveTo(`/s/default/beta/pages/${PAGE}`);
+    await settle();
+    const route = net.route!;
+    net.route = (url, init) => (url.endsWith("/assistant/turn") ? undefined : route(url, init));
+    leaveTo(EDIT);
+    await vi.waitFor(() => {
+      flush();
+      expect(editor()).not.toBeNull();
+    }, { timeout: 5000 });
+    await typeText(" MINE");
+    await open();
+    const turn = await ask("do it");
+    turn.push("proposal", renameProposal);
+    turn.push("answer", { citations: [], text: "Here it is." });
+    turn.push("done");
+    await settle();
+    const move = async () => {
+      button("Execute", card())!.click();
+      await settle(40);
+      expect(card().dataset.status).toBe("done");
+    };
+    if (when === "before") await move();
+    const entries = window.history.length;
+    window.history.back();
+    await settle(30);
+    expect(dialogs()).toHaveLength(1);
+    if (when === "after") await move();
+    dialogButton("Leave without saving").click();
+    await settle(60);
+    expect([window.location.pathname, path()]).toEqual([`/s/default/gamma/pages/${PAGE}`, `/s/default/gamma/pages/${PAGE}`]);
+    expect(editor()).toBeNull();
+    expect(window.history.length).toBe(entries);
+    history.destroy();
   });
 });

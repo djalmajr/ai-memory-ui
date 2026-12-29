@@ -516,10 +516,15 @@ function PageEditor(props: {
       }
     | undefined;
   let leaveMovesAt = 0;
-  const dirty = () =>
-    (markdown() !== savedMarkdown &&
-      (loadedNormalized === undefined || markdown() !== loadedNormalized)) ||
-    path().trim() !== savedPath.trim();
+  // Sem os brancos das pontas: a gravação os descarta, e o editor visual deixa
+  // linhas vazias no fim depois de uma mudança desfeita.
+  const dirty = () => {
+    const text = markdown().trim();
+    return (
+      (text !== savedMarkdown.trim() && text !== loadedNormalized?.trim()) ||
+      path().trim() !== savedPath.trim()
+    );
+  };
   const stay = () => {
     pendingLeave = undefined;
     setLeaveOpen(false);
@@ -533,8 +538,11 @@ function PageEditor(props: {
     // Voltar depois não pode cair no editor. `ignoreBlocker` refaz a saída
     // sem perguntar de novo, e nada sobra ligado se ela não acontecer.
     const params = attempt.next.params as unknown as ProjectAddress;
-    const moved = projectMoves.slice(leaveMovesAt).reduce(afterMove, params);
-    if (attempt.action === "BACK" || attempt.action === "FORWARD") {
+    const byHistory = attempt.action === "BACK" || attempt.action === "FORWARD";
+    // O link já nasce com o nome atual do projeto; o histórico guarda o nome de
+    // quando a pessoa passou por lá, antes de um cartão mudá-lo com o editor aberto.
+    const moved = projectMoves.slice(byHistory ? movesBefore : leaveMovesAt).reduce(afterMove, params);
+    if (byHistory) {
       // Só depois do próprio `popstate` se confere se o roteador andou: sem
       // espera fixa, um `popstate` tardio não é substituído por navegação.
       // O endereço completo decide: leitura e edição da mesma página têm o
@@ -544,7 +552,7 @@ function PageEditor(props: {
       popstateWatch = () => {
         popstateWatch = undefined;
         queueMicrotask(() => {
-          if (router.history.location.href === beforeHref) {
+          if (router.history.location.href === beforeHref || moved !== params) {
             void navigate({
               ignoreBlocker: true,
               params: moved,
