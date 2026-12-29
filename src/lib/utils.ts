@@ -1,6 +1,8 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 
+import { useLocale } from "~/lib/i18n";
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
@@ -9,14 +11,20 @@ export function cn(...inputs: ClassValue[]) {
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "—";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
+  // `Intl.NumberFormat` formata -0 como "-0"; o valor zero é "0 B".
+  let value = bytes === 0 ? 0 : bytes;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
   const digits = unit === 0 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[unit]}`;
+  const formatted = new Intl.NumberFormat(useLocale(), {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+    useGrouping: false,
+  }).format(value);
+  return `${formatted} ${units[unit]}`;
 }
 
 export type HighlightSegment = { match: boolean; text: string };

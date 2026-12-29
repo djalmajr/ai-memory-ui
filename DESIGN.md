@@ -13,6 +13,7 @@ colors:
   secondary-foreground: "oklch(0.21 0.006 285.885)"
   muted: "oklch(0.966 0.005 106.5)"
   muted-foreground: "oklch(0.58 0.031 107.3)"
+  on-muted: "oklch(0.4732 0.0247 107.29)"
   accent: "oklch(0.966 0.005 106.5)"
   accent-foreground: "oklch(0.228 0.013 107.4)"
   destructive: "oklch(0.577 0.245 27.325)"
@@ -190,12 +191,15 @@ Use classe semântica (`bg-primary`, `text-muted-foreground`, `border-hairline`)
 | Texto da ação | `primary-foreground` | Sobre `primary` |
 | Superfície | `card` | Miolo, `StatCell`, cartão de operação |
 | Silêncio | `muted` / `muted-foreground` | Hover, ajuda, descrição, breadcrumb |
+| Texto sobre `muted` | `on-muted` | Etiquetas e contadores com `bg-muted` fixo: `text-on-muted` |
 | Seleção de menu | `sidebar-accent` | Item ativo, sem bloco `primary` |
 | Perigo | `destructive` | Confirmação irreversível |
 | Fio | `border` | `border-hairline`, divisória de faixa |
 | Foco | `ring` | Anel do controle |
 
 Cor marca estado, ação ou dado. Não pinte um número de “saudável” só porque é bom. O badge de aviso usa `warning` com o texto `warning-foreground`.
+
+Texto sobre fundo `muted` fixo usa `text-on-muted` (`--on-muted` em `src/index.css`: `color-mix(in oklab, var(--muted-foreground), var(--foreground) 25%)`): `text-muted-foreground` sobre `bg-muted` fica abaixo de 4,5:1 no claro.
 
 `muted-foreground` no claro (`oklch(0.58 0.031 107.3)` sobre branco) mede cerca de 4.25:1 em `breadcrumb-bar` e `help-text`, abaixo de WCAG AA (4.5:1) no texto de 12px. É o cinza do appliance. Não se altera o token para calar o lint.
 
