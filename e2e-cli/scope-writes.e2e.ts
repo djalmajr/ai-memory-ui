@@ -922,3 +922,57 @@ describe("scope-page-mention", { session: "root" }, () => {
     });
   });
 });
+
+describe("scope-page-slash", { session: "root" }, () => {
+  const PATH = "notes/blocos.md";
+
+  async function withPage(
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wslash-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, "# Blocos\n\nTexto.\n");
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-slash: typing /h2 and /tab in Visual, writing and saving writes the Markdown in the engine", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      const editor = browser.locator('[data-testid="markdown-editor"] [contenteditable]');
+      await editor.click();
+      await browser.keyboard.press("Control+End");
+      await browser.keyboard.press("Enter");
+      await browser.keyboard.type("/h2");
+      await screen.getByRole("option", "Heading 2").tap();
+      await browser.keyboard.type("Seção");
+      await browser.keyboard.press("Enter");
+      await browser.keyboard.type("/tab");
+      await screen.getByRole("option", "Table").tap();
+      const table = browser.locator('[data-testid="markdown-editor"] table');
+      await table.waitFor();
+      await expect(table.getByRole("row")).toHaveCount(3);
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      const body = await stored();
+      expect(body).toContain("## Seção");
+      expect(body).toMatch(/^\|.*\|.*\|.*\|$/m);
+      expect(body).not.toContain("/h2");
+      expect(body).not.toContain("/tab");
+    });
+  });
+});

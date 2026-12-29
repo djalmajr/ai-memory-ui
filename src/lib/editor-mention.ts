@@ -7,7 +7,7 @@ import type { Editor } from "@tiptap/core";
 import type { JSONContent } from "@tiptap/core";
 import { Node } from "@tiptap/core";
 import type { Node as ProseNode } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import type { TextEditorAdapter, TextRange } from "@ui-sdk/solid/trigger-menu";
 
 import { resolveWikilink } from "~/components/markdown";
@@ -244,8 +244,12 @@ function changeBetween(before: ProseNode, after: ProseNode): { inserted: string;
   return { inserted, range: { end: ends.a + overlap, start } };
 }
 
-/** O campo do TriggerMenu sobre o TipTap. */
-export function tiptapMentionAdapter(getEditor: () => Editor | undefined): TextEditorAdapter {
+/** O campo do TriggerMenu sobre o TipTap. `accepts` diz em que lugar do texto
+ * o gatilho vale; em código, nunca. */
+export function tiptapMentionAdapter(
+  getEditor: () => Editor | undefined,
+  accepts: (state: EditorState) => boolean = () => true,
+): TextEditorAdapter {
   let composing = false;
   return {
     get element() {
@@ -256,6 +260,7 @@ export function tiptapMentionAdapter(getEditor: () => Editor | undefined): TextE
       if (!editor?.isFocused || !(editor.state.selection instanceof TextSelection)) return null;
       const { $from, empty } = editor.state.selection;
       if (!empty || $from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
+      if (!accepts(editor.state)) return null;
       // Só o bloco do cursor. A abertura dele, que ocupa uma posição, lê como
       // quebra: o `@` no começo do bloco também abre a lista.
       const text = `\n${$from.parent.textBetween(0, $from.parentOffset, null, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"))}`;

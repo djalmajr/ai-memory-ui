@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/core";
 import { Extension } from "@tiptap/core";
 import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import { Fragment } from "@tiptap/pm/model";
-import type { NodeType, Node as ProseNode } from "@tiptap/pm/model";
+import type { NodeType, Node as ProseNode, Schema } from "@tiptap/pm/model";
 import { Plugin, TextSelection } from "@tiptap/pm/state";
 import type { Transaction } from "@tiptap/pm/state";
 import { TableMap } from "@tiptap/pm/tables";
@@ -272,18 +272,24 @@ export function alignTableColumn(editor: Editor, align: Align): boolean {
   return true;
 }
 
+/** A tabela nova: 3 por 3, com cabeçalho. */
+export function defaultTable(schema: Schema): ProseNode {
+  const { paragraph, table, tableCell, tableHeader, tableRow } = schema.nodes;
+  const row = (type: NodeType) =>
+    tableRow!.create(null, Array.from({ length: 3 }, () => type.create(null, paragraph!.create())));
+  return table!.create(null, [row(tableHeader!), row(tableCell!), row(tableCell!)]);
+}
+
 /** Insere a tabela de 3 por 3 depois do bloco do cursor, ou no lugar dele se
  * for um parágrafo vazio, e põe o cursor na primeira célula. */
 export function insertDefaultTable(editor: Editor): boolean {
   const { doc, schema, selection, tr } = editor.state;
-  const { paragraph, table, tableCell, tableHeader, tableRow } = schema.nodes;
-  const row = (type: NodeType) =>
-    tableRow!.create(null, Array.from({ length: 3 }, () => type.create(null, paragraph!.create())));
+  const { paragraph } = schema.nodes;
   const { $to } = selection;
   const block = $to.depth > 0 ? $to.node(1) : null;
   const end = block ? $to.after(1) : selection.to;
   const start = block?.type === paragraph && block.childCount === 0 ? $to.before(1) : end;
-  tr.replaceWith(start, Math.min(end, doc.content.size), table!.create(null, [row(tableHeader!), row(tableCell!), row(tableCell!)]));
+  tr.replaceWith(start, Math.min(end, doc.content.size), defaultTable(schema));
   tr.setSelection(TextSelection.near(tr.doc.resolve(start + 1), 1)).scrollIntoView();
   editor.view.dispatch(tr);
   editor.view.focus();

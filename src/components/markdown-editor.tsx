@@ -13,6 +13,7 @@ import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
 import { EditorMentionMenu } from "~/components/editor-mention-menu";
+import { EditorSlashMenu } from "~/components/editor-slash-menu";
 import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
 import { ScrollArea } from "~/components/scroll-area";
 import { Tooltip } from "~/components/tooltip";
@@ -20,6 +21,7 @@ import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { tableExtensions } from "~/lib/editor-table";
 import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
+import { slashHintExtension } from "~/lib/editor-blocks";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 import * as m from "~/paraglide/messages";
 
@@ -141,6 +143,7 @@ export function MarkdownEditor(props: {
         StarterKit,
         Markdown,
         wikilinkExtension(untrack(() => ({ project: props.project, workspace: props.workspace }))),
+        slashHintExtension(),
         ...tableExtensions,
       ],
       onTransaction: () => setRev((value) => value + 1),
@@ -360,6 +363,7 @@ export function MarkdownEditor(props: {
               project={props.project ?? ""}
               workspace={props.workspace ?? ""}
             />
+            <EditorSlashMenu editor={editor} enabled={() => view() !== "raw" && visualEditable()} />
             <TableHandles
               editor={editor}
               rev={rev}

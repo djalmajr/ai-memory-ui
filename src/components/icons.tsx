@@ -627,6 +627,78 @@ export function Heading(props: IconProps) {
   );
 }
 
+export function Heading1(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 12h6" />
+      <path d="M18 6H6" />
+      <path d="M18 6v12" />
+      <path d="M6 6v12" />
+      <path d="M6 18h6" />
+    </IconBase>
+  );
+}
+
+export function Heading2(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 12h6" />
+      <path d="M18 6H6" />
+      <path d="M18 6v12" />
+      <path d="M6 6v12" />
+      <path d="M18 12a2 2 0 1 1-4 0" />
+      <path d="M14 12h4" />
+    </IconBase>
+  );
+}
+
+export function Heading3(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 12h6" />
+      <path d="M18 6H6" />
+      <path d="M18 6v12" />
+      <path d="M6 6v12" />
+      <path d="M14 8h4" />
+      <path d="M14 16h4" />
+      <path d="M18 12h-4a2 2 0 1 0 0 4" />
+    </IconBase>
+  );
+}
+
+export function ListOrdered(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M10 6h4" />
+      <path d="M10 12h4" />
+      <path d="M10 18h4" />
+      <path d="M4 6h1v4" />
+      <path d="M4 10h2" />
+      <path d="M6 8H4" />
+      <path d="M4 18h1v-4" />
+      <path d="M4 14h2" />
+      <path d="M6 16H4" />
+    </IconBase>
+  );
+}
+
+export function Quote(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V20c0 1.25.75 2 2 2z" />
+      <path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3c0 1.25.75 2 2 2z" />
+    </IconBase>
+  );
+}
+
+export function Minus(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M5 12h14" />
+    </IconBase>
+  );
+}
+
 export function Code(props: IconProps) {
   return (
     <IconBase {...props}>
