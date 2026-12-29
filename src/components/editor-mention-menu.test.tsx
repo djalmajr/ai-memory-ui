@@ -8,6 +8,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditorMentionMenu } from "~/components/editor-mention-menu";
+import { tableExtensions } from "~/lib/editor-table";
 import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { restoreWikilinks } from "~/lib/visual-fit";
 
@@ -72,7 +73,7 @@ function makeEditor(content: string): { editor: Editor; element: HTMLDivElement 
     content,
     contentType: "markdown",
     element,
-    extensions: [StarterKit, Markdown, wikilinkExtension(env)],
+    extensions: [StarterKit, Markdown, wikilinkExtension(env), ...tableExtensions],
   });
   return { editor, element };
 }
@@ -216,6 +217,70 @@ describe("editor-mention-menu", () => {
       flush();
       expect(menu()).toBeNull();
       expect(written(made.editor)).toBe("Texto [[notes/precos.md|Preços do mês]]");
+    } finally {
+      mounted.dispose();
+      destroy(made);
+    }
+  });
+
+  // `¤` marca onde a pessoa digita `@pre`; o resto da página não pode mudar.
+  it.each([
+    ["página vazia", "¤", "LINK"],
+    ["título", "# ¤", "# LINK"],
+    ["parágrafo depois de lista", "- item 1\n\n¤", "- item 1\n\nLINK"],
+    ["parágrafo depois de citação", "> citação\n\n¤", "> citação\n\nLINK"],
+    ["começo de item", "1. primeiro\n2. ¤", "1. primeiro\n2. LINK"],
+    ["item dentro de item", "- a\n  - ¤\n- b", "- a\n  - LINK\n- b"],
+    ["começo de célula", "| A | B |\n|---|---|\n| ¤ e [[a.md]] | 2 |", "| A | B |\n|---|---|\n| CELL e [[a.md]] | 2 |"],
+    ["última célula", "| A | B |\n|---|---|\n| 1 | ¤ |\n\nfim", "| A | B |\n|---|---|\n| 1 | CELL |\n\nfim"],
+    ["antes de quebra de linha", "antes ¤  \ndepois", "antes LINK  \ndepois"],
+    ["depois de quebra de linha", "antes  \n¤", "antes  \nLINK"],
+    ["antes de código", "antes ¤`codigo` fim", "antes LINK `codigo` fim"],
+    ["antes de negrito", "antes ¤**negrito** fim", "antes LINK **negrito** fim"],
+    ["dentro de negrito", "**antes ¤ depois**", "**antes LINK depois**"],
+    ["entre espaços", "Texto ¤ mundo", "Texto LINK mundo"],
+    ["depois de outros links", "[[a.md]] e [[b.md]] ¤", "[[a.md]] e [[b.md]] LINK"],
+  ])("escolher troca só o que foi digitado: %s", async (_name, source, expected) => {
+    const made = makeEditor(source);
+    const mounted = mountMenu(made.editor, () => true);
+    const plain = (text: string) => text.replace(/[ ]+$/gm, "");
+    try {
+      made.editor.view.dom.focus();
+      let at = -1;
+      made.editor.state.doc.descendants((node, pos) => {
+        if (node.isText && node.text!.includes("¤")) at = pos + node.text!.indexOf("¤");
+      });
+      const { tr } = made.editor.state;
+      made.editor.view.dispatch(tr.delete(at, at + 1).setSelection(TextSelection.create(tr.doc, at)));
+      typeText(made.editor, "@pre");
+      await until(() => expect(options()).toContain("Preços do mês | default/alpha"));
+      key(made.editor, "Enter");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const link = "[[notes/precos.md|Preços do mês]]";
+      const wanted = makeEditor(expected.replace("LINK", link).replace("CELL", link.replace("|", "\\|")));
+      expect(plain(written(made.editor))).toBe(plain(written(wanted.editor)));
+      destroy(wanted);
+      typeText(made.editor, "x");
+      expect(made.editor.state.selection.$from.nodeBefore!.text).toMatch(/^ x/);
+    } finally {
+      mounted.dispose();
+      destroy(made);
+    }
+  });
+
+  it("durante a composição de acento a lista espera, e abre quando ela termina", async () => {
+    const made = makeEditor("Texto ");
+    const mounted = mountMenu(made.editor, () => true);
+    const composition = (type: string) => made.editor.view.dom.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+    try {
+      focusEnd(made.editor);
+      composition("compositionstart");
+      typeText(made.editor, "@pre");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      flush();
+      expect(menu()).toBeNull();
+      composition("compositionend");
+      await until(() => expect(options()).toContain("Preços do mês | default/alpha"));
     } finally {
       mounted.dispose();
       destroy(made);

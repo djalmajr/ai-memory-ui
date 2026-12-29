@@ -238,7 +238,7 @@ describe("editor-mention: escolher e apagar", () => {
     try {
       editorFocus(made.editor);
       const attrs = wikilinkAttrsFor("notes/precos.md", env)!;
-      insertWikilinkPick(made.editor, { end: 10, start: 6 }, attrs);
+      insertWikilinkPick(made.editor, { end: 11, start: 7 }, attrs);
       expect(written(made.editor)).toBe("Texto [[notes/precos.md]]");
       expect(hasWikilink(made.editor)).toBe(true);
       // O espaço entra depois do nó e o cursor fica depois dele.

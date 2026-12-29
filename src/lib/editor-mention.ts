@@ -7,12 +7,8 @@ import type { Editor } from "@tiptap/core";
 import type { JSONContent } from "@tiptap/core";
 import { Node } from "@tiptap/core";
 import type { Node as ProseNode } from "@tiptap/pm/model";
-import { NodeSelection, Plugin, TextSelection } from "@tiptap/pm/state";
-import type {
-  EditorChange,
-  TextEditorAdapter,
-  TextRange,
-} from "@ui-sdk/solid/trigger-menu";
+import { NodeSelection, Plugin, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { TextEditorAdapter, TextRange } from "@ui-sdk/solid/trigger-menu";
 
 import { resolveWikilink } from "~/components/markdown";
 import type { MentionChoice } from "~/lib/assistant-mentions";
@@ -211,176 +207,108 @@ export function wikilinkExtension(env: MentionEnv) {
 }
 
 // --- Adaptador de campo para o TriggerMenu ---------------------------------
-
-/** Um trecho do texto do documento: texto, nó atômico (um caractere) ou a
- * quebra entre blocos. O offset é a posição nesse texto linear. */
-interface Segment {
-  kind: "atom" | "break" | "text";
-  /** Posição do ProseMirror do trecho. */
-  docPos: number;
-  length: number;
-  offset: number;
-}
-
-function buildDocText(doc: ProseNode): { segments: Segment[]; text: string } {
-  const segments: Segment[] = [];
-  let text = "";
-  const walk = (node: ProseNode, pos: number, root: boolean) => {
-    if (node.isText) {
-      segments.push({ docPos: pos, kind: "text", length: node.text!.length, offset: text.length });
-      text += node.text!;
-      return;
-    }
-    if (node.type.name === "wikilink") {
-      segments.push({ docPos: pos, kind: "atom", length: 1, offset: text.length });
-      text += "\uFFFC";
-      return;
-    }
-    node.forEach((child, childOffset) => walk(child, pos + (root ? 0 : 1) + childOffset, false));
-    if (node.isBlock && !root) {
-      segments.push({ docPos: pos + node.nodeSize, kind: "break", length: 1, offset: text.length });
-      text += "\n";
-    }
-  };
-  walk(doc, 0, true);
-  return { segments, text };
-}
-
-function offsetForPos(segments: readonly Segment[], pos: number): number | null {
-  for (const segment of segments) {
-    if (segment.kind === "text" && pos >= segment.docPos && pos <= segment.docPos + segment.length) {
-      return segment.offset + (pos - segment.docPos);
-    }
-    if (segment.kind === "atom" && (pos === segment.docPos || pos === segment.docPos + 1)) {
-      return segment.offset + (pos - segment.docPos);
-    }
-    if (segment.kind === "break" && pos === segment.docPos) {
-      return segment.offset + 1;
-    }
-  }
-  return null;
-}
-
-function posForOffset(segments: readonly Segment[], offset: number): number | null {
-  for (const segment of segments) {
-    if (offset < segment.offset || offset > segment.offset + segment.length) continue;
-    if (segment.kind === "text") return segment.docPos + (offset - segment.offset);
-    if (segment.kind === "atom") return segment.docPos + (offset - segment.offset);
-    return offset === segment.offset ? segment.docPos - 1 : segment.docPos;
-  }
-  return null;
-}
+// Os offsets são as posições do próprio ProseMirror: nada é convertido, então
+// escolher substitui exatamente o que foi digitado, em qualquer bloco.
 
 const programmatic = new WeakSet<Editor>();
 
-/** Insere o nó escolhido no lugar de `@consulta`, com um espaço depois. */
-export function insertWikilinkPick(editor: Editor, range: TextRange, attrs: WikilinkAttrs): void {
-  const { segments } = buildDocText(editor.state.doc);
-  const from = posForOffset(segments, range.start);
-  const to = posForOffset(segments, range.end);
-  const nodeType = editor.schema.nodes.wikilink;
-  if (from === null || to === null || !nodeType) return;
+function dispatchOwn(editor: Editor, tr: Transaction): void {
   programmatic.add(editor);
   try {
-    const tr = editor.state.tr.replaceWith(from, to, nodeType.create({ raw: attrs.raw }, null, editor.state.doc.resolve(from).marks()));
-    tr.insertText(" ", from + 1);
-    tr.setSelection(TextSelection.create(tr.doc, from + 2));
     editor.view.dispatch(tr);
   } finally {
     programmatic.delete(editor);
   }
 }
 
-/** O campo do TriggerMenu: o texto do TipTap como offsets lineares. */
+/** Insere o nó escolhido no lugar de `@consulta`, com um espaço depois, a não
+ * ser que já haja um. O cursor fica depois do espaço. */
+export function insertWikilinkPick(editor: Editor, { end, start }: TextRange, attrs: WikilinkAttrs): void {
+  const { doc, schema, tr } = editor.state;
+  const $end = doc.resolve(end);
+  const spaced = /^\s/.test($end.nodeAfter?.text ?? "");
+  tr.replaceWith(start, end, schema.nodes.wikilink!.create({ raw: attrs.raw }, null, doc.resolve(start).marks()));
+  if (!spaced) tr.insertText(" ", start + 1);
+  dispatchOwn(editor, tr.setSelection(TextSelection.create(tr.doc, start + 2)));
+}
+
+/** O que mudou entre dois documentos, ou `null`. O TriggerMenu só usa o
+ * tamanho de `inserted`, que aqui tem de valer em posições. */
+function changeBetween(before: ProseNode, after: ProseNode): { inserted: string; range: TextRange } | null {
+  const start = before.content.findDiffStart(after.content);
+  const ends = before.content.findDiffEnd(after.content);
+  if (start === null || !ends) return null;
+  const overlap = Math.max(0, start - Math.min(ends.a, ends.b));
+  const size = ends.b + overlap - start;
+  const inserted = after.textBetween(start, start + size, "\n", "\uFFFC").padEnd(size, "\n").slice(0, size);
+  return { inserted, range: { end: ends.a + overlap, start } };
+}
+
+/** O campo do TriggerMenu sobre o TipTap. */
 export function tiptapMentionAdapter(getEditor: () => Editor | undefined): TextEditorAdapter {
+  let composing = false;
   return {
     get element() {
       return getEditor()?.view.dom;
     },
-    textBefore(length: number) {
+    textBefore(length) {
       const editor = getEditor();
-      if (!editor || !editor.isFocused) return null;
-      const { selection } = editor.state;
-      if (!(selection instanceof TextSelection) || selection.from !== selection.to) return null;
-      const { $from } = selection;
-      if ($from.parent.type.name === "codeBlock" || $from.marks().some((mark) => mark.type.name === "code")) return null;
-      const { segments, text } = buildDocText(editor.state.doc);
-      const caret = offsetForPos(segments, selection.from);
-      if (caret === null) return null;
-      const offset = Math.max(0, caret - length);
-      return { offset, text: text.slice(offset, caret) };
+      if (!editor?.isFocused || !(editor.state.selection instanceof TextSelection)) return null;
+      const { $from, empty } = editor.state.selection;
+      if (!empty || $from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
+      // Só o bloco do cursor. A abertura dele, que ocupa uma posição, lê como
+      // quebra: o `@` no começo do bloco também abre a lista.
+      const text = `\n${$from.parent.textBetween(0, $from.parentOffset, null, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"))}`;
+      const cut = Math.max(0, text.length - length);
+      return { offset: $from.start() - 1 + cut, text: text.slice(cut) };
     },
     selection() {
       const editor = getEditor();
-      if (!editor || !editor.isFocused) return null;
-      const { segments } = buildDocText(editor.state.doc);
-      const { selection } = editor.state;
-      if (selection instanceof TextSelection) {
-        const start = offsetForPos(segments, selection.from);
-        const end = offsetForPos(segments, selection.to);
-        return start === null || end === null ? null : { end, start };
-      }
-      if (selection instanceof NodeSelection) {
-        const start = offsetForPos(segments, selection.from);
-        return start === null ? null : { end: start + 1, start };
-      }
-      return null;
+      if (!editor?.isFocused) return null;
+      const { from, to } = editor.state.selection;
+      return { end: to, start: from };
     },
-    rectAt(offset: number) {
+    rectAt(offset) {
       const editor = getEditor();
-      if (!editor) return null;
-      const { segments } = buildDocText(editor.state.doc);
-      const pos = posForOffset(segments, offset);
-      if (pos === null) return null;
-      try {
-        const rect = editor.view.coordsAtPos(pos);
-        return { height: rect.bottom - rect.top, width: rect.right - rect.left, x: rect.left, y: rect.top };
-      } catch {
-        return null;
-      }
+      if (!editor || offset > editor.state.doc.content.size) return null;
+      const rect = editor.view.coordsAtPos(offset);
+      return { height: rect.bottom - rect.top, width: rect.right - rect.left, x: rect.left, y: rect.top };
     },
-    replace(range: TextRange, content: string | { label: string }) {
+    replace({ end, start }, content) {
       const editor = getEditor();
-      if (!editor) return;
-      const { segments } = buildDocText(editor.state.doc);
-      const from = posForOffset(segments, range.start);
-      const to = posForOffset(segments, range.end);
-      if (from === null || to === null) return;
-      programmatic.add(editor);
-      try {
-        editor.view.dispatch(editor.state.tr.insertText(typeof content === "string" ? content : content.label, from, to));
-      } finally {
-        programmatic.delete(editor);
-      }
+      if (editor) dispatchOwn(editor, editor.state.tr.insertText(typeof content === "string" ? content : content.label, start, end));
     },
-    subscribe(listener: (change: EditorChange) => void) {
+    subscribe(listener) {
       const editor = getEditor();
       if (!editor) return () => {};
-      let previous = buildDocText(editor.state.doc).text;
-      const onTransaction = ({ transaction }: { transaction: { docChanged: boolean; selectionSet: boolean } }) => {
-        const current = buildDocText(editor.state.doc).text;
-        if (transaction.docChanged) {
-          // Sem o diff, o menu não sabe o que mudou: comum prefixo e sufixo.
-          const shortest = Math.min(previous.length, current.length);
-          let head = 0;
-          while (head < shortest && previous[head] === current[head]) head += 1;
-          let tail = 0;
-          while (tail < shortest - head && previous[previous.length - 1 - tail] === current[current.length - 1 - tail]) tail += 1;
-          const range: TextRange = { end: previous.length - tail, start: head };
-          const inserted = current.slice(head, current.length - tail);
-          const user = !programmatic.has(editor);
-          previous = current;
-          listener({ inserted, range, type: "input", user });
-          return;
-        }
-        previous = current;
-        listener({ type: "selection" });
+      const { dom } = editor.view;
+      let seen = editor.state.doc;
+      const follow = () => {
+        // Durante a composição (acento, IME) espera o texto final.
+        if (composing) return;
+        const change = changeBetween(seen, editor.state.doc);
+        seen = editor.state.doc;
+        listener(change ? { ...change, type: "input", user: !programmatic.has(editor) } : { type: "selection" });
       };
-      editor.on("transaction", onTransaction);
+      const onCompositionStart = () => {
+        composing = true;
+        listener({ type: "compositionstart" });
+      };
+      const onCompositionEnd = () => {
+        composing = false;
+        listener({ type: "compositionend" });
+        follow();
+      };
+      editor.on("transaction", follow);
+      dom.addEventListener("compositionstart", onCompositionStart);
+      dom.addEventListener("compositionend", onCompositionEnd);
       return () => {
-        editor.off("transaction", onTransaction);
+        composing = false;
+        editor.off("transaction", follow);
+        dom.removeEventListener("compositionstart", onCompositionStart);
+        dom.removeEventListener("compositionend", onCompositionEnd);
       };
     },
-    composing: () => false,
+    composing: () => composing,
   };
 }
