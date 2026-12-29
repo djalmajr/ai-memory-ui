@@ -184,3 +184,73 @@ describe("MarkdownEditor: no Dividido o encaixe recalcula após 300 ms", () => {
     expect(visual(mounted.host).getAttribute("contenteditable")).toBe("true");
   });
 });
+
+describe("MarkdownEditor: o desfazer do Visual não apaga o que veio da fonte", () => {
+  const undo = async (host: HTMLElement) => {
+    visual(host).dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    await tick();
+  };
+  const sourceText = (host: HTMLElement) =>
+    EditorView.findFromDOM(host.querySelector<HTMLElement>('[data-testid="markdown-source"] .cm-content')!)!.state.doc.toString();
+  const NEW = "# List\n\n- one\n\nTexto novo com [[a]].\n";
+
+  it.each([
+    ["the page had a table", TABLE],
+    ["the page always fitted", FITTING],
+  ])("%s: undo in Visual keeps the text written in Markdown", async (_name, initial) => {
+    const mounted = mount(initial);
+    await ready(mounted);
+    tab(mounted.host, "Markdown").click();
+    await tick();
+    replaceRaw(mounted.host, NEW);
+    await tick();
+    tab(mounted.host, "Visual").click();
+    await tick();
+    await undo(mounted.host);
+    expect(sourceText(mounted.host)).toBe(NEW);
+    expect(visual(mounted.host).textContent).toContain("Texto novo");
+    // O que foi feito no Visual continua podendo ser desfeito.
+    format(mounted.host, "Heading").click();
+    await tick();
+    expect(visual(mounted.host).querySelector("h2")).not.toBeNull();
+    await undo(mounted.host);
+    expect(visual(mounted.host).querySelector("h2")).toBeNull();
+    expect(sourceText(mounted.host)).toContain("Texto novo com [[a]].");
+  });
+
+  it("a change made in Visual before the source changed is not brought back over it", async () => {
+    const mounted = mount(FITTING);
+    await ready(mounted);
+    format(mounted.host, "Heading").click();
+    await tick();
+    tab(mounted.host, "Markdown").click();
+    await tick();
+    replaceRaw(mounted.host, NEW);
+    await tick();
+    tab(mounted.host, "Visual").click();
+    await tick();
+    await undo(mounted.host);
+    expect(sourceText(mounted.host)).toContain("Texto novo com [[a]].");
+  });
+});
+
+describe("MarkdownEditor: cálculo pendente no Dividido", () => {
+  it("disables the format buttons meanwhile, and leaving to Markdown cancels it", async () => {
+    const mounted = mount(FITTING);
+    await ready(mounted);
+    tab(mounted.host, "Split").click();
+    await tick();
+    expect(format(mounted.host, "Heading").disabled).toBe(false);
+    replaceRaw(mounted.host, TABLE);
+    await tick();
+    expect(format(mounted.host, "Heading").disabled).toBe(true);
+    tab(mounted.host, "Markdown").click();
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await tick();
+    expect(statuses(mounted.host), "nothing is calculated after leaving").toHaveLength(0);
+    tab(mounted.host, "Visual").click();
+    await tick();
+    expect(statuses(mounted.host)).toHaveLength(1);
+  });
+});

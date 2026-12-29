@@ -92,6 +92,17 @@ describe("visual-fit: o que não aparece na leitura", () => {
     expect(fitsVisual("*a* _b_", "*a*_b_", env)).toBe(false);
   });
 
+  it("colchete escapado é texto comum, e não nota nem definição", () => {
+    expect(fits(String.raw`Texto \[^1] comum.`)).toBe(true);
+    expect(fits(String.raw`\[^1]: também comum`)).toBe(true);
+    expect(fits("Veja [x][a\\]b].\n\n[a\\]b]: https://exemplo.test\n")).toBe(false);
+  });
+
+  it("espaço dentro de bloco de código conta", () => {
+    expect(fitsVisual("```\na  b\n```", "```\na b\n```", env)).toBe(false);
+    expect(fitsVisual("```\na\n\n\nb\n```", "```\na\nb\n```", env)).toBe(false);
+  });
+
   it("definição de link, também a usada como comentário, não cabe", () => {
     expect(fits("Texto.\n\n[//]: # (nota de quem escreve)\n")).toBe(false);
     expect(fits("Veja [a][um].\n\n[um]: https://exemplo.test\n")).toBe(false);
@@ -104,6 +115,21 @@ describe("visual-fit: o que não aparece na leitura", () => {
 
   it("colchete com circunflexo e definição dentro de código não contam", () => {
     expect(fits("Use `[^a-z]` aqui.\n\n```\n[a]: b\n[^1]\n```\n")).toBe(true);
+  });
+});
+
+describe("visual-fit: texto feito para travar", () => {
+  it.each([
+    ["crases sem par", "`".repeat(100_000)],
+    ["cerca e crases", "```\nx\n```" + "`".repeat(99_990) + "x"],
+    ["crases de todo tamanho", Array.from({ length: 440 }, (_, size) => "`".repeat(size + 1)).join(" ")],
+    ["links abertos", String.raw`\[\[a`.repeat(16_000)],
+    ["notas abertas", "[^a".repeat(33_000)],
+  ])("%s, com 100 kB, não trava", (_name, text) => {
+    const from = performance.now();
+    restoreWikilinks(text);
+    fitsVisual(text, text, env);
+    expect(performance.now() - from).toBeLessThan(3000);
   });
 });
 

@@ -8,10 +8,34 @@ export interface VisualFitEnv {
   workspace?: string;
 }
 
-// Trecho de código (cercado ou entre crases) | link escapado | outro escape.
-// A ordem importa: o que está em código é literal, e uma crase escapada não
-// abre código.
-const ESCAPED = /(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|\\\[\\\[([^\n]+?)\\\]\\\]|\\[\s\S]/g;
+/** O texto fora e dentro de código entre crases, na ordem. Uma crase escapada
+ * não abre código. Anda uma vez só pelo texto: crases sem par não o fazem reler. */
+function splitCode(markdown: string): Array<{ code: boolean; text: string }> {
+  const runs = new Map<number, number[]>();
+  for (const { 0: run, index } of markdown.matchAll(/`+/g)) {
+    const known = runs.get(run.length);
+    if (known) known.push(index);
+    else runs.set(run.length, [index]);
+  }
+  const parts: Array<{ code: boolean; text: string }> = [];
+  const next = new Map<number, number>();
+  const opener = /\\[\s\S]|`+/g;
+  let from = 0;
+  for (let found = opener.exec(markdown); found; found = opener.exec(markdown)) {
+    const size = found[0].length;
+    if (found[0][0] !== "`") continue;
+    const closers = runs.get(size) ?? [];
+    let at = next.get(size) ?? 0;
+    while (at < closers.length && closers[at]! < opener.lastIndex) at += 1;
+    next.set(size, at);
+    if (at === closers.length) continue;
+    const end = closers[at]! + size;
+    parts.push({ code: false, text: markdown.slice(from, found.index) }, { code: true, text: markdown.slice(found.index, end) });
+    from = opener.lastIndex = end;
+  }
+  parts.push({ code: false, text: markdown.slice(from) });
+  return parts;
+}
 
 /**
  * Devolve `\[\[alvo\]\]` (o que o serializador do TipTap escreve) à forma
@@ -19,9 +43,15 @@ const ESCAPED = /(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)|\\\[\\\[([^\n]+?)\\\]\\\]|\\[\s\
  * também os escapes do caminho e do rótulo. Código não muda.
  */
 export function restoreWikilinks(markdown: string): string {
-  return markdown.replace(ESCAPED, (whole, _ticks, target?: string) =>
-    target === undefined ? whole : `[[${unescape(target)}]]`,
-  );
+  return splitCode(markdown)
+    .map(({ code, text }) =>
+      code
+        ? text
+        : text.replace(/\\\[\\\[([^\n]{1,1000}?)\\\]\\\]|\\[\s\S]/g, (whole, target?: string) =>
+            target === undefined ? whole : `[[${unescape(target)}]]`,
+          ),
+    )
+    .join("");
 }
 
 function unescape(text: string): string {
@@ -51,16 +81,33 @@ function canonicalHtml(markdown: string, env: VisualFitEnv): string {
   return body.innerHTML;
 }
 
-/** O que o leitor não mostra e o editor visual perde: notas de rodapé e
- * definições de link (`[id]: alvo`, também usadas como comentário). */
-function hidden(markdown: string): boolean {
-  const prose = markdown.replace(/^ *(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ *\1[`~]* *$|$(?![\s\S]))/gm, "").replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/g, "");
-  return /\[\^[^\]\n]+\]|^ {0,3}\[[^\]\n]+\]:/m.test(prose);
+/** O texto fora dos blocos cercados, e o que cada cerca traz depois das crases:
+ * o leitor só usa a linguagem. */
+function outsideFences(markdown: string): { infos: string; prose: string } {
+  const infos: string[] = [];
+  const prose: string[] = [];
+  let fence = "";
+  for (const line of markdown.split(/\r?\n/)) {
+    const [, marker, info] = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (fence) {
+      if (marker && !info!.trim() && marker[0] === fence[0] && marker.length >= fence.length) fence = "";
+    } else if (marker && !(marker[0] === "`" && info!.includes("`"))) {
+      fence = marker;
+      infos.push(info!.trim());
+    } else prose.push(line);
+  }
+  return { infos: infos.join("\n"), prose: prose.join("\n") };
 }
 
-/** O que vem depois das crases: o leitor só usa a linguagem. */
-const fences = (markdown: string) =>
-  [...markdown.matchAll(/^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(?:`{3,}|~{3,})[ \t]*([^\s`][^`\n]*)$/gm)].map((found) => found[1]!.trim()).join("\n");
+/** O que o leitor não mostra e o editor visual perde: notas de rodapé e
+ * definições de link (`[id]: alvo`, também usadas como comentário). */
+function hidden(prose: string): boolean {
+  // Colchete escapado é texto comum: `\[^1]` não é nota.
+  const text = splitCode(prose)
+    .map((part) => (part.code ? "" : part.text.replace(/\\[^\n]/g, "")))
+    .join("");
+  return /\[\^[^\]\n]{1,1000}\]|^ {0,3}\[[^\]\n]{1,1000}\]:/m.test(text);
+}
 
 /**
  * A página cabe no modo visual quando o leitor da tela faz o mesmo HTML do
@@ -70,9 +117,10 @@ const fences = (markdown: string) =>
  */
 export function fitsVisual(source: string, written: string, env: VisualFitEnv = {}): boolean {
   try {
+    const read = outsideFences(source);
     return (
-      !hidden(source) &&
-      fences(source) === fences(written) &&
+      !hidden(read.prose) &&
+      read.infos === outsideFences(written).infos &&
       canonicalHtml(source, env) === canonicalHtml(written, env)
     );
   } catch {

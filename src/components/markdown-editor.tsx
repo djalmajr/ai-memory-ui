@@ -195,7 +195,14 @@ export function MarkdownEditor(props: {
               if (current) {
                 applyingRaw = true;
                 try {
-                  current.commands.setContent(next, { contentType: "markdown", emitUpdate: false });
+                  // Fora do histórico: o desfazer do visual só volta o que foi
+                  // feito nele. Sem isto ele traria o documento de antes, já
+                  // reduzido, por cima do que a pessoa escreveu na fonte.
+                  current
+                    .chain()
+                    .setMeta("addToHistory", false)
+                    .setContent(next, { contentType: "markdown", emitUpdate: false })
+                    .run();
                 } catch {
                   // Markdown incompleto fica na fonte até o parse voltar a ser válido.
                 } finally {
@@ -294,7 +301,7 @@ export function MarkdownEditor(props: {
       </div>
       <Show when={fitState() === "limited"}>
         <p
-          class="mx-1.5 mt-1.5 rounded-md bg-warning px-3 py-2 text-xs text-warning-foreground"
+          class="mx-1.5 mt-1.5 rounded-md bg-warning px-3 py-2 text-xs text-foreground dark:text-warning-foreground"
           role="status"
         >
           {t(() => m.page_edit_visual_limited())}
