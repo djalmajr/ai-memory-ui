@@ -178,6 +178,7 @@ export function WorkspaceDetailScreen(props: {
   const projectsQ = useQuery<ProjectSummary[]>(() => ({
     queryFn: () => listProjectsForWorkspace(props.workspace),
     queryKey: ["api", "projects", props.workspace],
+    reconcile: (row: ProjectSummary) => JSON.stringify([row.workspace_name, row.project_name]),
   }));
   const overviewQ = useQuery<WorkspaceOverview | null>(() => ({
     queryFn: ({ client, queryKey }) =>

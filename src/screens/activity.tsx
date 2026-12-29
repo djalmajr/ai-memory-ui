@@ -59,6 +59,7 @@ export function ActivityScreen(props: {
   const q = useQuery(() => ({
     queryKey: ["admin", "activity-by-client", sinceDays()],
     queryFn: () => adminActivityByClient(sinceDays()),
+    reconcile: "client",
   }));
 
   // Trocar o Período muda a chave da consulta. Em solid-query v6-rc o

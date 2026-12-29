@@ -154,6 +154,7 @@ export function SessionsByAgentScreen(props: {
     queryKey: ["admin", "sessions-by-agent", sinceDays()],
     queryFn: ({ signal }) => loadAgentAggregates(sinceDays(), signal),
     meta: { fanOut: "sessions" },
+    reconcile: "agent",
   }));
 
   // Voltar a um período já visto mostra as linhas dele enquanto recarrega; as

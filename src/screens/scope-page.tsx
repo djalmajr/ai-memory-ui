@@ -661,6 +661,7 @@ function RestoreDialog(props: {
   const checkpoints$ = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
+    reconcile: "oid",
   }));
   const [confirmRestore, setConfirmRestore] = createSignal<Checkpoint | null>(null);
   const [restoringOid, setRestoringOid] = createSignal<string | null>(null);

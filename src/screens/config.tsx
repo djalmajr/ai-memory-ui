@@ -314,6 +314,8 @@ export function ConfigScreen(props: {
   const q = useQuery(() => ({
     queryFn: adminStatus,
     queryKey: ["admin", "status"],
+    reconcile: (triple: { model: string; provider: string }) =>
+      JSON.stringify([triple.provider, triple.model]),
   }));
 
   return (
