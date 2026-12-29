@@ -220,6 +220,38 @@ describe("editor-selection-bar: link", () => {
     expect(lastVisualWrite(mounted.onChange)).toBe("Os [preços](https://novo.test) são altos.");
   });
 
+  it("Aplicar e Remover são alcançados pelo Tab a partir do campo", async () => {
+    const mounted = mount("Os [preços](https://antigo.test) são altos.\n");
+    await ready(mounted);
+    mockRects(mounted.host);
+    selectText(mounted.host, "preços");
+    await tick();
+    barButton(mounted.host, "Link")!.click();
+    await tick();
+    for (const name of ["Apply", "Remove"]) {
+      expect(bar(mounted.host)!.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!.tabIndex, name).toBe(0);
+    }
+  });
+
+  it("sair do editor tira todos os ouvintes que a barra pôs na janela", async () => {
+    const live = new Set<unknown>();
+    const add = window.addEventListener.bind(window);
+    const remove = window.removeEventListener.bind(window);
+    vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      if (type === "mouseup") live.add(listener);
+      add(type, listener, options);
+    });
+    vi.spyOn(window, "removeEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+      if (type === "mouseup") live.delete(listener);
+      remove(type, listener, options);
+    });
+    const mounted = mount("Texto.\n");
+    await ready(mounted);
+    expect(live.size).toBeGreaterThan(0);
+    disposers.pop()!();
+    expect(live.size).toBe(0);
+  });
+
   it("Remover tira o link e mantém o texto", async () => {
     const mounted = mount("Os [preços](https://exemplo.test) são altos.\n");
     await ready(mounted);

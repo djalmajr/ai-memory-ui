@@ -1004,17 +1004,15 @@ describe("scope-page-format", { session: "root" }, () => {
     screen,
     browser,
   }) => {
-    await withPage("# Preços\n\nOs preços são altos.\n", async ({ address, stored }) => {
+    await withPage("# Tabela\n\nVeja os preços\n", async ({ address, stored }) => {
       await app.open(`${address}${PATH}?mode=edit`);
       await screen.getByTestId("page-editor").waitFor();
       await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
       const editor = browser.locator('[data-testid="markdown-editor"] [contenteditable]');
       await editor.click();
-      // Teclado: vai ao parágrafo, ao começo dele e seleciona "Os preços"
-      // (9 setas com Shift: "Os " + "preços").
-      await browser.keyboard.press("ArrowDown");
-      await browser.keyboard.press("Home");
-      for (let i = 0; i < 9; i += 1) await browser.keyboard.press("Shift+ArrowRight");
+      // O clique deixa o cursor no fim da página: seleciona "preços" para trás.
+      await browser.keyboard.press("Control+End");
+      for (let i = 0; i < 6; i += 1) await browser.keyboard.press("Shift+ArrowLeft");
       const barLocator = browser.locator('[data-testid="editor-selection-bar"]');
       await barLocator.waitFor();
       // A barra fica dentro do painel visível do editor.
@@ -1034,9 +1032,9 @@ describe("scope-page-format", { session: "root" }, () => {
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
       const body = await stored();
-      expect(body).toContain("**[Os preços](https://exemplo.com)** são altos.");
+      expect(body).toContain("Veja os **[preços](https://exemplo.com)**");
       // O leitor mostra o texto com o link clicável.
-      await expect(screen.getByRole("link", "Os preços")).toBeVisible();
+      await expect(screen.getByRole("link", "preços")).toBeVisible();
     });
   });
 });

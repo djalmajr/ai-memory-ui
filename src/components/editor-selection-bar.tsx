@@ -157,12 +157,12 @@ export function EditorSelectionBar(props: {
       dom.addEventListener("compositionstart", onCompositionStart);
       dom.addEventListener("compositionend", onCompositionEnd);
       window.addEventListener("mouseup", onMouseUp);
-      onCleanup(() => {
+      return () => {
         dom.removeEventListener("mousedown", onMouseDown);
         dom.removeEventListener("compositionstart", onCompositionStart);
         dom.removeEventListener("compositionend", onCompositionEnd);
         window.removeEventListener("mouseup", onMouseUp);
-      });
+      };
     },
   );
 
@@ -331,7 +331,6 @@ export function EditorSelectionBar(props: {
                 <button
                   aria-label={t(() => m.page_edit_link_apply())}
                   class="inline-flex h-7 items-center justify-center rounded-lg bg-primary px-2.5 text-xs font-medium text-primary-foreground outline-none hover:bg-primary/80 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                  tabindex={-1}
                   type="button"
                   onClick={applyLinkAction}
                 >
@@ -341,7 +340,6 @@ export function EditorSelectionBar(props: {
                   <button
                     aria-label={t(() => m.page_edit_link_remove())}
                     class="inline-flex h-7 items-center justify-center rounded-lg px-2.5 text-xs font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                    tabindex={-1}
                     type="button"
                     onClick={removeLinkAction}
                   >

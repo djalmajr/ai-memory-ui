@@ -101,6 +101,7 @@ describe("editor-format: normalizeLinkHref", () => {
     ["/raiz/outra.md", "/raiz/outra.md"],
     ["#âncora", "#âncora"],
     ["notes/outra.md", "notes/outra.md"],
+    ["beta:notes/outra.md", "beta:notes/outra.md"],
     ["exemplo.com", "https://exemplo.com"],
     ["exemplo.com/caminho?x=1", "https://exemplo.com/caminho?x=1"],
     ["www.exemplo.com", "https://www.exemplo.com"],

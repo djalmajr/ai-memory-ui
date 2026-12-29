@@ -127,23 +127,23 @@ export function existingLinkHref(editor: Editor): string | null {
   return linkRangeUnderSelection(editor)?.href ?? null;
 }
 
+// Um lugar qualquer: basta para o leitor aceitar links para outras páginas.
+const ANYWHERE = { pagePath: "a.md", project: "p", workspace: "w" };
+
 /** O leitor da tela mostra `[x](href)` como link, e nada além dele? */
 function readsAsLink(href: string): boolean {
-  const { body } = new DOMParser().parseFromString(renderMarkdown(`[x](${href})`, {}), "text/html");
+  const { body } = new DOMParser().parseFromString(renderMarkdown(`[x](${href})`, ANYWHERE), "text/html");
   return body.textContent!.trim() === "x" && !!body.querySelector("a[href]");
 }
 
-/** Aceita `http`, `https`, `mailto` e relativo. Endereço sem protocolo com
- * cara de site ganha `https://`. Quem decide se vale é o próprio leitor: o que
- * ele não mostra como link, como `javascript:`, é recusado, escrito como for. */
+/** Endereço com cara de site, sem protocolo, ganha `https://`. Quem decide se
+ * vale é o próprio leitor: o que ele não mostra como link, como `javascript:`,
+ * é recusado, escrito como for. */
 export function normalizeLinkHref(raw: string): string | null {
   const typed = raw.trim();
   if (!typed || /\s/.test(typed)) return null;
-  // `exemplo.com:8080/caminho` não é esquema: é endereço com porta.
-  const scheme = /^[A-Za-z0-9.-]+:\d+([/?#]|$)/.test(typed) ? null : /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(typed);
-  if (scheme && !["http", "https", "mailto"].includes(scheme[1]!.toLowerCase())) return null;
   const host = typed.split(/[/?#]/)[0]!;
-  const site = !scheme && (/:\d+$/.test(host) || (/\.[A-Za-z]{2,}$/.test(host) && !/\.md$/i.test(host)));
+  const site = /^[^:@]+(:\d+|\.[A-Za-z]{2,})$/.test(host) && !/\.md$/i.test(host);
   const href = site ? `https://${typed}` : typed;
   return readsAsLink(href) ? href : null;
 }
