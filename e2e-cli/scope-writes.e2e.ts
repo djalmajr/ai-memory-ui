@@ -1090,3 +1090,56 @@ describe("scope-page-format", { session: "root" }, () => {
     });
   });
 });
+
+describe("scope-page-move-blocks", { session: "root" }, () => {
+  const PATH = "notes/blocos-mover.md";
+
+  async function withPage(
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wmove-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, "# Título\n\n| A |\n|---|\n| 1 |\n\nParágrafo\n");
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-move-blocks: menu moves the paragraph before the table and the keyboard moves the heading after it, saving the new order in the engine", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      await expect(browser.locator('[data-testid="page-editor"] [role="status"]')).toHaveCount(0);
+
+      // Menu da alça: o clique deixa o cursor no parágrafo e a alça aparece.
+      // Pelo editor: o texto também existe na aba Markdown, que fica escondida.
+      const blocks = '[data-testid="markdown-editor"] .ProseMirror';
+      await browser.locator(`${blocks} > p`).first().click();
+      await screen.getByRole("button", "Mover bloco").tap();
+      await screen.getByRole("menuitem", "Mover bloco para cima").tap();
+      await expect(browser.locator(`${blocks} > :nth-child(2)`)).toHaveText("Parágrafo");
+
+      // Teclado: Mod+Shift+Seta para baixo no título.
+      await browser.locator(`${blocks} > h1`).click();
+      await browser.locator(blocks).press("ControlOrMeta+Shift+ArrowDown");
+      await expect(browser.locator(`${blocks} > :nth-child(1)`)).toHaveText("Parágrafo");
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      const body = await stored();
+      // As colunas saem alinhadas com espaços.
+      expect(body).toMatch(/^Parágrafo\n\n# Título\n+\| A +\|\n\|[ -]+\|\n\| 1 +\|\s*$/);
+    });
+  });
+});
