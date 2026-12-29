@@ -86,7 +86,9 @@ export function EditorSlashMenu(props: {
         </Show>
         <TriggerMenuContent
           align="start"
-          class="w-72 max-w-[calc(100vw-2rem)]"
+          // Nasce vazia e só depois recebe as opções: com a altura de uma, ela
+          // já não cabe num resto de tela e abre para cima.
+          class="min-h-10 w-72 max-w-[calc(100vw-2rem)]"
           data-testid="editor-slash"
           side="bottom"
         >
