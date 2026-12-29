@@ -12,6 +12,7 @@ import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
+import { EditorBlockHandle } from "~/components/editor-block-handle";
 import { EditorMenu } from "~/components/editor-menu";
 import { EditorSelectionBar } from "~/components/editor-selection-bar";
 import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
@@ -22,6 +23,7 @@ import { cn } from "~/lib/utils";
 import { tableExtensions } from "~/lib/editor-table";
 import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { slashHintExtension } from "~/lib/editor-blocks";
+import { blockMoveExtension, clearHandleDrag } from "~/lib/editor-move";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 import * as m from "~/paraglide/messages";
 
@@ -135,7 +137,7 @@ export function MarkdownEditor(props: {
       editorProps: {
         attributes: {
           class:
-            "prose prose-sm min-h-full max-w-none px-3 py-3 outline-none focus:outline-none focus-visible:outline-none dark:prose-invert prose-code:before:content-none prose-code:after:content-none",
+            "prose prose-sm min-h-full max-w-none py-3 pr-3 pl-10 outline-none focus:outline-none focus-visible:outline-none dark:prose-invert prose-code:before:content-none prose-code:after:content-none",
         },
       },
       element,
@@ -146,6 +148,7 @@ export function MarkdownEditor(props: {
         Markdown,
         wikilinkExtension(untrack(() => ({ project: props.project, workspace: props.workspace }))),
         slashHintExtension(),
+        blockMoveExtension(),
         ...tableExtensions,
       ],
       onTransaction: () => setRev((value) => value + 1),
@@ -253,6 +256,8 @@ export function MarkdownEditor(props: {
   );
 
   const selectView = (next: EditorMode) => {
+    const current = editor();
+    if (current) clearHandleDrag(current);
     setView(next);
     if (next === "raw") {
       // Cálculo pendente no Dividido não sobrevive à troca de aba.
@@ -377,6 +382,13 @@ export function MarkdownEditor(props: {
               visible={() => view() !== "raw" && visualEditable()}
               wrap={() => wrap}
             />
+            <EditorBlockHandle
+              editor={editor}
+              rev={rev}
+              visible={() => view() !== "raw" && visualEditable()}
+              wrap={() => wrap}
+            />
+            <div aria-live="polite" class="sr-only" data-testid="editor-block-announcer" />
           </div>
         </ScrollArea>
       </div>

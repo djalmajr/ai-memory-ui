@@ -201,6 +201,15 @@ export function ArrowUp(props: IconProps) {
   );
 }
 
+export function ArrowDown(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="m19 12-7 7-7-7" />
+      <path d="M12 5v14" />
+    </IconBase>
+  );
+}
+
 export function ArrowUpRight(props: IconProps) {
   return (
     <IconBase {...props}>
