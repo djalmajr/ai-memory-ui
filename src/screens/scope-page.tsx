@@ -742,6 +742,9 @@ function PageEditor(props: {
         onLoaded={(normalized) => {
           loadedNormalized = normalized;
         }}
+        pagePath={initial.path}
+        project={initial.project}
+        workspace={initial.workspace}
       />
       <Show when={refusal()}>
         {(why) => (

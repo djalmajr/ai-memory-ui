@@ -790,6 +790,7 @@
   "page_edit_mode_visual": "Visual",
   "page_edit_mode_split": "Dividido",
   "page_edit_mode_raw": "Markdown",
+  "page_edit_visual_limited": "Esta página tiene contenido que el modo visual no conserva, como una tabla, una imagen o una lista de tareas. Edítala en la pestaña Markdown; en el modo visual aparece incompleta y solo de lectura.",
   "page_write_title": "Escribir página",
   "page_write_path": "Ruta",
   "page_write_body": "Cuerpo markdown",

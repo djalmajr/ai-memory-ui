@@ -790,6 +790,7 @@
   "page_edit_mode_visual": "Visual",
   "page_edit_mode_split": "Split",
   "page_edit_mode_raw": "Markdown",
+  "page_edit_visual_limited": "This page has content the visual mode does not keep, such as a table, an image or a task list. Edit it in the Markdown tab; in visual mode it is incomplete and read-only.",
   "page_write_title": "Write page",
   "page_write_path": "Path",
   "page_write_body": "Markdown body",
