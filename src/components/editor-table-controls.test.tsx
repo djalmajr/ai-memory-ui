@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import type { Editor } from "@tiptap/core";
 import { EditorView } from "@codemirror/view";
 import { TextSelection } from "@tiptap/pm/state";
@@ -38,14 +39,16 @@ function mount(initial: string) {
   const onLoaded = vi.fn();
   const dispose = render(
     () => (
-      <MarkdownEditor
-        initial={initial}
-        onChange={onChange}
-        onLoaded={onLoaded}
-        pagePath="notes/page.md"
-        project="beta"
-        workspace="default"
-      />
+      <QueryClientProvider client={new QueryClient()}>
+        <MarkdownEditor
+          initial={initial}
+          onChange={onChange}
+          onLoaded={onLoaded}
+          pagePath="notes/page.md"
+          project="beta"
+          workspace="default"
+        />
+      </QueryClientProvider>
     ),
     host,
   );

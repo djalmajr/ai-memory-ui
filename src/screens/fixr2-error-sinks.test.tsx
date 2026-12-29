@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -253,7 +254,7 @@ async function flush(times = 8): Promise<void> {
 async function mount(make: () => JSX.Element): Promise<void> {
   const host = document.createElement("div");
   document.body.appendChild(host);
-  render(make, host);
+  render(() => <QueryClientProvider client={new QueryClient()}>{make()}</QueryClientProvider>, host);
   await flush();
 }
 

@@ -69,9 +69,9 @@ export function EditorMentionMenu(props: {
   onSettled(() => {
     // Antes do menu: com a lista velha à vista, Enter e Tab não escolhem.
     const waitForResults = (event: KeyboardEvent) => {
-      const editor = untrack(() => props.editor());
-      if (!editor || !editor.view.dom.contains(event.target as Node) || !menuOpen() || !stale || event.isComposing) return;
+      if (!stale || !untrack(menuOpen) || event.isComposing) return;
       if (event.shiftKey || (event.key !== "Enter" && event.key !== "Tab")) return;
+      if (!untrack(() => props.editor())?.view.dom.contains(event.target as Node)) return;
       event.preventDefault();
     };
     window.addEventListener("keydown", waitForResults, true);
