@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "@solidjs/web";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,14 +38,16 @@ function mount(initial: string) {
   const onLoaded = vi.fn();
   const dispose = render(
     () => (
-      <MarkdownEditor
-        initial={initial}
-        onChange={onChange}
-        onLoaded={onLoaded}
-        pagePath="notes/page.md"
-        project="beta"
-        workspace="default"
-      />
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MarkdownEditor
+          initial={initial}
+          onChange={onChange}
+          onLoaded={onLoaded}
+          pagePath="notes/page.md"
+          project="beta"
+          workspace="default"
+        />
+      </QueryClientProvider>
     ),
     host,
   );

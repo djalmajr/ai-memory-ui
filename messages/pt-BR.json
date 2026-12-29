@@ -791,6 +791,8 @@
   "page_edit_mode_split": "Dividido",
   "page_edit_mode_raw": "Markdown",
   "page_edit_visual_limited": "Esta página tem conteúdo que o modo visual não mantém, como imagem, lista de tarefas ou comentário. Edite na aba Markdown; no modo visual ela aparece incompleta e só para leitura.",
+  "page_edit_mention_add": "Mencionar página",
+  "page_edit_mention_none": "Nenhuma página encontrada",
   "page_write_title": "Escrever página",
   "page_write_path": "Caminho",
   "page_write_body": "Corpo markdown",
