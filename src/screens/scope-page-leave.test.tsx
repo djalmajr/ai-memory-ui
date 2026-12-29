@@ -286,9 +286,15 @@ describe("leaving with unsaved text asks first", () => {
 
   it("a page whose markdown the editor normalizes leaves without asking, also across the view tabs", async () => {
     await edit(`/s/default/beta/pages/${LIST}?mode=edit`);
+    // A tabela não cabe no visual: abre na aba Markdown, com o aviso, e o
+    // painel visual fica só para leitura nas três abas.
+    expect(editor()!.querySelector<HTMLButtonElement>('button[aria-label="Markdown"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(editor()!.querySelector('[role="status"]')?.textContent).toContain("does not keep");
     for (const tab of ["Split", "Markdown", "Visual"]) {
       editor()!.querySelector<HTMLButtonElement>(`button[aria-label="${tab}"]`)!.click();
       await settle();
+      expect(editor()!.querySelector('[role="status"]')?.textContent).toContain("does not keep");
+      expect(editor()!.querySelector<HTMLElement>('[data-testid="markdown-editor"] [contenteditable]')?.getAttribute("contenteditable")).toBe("false");
     }
     icon("Cancel").click();
     await settle();
@@ -365,8 +371,10 @@ describe("leaving with unsaved text asks first", () => {
     expect(editor()).not.toBeNull();
   });
 
-  it("changing and undoing in the visual mode of a page with a list and a table leaves without asking", async () => {
-    await edit(`/s/default/beta/pages/${LIST}?mode=edit`);
+  it("changing and undoing in the visual mode of a page with a list leaves without asking", async () => {
+    // A página da tabela abre na aba Markdown com o visual só para leitura:
+    // o desfazer no visual é provado numa página que cabe nele, sem tabela.
+    await edit(`/s/default/beta/pages/${NUM}?mode=edit`);
     const visual = editor()!.querySelector<HTMLElement>('[data-testid="markdown-editor"] [contenteditable="true"]')!;
     editor()!.querySelector<HTMLButtonElement>('button[aria-label="Heading"]')!.click();
     await settle();
@@ -378,7 +386,7 @@ describe("leaving with unsaved text asks first", () => {
     await settle();
     visual.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
-    expect(visual.querySelector("h1")?.textContent).toBe("List");
+    expect(visual.querySelector("h1")?.textContent).toBe("Num");
     // O desfazer devolve o texto como o editor visual o escreve, e não o literal.
     icon("Cancel").click();
     await settle();

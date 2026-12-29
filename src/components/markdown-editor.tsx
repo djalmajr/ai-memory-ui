@@ -16,6 +16,7 @@ import { ScrollArea } from "~/components/scroll-area";
 import { Tooltip } from "~/components/tooltip";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
+import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 import * as m from "~/paraglide/messages";
 
 type EditorMode = "visual" | "split" | "raw";
@@ -67,6 +68,10 @@ export function MarkdownEditor(props: {
   onChange: (markdown: string, by: "source" | "visual") => void;
   /** O texto carregado, como o próprio editor o escreve — uma vez, ao criar. */
   onLoaded?: (normalized: string) => void;
+  /** Contexto do leitor: resolve `[[links]]` como a tela de leitura. */
+  pagePath?: string;
+  project?: string;
+  workspace?: string;
 }) {
   let host: HTMLDivElement | undefined;
   let rawHost: HTMLDivElement | undefined;
@@ -77,6 +82,39 @@ export function MarkdownEditor(props: {
   const [editor, setEditor] = createSignal<Editor>();
   const [rev, setRev] = createSignal(0);
   const [view, setView] = createSignal<EditorMode>("visual");
+  // O visual só edita quando a página cabe nele. "unknown" até o cálculo da
+  // carga; no Dividido, o cálculo de 300 ms deixa o painel só para leitura.
+  const [fitState, setFitState] = createSignal<"fits" | "limited" | "unknown">("unknown");
+  const [fitPending, setFitPending] = createSignal(false);
+  let fitTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearFitTimer = () => {
+    if (fitTimer !== undefined) {
+      clearTimeout(fitTimer);
+      fitTimer = undefined;
+    }
+  };
+  const visualEditable = () => fitState() === "fits" && !fitPending();
+  const editorMarkdown = (current: Editor) => restoreWikilinks(current.getMarkdown());
+  const calculateFit = (current?: Editor, initial = false) => {
+    const ed = current ?? editor();
+    if (!ed) return;
+    clearFitTimer();
+    setFitPending(false);
+    const result = fitsVisual(
+      source?.state.doc.toString() ?? untrack(() => props.initial),
+      editorMarkdown(ed),
+      untrack(() => ({ pagePath: props.pagePath, project: props.project, workspace: props.workspace })),
+    );
+    setFitState(result ? "fits" : "limited");
+    ed.setEditable(result);
+    if (initial && !result) setView("raw");
+  };
+  const scheduleFit = () => {
+    clearFitTimer();
+    setFitPending(true);
+    editor()?.setEditable(false);
+    fitTimer = setTimeout(() => calculateFit(), 300);
+  };
 
   onSettled(() => {
     const element = host;
@@ -95,16 +133,20 @@ export function MarkdownEditor(props: {
       element,
       extensions: [StarterKit, Markdown],
       onTransaction: () => setRev((value) => value + 1),
-      onUpdate: ({ editor: current }) => {
-        if (applyingRaw) return;
-        const next = current.getMarkdown();
+      onUpdate: ({ editor: current, transaction }) => {
+        // `setEditable` também dispara `onUpdate`, sem mudar o documento: sem
+        // isto, travar o visual reescreveria a fonte com a versão reduzida.
+        if (applyingRaw || !transaction.docChanged) return;
+        const next = editorMarkdown(current);
         notify(next, "visual");
         syncSource(next);
       },
     });
     setEditor(instance);
-    onLoaded?.(instance.getMarkdown());
+    onLoaded?.(editorMarkdown(instance));
+    calculateFit(instance, true);
     return () => {
+      clearFitTimer();
       instance.destroy();
       setEditor(undefined);
     };
@@ -153,13 +195,23 @@ export function MarkdownEditor(props: {
               if (current) {
                 applyingRaw = true;
                 try {
-                  current.commands.setContent(next, { contentType: "markdown", emitUpdate: false });
+                  // Fora do histórico: o desfazer do visual só volta o que foi
+                  // feito nele. Sem isto ele traria o documento de antes, já
+                  // reduzido, por cima do que a pessoa escreveu na fonte.
+                  current
+                    .chain()
+                    .setMeta("addToHistory", false)
+                    .setContent(next, { contentType: "markdown", emitUpdate: false })
+                    .run();
                 } catch {
                   // Markdown incompleto fica na fonte até o parse voltar a ser válido.
                 } finally {
                   applyingRaw = false;
                 }
               }
+              // No Dividido, o cálculo espera 300 ms após a última mudança;
+              // até lá o painel visual fica só para leitura.
+              if (view() === "split") scheduleFit();
             }
             if (update.docChanged || update.selectionSet) revealCaret(update.view);
           }),
@@ -183,6 +235,14 @@ export function MarkdownEditor(props: {
 
   const selectView = (next: EditorMode) => {
     setView(next);
+    if (next === "raw") {
+      // Cálculo pendente no Dividido não sobrevive à troca de aba.
+      clearFitTimer();
+      setFitPending(false);
+    } else {
+      // Entrar no Visual ou no Dividido recalcula contra a fonte atual.
+      calculateFit();
+    }
   };
 
   const active = (name: string, attrs?: Record<string, unknown>) => {
@@ -191,6 +251,7 @@ export function MarkdownEditor(props: {
   };
 
   const run = (apply: (current: Editor) => void) => {
+    if (view() === "raw" || !visualEditable()) return;
     const current = editor();
     if (current) apply(current);
   };
@@ -200,35 +261,35 @@ export function MarkdownEditor(props: {
       <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-hairline p-1.5">
         <MarkButton
           active={active("bold")}
-          disabled={view() === "raw"}
+          disabled={view() === "raw" || !visualEditable()}
           icon={<Bold class="size-4" size={16} />}
           label={t(() => m.page_edit_bold())}
           onClick={() => run((current) => current.chain().focus().toggleBold().run())}
         />
         <MarkButton
           active={active("italic")}
-          disabled={view() === "raw"}
+          disabled={view() === "raw" || !visualEditable()}
           icon={<Italic class="size-4" size={16} />}
           label={t(() => m.page_edit_italic())}
           onClick={() => run((current) => current.chain().focus().toggleItalic().run())}
         />
         <MarkButton
           active={active("heading", { level: 2 })}
-          disabled={view() === "raw"}
+          disabled={view() === "raw" || !visualEditable()}
           icon={<Heading class="size-4" size={16} />}
           label={t(() => m.page_edit_heading())}
           onClick={() => run((current) => current.chain().focus().toggleHeading({ level: 2 }).run())}
         />
         <MarkButton
           active={active("bulletList")}
-          disabled={view() === "raw"}
+          disabled={view() === "raw" || !visualEditable()}
           icon={<List class="size-4" size={16} />}
           label={t(() => m.page_edit_list())}
           onClick={() => run((current) => current.chain().focus().toggleBulletList().run())}
         />
         <MarkButton
           active={active("codeBlock")}
-          disabled={view() === "raw"}
+          disabled={view() === "raw" || !visualEditable()}
           icon={<Code class="size-4" size={16} />}
           label={t(() => m.page_edit_code())}
           onClick={() => run((current) => current.chain().focus().toggleCodeBlock().run())}
@@ -238,6 +299,14 @@ export function MarkdownEditor(props: {
           <div class="flex shrink-0 items-center gap-0.5">{props.actions}</div>
         </Show>
       </div>
+      <Show when={fitState() === "limited"}>
+        <p
+          class="mx-1.5 mt-1.5 rounded-md bg-warning px-3 py-2 text-xs text-foreground dark:text-warning-foreground"
+          role="status"
+        >
+          {t(() => m.page_edit_visual_limited())}
+        </p>
+      </Show>
       <div class="flex min-h-0 flex-1">
         <ScrollArea
           fill

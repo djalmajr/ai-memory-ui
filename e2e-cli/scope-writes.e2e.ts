@@ -635,6 +635,69 @@ describe("scope-ops-actions", { session: "root" }, () => {
   });
 });
 
+describe("scope-page-visual-limited", { session: "root" }, () => {
+  const PATH = "notes/limitada.md";
+  const source = (browser: Browser) => browser.locator('[data-testid="markdown-source"] .cm-content');
+
+  async function withPage(
+    body: string,
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wlimit-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, body);
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-visual-limited: a table opens in the Markdown tab with the warning and editing a cell keeps the table", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage("# Tabela\n\n| A | B |\n|---|---|\n| 1 | 2 |\n", async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Markdown", { selected: true })).toBeVisible();
+      await expect(
+        browser.locator('[data-testid="page-editor"] [role="status"]'),
+      ).toContainText("modo visual não mantém");
+      await source(browser).fill("# Tabela\n\n| A | B |\n|---|---|\n| 9 | 2 |\n");
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      expect(await stored()).toContain("| 9 | 2 |");
+      expect(await stored()).toContain("| A | B |");
+    });
+  });
+
+  test("scope-page-visual-limited: a [[link]] edited in Visual keeps the link in the engine", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage("# Link\n\nVeja [[notes/outra.md]] agora.\n", async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      await expect(browser.locator('[data-testid="page-editor"] [role="status"]')).toHaveCount(0);
+      await screen.getByRole("button", "Título").tap();
+      await expect(browser.locator('[data-testid="markdown-editor"] h2')).toBeVisible();
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      expect(await stored()).toContain("[[notes/outra.md]]");
+      expect(await stored()).not.toContain("\\[\\[");
+    });
+  });
+});
+
 describe("scope-page-leave-unsaved", { session: "root" }, () => {
   const PATH = "notes/prazo.md";
   const source = (browser: Browser) => browser.locator('[data-testid="markdown-source"] .cm-content');
