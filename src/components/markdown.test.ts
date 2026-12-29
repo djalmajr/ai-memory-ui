@@ -321,6 +321,7 @@ describe("renderMarkdown: tarefas viram caixas", () => {
   it("nome acessível junta as linhas com espaço e inclui o texto do [[link]]", () => {
     expect(renderMarkdown("- [ ] um\n  dois")).toContain('aria-label="um dois"');
     expect(renderMarkdown("- [ ] ver [[notes/b|Bê]]", ENV)).toContain('aria-label="ver Bê"');
+    expect(renderMarkdown("- [ ] ![o mapa](mapa.png)")).toContain('aria-label="o mapa"');
   });
 
   it("nome acessível com HTML e aspas sai escapado", () => {

@@ -105,8 +105,9 @@ function convertListItemToTask(state: EditorState, range: { from: number; to: nu
     const name = $from.node(depth).type.name;
     if (name === "tableCell" || name === "tableHeader") return false;
   }
+  // Só pelo começo do item. Num parágrafo seguinte, a tarefa nasce dentro dele.
+  if ($from.index($from.depth - 1) !== 0) return false;
   const item = $from.node($from.depth - 1);
-  if (item.childCount === 0 || item.child(0).type.name !== "paragraph") return false;
   const { bulletList, paragraph, taskItem, taskList } = state.schema.nodes;
   if (!bulletList || !paragraph || !taskItem || !taskList) return false;
   const listPos = $from.before($from.depth - 2);

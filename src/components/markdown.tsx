@@ -315,7 +315,7 @@ md.core.ruler.after("inline", "task_list", (state) => {
       .map((child, index) =>
         index === 0
           ? first.content.slice(strip)
-          : child.type === "text" || child.type === "code_inline"
+          : /^(?:code_inline|image|text)$/.test(child.type)
             ? child.content
             : /break$/.test(child.type)
               ? " "

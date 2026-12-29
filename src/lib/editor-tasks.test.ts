@@ -249,6 +249,25 @@ describe("editor-tasks: editar", () => {
     }
   });
 
+  it("`[ ] ` no segundo parágrafo de um item não toca no primeiro", () => {
+    for (const [source, pos, expected] of [
+      ["- um\n\n  segundo", 7, "- um\n  - [ ] segundo"],
+      ["- um\n- dois\n\n  segundo\n- três", 15, "- um\n- dois\n  - [ ] segundo\n- três"],
+    ] as const) {
+      const made = makeEditor(source);
+      try {
+        expect(made.editor.state.doc.resolve(pos).parent.textContent).toBe("segundo");
+        expect(made.editor.state.doc.resolve(pos).parentOffset).toBe(0);
+        made.editor.view.dispatch(made.editor.state.tr.insertText("[ ]", pos));
+        made.editor.commands.setTextSelection(pos + 3);
+        typeSpace(made.editor);
+        expect(written(made.editor)).toBe(expected);
+      } finally {
+        destroy(made);
+      }
+    }
+  });
+
   it("`[ ] ` dentro do texto de uma tarefa é texto", () => {
     const made = makeEditor("- [ ] um");
     try {
