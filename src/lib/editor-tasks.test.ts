@@ -312,6 +312,13 @@ describe("editor-tasks: editar", () => {
       } finally {
         destroy(empty);
       }
+      const nested = makeEditor("- [ ] \n  - aninhado");
+      try {
+        const nestedInput = nested.element.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        expect(nestedInput.getAttribute("aria-label")).toContain("aninhado");
+      } finally {
+        destroy(nested);
+      }
     } finally {
       destroy(made);
     }

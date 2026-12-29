@@ -206,8 +206,8 @@ export const taskExtensions = [
     nested: true,
     a11y: {
       checkboxLabel: (node) => {
-        const first = node.childCount > 0 ? node.child(0) : undefined;
-        const text = first?.type.name === "paragraph" ? first.textContent : node.textContent;
+        // O primeiro bloco com texto: o parágrafo da tarefa ou, vazio ele, o aninhado.
+        const text = node.children.find((child) => child.textContent)?.textContent;
         return text ? m.page_edit_task_checkbox({ text }) : m.page_edit_task_empty();
       },
     },
