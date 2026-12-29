@@ -75,6 +75,10 @@ describe("visual-fit: não cabe", () => {
 
   it("imagem some", () => {
     expect(fits("# Foto\n\n![alt](imagem.png)\n")).toBe(false);
+    expect(fits("![alt](https://a.com/x.png)\n")).toBe(false);
+    expect(fits("![](imagem.png)\n")).toBe(false);
+    expect(fits("texto ![]() fim\n")).toBe(false);
+    expect(fits("[![alt](a.png)](https://b.com)\n")).toBe(false);
   });
 
   it("- [ ] vira item comum", () => {
