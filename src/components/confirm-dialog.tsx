@@ -30,10 +30,12 @@ export function trapTabFocus(event: KeyboardEvent, container: HTMLElement | unde
 
 export function ConfirmDialog(props: {
   body: string;
+  cancelLabel?: string;
   confirmLabel: string;
   destructive?: boolean;
   error?: string | null;
   pending?: boolean;
+  returnFocusTo?: HTMLElement | null;
   title: string;
   onClose: () => void;
   onConfirm: () => void;
@@ -42,6 +44,7 @@ export function ConfirmDialog(props: {
     <Modal
       title={props.title}
       pending={props.pending}
+      returnFocusTo={props.returnFocusTo}
       overlayClass="z-[90]"
       onClose={props.onClose}
     >
@@ -61,7 +64,7 @@ export function ConfirmDialog(props: {
           variant="outline"
           onClick={props.onClose}
         >
-          {t(() => m.confirm_cancel())}
+          {props.cancelLabel ?? t(() => m.confirm_cancel())}
         </Button>
         <Button
           disabled={props.pending}

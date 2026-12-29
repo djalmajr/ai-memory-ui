@@ -770,7 +770,9 @@ describe("assistant-save-while-project-changes", { session: "root" }, () => {
         const chat = await editing({ app, browser, screen }, project, "rename_project", { to: renamed });
         await chat.decide("Executar");
         await expect(chat.card.getByRole("status")).toHaveText("concluído");
+        // O texto ainda não salvo faz o link perguntar antes de sair.
         await screen.getByRole("link", workspace()).first().tap();
+        await screen.getByRole("dialog").getByRole("button", "Sair sem salvar").tap();
         await expect(browser).toHaveURL(new RegExp(`/workspaces/${workspace()}`));
         // O endereço muda antes da tela: sem esperar, o Voltar acharia o mesmo editor.
         await expect(screen.getByTestId("page-editor")).toHaveCount(0);

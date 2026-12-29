@@ -65,6 +65,8 @@ export function MarkdownEditor(props: {
   actions?: JSX.Element;
   initial: string;
   onChange: (markdown: string) => void;
+  /** O texto carregado, como o próprio editor o escreve — uma vez, ao criar. */
+  onLoaded?: (normalized: string) => void;
 }) {
   let host: HTMLDivElement | undefined;
   let rawHost: HTMLDivElement | undefined;
@@ -80,6 +82,7 @@ export function MarkdownEditor(props: {
     const element = host;
     if (!element) return;
     const notify = untrack(() => props.onChange);
+    const onLoaded = untrack(() => props.onLoaded);
     const instance = new Editor({
       content: untrack(() => props.initial),
       contentType: "markdown",
@@ -100,6 +103,7 @@ export function MarkdownEditor(props: {
       },
     });
     setEditor(instance);
+    onLoaded?.(instance.getMarkdown());
     return () => {
       instance.destroy();
       setEditor(undefined);
