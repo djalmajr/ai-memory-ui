@@ -354,7 +354,6 @@ export function MarkdownEditor(props: {
           >
             <div ref={host} data-testid="markdown-editor" />
             <EditorMentionMenu
-              anchor={() => wrap}
               editor={editor}
               enabled={() => view() !== "raw" && visualEditable() && !!props.workspace && !!props.project}
               pagePath={props.pagePath}

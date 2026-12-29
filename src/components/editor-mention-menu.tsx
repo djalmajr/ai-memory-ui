@@ -34,8 +34,6 @@ import * as m from "~/paraglide/messages";
 const QUERY = /[\p{L}\p{N}\p{M}_\-./]/u;
 
 export function EditorMentionMenu(props: {
-  /** Onde a lista ancora: o painel do editor visual. */
-  anchor: () => HTMLElement | undefined;
   editor: () => Editor | undefined;
   /** O visual editável, com workspace e projeto. */
   enabled: () => boolean;
@@ -129,7 +127,7 @@ export function EditorMentionMenu(props: {
         </Show>
         <TriggerMenuContent
           align="start"
-          anchor={props.anchor()}
+          class="w-80 max-w-[calc(100vw-2rem)]"
           data-testid="editor-mentions"
           side="bottom"
         >

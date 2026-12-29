@@ -85,14 +85,11 @@ function destroy(made: { editor: Editor; element: HTMLDivElement }) {
 function mountMenu(editor: Editor, enabled: () => boolean) {
   const host = document.createElement("div");
   document.body.appendChild(host);
-  const anchor = document.createElement("div");
-  host.appendChild(anchor);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
         <EditorMentionMenu
-          anchor={() => anchor}
           editor={() => editor}
           enabled={enabled}
           pagePath={env.pagePath}

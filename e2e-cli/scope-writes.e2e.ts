@@ -906,6 +906,13 @@ describe("scope-page-mention", { session: "root" }, () => {
       await browser.keyboard.type(" @pre");
       const option = screen.getByRole("option").filter({ hasText: "Preços do mês" });
       await option.waitFor();
+      // A lista abre junto do `@`, não na borda do painel.
+      const gap = await browser.evaluate(() => {
+        const caret = getSelection()!.getRangeAt(0).getBoundingClientRect();
+        const list = document.querySelector('[data-testid="editor-mentions"]')!.getBoundingClientRect();
+        return Math.round(Math.min(Math.abs(list.top - caret.bottom), Math.abs(caret.top - list.bottom)));
+      });
+      expect(gap).toBeLessThan(40);
       await option.tap();
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
