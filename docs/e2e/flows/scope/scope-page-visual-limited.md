@@ -10,17 +10,19 @@ preconditions:
 ---
 
 ## User goal
-Não perder conteúdo (imagem, lista de tarefas, comentário) ao editar uma
+Não perder conteúdo (imagem, comentário) ao editar uma
 página no modo visual: quem edita na aba Markdown vê o aviso, e quem edita no
-visual uma página com `[[links]]` mantém os links. A tabela, ao contrário,
-cabe no modo visual: ver [`scope-page-table`](scope-page-table.md).
+visual uma página com `[[links]]` mantém os links. A tabela e a lista de
+tarefas, ao contrário, cabem no modo visual: ver
+[`scope-page-table`](scope-page-table.md) e
+[`scope-page-tasks`](scope-page-tasks.md).
 
 ## Steps (each step is a UI ACTION + the expected result)
-1. **Abre o editor de uma página com lista de tarefas** → abre na aba
+1. **Abre o editor de uma página com imagem** → abre na aba
    Markdown, com o aviso de que o modo visual não mantém o conteúdo, e o
    painel visual só para leitura.
-2. **Acrescenta um item na aba Markdown e clica em "Salvar"** → o motor
-   guarda a lista, com o item novo.
+2. **Acrescenta um parágrafo na aba Markdown e clica em "Salvar"** → o motor
+   guarda a imagem e o parágrafo novo.
 3. **Abre o editor de uma página com `[[notes/outra.md]]`** → abre no Visual,
    sem aviso.
 4. **Clica em "Título" no visual e salva** → o motor guarda o texto com
@@ -34,5 +36,5 @@ links ao salvar.
 ## Known limits
 - A prova da digitação real no ProseMirror fica nesta jornada; no unit, o
   painel visual é exercido pelos botões da barra.
-- Imagem, tarefas e HTML no TipTap continuam sem suporte: a página abre na
+- Imagem e HTML no TipTap continuam sem suporte: a página abre na
   aba Markdown e o visual mostra a versão incompleta, só para leitura.

@@ -258,6 +258,64 @@ describe("MarkdownEditor: cálculo pendente no Dividido", () => {
   });
 });
 
+describe("MarkdownEditor: tarefas", () => {
+  const TASKS = "# Tarefas\n\n- [ ] comprar\n- [ ] pagar\n";
+
+  it("abre no Visual editável e marcar a caixa grava - [x] num passo do desfazer", async () => {
+    const mounted = mount(TASKS);
+    await ready(mounted);
+    expect(tab(mounted.host, "Visual").getAttribute("aria-selected")).toBe("true");
+    expect(visual(mounted.host).getAttribute("contenteditable")).toBe("true");
+    const boxes = [...visual(mounted.host).querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(boxes).toHaveLength(2);
+    expect(boxes[0].getAttribute("aria-label")).toContain("comprar");
+    boxes[0].checked = true;
+    boxes[0].dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    const writes = mounted.onChange.mock.calls.filter(([, by]) => by === "visual");
+    expect(writes.at(-1)?.[0]).toContain("- [x] comprar");
+    expect(writes.at(-1)?.[0]).toContain("- [ ] pagar");
+    visual(mounted.host).dispatchEvent(
+      new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    await tick();
+    expect(visual(mounted.host).querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+  });
+
+  it("o botão de tarefas cria uma lista de tarefas", async () => {
+    const mounted = mount("# T\n\nTexto.\n");
+    await ready(mounted);
+    visual(mounted.host).focus();
+    format(mounted.host, "Task list").click();
+    await tick();
+    expect(visual(mounted.host).querySelector('ul[data-type="taskList"]')).not.toBeNull();
+    const writes = mounted.onChange.mock.calls.filter(([, by]) => by === "visual");
+    expect(writes.at(-1)?.[0]).toContain("- [ ]");
+  });
+
+  it("com tabela na página, o botão de tarefas fica habilitado no Visual", async () => {
+    // A recusa dentro da célula é do `toggleTaskListAtCursor`
+    // (editor-tasks.test.ts); aqui só o botão no lugar certo.
+    const mounted = mount("# T\n\n| A |\n|---|\n| 1 |\n");
+    await ready(mounted);
+    expect(format(mounted.host, "Task list").disabled).toBe(false);
+  });
+
+  it("visual travado: a caixa não marca e o botão fica desabilitado", async () => {
+    const mounted = mount("# Foto\n\n![alt](imagem.png)\n\n- [ ] comprar\n");
+    await ready(mounted);
+    expect(tab(mounted.host, "Markdown").getAttribute("aria-selected")).toBe("true");
+    expect(format(mounted.host, "Task list").disabled).toBe(true);
+    tab(mounted.host, "Visual").click();
+    await tick();
+    const box = visual(mounted.host).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    box.checked = true;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    expect(box.checked).toBe(false);
+  });
+});
+
 describe("MarkdownEditor: o parágrafo do fim da página", () => {
   it.each([
     ["a table", "# T\n\n| A |\n|---|\n| 1 |"],

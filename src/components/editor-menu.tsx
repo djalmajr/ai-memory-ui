@@ -14,7 +14,7 @@ import {
 } from "@ui-sdk/solid/trigger-menu";
 import { For, Show, createSignal, onSettled, untrack } from "solid-js";
 
-import { Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, Minus, Quote, Table, Type } from "~/components/icons";
+import { Code, FileText, Heading1, Heading2, Heading3, List, ListOrdered, ListTodo, Minus, Quote, Table, Type } from "~/components/icons";
 import {
   TriggerMenu,
   TriggerMenuContent,
@@ -52,6 +52,8 @@ function slashIcon(id: SlashBlockId) {
       return <List size={16} />;
     case "orderedList":
       return <ListOrdered size={16} />;
+    case "taskList":
+      return <ListTodo size={16} />;
     case "blockquote":
       return <Quote size={16} />;
     case "codeBlock":

@@ -18,6 +18,7 @@ import { createEffect, createMemo, createSignal, getOwner, onCleanup, runWithOwn
 
 import { bindProseScrollAreas } from "~/components/scroll-area";
 import { cn } from "~/lib/utils";
+import * as m from "~/paraglide/messages";
 
 // Linguagens curadas (corta o bundle vs. o highlight.js completo).
 for (const [name, lang] of Object.entries({
@@ -45,6 +46,11 @@ for (const [name, lang] of Object.entries({
 
 function escapeHtml(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+/** Valor de atributo: além do `escapeHtml`, as aspas que fechariam o valor. */
+function escapeAttr(value: string): string {
+  return escapeHtml(value).replaceAll('"', "&quot;");
 }
 
 // Syntax highlight via highlight.js. Standalone (não referencia `md`) para o TS
@@ -280,6 +286,53 @@ md.inline.ruler.before("link", "wikilink", (state, silent) => {
     state.push("link_close", "a", -1);
   }
   state.pos = close + 2;
+  return true;
+});
+
+// Tarefas na leitura: item de lista que começa com `[ ] `, `[x] ` ou `[X] `
+// (ou só o marcador, sem texto) vira uma caixa desativada, sem o marcador.
+// Só a regra do markdown-it cria o input: `[ ]` em código, no meio do texto
+// ou `[x](url)` não chega aqui — o primeiro filho do inline não é texto com
+// o marcador no começo. Vale em lista com marcador e numerada, aninhada,
+// dentro de citação e com parágrafo dentro do item, porque os tokens são
+// planos e o item é sempre `list_item_open` seguido do primeiro `inline` dele.
+md.core.ruler.after("inline", "task_list", (state) => {
+  const tokens = state.tokens;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (token.type !== "list_item_open") continue;
+    let j = i + 1;
+    if (tokens[j]?.type === "paragraph_open") j += 1;
+    const inline = tokens[j];
+    if (inline?.type !== "inline" || !inline.children?.length) continue;
+    const first = inline.children[0];
+    if (first.type !== "text") continue;
+    const match = /^(\[[ xX]\])(?:[ \t]|$)/.exec(first.content);
+    if (!match) continue;
+    const checked = match[1][1] === "x" || match[1][1] === "X";
+    const strip = first.content === match[1] ? first.content.length : match[1].length + 1;
+    const rest = inline.children
+      .map((child, index) =>
+        index === 0
+          ? first.content.slice(strip)
+          : child.type === "text" || child.type === "code_inline"
+            ? child.content
+            : /break$/.test(child.type)
+              ? " "
+              : "",
+      )
+      .join("")
+      .trim();
+    if (first.content.slice(strip) === "") inline.children.splice(0, 1);
+    else first.content = first.content.slice(strip);
+    const checkbox = new state.Token("html_inline", "", 0);
+    checkbox.content =
+      `<input class="task-checkbox" type="checkbox" disabled${checked ? " checked" : ""} ` +
+      `aria-label="${escapeAttr(rest || m.page_edit_task_empty())}">`;
+    // Filho do inline, não token solto: como token solto, o leitor põe um
+    // `\n` entre o `<p>` e a caixa, e o encaixe visual compara HTML diferente.
+    inline.children.unshift(checkbox);
+  }
   return true;
 });
 

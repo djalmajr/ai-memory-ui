@@ -281,6 +281,67 @@ describe("F2: dois-pontos em links relativos com contexto de página", () => {
   });
 });
 
+describe("renderMarkdown: tarefas viram caixas", () => {
+  it("`- [ ]` e `- [x]` viram checkbox desativada sem o marcador", () => {
+    expect(renderMarkdown("- [ ] comprar")).toContain(
+      '<input class="task-checkbox" type="checkbox" disabled aria-label="comprar">',
+    );
+    expect(renderMarkdown("- [ ] comprar")).not.toContain("[ ]");
+    const done = renderMarkdown("- [x] pagar");
+    expect(done).toContain('type="checkbox" disabled checked aria-label="pagar"');
+    expect(done).not.toContain("[x]");
+  });
+
+  it("aceita `[X]` maiúsculo e tarefa vazia sem texto", () => {
+    expect(renderMarkdown("- [X] feita")).toContain('disabled checked aria-label="feita"');
+    const empty = renderMarkdown("- [ ]");
+    expect(empty).toContain('<input class="task-checkbox" type="checkbox" disabled');
+    expect(empty).not.toContain("[ ]");
+    expect(empty).not.toContain(">[ ]<");
+  });
+
+  it("vale em lista numerada, aninhada, dentro de citação e com parágrafo no item", () => {
+    expect(renderMarkdown("1. [ ] um")).toContain('aria-label="um"');
+    const nested = renderMarkdown("- pai\n  - [ ] filho");
+    expect(nested).toContain('aria-label="filho"');
+    expect(nested).not.toContain("[ ]");
+    expect(renderMarkdown("> - [ ] dentro")).toContain('aria-label="dentro"');
+    const loose = renderMarkdown("- [ ] um\n\n  segundo");
+    expect(loose).toContain('aria-label="um"');
+    expect(loose).toContain("segundo");
+  });
+
+  it("nome acessível é o texto do item, com negrito, link e código", () => {
+    const html = renderMarkdown("- [ ] **negrito** e [link](https://exemplo.test) e `código`");
+    expect(html).toContain('aria-label="negrito e link e código"');
+    expect(html).toContain("<strong>negrito</strong>");
+    expect(html).toContain('href="https://exemplo.test"');
+  });
+
+  it("nome acessível junta as linhas com espaço e inclui o texto do [[link]]", () => {
+    expect(renderMarkdown("- [ ] um\n  dois")).toContain('aria-label="um dois"');
+    expect(renderMarkdown("- [ ] ver [[notes/b|Bê]]", ENV)).toContain('aria-label="ver Bê"');
+  });
+
+  it("nome acessível com HTML e aspas sai escapado", () => {
+    const html = renderMarkdown('- [ ] comprar "leite" <b>agora</b> & depois');
+    expect(html).toContain('aria-label="comprar &quot;leite&quot; &lt;b&gt;agora&lt;/b&gt; &amp; depois"');
+    expect(html).not.toContain('aria-label="comprar "leite"');
+  });
+
+  it("não muda `[ ]` em código, no meio do texto nem `[x](url)`", () => {
+    expect(renderMarkdown("Use `[ ]` aqui.")).not.toContain("task-checkbox");
+    expect(renderMarkdown("Texto com [ ] no meio.")).not.toContain("task-checkbox");
+    const link = renderMarkdown("- [x](https://exemplo.test)");
+    expect(link).not.toContain("task-checkbox");
+    expect(link).toContain('href="https://exemplo.test"');
+    expect(renderMarkdown("- [ ]um")).not.toContain("task-checkbox");
+    expect(renderMarkdown("- `[ ]` literal")).not.toContain("task-checkbox");
+    expect(renderMarkdown("- `[x]` literal")).not.toContain("task-checkbox");
+  });
+});
+
+describe("renderMarkdown: pagePath vazio", () => {
   it("pagePath \"\" (raiz do projeto, contexto do painel) resolve ./x.md", () => {
     expect(renderMarkdown("[x](./x.md)", { ...ENV, pagePath: "" })).toContain(
       'href="/s/default/scratch/pages/x.md"',
@@ -289,3 +350,4 @@ describe("F2: dois-pontos em links relativos com contexto de página", () => {
       'href="/s/default/scratch?q=dir%2F"',
     );
   });
+});

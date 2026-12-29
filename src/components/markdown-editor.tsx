@@ -11,7 +11,7 @@ import type { JSX } from "@solidjs/web";
 import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
-import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
+import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List, ListTodo } from "~/components/icons";
 import { EditorMenu } from "~/components/editor-menu";
 import { EditorSelectionBar } from "~/components/editor-selection-bar";
 import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
@@ -20,6 +20,7 @@ import { Tooltip } from "~/components/tooltip";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { tableExtensions } from "~/lib/editor-table";
+import { taskExtensions, toggleTaskListAtCursor } from "~/lib/editor-tasks";
 import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { slashHintExtension } from "~/lib/editor-blocks";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
@@ -146,6 +147,7 @@ export function MarkdownEditor(props: {
         Markdown,
         wikilinkExtension(untrack(() => ({ project: props.project, workspace: props.workspace }))),
         slashHintExtension(),
+        ...taskExtensions,
         ...tableExtensions,
       ],
       onTransaction: () => setRev((value) => value + 1),
@@ -305,6 +307,13 @@ export function MarkdownEditor(props: {
           icon={<List class="size-4" size={16} />}
           label={t(() => m.page_edit_list())}
           onClick={() => run((current) => current.chain().focus().toggleBulletList().run())}
+        />
+        <MarkButton
+          active={active("taskList")}
+          disabled={view() === "raw" || !visualEditable()}
+          icon={<ListTodo class="size-4" size={16} />}
+          label={t(() => m.page_edit_task_list())}
+          onClick={() => run((current) => toggleTaskListAtCursor(current))}
         />
         <MarkButton
           active={active("codeBlock")}
