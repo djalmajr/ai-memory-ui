@@ -9,6 +9,7 @@ import {
   buildWikilinkTarget,
   filterMentionPages,
   insertWikilinkPick,
+  linksAsText,
   tiptapMentionAdapter,
   wikilinkAttrsFor,
   wikilinkExtension,
@@ -35,11 +36,13 @@ function makeEditor(content: string, extensionEnv: MentionEnv = env): { editor: 
     element,
     extensions: [StarterKit, Markdown, wikilinkExtension(extensionEnv), ...tableExtensions],
   });
+  // Como na tela: a transação da abertura é a que cria os nós.
+  editor.view.dispatch(editor.state.tr.setMeta("addToHistory", false));
   return { editor, element };
 }
 
 function written(editor: Editor): string {
-  return restoreWikilinks(editor.getMarkdown()).trim();
+  return restoreWikilinks(editor.markdown!.serialize(linksAsText(editor.getJSON()))).trim();
 }
 
 function destroy({ editor, element }: { editor: Editor; element: HTMLDivElement }) {
@@ -93,17 +96,59 @@ describe("editor-mention: ida e volta", () => {
     }
   });
 
-  it("em título, lista e negrito", () => {
-    const made = makeEditor("# Título [[a.md|rótulo]]\n\n- item [[b.md]]\n\n**[[c.md|negrito]]**\n");
+  it.each([
+    "# Título [[a.md|rótulo]]",
+    "- item [[b.md]]",
+    "**[[c.md|negrito]]**",
+    "Um **antes [[c.md]] depois** fim",
+    "*[[c.md]]* e ~~[[d.md|x]]~~",
+    "[[a.md]][[b.md]]",
+  ])("%s mantém o que está em volta", (source) => {
+    const made = makeEditor(source);
     try {
-      const out = written(made.editor);
-      expect(out).toContain("# Título [[a.md|rótulo]]");
-      expect(out).toContain("- item [[b.md]]");
-      // O MarkdownManager aplica marcas só em nós de texto: o negrito em
-      // volta do nó some na leitura, mas o link volta — e o encaixe do
-      // visual então trava a página em vez de perder o negrito.
-      expect(out).toContain("[[c.md|negrito]]");
+      expect(written(made.editor)).toBe(source);
       expect(hasWikilink(made.editor)).toBe(true);
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("dois editores abertos resolvem cada um no seu projeto", () => {
+    const first = makeEditor("Veja [[a.md]].");
+    const second = makeEditor("Veja [[a.md]].", { project: "beta", workspace: "default" });
+    try {
+      first.editor.commands.setContent("Agora [[b.md]].", { contentType: "markdown" });
+      const href = ({ element }: typeof first) => element.querySelector("a.wikilink")!.getAttribute("href");
+      expect(href(first)).toContain("/s/default/alpha/pages/b.md");
+      expect(href(second)).toContain("/s/default/beta/pages/a.md");
+    } finally {
+      destroy(first);
+      destroy(second);
+    }
+  });
+
+  it("um link colado usa o texto do [[link]], nunca o endereço do HTML", () => {
+    const made = makeEditor("Texto");
+    try {
+      made.editor.commands.insertContentAt(1, '<a class="wikilink" data-raw="a.md" href="javascript:alert(1)">a</a>');
+      expect(made.element.querySelector("a.wikilink")!.getAttribute("href")).toContain("/s/default/alpha/pages/a.md");
+      made.editor.commands.setContent('<p><a class="wikilink" data-raw="https://exemplo.test" href="javascript:alert(1)">b</a></p>');
+      expect(hasWikilink(made.editor)).toBe(false);
+      expect(made.element.innerHTML).not.toContain("javascript:");
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("digitar o último colchete cria o link, e abrir não entra no desfazer", () => {
+    const made = makeEditor("Veja [[a.md]] e [[b.md]");
+    try {
+      expect(made.editor.can().undo()).toBe(false);
+      made.editor.commands.insertContentAt(made.editor.state.doc.content.size - 1, "]");
+      expect(made.element.querySelectorAll("a.wikilink")).toHaveLength(2);
+      expect(written(made.editor)).toBe("Veja [[a.md]] e [[b.md]]");
+      made.editor.commands.undo();
+      expect(made.element.querySelectorAll("a.wikilink")).toHaveLength(1);
     } finally {
       destroy(made);
     }

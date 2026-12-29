@@ -19,7 +19,7 @@ import { Tooltip } from "~/components/tooltip";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { tableExtensions } from "~/lib/editor-table";
-import { wikilinkExtension } from "~/lib/editor-mention";
+import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 import * as m from "~/paraglide/messages";
 
@@ -99,7 +99,8 @@ export function MarkdownEditor(props: {
     }
   };
   const visualEditable = () => fitState() === "fits" && !fitPending();
-  const editorMarkdown = (current: Editor) => restoreWikilinks(current.getMarkdown());
+  const editorMarkdown = (current: Editor) =>
+    restoreWikilinks(current.markdown!.serialize(linksAsText(current.getJSON())));
   const calculateFit = (current?: Editor, initial = false) => {
     const ed = current ?? editor();
     if (!ed) return;

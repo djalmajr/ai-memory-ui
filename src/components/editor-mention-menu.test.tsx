@@ -8,7 +8,7 @@ import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EditorMentionMenu } from "~/components/editor-mention-menu";
-import { wikilinkExtension } from "~/lib/editor-mention";
+import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { restoreWikilinks } from "~/lib/visual-fit";
 
 Range.prototype.getClientRects ??= function (this: Range) {
@@ -137,7 +137,7 @@ function key(editor: Editor, name: string) {
   flush();
 }
 
-const written = (editor: Editor) => restoreWikilinks(editor.getMarkdown()).trim();
+const written = (editor: Editor) => restoreWikilinks(editor.markdown!.serialize(linksAsText(editor.getJSON()))).trim();
 
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(fetchStub));

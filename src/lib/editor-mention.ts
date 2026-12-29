@@ -4,9 +4,10 @@
 // entra quem o `resolveWikilink` do leitor alcança.
 
 import type { Editor } from "@tiptap/core";
+import type { JSONContent } from "@tiptap/core";
 import { Node } from "@tiptap/core";
 import type { Node as ProseNode } from "@tiptap/pm/model";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, TextSelection } from "@tiptap/pm/state";
 import type {
   EditorChange,
   TextEditorAdapter,
@@ -64,7 +65,7 @@ export function wikilinkForMention(mention: MentionTarget & { label: string }, c
 }
 
 export interface WikilinkAttrs {
-  /** O texto lido, sem colchetes e sem o `\|` da tabela. */
+  /** O texto entre os colchetes, como está no arquivo. */
   raw: string;
   label: string;
   href: string;
@@ -74,19 +75,10 @@ export interface WikilinkAttrs {
 }
 
 /** Os atributos do nó para o texto interno de um `[[…]]`, ou `null` se o
- * leitor não resolve. `\|` é o separador dentro de célula: volta a `|`. */
-export function wikilinkAttrsFor(inner: string, env: MentionEnv): WikilinkAttrs | null {
-  const raw = inner.replace(/\\\|/g, "|");
+ * leitor não resolve. */
+export function wikilinkAttrsFor(raw: string, env: MentionEnv): WikilinkAttrs | null {
   const resolved = resolveWikilink(raw, env);
-  if (!resolved) return null;
-  return {
-    href: resolved.href,
-    label: resolved.label,
-    path: resolved.path,
-    project: resolved.project,
-    raw,
-    workspace: resolved.workspace,
-  };
+  return resolved && { ...resolved, raw };
 }
 
 /** A página só entra na lista se o alvo montado resolver para ela mesma. */
@@ -106,9 +98,20 @@ export function filterMentionPages(pages: readonly MentionChoice[], current: Men
   );
 }
 
-const WIKILINK_TOKEN = /^\[\[([^\n]*?)\]\]/;
+/**
+ * O documento com cada link de volta ao texto `[[…]]`, para gravar. O Markdown
+ * é lido e gravado sem saber do nó: o gravador do TipTap não leva negrito nem
+ * itálico em volta de um nó, e no texto eles se mantêm.
+ */
+export function linksAsText(node: JSONContent): JSONContent {
+  if (node.type === "wikilink") {
+    return { type: "text", text: `[[${node.attrs?.raw}]]`, ...(node.marks && { marks: node.marks }) };
+  }
+  return node.content ? { ...node, content: node.content.map(linksAsText) } : node;
+}
 
-/** O nó `[[link]]`: inline e atômico. Lê só o que resolve e escreve o texto lido. */
+/** O nó `[[link]]`: inline e atômico. Nasce do texto `[[…]]` que o leitor
+ * resolve, venha ele do arquivo, de uma colagem ou da digitação. */
 export function wikilinkExtension(env: MentionEnv) {
   return Node.create({
     name: "wikilink",
@@ -131,11 +134,9 @@ export function wikilinkExtension(env: MentionEnv) {
       return [
         {
           tag: "a.wikilink",
-          getAttrs: (element) => {
-            const node = element as HTMLElement;
-            const raw = node.getAttribute("data-raw") ?? "";
-            return raw ? (wikilinkAttrsFor(raw, env) ?? { href: node.getAttribute("href") ?? "", label: node.textContent ?? "", path: node.getAttribute("data-path"), project: node.getAttribute("data-proj"), raw, workspace: node.getAttribute("data-ws") }) : false;
-          },
+          // Colado de outro lugar: vale o texto do link, nunca o endereço que
+          // veio no HTML.
+          getAttrs: (element) => wikilinkAttrsFor((element as HTMLElement).dataset.raw ?? "", env) ?? false,
         },
       ];
     },
@@ -154,27 +155,31 @@ export function wikilinkExtension(env: MentionEnv) {
         node.attrs.label,
       ];
     },
-    markdownTokenizer: {
-      name: "wikilink",
-      level: "inline",
-      start: (src: string) => src.indexOf("[["),
-      tokenize(src: string) {
-        const match = WIKILINK_TOKEN.exec(src);
-        if (!match) return undefined;
-        const inner = match[1]!.replace(/\\\|/g, "|");
-        if (!wikilinkAttrsFor(inner, env)) return undefined;
-        return { inner, raw: match[0], type: "wikilink" };
-      },
+    renderText({ node }) {
+      return node.attrs.label;
     },
-    parseMarkdown(token) {
-      const attrs = wikilinkAttrsFor(token.inner ?? token.raw?.slice(2, -2) ?? "", env);
-      // Sem resolver neste escopo, o texto volta como está — inclusive quando
-      // um tokenizer de outro editor criou o token: o `marked` global guarda
-      // todos os registrados, e o mais novo não é sempre o daqui.
-      return attrs ? { attrs, type: "wikilink" } : { text: token.raw, type: "text" };
-    },
-    renderMarkdown(node) {
-      return `[[${node.attrs?.raw ?? ""}]]`;
+    addProseMirrorPlugins() {
+      return [
+        new Plugin({
+          appendTransaction(_transactions, _before, state) {
+            const { tr } = state;
+            state.doc.descendants((node, pos, parent) => {
+              if (!node.isText) return node.type.spec.code !== true;
+              // Dentro de código é texto; dentro de outro link, um link não cabe.
+              if (parent?.type.spec.code || node.marks.some(({ type }) => type.name === "code" || type.name === "link")) return false;
+              for (const found of node.text!.matchAll(/\[\[([^\n]+?)\]\]/g)) {
+                const attrs = wikilinkAttrsFor(found[1]!, env);
+                if (!attrs) continue;
+                const from = tr.mapping.map(pos + found.index);
+                const to = tr.mapping.map(pos + found.index + found[0].length);
+                tr.replaceWith(from, to, state.schema.nodes.wikilink!.create(attrs, null, node.marks));
+              }
+              return false;
+            });
+            return tr.docChanged ? tr : null;
+          },
+        }),
+      ];
     },
     addNodeView() {
       return ({ node, getPos, editor, HTMLAttributes }) => {
@@ -306,7 +311,7 @@ export function insertWikilinkPick(editor: Editor, range: TextRange, attrs: Wiki
   if (from === null || to === null || !nodeType) return;
   programmatic.add(editor);
   try {
-    const tr = editor.state.tr.replaceWith(from, to, nodeType.create(attrs));
+    const tr = editor.state.tr.replaceWith(from, to, nodeType.create(attrs, null, editor.state.doc.resolve(from).marks()));
     tr.insertText(" ", from + 1);
     tr.setSelection(TextSelection.create(tr.doc, from + 2));
     editor.view.dispatch(tr);
