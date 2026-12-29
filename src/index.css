@@ -170,7 +170,7 @@
      não fica riscada nem apagada; só a caixa muda. */
   .prose input.task-checkbox,
   .ProseMirror li[data-checked] > label > input {
-    @apply m-0 inline-grid size-4 shrink-0 place-content-center rounded-sm border border-muted-foreground bg-background align-[-3px];
+    @apply relative m-0 inline-block size-4 shrink-0 rounded-sm border border-muted-foreground bg-background align-[-3px];
     appearance: none;
   }
   .prose input.task-checkbox:checked,
@@ -179,7 +179,7 @@
   }
   .prose input.task-checkbox:checked::after,
   .ProseMirror li[data-checked] > label > input:checked::after {
-    @apply h-2 w-1 -translate-y-px rotate-45 border-r-2 border-b-2 border-primary-foreground;
+    @apply absolute top-0.5 left-1/2 h-2 w-1 -translate-x-1/2 rotate-45 border-r-2 border-b-2 border-primary-foreground;
     content: "";
   }
   /* Com cores forçadas, o desenho do sistema mostra o que está marcado. */
