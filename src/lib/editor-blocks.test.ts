@@ -15,6 +15,7 @@ import {
 } from "~/lib/editor-blocks";
 import { linksAsText, tiptapMentionAdapter, wikilinkExtension } from "~/lib/editor-mention";
 import { tableExtensions } from "~/lib/editor-table";
+import { taskExtensions } from "~/lib/editor-tasks";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 
 // O jsdom não tem `getClientRects` no `Range`: o desfazer rola até a
@@ -31,7 +32,7 @@ function makeEditor(content: string, hint = false): { editor: Editor; element: H
     content,
     contentType: "markdown",
     element,
-    extensions: [StarterKit, Markdown, wikilinkExtension({ project: "alpha", workspace: "default" }), ...(hint ? [slashHintExtension()] : []), ...tableExtensions],
+    extensions: [StarterKit, Markdown, wikilinkExtension({ project: "alpha", workspace: "default" }), ...(hint ? [slashHintExtension()] : []), ...taskExtensions, ...tableExtensions],
   });
   return { editor, element };
 }
@@ -71,7 +72,7 @@ afterEach(() => {
 });
 
 describe("editor-blocks: filtro", () => {
-  it("lista as dez opções na ordem do menu", () => {
+  it("lista as onze opções na ordem do menu", () => {
     expect(slashBlocks().map((block) => block.id)).toEqual([
       "text",
       "h1",
@@ -79,11 +80,18 @@ describe("editor-blocks: filtro", () => {
       "h3",
       "bulletList",
       "orderedList",
+      "taskList",
       "blockquote",
       "codeBlock",
       "table",
       "horizontalRule",
     ]);
+  });
+
+  it("apelidos todo, tarefa e checkbox encontram a lista de tarefas", () => {
+    for (const alias of ["todo", "tarefa", "checkbox"]) {
+      expect(filterSlashBlocks(alias).map((block) => block.id)).toEqual(["taskList"]);
+    }
   });
 
   it("filtra por parte do nome, sem maiúsculas nem acentos", () => {
@@ -101,11 +109,11 @@ describe("editor-blocks: filtro", () => {
 
   it("apelidos h1, h2 e h3 encontram os títulos", () => {
     expect(filterSlashBlocks("h2").map((block) => block.id)).toEqual(["h2"]);
-    expect(filterSlashBlocks("h").map((block) => block.id)).toEqual(["h1", "h2", "h3"]);
+    expect(filterSlashBlocks("h").map((block) => block.id)).toEqual(["h1", "h2", "h3", "taskList"]);
   });
 
   it("consulta vazia devolve tudo e sem resultado devolve nada", () => {
-    expect(filterSlashBlocks("")).toHaveLength(10);
+    expect(filterSlashBlocks("")).toHaveLength(11);
     expect(filterSlashBlocks("zzzz")).toEqual([]);
   });
 });
@@ -115,6 +123,7 @@ describe("editor-blocks: aplicar", () => {
     ["text", ""],
     ["bulletList", "-"],
     ["orderedList", "1."],
+    ["taskList", "- [ ]"],
     ["blockquote", ">"],
     ["codeBlock", "```\n\n```"],
     ["horizontalRule", "---"],
@@ -175,6 +184,7 @@ describe("editor-blocks: aplicar", () => {
     ["h3", "### depois"],
     ["bulletList", "- depois"],
     ["orderedList", "1. depois"],
+    ["taskList", "- [ ] depois"],
     ["blockquote", "> depois"],
     ["codeBlock", "```\ndepois\n```"],
     ["horizontalRule", "---\n\ndepois"],
@@ -226,6 +236,22 @@ describe("editor-blocks: aplicar", () => {
       const match = { end: made.editor.state.selection.from, start: 2 };
       expect(applySlashPick(made.editor, match, "h2")).toBe(true);
       expect(written(made.editor)).toBe("> ## depois");
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("tarefa pelo / vira taskItem desmarcado, com caixa no documento", () => {
+    const made = makeEditor("");
+    try {
+      const match = typeSlash(made.editor, "tarefa");
+      expect(applySlashPick(made.editor, match, "taskList")).toBe(true);
+      expect(made.editor.state.doc.child(0).type.name).toBe("taskList");
+      expect(made.editor.state.doc.child(0).child(0).attrs.checked).toBe(false);
+      expect(made.editor.state.doc.child(0).child(0).type.name).toBe("taskItem");
+      expect(written(made.editor)).toBe("- [ ]");
+      made.editor.commands.undo();
+      expect(written(made.editor)).toBe("/tarefa");
     } finally {
       destroy(made);
     }

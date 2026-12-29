@@ -166,6 +166,45 @@
   .ProseMirror .selectedCell {
     @apply bg-muted;
   }
+  /* Tarefa: a mesma caixa na leitura e no visual, no lugar da bolinha. Feita
+     não fica riscada nem apagada; só a caixa muda. */
+  .prose input.task-checkbox,
+  .ProseMirror li[data-checked] > label > input {
+    @apply relative m-0 inline-block size-4 shrink-0 rounded-sm border border-muted-foreground bg-background align-[-3px];
+    appearance: none;
+  }
+  .prose input.task-checkbox:checked,
+  .ProseMirror li[data-checked] > label > input:checked {
+    @apply border-primary bg-primary;
+  }
+  .prose input.task-checkbox:checked::after,
+  .ProseMirror li[data-checked] > label > input:checked::after {
+    @apply absolute top-0.5 left-1/2 h-2 w-1 -translate-x-1/2 rotate-45 border-r-2 border-b-2 border-primary-foreground;
+    content: "";
+  }
+  /* Com cores forçadas, o desenho do sistema mostra o que está marcado. */
+  @media (forced-colors: active) {
+    .prose input.task-checkbox,
+    .ProseMirror li[data-checked] > label > input {
+      appearance: auto;
+    }
+  }
+  .prose li:has(> input.task-checkbox, > p:first-child > input.task-checkbox) {
+    @apply list-none;
+  }
+  .prose input.task-checkbox {
+    @apply -ml-6 mr-2;
+  }
+  .ProseMirror li[data-checked] {
+    @apply relative list-none;
+  }
+  .ProseMirror li[data-checked] > label {
+    @apply absolute;
+    left: calc(0.375em - 1.5rem);
+  }
+  .ProseMirror li[data-checked] > label > input {
+    @apply cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring;
+  }
   /* O [[link]] do editor visual: a cor e o sublinhado são os do `prose a`;
      só o cursor e o contorno da seleção são deste nó. */
   .ProseMirror a.wikilink {
