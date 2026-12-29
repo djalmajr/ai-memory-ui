@@ -333,6 +333,27 @@ describe("editor-mention-menu", () => {
     }
   });
 
+  it("depois de Esc com a busca pendente, Enter volta a quebrar a linha", async () => {
+    state.hold.add("pre");
+    const made = makeEditor("Texto ");
+    const mounted = mountMenu(made.editor, () => true);
+    try {
+      focusEnd(made.editor);
+      typeText(made.editor, "@pre");
+      await until(() => expect(state.held.has("pre")).toBe(true));
+      const blocks = made.editor.state.doc.childCount;
+      key(made.editor, "Enter");
+      expect(made.editor.state.doc.childCount).toBe(blocks);
+      key(made.editor, "Escape");
+      await until(() => expect(menu()).toBeNull());
+      key(made.editor, "Enter");
+      expect(made.editor.state.doc.childCount).toBe(blocks + 1);
+    } finally {
+      mounted.dispose();
+      destroy(made);
+    }
+  });
+
   it("busca que falha mostra o aviso e não some com o texto digitado", async () => {
     state.names = { x: json({ error: "boom" }, 500) as unknown as Record<string, unknown> };
     const made = makeEditor("Texto ");

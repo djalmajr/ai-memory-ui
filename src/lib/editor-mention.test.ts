@@ -284,6 +284,38 @@ describe("editor-mention: escolher e apagar", () => {
 });
 
 describe("editor-mention: adaptador", () => {
+  it("cada mudança avisada vale em posições: digitar, colar blocos, apagar, desfazer e escolher", () => {
+    const made = makeEditor("Começo\n\nfim");
+    const { editor } = made;
+    let before = editor.state.doc;
+    const seen: string[] = [];
+    const stop = tiptapMentionAdapter(() => editor).subscribe((change) => {
+      if (change.type !== "input") return;
+      const after = editor.state.doc;
+      const { inserted, range } = change;
+      const end = range.start + inserted.length;
+      expect(after.content.size - before.content.size).toBe(inserted.length - (range.end - range.start));
+      // Fora do trecho avisado, os dois documentos são iguais.
+      expect(after.slice(0, range.start).content.eq(before.slice(0, range.start).content)).toBe(true);
+      expect(after.slice(end).content.eq(before.slice(range.end).content)).toBe(true);
+      seen.push(`${range.end - range.start}>${inserted.length}`);
+      before = after;
+    });
+    try {
+      editor.commands.insertContentAt(7, " @pre");
+      editor.commands.insertContentAt(3, "<p>um</p><ul><li><p>dois</p></li><li><p>três</p></li></ul><p>x</p>");
+      editor.commands.deleteRange({ from: 2, to: 20 });
+      editor.commands.undo();
+      editor.commands.redo();
+      editor.commands.setContent("aa aa @pre", { contentType: "markdown" });
+      insertWikilinkPick(editor, { end: 11, start: 7 }, wikilinkAttrsFor("a.md", env)!);
+      expect(seen).toHaveLength(7);
+    } finally {
+      stop();
+      destroy(made);
+    }
+  });
+
   it("textBefore não lê dentro de código", () => {
     const made = makeEditor("Use `a@b` texto.");
     try {
