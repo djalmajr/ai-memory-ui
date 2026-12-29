@@ -476,6 +476,9 @@ function PageEditor(props: {
   let savedMarkdown = stripFrontmatter(initial.body);
   let loadedNormalized: string | undefined;
   let savedPath = initial.path;
+  /** A pessoa mudou o texto na aba Markdown. O normalizado pode ser menor que o
+   * lido (o editor visual não conhece tabelas): escrito à mão, é uma mudança. */
+  let changedInSource = false;
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [refusal, setRefusal] = createSignal<Refusal | null>(null);
@@ -500,9 +503,7 @@ function PageEditor(props: {
   const router = useRouter();
   /** Ouve um `popstate` só para conferir se o Voltar/Avançar andou. */
   let popstateWatch: ((event: PopStateEvent) => void) | undefined;
-  onCleanup(() => {
-    if (popstateWatch) window.removeEventListener("popstate", popstateWatch);
-  });
+  onCleanup(() => unwatchPopstate());
   /** A saída pedida enquanto o texto não estava salvo: o diálogo decide. */
   let pendingLeave:
     | {
@@ -521,12 +522,17 @@ function PageEditor(props: {
   const dirty = () => {
     const text = markdown().trim();
     return (
-      (text !== savedMarkdown.trim() && text !== loadedNormalized?.trim()) ||
+      (text !== savedMarkdown.trim() && (changedInSource || text !== loadedNormalized?.trim())) ||
       path().trim() !== savedPath.trim()
     );
   };
+  const unwatchPopstate = () => {
+    if (popstateWatch) window.removeEventListener("popstate", popstateWatch);
+    popstateWatch = undefined;
+  };
   const stay = () => {
     pendingLeave = undefined;
+    unwatchPopstate();
     setLeaveOpen(false);
   };
   const confirmLeave = () => {
@@ -548,7 +554,7 @@ function PageEditor(props: {
       // O endereço completo decide: leitura e edição da mesma página têm o
       // mesmo caminho e diferem em `?mode=edit`.
       const beforeHref = router.history.location.href;
-      if (popstateWatch) window.removeEventListener("popstate", popstateWatch);
+      unwatchPopstate();
       popstateWatch = () => {
         popstateWatch = undefined;
         queueMicrotask(() => {
@@ -662,6 +668,7 @@ function PageEditor(props: {
       stored = { id: written.page_id, path: nextPath };
       savedMarkdown = text;
       loadedNormalized = text;
+      changedInSource = false;
       savedPath = nextPath;
       const stays = closed || leaving > 0 || markdown() !== text || path().trim() !== nextPath;
       endWriting("saved");
@@ -728,7 +735,10 @@ function PageEditor(props: {
       </Show>
       <MarkdownEditor
         initial={stripFrontmatter(initial.body)}
-        onChange={setMarkdown}
+        onChange={(text, by) => {
+          if (by === "source") changedInSource = text.trim() !== savedMarkdown.trim();
+          setMarkdown(text);
+        }}
         onLoaded={(normalized) => {
           loadedNormalized = normalized;
         }}

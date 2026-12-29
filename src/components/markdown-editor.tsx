@@ -64,7 +64,7 @@ const sourceTheme = EditorView.theme({
 export function MarkdownEditor(props: {
   actions?: JSX.Element;
   initial: string;
-  onChange: (markdown: string) => void;
+  onChange: (markdown: string, by: "source" | "visual") => void;
   /** O texto carregado, como o próprio editor o escreve — uma vez, ao criar. */
   onLoaded?: (normalized: string) => void;
 }) {
@@ -98,7 +98,7 @@ export function MarkdownEditor(props: {
       onUpdate: ({ editor: current }) => {
         if (applyingRaw) return;
         const next = current.getMarkdown();
-        notify(next);
+        notify(next, "visual");
         syncSource(next);
       },
     });
@@ -148,7 +148,7 @@ export function MarkdownEditor(props: {
             if (applyingFromSource) return;
             if (update.docChanged) {
               const next = update.state.doc.toString();
-              notify(next);
+              notify(next, "source");
               const current = editor();
               if (current) {
                 applyingRaw = true;

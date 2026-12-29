@@ -309,6 +309,50 @@ describe("leaving with unsaved text asks first", () => {
     expect(editor()).not.toBeNull();
   });
 
+  it("removing the table in the Markdown tab asks, although the visual editor drops tables too", async () => {
+    await editRaw(`/s/default/beta/pages/${LIST}?mode=edit`);
+    // O mesmo texto que o editor visual devolve ao carregar a página.
+    replaceRaw("# List\n\n- one\n- two");
+    await settle();
+    icon("Cancel").click();
+    await settle();
+    expect(dialogs()).toHaveLength(1);
+    dialogButton("Keep editing").click();
+    await settle();
+    replaceRaw(LIST_BODY);
+    await settle();
+    icon("Cancel").click();
+    await settle();
+    expect(dialogs(), "back to the text that was read").toHaveLength(0);
+    expect(editor()).toBeNull();
+  });
+
+  it("a Back that never happened does not leave later, after the person chose to stay", async () => {
+    window.history.pushState(null, "", A);
+    const history = createBrowserHistory();
+    await start(A, history);
+    leaveTo(EDIT);
+    await vi.waitFor(() => {
+      flush();
+      expect(editor()).not.toBeNull();
+    }, { timeout: 5000 });
+    await typeText(" MINE");
+    window.history.back();
+    await settle(30);
+    const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    dialogButton("Leave without saving").click();
+    await settle(30);
+    expect(back).toHaveBeenCalled();
+    icon("Cancel").click();
+    await settle();
+    dialogButton("Keep editing").click();
+    await settle();
+    window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+    await settle(30);
+    expect(editor()!.textContent).toContain("MINE");
+    history.destroy();
+  });
+
   it("changing only a list item number asks", async () => {
     await editRaw(`/s/default/beta/pages/${NUM}?mode=edit`);
     replaceRaw(NUM_BODY.replace("2. two", "5. two"));

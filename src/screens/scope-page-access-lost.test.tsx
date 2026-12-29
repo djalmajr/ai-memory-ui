@@ -105,6 +105,20 @@ describe("a reader with `?mode=edit` in the address", () => {
   });
 });
 
+describe("a reader with `?mode=edit` and an answer that takes the page away", () => {
+  it.each(["401", "404"] as const)("%s does not keep the last text", async (failure) => {
+    net.me = { ...bob, capabilities: { ...bob.capabilities, admin: false, user_management: false }, role: "user" };
+    applyServerIdentity(net.me);
+    await start(EDIT);
+    await settle();
+    expect(host.textContent).toContain("SecretBody");
+    pageFail = failure;
+    await refetchPage();
+    expect(host.textContent).not.toContain("SecretBody");
+    expect(editor()).toBeNull();
+  });
+});
+
 describe("who is editing", () => {
   it("403 drops the editor and its text, without asking to leave", async () => {
     await openEditor();
