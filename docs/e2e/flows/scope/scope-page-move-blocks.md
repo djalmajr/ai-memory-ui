@@ -34,7 +34,6 @@ três blocos intactos, só reordenados.
 - O arrasto pela alça (ponteiro) e a posição real da alça são provados só no
   navegador; no unit, o drop usa eventos reais do ProseMirror com
   `posAtCoords` simulado (`editor-block-handle.test.tsx`).
-- A tecla Mod é Cmd no Mac e Ctrl no Linux: a jornada dispara o evento com as
-  duas modificadoras para valer nos dois.
+- A tecla Mod é Cmd no Mac e Ctrl no Linux: a jornada usa `ControlOrMeta`.
 - Quando o movimento põe lado a lado duas listas do mesmo tipo, elas viram uma:
   no Markdown já seriam uma só (unit `editor-move.test.ts`).

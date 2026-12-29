@@ -1124,28 +1124,22 @@ describe("scope-page-move-blocks", { session: "root" }, () => {
       await expect(browser.locator('[data-testid="page-editor"] [role="status"]')).toHaveCount(0);
 
       // Menu da alça: o clique deixa o cursor no parágrafo e a alça aparece.
-      await screen.getByText("Parágrafo").tap();
+      // Pelo editor: o texto também existe na aba Markdown, que fica escondida.
+      const blocks = '[data-testid="markdown-editor"] .ProseMirror';
+      await browser.locator(`${blocks} > p`).first().click();
       await screen.getByRole("button", "Mover bloco").tap();
       await screen.getByRole("menuitem", "Mover bloco para cima").tap();
-      await expect(screen.getByText("Parágrafo")).toBeVisible();
+      await expect(browser.locator(`${blocks} > :nth-child(2)`)).toHaveText("Parágrafo");
 
-      // Teclado: Mod+Shift+Seta para baixo no título. Dispara o evento real
-      // no editor com as duas teclas modificadoras, para valer no Mac
-      // (Mod = Cmd) e no Linux (Mod = Ctrl).
-      await browser.locator('[data-testid="markdown-editor"] h1').click();
-      await browser.evaluate(() => {
-        document.querySelector<HTMLElement>('[data-testid="markdown-editor"] [contenteditable]')!.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true, metaKey: true, shiftKey: true, bubbles: true, cancelable: true }),
-        );
-        return true;
-      });
+      // Teclado: Mod+Shift+Seta para baixo no título.
+      await browser.locator(`${blocks} > h1`).click();
+      await browser.locator(blocks).press("ControlOrMeta+Shift+ArrowDown");
+      await expect(browser.locator(`${blocks} > :nth-child(1)`)).toHaveText("Parágrafo");
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
       const body = await stored();
-      expect(body.indexOf("Parágrafo")).toBeLessThan(body.indexOf("# Título"));
-      expect(body.indexOf("# Título")).toBeLessThan(body.indexOf("| 1 |"));
-      expect(body).toContain("Parágrafo");
-      expect(body).toContain("| 1 |");
+      // As colunas saem alinhadas com espaços.
+      expect(body).toMatch(/^Parágrafo\n\n# Título\n+\| A +\|\n\|[ -]+\|\n\| 1 +\|\s*$/);
     });
   });
 });
