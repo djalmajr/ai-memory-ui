@@ -3,6 +3,8 @@ import type { Node as ProseNode } from "@tiptap/pm/model";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { CellSelection } from "@tiptap/pm/tables";
 
+import { renderMarkdown } from "~/components/markdown";
+
 /** Formatos da barra de seleção do modo visual. */
 export type SelectionFormat = "bold" | "italic" | "strike" | "code" | "link";
 
@@ -125,24 +127,25 @@ export function existingLinkHref(editor: Editor): string | null {
   return linkRangeUnderSelection(editor)?.href ?? null;
 }
 
+/** O leitor da tela mostra `[x](href)` como link, e nada além dele? */
+function readsAsLink(href: string): boolean {
+  const { body } = new DOMParser().parseFromString(renderMarkdown(`[x](${href})`, {}), "text/html");
+  return body.textContent!.trim() === "x" && !!body.querySelector("a[href]");
+}
+
 /** Aceita `http`, `https`, `mailto` e relativo. Endereço sem protocolo com
- * cara de site ganha `https://`; esquema que o leitor (`isSafeLinkHref` em
- * `markdown.tsx`) não transforma em link — `javascript:`, `data:` e os
- * demais — é recusado, também com espaços e controles dentro do esquema. */
+ * cara de site ganha `https://`. Quem decide se vale é o próprio leitor: o que
+ * ele não mostra como link, como `javascript:`, é recusado, escrito como for. */
 export function normalizeLinkHref(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || /\s/.test(trimmed)) return null;
-  const probe = trimmed.replace(/[\u0000-\u0020]/g, "");
-  // `exemplo.com:8080/caminho` não é esquema: é hospedeiro com porta.
-  if (/^[A-Za-z0-9.-]+:\d+([/?#].*)?$/.test(trimmed)) return `https://${trimmed}`;
-  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(probe);
-  if (scheme) {
-    return ["http", "https", "mailto"].includes(scheme[1]!.toLowerCase()) ? trimmed : null;
-  }
-  if (trimmed.startsWith("//")) return trimmed;
-  const first = trimmed.split(/[/?#]/)[0]!;
-  if (/^[^\s]+\.[A-Za-z]{2,}$/.test(first) && !/\.md$/i.test(first)) return `https://${trimmed}`;
-  return trimmed;
+  const typed = raw.trim();
+  if (!typed || /\s/.test(typed)) return null;
+  // `exemplo.com:8080/caminho` não é esquema: é endereço com porta.
+  const scheme = /^[A-Za-z0-9.-]+:\d+([/?#]|$)/.test(typed) ? null : /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(typed);
+  if (scheme && !["http", "https", "mailto"].includes(scheme[1]!.toLowerCase())) return null;
+  const host = typed.split(/[/?#]/)[0]!;
+  const site = !scheme && (/:\d+$/.test(host) || (/\.[A-Za-z]{2,}$/.test(host) && !/\.md$/i.test(host)));
+  const href = site ? `https://${typed}` : typed;
+  return readsAsLink(href) ? href : null;
 }
 
 export function applyLink(editor: Editor, raw: string, range?: { from: number; to: number }): { href: string; ok: true } | { ok: false } {

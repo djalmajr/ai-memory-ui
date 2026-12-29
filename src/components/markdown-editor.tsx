@@ -12,8 +12,7 @@ import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
-import { EditorMentionMenu } from "~/components/editor-mention-menu";
-import { EditorSlashMenu } from "~/components/editor-slash-menu";
+import { EditorMenu } from "~/components/editor-menu";
 import { EditorSelectionBar } from "~/components/editor-selection-bar";
 import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
 import { ScrollArea } from "~/components/scroll-area";
@@ -359,14 +358,13 @@ export function MarkdownEditor(props: {
             class="relative min-h-full"
           >
             <div ref={host} data-testid="markdown-editor" />
-            <EditorMentionMenu
+            <EditorMenu
               editor={editor}
-              enabled={() => view() !== "raw" && visualEditable() && !!props.workspace && !!props.project}
+              enabled={() => view() !== "raw" && visualEditable()}
               pagePath={props.pagePath}
               project={props.project ?? ""}
               workspace={props.workspace ?? ""}
             />
-            <EditorSlashMenu editor={editor} enabled={() => view() !== "raw" && visualEditable()} />
             <TableHandles
               editor={editor}
               rev={rev}

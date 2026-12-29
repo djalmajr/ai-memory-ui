@@ -110,7 +110,7 @@ describe("editor-format: normalizeLinkHref", () => {
     expect(normalizeLinkHref(raw)).toBe(expected);
   });
 
-  it.each(["javascript:alert(1)", "data:text/html,<b>x</b>", "vbscript:msgbox(1)", "ftp://exemplo.com", "java\tscript:alert(1)", "", "   ", "com espaço"])(
+  it.each(["javascript:alert(1)", "data:text/html,<b>x</b>", "vbscript:msgbox(1)", "ftp://exemplo.com", "java\tscript:alert(1)", "javascript&#58;alert(1)", "&#106;avascript:alert(1)", "javascript&colon;alert(1)", "https://a.com/x)y", "", "   ", "com espaço"])(
     "recusa %j",
     (raw) => {
       expect(normalizeLinkHref(raw)).toBeNull();

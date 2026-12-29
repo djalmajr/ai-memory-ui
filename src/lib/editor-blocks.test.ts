@@ -264,7 +264,8 @@ describe("editor-blocks: onde abre", () => {
       const made = context(content, pos);
       try {
         expect(isSlashBlockContext(made.editor.state)).toBe(true);
-        expect(tiptapMentionAdapter(() => made.editor, isSlashBlockContext).textBefore(20)).not.toBeNull();
+        made.editor.view.dispatch(made.editor.state.tr.setSelection(TextSelection.atStart(made.editor.state.doc)).insertText("/"));
+        expect(tiptapMentionAdapter(() => made.editor, isSlashBlockContext).textBefore(20)!.text).toBe("\n/");
       } finally {
         destroy(made);
       }
@@ -281,7 +282,9 @@ describe("editor-blocks: onde abre", () => {
     for (const [content, pos] of cases) {
       const made = context(content, pos);
       try {
-        expect(tiptapMentionAdapter(() => made.editor, isSlashBlockContext).textBefore(20)).toBeNull();
+        made.editor.view.dispatch(made.editor.state.tr.insertText("/"));
+        // Em código nada é lido; em lista e célula, o começo não lê como `/`.
+        expect(tiptapMentionAdapter(() => made.editor, isSlashBlockContext).textBefore(20)?.text ?? "").not.toContain("\n/");
       } finally {
         destroy(made);
       }

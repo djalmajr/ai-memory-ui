@@ -7,8 +7,7 @@ import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EditorMentionMenu } from "~/components/editor-mention-menu";
-import { EditorSlashMenu } from "~/components/editor-slash-menu";
+import { EditorMenu } from "~/components/editor-menu";
 import { tableExtensions } from "~/lib/editor-table";
 import { linksAsText } from "~/lib/editor-mention";
 import { restoreWikilinks } from "~/lib/visual-fit";
@@ -37,28 +36,20 @@ function destroy(made: { editor: Editor; element: HTMLDivElement }) {
   made.element.remove();
 }
 
-function mountSlash(editor: Editor, enabled: () => boolean) {
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  const dispose = render(() => <EditorSlashMenu editor={() => editor} enabled={enabled} />, host);
-  return { dispose, host };
-}
-
-function mountBoth(editor: Editor, enabled: () => boolean) {
+function mountMenu(editor: Editor, enabled: () => boolean) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const dispose = render(
     () => (
       <QueryClientProvider client={client}>
-        <EditorMentionMenu
+        <EditorMenu
           editor={() => editor}
           enabled={enabled}
           pagePath={env.pagePath}
           project={env.project}
           workspace={env.workspace}
         />
-        <EditorSlashMenu editor={() => editor} enabled={enabled} />
       </QueryClientProvider>
     ),
     host,
@@ -129,10 +120,10 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("editor-slash-menu", () => {
+describe("editor-menu: /", () => {
   it("abre com / no começo do bloco e lista as dez opções na ordem", async () => {
     const made = makeEditor("");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/");
@@ -158,7 +149,7 @@ describe("editor-slash-menu", () => {
 
   it("/tab e Enter insere a tabela com o cursor na primeira célula", async () => {
     const made = makeEditor("");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/tab");
@@ -179,7 +170,7 @@ describe("editor-slash-menu", () => {
 
   it("/h2 e Enter vira Título 2, sem sobrar o /", async () => {
     const made = makeEditor("");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/h2");
@@ -199,7 +190,7 @@ describe("editor-slash-menu", () => {
 
   it("escolher com texto depois do / mantém o texto no bloco novo", async () => {
     const made = makeEditor("depois");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       made.editor.view.dom.focus();
       made.editor.view.dispatch(made.editor.state.tr.setSelection(TextSelection.create(made.editor.state.doc, 1)));
@@ -217,7 +208,7 @@ describe("editor-slash-menu", () => {
 
   it("dentro de citação abre e vira título dentro dela", async () => {
     const made = makeEditor("> depois");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       made.editor.view.dom.focus();
       made.editor.view.dispatch(made.editor.state.tr.setSelection(TextSelection.create(made.editor.state.doc, 2)));
@@ -244,7 +235,7 @@ describe("editor-slash-menu", () => {
     ];
     for (const [content, pos] of cases) {
       const made = makeEditor(content);
-      const mounted = mountSlash(made.editor, () => true);
+      const mounted = mountMenu(made.editor, () => true);
       try {
         made.editor.view.dom.focus();
         made.editor.view.dispatch(made.editor.state.tr.setSelection(TextSelection.create(made.editor.state.doc, pos)));
@@ -261,7 +252,7 @@ describe("editor-slash-menu", () => {
 
   it("sem resultado fecha a lista e mantém o texto digitado", async () => {
     const made = makeEditor("");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/zzz");
@@ -275,7 +266,7 @@ describe("editor-slash-menu", () => {
 
   it("Esc fecha e mantém o texto; Tab escolhe", async () => {
     const made = makeEditor("");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/h2");
@@ -297,7 +288,7 @@ describe("editor-slash-menu", () => {
     }
 
     const second = makeEditor("");
-    const mounted2 = mountSlash(second.editor, () => true);
+    const mounted2 = mountMenu(second.editor, () => true);
     try {
       focusEnd(second.editor);
       typeText(second.editor, "/h2");
@@ -315,7 +306,7 @@ describe("editor-slash-menu", () => {
 
   it("um desfazer devolve o texto digitado", async () => {
     const made = makeEditor("");
-    const mounted = mountSlash(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/h2");
@@ -335,7 +326,7 @@ describe("editor-slash-menu", () => {
   it("não abre no visual travado, e travar fecha a lista aberta", async () => {
     const made = makeEditor("");
     const [enabled, setEnabled] = createSignal(true);
-    const mounted = mountSlash(made.editor, enabled);
+    const mounted = mountMenu(made.editor, enabled);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "/");
@@ -349,9 +340,46 @@ describe("editor-slash-menu", () => {
     }
   });
 
+  it("depois de uma quebra de linha o / é texto, e nada que vem antes se perde", async () => {
+    const made = makeEditor("antes  \ndepois");
+    const mounted = mountMenu(made.editor, () => true);
+    try {
+      made.editor.view.dom.focus();
+      made.editor.view.dispatch(made.editor.state.tr.setSelection(TextSelection.create(made.editor.state.doc, 7)));
+      typeText(made.editor, "/h2");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      flush();
+      expect(menu()).toBeNull();
+      expect(written(made.editor)).toBe("antes  \n/h2depois");
+    } finally {
+      mounted.dispose();
+      destroy(made);
+    }
+  });
+
+  it("o campo fica ligado à lista enquanto a pessoa digita, com @ e com /", async () => {
+    for (const [typed, list] of [["@al", mentionMenu], ["/h2", menu]] as const) {
+      const made = makeEditor("");
+      const mounted = mountMenu(made.editor, () => true);
+      try {
+        focusEnd(made.editor);
+        for (const char of typed) {
+          typeText(made.editor, char);
+          await until(() => expect(list()).not.toBeNull());
+          const owned = made.editor.view.dom.getAttribute("aria-controls");
+          expect(owned, typed).not.toBeNull();
+          expect(list()!.querySelector(`#${owned}`), typed).not.toBeNull();
+        }
+      } finally {
+        mounted.dispose();
+        destroy(made);
+      }
+    }
+  });
+
   it("@ e / convivem: fecha um, o outro abre", async () => {
     const made = makeEditor("Texto ");
-    const mounted = mountBoth(made.editor, () => true);
+    const mounted = mountMenu(made.editor, () => true);
     try {
       focusEnd(made.editor);
       typeText(made.editor, "@");

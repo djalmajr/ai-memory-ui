@@ -244,11 +244,11 @@ function changeBetween(before: ProseNode, after: ProseNode): { inserted: string;
   return { inserted, range: { end: ends.a + overlap, start } };
 }
 
-/** O campo do TriggerMenu sobre o TipTap. `accepts` diz em que lugar do texto
- * o gatilho vale; em código, nunca. */
+/** O campo do TriggerMenu sobre o TipTap. `takesBlocks` diz se o bloco do
+ * cursor pode virar outro pelo `/`; em código, nenhum gatilho vale. */
 export function tiptapMentionAdapter(
   getEditor: () => Editor | undefined,
-  accepts: (state: EditorState) => boolean = () => true,
+  takesBlocks: (state: EditorState) => boolean = () => false,
 ): TextEditorAdapter {
   let composing = false;
   return {
@@ -260,10 +260,12 @@ export function tiptapMentionAdapter(
       if (!editor?.isFocused || !(editor.state.selection instanceof TextSelection)) return null;
       const { $from, empty } = editor.state.selection;
       if (!empty || $from.parent.type.spec.code || $from.marks().some((mark) => mark.type.name === "code")) return null;
-      if (!accepts(editor.state)) return null;
       // Só o bloco do cursor. A abertura dele, que ocupa uma posição, lê como
       // quebra: o `@` no começo do bloco também abre a lista.
-      const text = `\n${$from.parent.textBetween(0, $from.parentOffset, null, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"))}`;
+      const read = `\n${$from.parent.textBetween(0, $from.parentOffset, null, (leaf) => (leaf.type.name === "hardBreak" ? "\n" : "\uFFFC"))}`;
+      // O `/` só vale no começo de um bloco que pode virar outro. Os demais
+      // começos de linha leem como outro caractere, do mesmo tamanho.
+      const text = read.replace(/\n\//g, (found, at: number) => (at === 0 && takesBlocks(editor.state) ? found : "\n\uFFFC"));
       const cut = Math.max(0, text.length - length);
       return { offset: $from.start() - 1 + cut, text: text.slice(cut) };
     },

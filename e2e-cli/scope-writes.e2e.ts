@@ -1027,16 +1027,16 @@ describe("scope-page-format", { session: "root" }, () => {
       await barLocator.getByRole("button", "Negrito").tap();
       await expect.poll(async () => barLocator.getByRole("button", "Negrito").getAttribute("aria-pressed")).toBe("true");
       await barLocator.getByRole("button", "Link").tap();
-      const address = browser.locator('[data-testid="editor-selection-bar"] input[aria-label="Endereço"]');
-      await address.waitFor();
-      await address.fill("exemplo.com");
+      const field = browser.locator('[data-testid="editor-selection-bar"] input[aria-label="Endereço"]');
+      await field.waitFor();
+      await field.fill("exemplo.com");
       await browser.keyboard.press("Enter");
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
       const body = await stored();
       expect(body).toContain("**[Os preços](https://exemplo.com)** são altos.");
       // O leitor mostra o texto com o link clicável.
-      await expect(screen.getByRole("link", "preços")).toBeVisible();
+      await expect(screen.getByRole("link", "Os preços")).toBeVisible();
     });
   });
 });
