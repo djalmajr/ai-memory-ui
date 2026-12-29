@@ -166,6 +166,14 @@
   .ProseMirror .selectedCell {
     @apply bg-muted;
   }
+  /* O [[link]] do editor visual: a cor e o sublinhado são os do `prose a`;
+     só o cursor e o contorno da seleção são deste nó. */
+  .ProseMirror a.wikilink {
+    @apply cursor-pointer;
+  }
+  .ProseMirror a.wikilink.ProseMirror-selectednode {
+    @apply outline-2 outline-ring outline-offset-1;
+  }
 
   .hljs-comment,
   .hljs-quote {

@@ -12,12 +12,14 @@ import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
+import { EditorMentionMenu } from "~/components/editor-mention-menu";
 import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
 import { ScrollArea } from "~/components/scroll-area";
 import { Tooltip } from "~/components/tooltip";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
 import { tableExtensions } from "~/lib/editor-table";
+import { linksAsText, wikilinkExtension } from "~/lib/editor-mention";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 import * as m from "~/paraglide/messages";
 
@@ -97,7 +99,8 @@ export function MarkdownEditor(props: {
     }
   };
   const visualEditable = () => fitState() === "fits" && !fitPending();
-  const editorMarkdown = (current: Editor) => restoreWikilinks(current.getMarkdown());
+  const editorMarkdown = (current: Editor) =>
+    restoreWikilinks(current.markdown!.serialize(linksAsText(current.getJSON())));
   const calculateFit = (current?: Editor, initial = false) => {
     const ed = current ?? editor();
     if (!ed) return;
@@ -134,7 +137,12 @@ export function MarkdownEditor(props: {
         },
       },
       element,
-      extensions: [StarterKit, Markdown, ...tableExtensions],
+      extensions: [
+        StarterKit,
+        Markdown,
+        wikilinkExtension(untrack(() => ({ project: props.project, workspace: props.workspace }))),
+        ...tableExtensions,
+      ],
       onTransaction: () => setRev((value) => value + 1),
       onUpdate: ({ editor: current, transaction }) => {
         // `setEditable` também dispara `onUpdate`, sem mudar o documento: sem
@@ -345,6 +353,13 @@ export function MarkdownEditor(props: {
             class="relative min-h-full"
           >
             <div ref={host} data-testid="markdown-editor" />
+            <EditorMentionMenu
+              editor={editor}
+              enabled={() => view() !== "raw" && visualEditable() && !!props.workspace && !!props.project}
+              pagePath={props.pagePath}
+              project={props.project ?? ""}
+              workspace={props.workspace ?? ""}
+            />
             <TableHandles
               editor={editor}
               rev={rev}

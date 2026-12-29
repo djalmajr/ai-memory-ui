@@ -867,3 +867,58 @@ describe("scope-page-leave-unsaved", { session: "root" }, () => {
     });
   });
 });
+
+describe("scope-page-mention", { session: "root" }, () => {
+  const PATH = "notes/origem.md";
+  const TARGET = "notes/precos.md";
+
+  async function withPages(
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wmention-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, TARGET, "# Preços do mês\n\nConteúdo do alvo.\n");
+    await writeTestPage(api, project, PATH, "# Origem\n\nTexto.\n");
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-mention: typing @ in Visual, picking a page, saving writes the [[link]] and the reader shows it", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPages(async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      const editor = browser.locator('[data-testid="markdown-editor"] [contenteditable]');
+      await editor.click();
+      await browser.keyboard.press("Control+End");
+      await browser.keyboard.type(" @pre");
+      const option = screen.getByRole("option").filter({ hasText: "Preços do mês" });
+      await option.waitFor();
+      // A lista abre junto do `@`, não na borda do painel.
+      const gap = await browser.evaluate(() => {
+        const caret = getSelection()!.getRangeAt(0).getBoundingClientRect();
+        const list = document.querySelector('[data-testid="editor-mentions"]')!.getBoundingClientRect();
+        return Math.round(Math.min(Math.abs(list.top - caret.bottom), Math.abs(caret.top - list.bottom)));
+      });
+      expect(gap).toBeLessThan(40);
+      await option.tap();
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      expect(await stored()).toContain("[[notes/precos.md|Preços do mês]]");
+      // O leitor mostra o link clicável para a página escolhida.
+      await expect(screen.getByRole("link", "Preços do mês")).toBeVisible();
+    });
+  });
+});

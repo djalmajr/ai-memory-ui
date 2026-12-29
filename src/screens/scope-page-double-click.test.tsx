@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/solid-query";
 import { render } from "@solidjs/web";
 import type { JSX } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -142,7 +143,11 @@ async function renderPage(editing: boolean): Promise<() => void> {
   const host = document.createElement("div");
   document.body.appendChild(host);
   const dispose = render(
-    () => <ScopePageScreen editing={editing} path={PATH} project="alpha" workspace="ws" />,
+    () => (
+      <QueryClientProvider client={new QueryClient()}>
+        <ScopePageScreen editing={editing} path={PATH} project="alpha" workspace="ws" />
+      </QueryClientProvider>
+    ),
     host,
   );
   await flush();
