@@ -506,6 +506,9 @@ describe("notifications-mark-as-read", { session: "root" }, () => {
     const { box, count, markAll, open, tab } = parts(screen, browser);
     await browser.clock.install({ time: new Date(2026, 11, 30, 12, 0, 0) });
     await app.open("/help");
+    // Recarregar com o código da tela ainda chegando faz o roteador recarregar
+    // também, e no Firefox uma recarga interrompe a outra.
+    await browser.locator("#quickstart").waitFor();
     // O formato de quando se escondia para sempre.
     await browser.evaluate((name) => localStorage.setItem(name, JSON.stringify(["c"])), storageKey());
     await browser.reload();
