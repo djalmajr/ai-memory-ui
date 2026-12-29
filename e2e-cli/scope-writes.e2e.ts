@@ -900,9 +900,8 @@ describe("scope-page-mention", { session: "root" }, () => {
       await app.open(`${address}${PATH}?mode=edit`);
       await screen.getByTestId("page-editor").waitFor();
       await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
-      const editor = browser.locator('[data-testid="markdown-editor"] [contenteditable]');
-      await editor.click();
-      await browser.keyboard.press("Control+End");
+      // O clique deixa o cursor no fim da linha do parágrafo.
+      await browser.locator('[data-testid="markdown-editor"] p').click();
       await browser.keyboard.type(" @pre");
       const option = screen.getByRole("option").filter({ hasText: "Preços do mês" });
       await option.waitFor();
