@@ -14,6 +14,7 @@ import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
 import { EditorMentionMenu } from "~/components/editor-mention-menu";
 import { EditorSlashMenu } from "~/components/editor-slash-menu";
+import { EditorSelectionBar } from "~/components/editor-selection-bar";
 import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
 import { ScrollArea } from "~/components/scroll-area";
 import { Tooltip } from "~/components/tooltip";
@@ -140,7 +141,9 @@ export function MarkdownEditor(props: {
       },
       element,
       extensions: [
-        StarterKit,
+        // Sublinhado (Cmd+U) não tem Markdown: o serializador escreveria
+        // `<u>`, que o leitor não mostra. Fica desligado.
+        StarterKit.configure({ underline: false }),
         Markdown,
         wikilinkExtension(untrack(() => ({ project: props.project, workspace: props.workspace }))),
         slashHintExtension(),
@@ -365,6 +368,12 @@ export function MarkdownEditor(props: {
             />
             <EditorSlashMenu editor={editor} enabled={() => view() !== "raw" && visualEditable()} />
             <TableHandles
+              editor={editor}
+              rev={rev}
+              visible={() => view() !== "raw" && visualEditable()}
+              wrap={() => wrap}
+            />
+            <EditorSelectionBar
               editor={editor}
               rev={rev}
               visible={() => view() !== "raw" && visualEditable()}
