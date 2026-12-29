@@ -403,6 +403,26 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpen(tokens, idx, options, env, self);
 };
 
+// Uma imagem é buscada assim que o texto aparece, sem clique. O texto pode vir
+// de um modelo ou de outra pessoa: a de fora entregaria o endereço de quem lê e
+// o que estivesse na URL, e a relativa seria um pedido a este servidor com a
+// sessão da pessoa. Só a embutida (`data:`) aparece; a de fora vira link, e a
+// relativa, que o motor não guarda, vira texto.
+const defaultImage = md.renderer.rules.image!;
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  const src = token.attrGet("src") ?? "";
+  if (/^data:image\/(?:gif|jpeg|png|webp)[;,]/i.test(src)) return defaultImage(tokens, idx, options, env, self);
+  const alt = self.renderInlineAsText(token.children ?? [], options, env).trim();
+  const label = escapeHtml(m.reader_image({ name: alt || src || "?" }));
+  const from = escapeHtml(src);
+  // Dentro de um link não cabe outro: ali fica só o texto.
+  const link = tokens.slice(0, idx).findLast(({ type }) => type === "link_open" || type === "link_close");
+  return link?.type !== "link_open" && /^(?:https?:)?\/\//i.test(src)
+    ? `<a href="${from}" data-image="${from}" target="_blank" rel="noreferrer noopener">${label}</a>`
+    : `<span data-image="${from}">${label}</span>`;
+};
+
 /**
  * Remove um bloco de frontmatter YAML no topo do corpo, se existir. A API já
  * expõe `frontmatter` estruturado em campo separado; isto cobre o caso em que o

@@ -252,9 +252,10 @@ describe("editor-tasks: editar", () => {
   it("`[ ] ` dentro do texto de uma tarefa é texto", () => {
     const made = makeEditor("- [ ] um");
     try {
-      made.editor.commands.setTextSelection(3);
-      type(made.editor, "[ ] ");
-      expect(written(made.editor)).toBe("- [ ] \\[ \\] um");
+      made.editor.view.dispatch(made.editor.state.tr.insertText("[ ]", 3));
+      made.editor.commands.setTextSelection(6);
+      expect(typeSpace(made.editor)).toBe(false);
+      expect(written(made.editor)).toBe("- [ ] \\[ \\]um");
     } finally {
       destroy(made);
     }

@@ -351,3 +351,55 @@ describe("renderMarkdown: pagePath vazio", () => {
     );
   });
 });
+
+describe("imagens: só a embutida é carregada", () => {
+  const read = (source: string) => new DOMParser().parseFromString(renderMarkdown(source, { ...ENV, pagePath: "notes/a.md" }), "text/html").body;
+
+  it.each([
+    "https://evil.example/x.png?q=segredo",
+    "http://evil.example/x.png",
+    "//evil.example/x.png",
+    "HTTPS://evil.example/x.png",
+  ])("a de fora vira link, sem pedido: %s", (src) => {
+    const body = read(`Veja ![o mapa](${src}) aqui.`);
+    expect(body.querySelector("img")).toBeNull();
+    const link = body.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe(src);
+    expect(link.rel).toBe("noreferrer noopener");
+    expect(link.target).toBe("_blank");
+    expect(body.textContent!.trim()).toBe("Veja Image: o mapa aqui.");
+  });
+
+  it.each(["foto.png", "./foto.png", "../foto.png", "/admin/status", "https:evil.example/x.png", "\\\\evil.example/x.png", "data:image/svg+xml;base64,AA==", "ftp://evil.example/x.png"])(
+    "a relativa e as demais viram texto: %s",
+    (src) => {
+      const body = read(`![o mapa](${src})`);
+      expect(body.querySelector("img, a")).toBeNull();
+      expect(body.textContent).toContain("o mapa");
+    },
+  );
+
+  it("a embutida aparece", () => {
+    expect(read("![ponto](data:image/png;base64,AA==)").querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AA==");
+  });
+
+  it("dentro de um link, fica o link da página com o texto da imagem", () => {
+    const body = read("[![selo](https://evil.example/s.svg)](https://a.com) e ![b](https://evil.example/b.png)");
+    expect([...body.querySelectorAll("a")].map((link) => [link.getAttribute("href"), link.textContent])).toEqual([
+      ["https://a.com", "Image: selo"],
+      ["https://evil.example/b.png", "Image: b"],
+    ]);
+    expect(body.querySelector("img, a a")).toBeNull();
+  });
+
+  it("sem descrição mostra o endereço, e nada do texto vira marcação", () => {
+    expect(read("![](foto.png)").textContent!.trim()).toBe("Image: foto.png");
+    const body = read('![<b onclick="x">"](https://evil.example/a"b.png)');
+    expect(body.querySelector("b, [onclick], img")).toBeNull();
+    expect(body.textContent).toContain('<b onclick="x">');
+  });
+
+  it("referência no fim do texto segue a mesma regra", () => {
+    expect(read("![mapa][m]\n\n[m]: https://evil.example/x.png\n").querySelector("img")).toBeNull();
+  });
+});

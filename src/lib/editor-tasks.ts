@@ -165,7 +165,7 @@ const taskTypingExtension = Extension.create({
           // Cada marcação é um passo do desfazer, mesmo logo depois de outra.
           // Na captura, para fechar o passo antes de a caixa gravar.
           const onChange = (event: Event) => {
-            if ((event.target as Element).matches("li[data-checked] > label > input")) view.dispatch(closeHistory(view.state.tr));
+            if (view.editable && (event.target as Element).matches("li[data-checked] > label > input")) view.dispatch(closeHistory(view.state.tr));
           };
           view.dom.addEventListener("change", onChange, true);
           return { destroy: () => view.dom.removeEventListener("change", onChange, true) };

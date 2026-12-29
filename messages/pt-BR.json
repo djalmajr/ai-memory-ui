@@ -536,6 +536,7 @@
   "reader_pinned": "fixada",
   "reader_supersedes": "substitui",
   "reader_updated": "Atualizado",
+  "reader_image": "Imagem: {name}",
   "page_copy_path": "Copiar caminho",
   "page_path_copied": "Caminho copiado",
   "page_copy_scope": "Copiar escopo",
