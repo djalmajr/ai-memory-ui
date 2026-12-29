@@ -99,7 +99,7 @@ export function EditorBlockHandle(props: {
       return;
     }
     const blocks = topLevelBlocks(editor.state.doc);
-    if (blocks.length === 0 || cursorInsideTable(editor)) {
+    if (blocks.length === 0) {
       hide();
       return;
     }
@@ -110,7 +110,9 @@ export function EditorBlockHandle(props: {
         : document.activeElement === editor.view.dom && !isInTrailingEmptyParagraph(editor.state.doc, editor.state.selection.from)
           ? blockIndexAtPos(editor.state.doc, editor.state.selection.from)
           : null;
-    if (index === null || index < 0 || index >= blocks.length) {
+    // Na tabela do cursor já há as alças de linha e coluna, no mesmo lugar.
+    const taken = cursorInsideTable(editor) && index === blockIndexAtPos(editor.state.doc, editor.state.selection.from);
+    if (index === null || index < 0 || index >= blocks.length || taken) {
       hide();
       return;
     }

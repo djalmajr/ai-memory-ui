@@ -564,6 +564,13 @@ describe("editor-block-handle: onde não aparece", () => {
     focusText(mounted.host, "1");
     await tick();
     expect(handle(mounted.host)).toBeNull();
+    // Só naquela tabela: outro bloco sob o ponteiro tem alça.
+    stubDropPos(mounted.host, textPosition(editorOf(mounted.host), "Depois"));
+    const wrap = visual(mounted.host).closest(".relative")!;
+    wrap.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 50, clientY: 45 }));
+    await tick();
+    expect(handle(mounted.host)?.getAttribute("data-block-index")).toBe("1");
+    wrap.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
     focusText(mounted.host, "Depois");
     await tick();
     expect(handle(mounted.host)).not.toBeNull();

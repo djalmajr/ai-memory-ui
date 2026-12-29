@@ -371,6 +371,21 @@ describe("editor-move: listas vizinhas criadas se juntam", () => {
     }
   });
 
+  it("lista solta entre duas do mesmo tipo: as três viram uma, num passo", () => {
+    const made = makeEditor("- a\n\nP\n\n- b\n\nQ\n\n- c");
+    try {
+      const { doc, tr } = made.editor.state;
+      // Tira o P: a e b ficam vizinhas antigas; levar c para o meio cria duas bordas.
+      made.editor.view.dispatch(tr.delete(doc.child(0).nodeSize, doc.child(0).nodeSize + doc.child(1).nodeSize));
+      expect(moveTopLevelToBoundary(made.editor, 3, 1)).not.toBeNull();
+      expect(written(made.editor)).toBe("- a\n- c\n- b\n\nQ");
+      made.editor.commands.undo();
+      expect(topLevelBlocks(made.editor.state.doc)).toHaveLength(4);
+    } finally {
+      destroy(made);
+    }
+  });
+
   it("listas numeradas vizinhas também se juntam", () => {
     const source = "1. um\n2. dois\n\nMeio\n\n1. três\n2. quatro";
     const made = makeEditor(source);
@@ -489,6 +504,31 @@ describe("editor-move: mesmo nó repetido", () => {
       // O cursor segue no X que foi movido: o último bloco, não o primeiro.
       expect(made.editor.state.selection.from).toBeGreaterThan(textPosition(made.editor, "Depois"));
       expect(made.editor.state.doc.textBetween(made.editor.state.selection.from - 1, made.editor.state.selection.from + 1)).toContain("X");
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("mover o bloco seguinte a dois iguais leva ele, e não um dos iguais", () => {
+    const made = makeEditor("Depois");
+    try {
+      const { paragraph } = made.editor.state.schema.nodes;
+      const repeated = paragraph!.create(null, [made.editor.state.schema.text("X")]);
+      made.editor.view.dispatch(made.editor.state.tr.insert(0, [repeated, repeated]));
+      expect(moveTopLevelBlockByIndex(made.editor, 2, "up")).toMatchObject({ toPosition: 2, total: 3 });
+      expect(written(made.editor)).toBe("X\n\nDepois\n\nX");
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("a mesma lista duas vezes se junta sem perder nem repetir item", () => {
+    const made = makeEditor("- a\n\nMeio\n\nFim");
+    try {
+      const { doc, tr } = made.editor.state;
+      made.editor.view.dispatch(tr.insert(doc.child(0).nodeSize + doc.child(1).nodeSize, doc.child(0)));
+      expect(moveTopLevelBlockByIndex(made.editor, 1, "down")).toMatchObject({ toPosition: 2, total: 3 });
+      expect(written(made.editor)).toBe("- a\n- a\n\nMeio\n\nFim");
     } finally {
       destroy(made);
     }

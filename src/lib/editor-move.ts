@@ -6,21 +6,20 @@
 //
 // O movimento troca só o trecho mudado: tira o bloco e insere onde ele vai,
 // juntando listas quando o movimento cria vizinhança do mesmo tipo. A
-// seleção é capturada antes e restaurada depois, pelo deslocamento dentro
-// do bloco (nunca por mapa de nó: o mesmo objeto pode aparecer duas vezes).
+// seleção segue o texto, por posição.
 
 import type { Editor } from "@tiptap/core";
 import { Extension } from "@tiptap/core";
 import { Fragment, Slice, type Node as ProseNode } from "@tiptap/pm/model";
 import {
-  AllSelection,
   NodeSelection,
   Plugin,
   TextSelection,
   type EditorState,
-  type Selection,
+  type SelectionBookmark,
+  type Transaction,
 } from "@tiptap/pm/state";
-import { CellSelection } from "@tiptap/pm/tables";
+import type { Mappable } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
 import { closeHistory } from "@tiptap/pm/history";
 
@@ -88,12 +87,6 @@ export function isInTrailingEmptyParagraph(doc: DocLike, pos: number): boolean {
   return trailing !== null && pos >= trailing;
 }
 
-function docSize(doc: DocLike): number {
-  let size = 0;
-  for (let i = 0; i < doc.childCount; i += 1) size += doc.child(i).nodeSize;
-  return size;
-}
-
 /** Onde um `y` cai, pelas alturas dos blocos na tela: acima do meio de um
  * bloco cai antes dele, abaixo cai depois; no espaço entre dois, entre eles;
  * acima do primeiro e abaixo do último, nas pontas. Devolve a quantidade
@@ -110,272 +103,85 @@ export function dropTargetFromRects(
 
 const LIST_TYPES = new Set(["bulletList", "orderedList", "taskList"]);
 
-function sameOrder(a: ProseNode[], b: ProseNode[]): boolean {
-  return a.length === b.length && a.every((node, index) => node === b[index]);
+// --- Movimento ---
+
+/** Tira `[start, end)` e insere em `target`, uma posição fora do trecho.
+ * Tudo por posição: o mesmo objeto de nó pode aparecer duas vezes. */
+function relocate(state: EditorState, start: number, end: number, target: number) {
+  const tr = state.tr;
+  const { content } = state.doc.slice(start, end);
+  tr.delete(start, end);
+  const at = tr.mapping.map(target);
+  tr.insert(at, content);
+  return { at, tr };
 }
 
-function childrenPositions(
-  parent: ProseNode,
-  parentPos: number,
-): Array<{ node: ProseNode; pos: number }> {
-  const out: Array<{ node: ProseNode; pos: number }> = [];
-  let pos = parentPos + 1;
-  for (let i = 0; i < parent.childCount; i += 1) {
-    const node = parent.child(i);
-    out.push({ node, pos });
-    pos += node.nodeSize;
-  }
-  return out;
-}
-
-/** Ache o mesmo objeto de nó em qualquer profundidade, pela identidade. */
-function findChildByIdentity(doc: DocLike & { descendants?: (f: (node: ProseNode, pos: number) => boolean | void) => void }, node: ProseNode): { pos: number; index: number } | null {
-  let found: { pos: number; index: number } | null = null;
-  if (typeof doc.descendants === "function") {
-    doc.descendants((child, pos) => {
-      if (child === node) {
-        found = { index: 0, pos };
-        return false;
-      }
-      return true;
-    });
-    return found;
-  }
-  let pos = 0;
-  for (let i = 0; i < doc.childCount; i += 1) {
-    const child = doc.child(i);
-    if (child === node) return { index: i, pos };
-    pos += child.nodeSize;
-  }
-  return null;
-}
-
-/** A vizinhança de listas do mesmo tipo que a ordem nova cria: um par que
- * não era vizinho na ordem antiga. A que já existia não entra aqui. */
-function createdAdjacency(
-  oldOrder: ProseNode[],
-  newOrder: ProseNode[],
-): { a: ProseNode; b: ProseNode; at: number } | null {
-  for (let i = 1; i < newOrder.length; i += 1) {
-    const a = newOrder[i - 1]!;
-    const b = newOrder[i]!;
-    if (!LIST_TYPES.has(a.type.name) || a.type.name !== b.type.name) continue;
-    // A mesma dupla consecutiva na ordem antiga, em qualquer sentido,
-    // não é vizinhança nova.
-    const wasAdjacent = oldOrder.some(
-      (node, j) => (node === a && oldOrder[j + 1] === b) || (node === b && oldOrder[j + 1] === a),
-    );
-    if (!wasAdjacent) return { a, b, at: i - 1 };
-  }
-  return null;
-}
-
-function mergedList(first: ProseNode, second: ProseNode): ProseNode {
-  const items: ProseNode[] = [];
-  for (const list of [first, second]) {
-    for (let i = 0; i < list.childCount; i += 1) items.push(list.child(i));
-  }
-  return first.type.create(first.attrs, Fragment.fromArray(items));
-}
-
-// --- Seleção: captura antes, restaura depois ---
-
-interface CapturedSelection {
-  anchor: number;
-  head: number;
-  kind: "all" | "cell" | "node" | "other" | "text";
-}
-
-function captureSelection(selection: Selection): CapturedSelection {
-  if (selection instanceof AllSelection) return { anchor: selection.from, head: selection.to, kind: "all" };
-  if (selection instanceof CellSelection) {
-    return { anchor: selection.$anchorCell.pos, head: selection.$headCell.pos, kind: "cell" };
-  }
-  if (selection instanceof NodeSelection) {
-    return { anchor: selection.from, head: selection.to, kind: "node" };
-  }
-  if (selection instanceof TextSelection) {
-    return { anchor: selection.anchor, head: selection.head, kind: "text" };
-  }
-  return { anchor: selection.from, head: selection.to, kind: "other" };
-}
-
-interface CutInfo {
-  node: ProseNode;
-  oldPos: number;
-}
-
-/** Posição de `pos` depois das mudanças: dentro de um bloco tirado, pelo
- * deslocamento dentro dele (na lista fundida, dentro do item); fora, pelo
- * `tr.mapping` de todos os passos. */
-function restoreEndpoint(
-  doc: DocLike,
-  tr: { mapping: { map: (pos: number, assoc?: number) => number } },
-  captured: number,
-  cuts: CutInfo[],
-  merged: { finalNode: ProseNode; sources: ProseNode[] } | null,
-): number {
-  const cut = cuts.find((one) => captured >= one.oldPos && captured < one.oldPos + one.node.nodeSize);
-  if (!cut) return tr.mapping.map(captured);
-  const offset = captured - cut.oldPos;
-  if (merged && merged.sources.includes(cut.node)) {
-    // Ache o item que contém o ponto e o mesmo item na lista fundida.
-    const item = childrenPositions(cut.node, cut.oldPos).find(
-      (one) => captured >= one.pos && captured < one.pos + one.node.nodeSize,
-    );
-    const found = findChildByIdentity(doc, merged.finalNode);
-    if (!item || !found) return tr.mapping.map(captured);
-    const mergedItems = childrenPositions(merged.finalNode, found.pos);
-    const moved = mergedItems.find((one) => one.node === item.node);
-    if (!moved) return tr.mapping.map(captured);
-    return moved.pos + (captured - item.pos);
-  }
-  const found = findChildByIdentity(doc, cut.node);
-  return found ? found.pos + offset : tr.mapping.map(captured);
-}
-
-function restoreSelection(
-  tr: { doc: ProseNode; mapping: { map: (pos: number, assoc?: number) => number }; setSelection: (selection: Selection) => void },
-  captured: CapturedSelection,
-  cuts: CutInfo[],
-  merged: { finalNode: ProseNode; sources: ProseNode[] } | null,
-): void {
-  const doc = tr.doc;
-  const map = (pos: number) => restoreEndpoint(doc, tr as never, pos, cuts, merged);
-  switch (captured.kind) {
-    case "all":
-      tr.setSelection(new AllSelection(doc));
-      break;
-    case "cell":
-      tr.setSelection(CellSelection.create(doc, map(captured.anchor), map(captured.head)));
-      break;
-    case "node":
-      tr.setSelection(NodeSelection.create(doc, map(captured.anchor)));
-      break;
-    default:
-      tr.setSelection(TextSelection.create(doc, map(captured.anchor), map(captured.head)));
-      break;
-  }
-}
-
-// --- Movimento de blocos diretos ---
-
-/** Tira os blocos de `moved` e os insere na borda `insertAt` da ordem nova.
- * `newOrder` é a ordem final sem fundir; quando ela cria vizinhança de listas
- * do mesmo tipo, os dois viram uma no mesmo passo. Devolve o resultado ou
- * `null` quando nada muda. */
-function executeTopLevelMove(
+/** Junta as listas em `joins`, leva a seleção junto (o que estava no trecho
+ * segue nele) e grava num passo só do desfazer. */
+function commitMove(
   editor: Editor,
-  moved: TopLevelBlock[],
-  newOrder: ProseNode[],
-  fromPosition: number,
-  segmentStart: number,
-): MoveResult | null {
+  { at, tr }: { at: number; tr: Transaction },
+  start: number,
+  end: number,
+  joins: number[] = [],
+): number {
+  const steps = tr.steps.length;
+  for (const pos of [...joins].sort((a, b) => b - a)) tr.join(pos);
+  const moved = tr.mapping.slice(0, steps);
+  const joined = tr.mapping.slice(steps);
+  const map = (pos: number, assoc = 1) =>
+    joined.map(pos >= start && pos < end ? at + pos - start : moved.map(pos, assoc), assoc);
+  const mapping = { map, mapResult: (pos: number, assoc?: number) => ({ deleted: false, pos: map(pos, assoc) }) };
+  // Arrastando pela alça a seleção é a do nó: vale a de texto de antes.
+  const bookmark = handleDrags.get(editor.view)?.selection ?? editor.state.selection.getBookmark();
+  tr.setSelection(bookmark.map(mapping as unknown as Mappable).resolve(tr.doc));
+  editor.view.dispatch(closeHistory(tr.scrollIntoView()));
+  return joined.map(at);
+}
+
+/** Leva `count` blocos, a partir de `from`, para a borda `target` (quantos
+ * blocos ficam antes, na ordem de agora). Listas do mesmo tipo que passam a
+ * ser vizinhas viram uma: no Markdown elas já seriam uma só. */
+function moveBlocks(editor: Editor, from: number, count: number, target: number): MoveResult | null {
+  const blocks = topLevelBlocks(editor.state.doc);
+  const to = from + count;
+  if (from < 0 || count < 1 || to > blocks.length || target < 0 || target > blocks.length) return null;
+  if (target >= from && target <= to) return null;
+  const endOf = (index: number) => blocks[index]!.pos + blocks[index]!.node.nodeSize;
+  const start = blocks[from]!.pos;
+  const end = endOf(to - 1);
+  const move = relocate(editor.state, start, end, target === 0 ? 0 : endOf(target - 1));
+  // As três bordas novas: antes e depois do trecho, e a que ele deixou.
+  const borders: Array<[left: number, right: number, pos: number]> = [
+    [target - 1, from, move.at],
+    [to - 1, target, move.at + end - start],
+    [from - 1, to, target < from ? end : start],
+  ];
+  const joins = borders.flatMap(([left, right, pos]) => {
+    const a = blocks[left]?.node.type.name;
+    // Quem já era vizinho, em qualquer ordem, continua como estava.
+    return a && LIST_TYPES.has(a) && a === blocks[right]?.node.type.name && Math.abs(left - right) !== 1 ? [pos] : [];
+  });
+  const at = commitMove(editor, move, start, end, joins);
   const { doc } = editor.state;
-  const blocks = topLevelBlocks(doc);
-  if (moved.length === 0) return null;
-  if (sameOrder(newOrder, blocks.map((block) => block.node))) return null;
-  // Arrastando pela alça a seleção é a do nó: a de texto de antes volta.
-  const captured = handleDrags.get(editor.view)?.prevSelection ?? captureSelection(editor.state.selection);
-  const tr = editor.state.tr;
-  const cuts: CutInfo[] = moved.map((block) => ({ node: block.node, oldPos: block.pos }));
-  const adjacency = createdAdjacency(blocks.map((block) => block.node), newOrder);
-  let merged: { finalNode: ProseNode; sources: ProseNode[] } | null = null;
-  let finalOrder: ProseNode[];
-  if (adjacency) {
-    const mergedNow = { finalNode: mergedList(adjacency.a, adjacency.b), sources: [adjacency.a, adjacency.b] };
-    merged = mergedNow;
-    finalOrder = newOrder.flatMap((node, i) => (i === adjacency.at ? [mergedNow.finalNode] : node === adjacency.b ? [] : [node]));
-  } else {
-    finalOrder = newOrder;
-  }
-  // Apaga os cortes do último para o primeiro: as posições dos demais não
-  // se movem, e o `mapping` leva o ponto de inserção ao lugar certo.
-  const allCuts = [...cuts];
-  if (merged) {
-    for (const source of merged.sources) {
-      if (!allCuts.some((cut) => cut.node === source)) {
-        const found = findChildByIdentity(doc, source);
-        if (found) allCuts.push({ node: source, oldPos: found.pos });
-      }
-    }
-  }
-  const sorted = [...allCuts].sort((a, b) => b.oldPos - a.oldPos);
-  for (const cut of sorted) tr.delete(cut.oldPos, cut.oldPos + cut.node.nodeSize);
-  // O trecho é exatamente o conjunto de blocos cortados (e a lista
-  // fundida, quando há), pelo índice na ordem nova — não pela identidade:
-  // o mesmo objeto pode aparecer duas vezes. Os demais já estão no lugar,
-  // e inserir só o trecho não duplica nada.
-  const finalSegmentStart = merged ? Math.min(segmentStart, adjacency!.at) : segmentStart;
-  const segment = finalOrder.slice(finalSegmentStart, finalSegmentStart + allCuts.length - (merged ? 1 : 0));
-  let insertAt: number;
-  if (finalSegmentStart === 0) {
-    insertAt = 0;
-  } else {
-    const before = finalOrder[finalSegmentStart - 1]!;
-    const found = findChildByIdentity(doc, before);
-    insertAt = found ? found.pos + before.nodeSize : docSize(doc);
-  }
-  tr.insert(tr.mapping.map(insertAt), Fragment.fromArray(segment));
-  const finalIndex = finalSegmentStart;
-  restoreSelection(tr as never, captured, allCuts, merged);
-  tr.scrollIntoView();
-  editor.view.dispatch(closeHistory(tr));
-  const toPosition = finalIndex + 1;
   const result: MoveResult = {
-    fromPosition,
+    fromPosition: from + 1,
     kind: "top",
-    toPosition,
-    total: finalOrder.length,
+    toPosition: blockIndexAtPos(doc, at) + 1,
+    total: topLevelBlocks(doc).length,
   };
   announce(editor, result);
   return result;
 }
 
-function moveTopLevelByOrder(
-  editor: Editor,
-  fromIndex: number,
-  toIndex: number,
-  direction: MoveDirection,
-): MoveResult | null {
-  const blocks = topLevelBlocks(editor.state.doc);
-  if (fromIndex < 0 || toIndex >= blocks.length || fromIndex > toIndex) return null;
-  const neighbor = direction === "up" ? fromIndex - 1 : toIndex + 1;
-  if (neighbor < 0 || neighbor >= blocks.length) return null;
-  const order = blocks.map((block) => block.node);
-  const next =
-    direction === "up"
-      ? [...order.slice(0, neighbor), ...order.slice(fromIndex, toIndex + 1), order[neighbor]!, ...order.slice(toIndex + 1)]
-      : [...order.slice(0, fromIndex), order[neighbor]!, ...order.slice(fromIndex, toIndex + 1), ...order.slice(neighbor + 1)];
-  const segmentStart = direction === "up" ? neighbor : fromIndex + 1;
-  return executeTopLevelMove(editor, blocks.slice(fromIndex, toIndex + 1), next, fromIndex + 1, segmentStart);
+export function moveTopLevelBlockByIndex(editor: Editor, index: number, direction: MoveDirection): MoveResult | null {
+  if (!editor.isEditable) return null;
+  return moveBlocks(editor, index, 1, direction === "up" ? index - 1 : index + 2);
 }
 
-export function moveTopLevelBlockByIndex(
-  editor: Editor,
-  index: number,
-  direction: MoveDirection,
-): MoveResult | null {
+export function moveTopLevelToBoundary(editor: Editor, fromIndex: number, target: number): MoveResult | null {
   if (!editor.isEditable) return null;
-  return moveTopLevelByOrder(editor, index, index, direction);
-}
-
-export function moveTopLevelToBoundary(
-  editor: Editor,
-  fromIndex: number,
-  target: number,
-): MoveResult | null {
-  if (!editor.isEditable) return null;
-  const blocks = topLevelBlocks(editor.state.doc);
-  if (fromIndex < 0 || fromIndex >= blocks.length) return null;
-  const clamped = Math.max(0, Math.min(target, blocks.length));
-  const order = blocks.map((block) => block.node);
-  const [moved] = order.splice(fromIndex, 1);
-  if (!moved) return null;
-  const insertAt = clamped > fromIndex ? clamped - 1 : clamped;
-  order.splice(insertAt, 0, moved);
-  if (sameOrder(order, blocks.map((block) => block.node))) return null;
-  return executeTopLevelMove(editor, [blocks[fromIndex]!], order, fromIndex + 1, insertAt);
+  return moveBlocks(editor, fromIndex, 1, target);
 }
 
 export function deleteTopLevelBlock(editor: Editor, index: number): boolean {
@@ -405,23 +211,14 @@ function moveListItem(
   index: number,
   direction: MoveDirection,
 ): MoveResult | null {
-  const items = childrenPositions(list, listPos);
-  if (index < 0 || index >= items.length) return null;
   const neighbor = direction === "up" ? index - 1 : index + 1;
-  if (neighbor < 0 || neighbor >= items.length) return null;
-  const captured = captureSelection(editor.state.selection);
-  const tr = editor.state.tr;
-  const item = items[index]!;
-  const neighborItem = items[neighbor]!;
-  // Tira o item e insere no lugar do vizinho, num passo só: antes dele
-  // subindo, depois dele descendo.
-  const target = direction === "up" ? neighborItem.pos : neighborItem.pos + neighborItem.node.nodeSize;
-  tr.delete(item.pos, item.pos + item.node.nodeSize);
-  tr.insert(tr.mapping.map(target), item.node);
-  restoreSelection(tr as never, captured, [{ node: item.node, oldPos: item.pos }], null);
-  tr.scrollIntoView();
-  editor.view.dispatch(closeHistory(tr));
-  const result: MoveResult = { fromPosition: index + 1, kind: "item", toPosition: neighbor + 1, total: items.length };
+  if (neighbor < 0 || neighbor >= list.childCount) return null;
+  let start = listPos + 1;
+  for (let i = 0; i < index; i += 1) start += list.child(i).nodeSize;
+  const end = start + list.child(index).nodeSize;
+  const size = list.child(neighbor).nodeSize;
+  commitMove(editor, relocate(editor.state, start, end, direction === "up" ? start - size : end + size), start, end);
+  const result: MoveResult = { fromPosition: index + 1, kind: "item", toPosition: neighbor + 1, total: list.childCount };
   announce(editor, result);
   return result;
 }
@@ -453,7 +250,9 @@ export function moveBlock(editor: Editor, direction: MoveDirection): MoveResult 
   if (blocks.length === 0) return null;
   const fromIndex = blockIndexAtPos(doc, selection.from);
   const toIndex = blockIndexAtPos(doc, selection.to);
-  return moveTopLevelByOrder(editor, Math.min(fromIndex, toIndex), Math.max(fromIndex, toIndex), direction);
+  const from = Math.min(fromIndex, toIndex);
+  const last = Math.max(fromIndex, toIndex);
+  return moveBlocks(editor, from, last - from + 1, direction === "up" ? from - 1 : last + 2);
 }
 
 function announce(editor: Editor, result: MoveResult): void {
@@ -467,7 +266,8 @@ function announce(editor: Editor, result: MoveResult): void {
 interface DragSession {
   editor: Editor;
   index: number;
-  prevSelection: CapturedSelection | null;
+  doc: ProseNode;
+  selection: SelectionBookmark;
 }
 
 const handleDrags = new WeakMap<EditorView, DragSession>();
@@ -479,11 +279,10 @@ export function beginHandleDrag(editor: Editor, index: number): boolean {
   const blocks = topLevelBlocks(editor.state.doc);
   const block = blocks.find((one) => one.index === index);
   if (!block) return false;
-  const prevSelection =
-    editor.state.selection instanceof NodeSelection ? null : captureSelection(editor.state.selection);
+  const before = editor.state.selection.getBookmark();
   const selection = NodeSelection.create(editor.state.doc, block.pos);
   editor.view.dispatch(editor.state.tr.setSelection(selection));
-  handleDrags.set(editor.view, { editor, index: block.index, prevSelection });
+  handleDrags.set(editor.view, { doc: editor.state.doc, editor, index: block.index, selection: before });
   editor.view.dragging = {
     move: true,
     node: selection,
@@ -512,10 +311,9 @@ export function clearHandleDrag(editor: Editor): void {
     input.mouseDown = null;
   }
   editor.view.dom.querySelector('[draggable="true"]')?.removeAttribute("draggable");
-  if (session?.prevSelection && editor.state.selection instanceof NodeSelection) {
-    const tr = editor.state.tr;
-    restoreSelection(tr as never, session.prevSelection, [], null);
-    editor.view.dispatch(tr);
+  // Depois de um movimento a seleção já voltou com ele.
+  if (session && editor.state.doc === session.doc) {
+    editor.view.dispatch(editor.state.tr.setSelection(session.selection.resolve(session.doc)));
   }
 }
 
