@@ -20,6 +20,7 @@ export function WorkspacesScreen(props: {
   const workspacesQ = useQuery<WorkspaceSummary[]>(() => ({
     queryFn: listWorkspaces,
     queryKey: ["api", "workspaces"],
+    reconcile: "workspace_name",
   }));
 
   return (

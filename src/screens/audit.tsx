@@ -155,6 +155,8 @@ function ContaminationBlock() {
     return {
       queryKey: ["admin", "audit-contamination", scope?.workspace ?? "", scope?.project ?? ""],
       queryFn: () => adminAuditContamination(scope),
+      reconcile: (finding: { check: string; entity_id: string; landed_project: string; landed_workspace: string }) =>
+        JSON.stringify([finding.check, finding.entity_id, finding.landed_workspace, finding.landed_project]),
     };
   });
 

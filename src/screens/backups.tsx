@@ -46,6 +46,7 @@ export function BackupsScreen(props: {
   const q = useQuery(() => ({
     queryFn: () => adminCheckpoints(100),
     queryKey: ["admin", "checkpoints", 100],
+    reconcile: "oid",
   }));
 
   const [downloading, setDownloading] = createSignal(false);

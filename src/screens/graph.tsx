@@ -1394,6 +1394,15 @@ export function GraphScreen() {
   const graphQ = useQuery<GraphResponse>(() => ({
     queryFn: graph,
     queryKey: ["graph"],
+    reconcile: (edge: CrossProjectEdge) =>
+      JSON.stringify([
+        edge.from_workspace,
+        edge.from_project,
+        edge.from_path,
+        edge.to_workspace,
+        edge.to_project,
+        edge.to_path,
+      ]),
   }));
 
   const model = createMemo(() => layout(graphQ.data?.edges ?? []));

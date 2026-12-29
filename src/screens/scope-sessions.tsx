@@ -72,6 +72,9 @@ export function ScopeSessionsScreen(props: {
         offset: offset(),
       }),
     queryKey: ["api", "sessions", props.workspace, props.project, includeOpen(), limit(), offset()],
+    // As linhas não têm `id`: sem a chave, a projeção casa pela posição e
+    // uma sessão nova no topo muda o foco para outra sessão.
+    reconcile: "session_id",
   }));
 
   // Trocar "incluir abertas"/limite/página muda a chave da consulta. Em
