@@ -121,15 +121,12 @@ export function EditorSelectionBar(props: {
     () => untrack(() => refresh()),
   );
 
-  // A primeira medida usa a estimativa; a real, logo depois do desenho.
-  createEffect(
-    () => position(),
-    () => {
-      if (position() && barEl && barEl.offsetWidth > 0 && (barEl.offsetWidth !== usedSize.width || barEl.offsetHeight !== usedSize.height)) {
-        refresh();
-      }
-    },
-  );
+  // A barra muda de tamanho ao virar campo de link e ao mostrar o aviso: a
+  // posição é refeita, para ela não cobrir o texto selecionado.
+  const resized = new ResizeObserver(() => {
+    if (barEl && (barEl.offsetWidth !== usedSize.width || barEl.offsetHeight !== usedSize.height)) refresh();
+  });
+  onCleanup(() => resized.disconnect());
 
   // O editor nasce depois da montagem: os ouvintes do seu DOM vão num
   // efeito que depende dele, não no onSettled.
@@ -290,7 +287,9 @@ export function EditorSelectionBar(props: {
       {(pos) => (
         <div
           ref={(el) => {
+            if (barEl) resized.unobserve(barEl);
             barEl = el ?? undefined;
+            if (barEl) resized.observe(barEl);
           }}
           aria-label={t(() => m.page_edit_selection_bar())}
           class={cn(

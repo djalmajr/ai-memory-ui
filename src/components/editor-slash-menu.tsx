@@ -56,11 +56,6 @@ export function EditorSlashMenu(props: {
   const [menuOpen, setMenuOpen] = createSignal(false, { ownedWrite: true });
   const editorAdapter = tiptapMentionAdapter(() => props.editor(), isSlashBlockContext);
 
-  const load = async (query: string, { signal }: { signal: AbortSignal }): Promise<SlashBlockChoice[]> => {
-    if (signal.aborted) return [];
-    return filterSlashBlocks(query);
-  };
-
   const onSelect = (value: string, details: TriggerMenuSelectDetails<string>) => {
     const editor = untrack(() => props.editor());
     if (!editor) {
@@ -78,7 +73,7 @@ export function EditorSlashMenu(props: {
         editor={editorAdapter}
         onOpenChange={(next) => setMenuOpen(next)}
         onSelect={onSelect}
-        triggers={[{ boundary: "line" as const, char: "/", items: load, pattern: QUERY }]}
+        triggers={[{ boundary: "line" as const, char: "/", items: (query: string) => filterSlashBlocks(query), pattern: QUERY }]}
       >
         <Show when={menuOpen()}>
           <TriggerMenuStatus class="sr-only">
