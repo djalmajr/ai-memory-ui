@@ -3,6 +3,7 @@ import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vitest";
 
+import { tableExtensions } from "~/lib/editor-table";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 
 const env = { project: "beta", workspace: "default" };
@@ -15,7 +16,7 @@ function roundTrip(source: string): string {
     content: source,
     contentType: "markdown",
     element,
-    extensions: [StarterKit, Markdown],
+    extensions: [StarterKit, Markdown, ...tableExtensions],
   });
   try {
     return editor.getMarkdown();
@@ -49,10 +50,28 @@ describe("visual-fit: cabe", () => {
   });
 });
 
-describe("visual-fit: não cabe", () => {
-  it("tabela some", () => {
-    expect(fits("# List\n\n| A | B |\n|---|---|\n| 1 | 2 |\n")).toBe(false);
+describe("visual-fit: tabela cabe", () => {
+  it("tabela simples, alinhada e com pipe volta igual", () => {
+    expect(fits("# List\n\n| A | B |\n|---|---|\n| 1 | 2 |\n")).toBe(true);
+    expect(fits("| A | B |\n|:---|---:|\n| 1 | 2 |\n")).toBe(true);
+    expect(fits("| A |\n|---|\n| a \\| b |\n")).toBe(true);
   });
+});
+
+describe("visual-fit: lista espaçada cabe", () => {
+  it("linha em branco entre os itens vale o mesmo que sem ela", () => {
+    expect(fits("- um\n\n- dois\n")).toBe(true);
+    expect(fits("- um\n- dois\n")).toBe(true);
+    expect(fitsVisual("- um\n\n- dois\n", "- um\n- dois\n", env)).toBe(true);
+  });
+
+  it("item com dois parágrafos que o editor junte não cabe", () => {
+    expect(fitsVisual("- primeiro\n\n  segundo\n", "- primeiro segundo\n", env)).toBe(false);
+    expect(fitsVisual("- primeiro\n\n  segundo\n", "- primeiro\n\n  segundo\n", env)).toBe(true);
+  });
+});
+
+describe("visual-fit: não cabe", () => {
 
   it("imagem some", () => {
     expect(fits("# Foto\n\n![alt](imagem.png)\n")).toBe(false);
@@ -90,6 +109,17 @@ describe("visual-fit: o que não aparece na leitura", () => {
   it("espaço entre palavras formatadas conta", () => {
     expect(fitsVisual("*a* _b_", "*a* *b*", env)).toBe(true);
     expect(fitsVisual("*a* _b_", "*a*_b_", env)).toBe(false);
+  });
+
+  it("barra antes de `|` em código de célula: o editor lê errado, então não cabe", () => {
+    expect(fits(String.raw`| A |
+|---|
+| ` + "`x" + String.raw`\\|y` + "` |\n")).toBe(false);
+  });
+
+  it("espaço entre palavras de um item de lista conta", () => {
+    expect(fitsVisual("- **a** *b*", "- **a***b*", env)).toBe(false);
+    expect(fitsVisual("- **a** *b*\n\n- c", "- **a** *b*\n- c", env)).toBe(true);
   });
 
   it("colchete escapado é texto comum, e não nota nem definição", () => {

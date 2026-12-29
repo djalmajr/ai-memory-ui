@@ -658,23 +658,23 @@ describe("scope-page-visual-limited", { session: "root" }, () => {
     }
   }
 
-  test("scope-page-visual-limited: a table opens in the Markdown tab with the warning and editing a cell keeps the table", async ({
+  test("scope-page-visual-limited: a task list opens in the Markdown tab with the warning and editing it keeps the list", async ({
     app,
     screen,
     browser,
   }) => {
-    await withPage("# Tabela\n\n| A | B |\n|---|---|\n| 1 | 2 |\n", async ({ address, stored }) => {
+    await withPage("# Tarefas\n\n- [ ] pendente\n- [x] feita\n", async ({ address, stored }) => {
       await app.open(`${address}${PATH}?mode=edit`);
       await screen.getByTestId("page-editor").waitFor();
       await expect(screen.getByRole("tab", "Markdown", { selected: true })).toBeVisible();
       await expect(
         browser.locator('[data-testid="page-editor"] [role="status"]'),
       ).toContainText("modo visual não mantém");
-      await source(browser).fill("# Tabela\n\n| A | B |\n|---|---|\n| 9 | 2 |\n");
+      await source(browser).fill("# Tarefas\n\n- [ ] pendente\n- [x] feita\n\n- [ ] nova\n");
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
-      expect(await stored()).toContain("| 9 | 2 |");
-      expect(await stored()).toContain("| A | B |");
+      expect(await stored()).toContain("- [ ] nova");
+      expect(await stored()).toContain("- [x] feita");
     });
   });
 
@@ -694,6 +694,88 @@ describe("scope-page-visual-limited", { session: "root" }, () => {
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
       expect(await stored()).toContain("[[notes/outra.md]]");
       expect(await stored()).not.toContain("\\[\\[");
+    });
+  });
+});
+
+describe("scope-page-table", { session: "root" }, () => {
+  const PATH = "notes/tabela.md";
+
+  async function withPage(
+    body: string,
+    run: (at: { address: string; stored: () => Promise<string> }) => Promise<void>,
+  ): Promise<void> {
+    const project = `e2e-wtable-${randomUUID().slice(0, 8)}`;
+    const address = `/s/${seededCredentials().workspace}/${project}/pages/`;
+    const api = await rootApi();
+    await writeTestPage(api, project, PATH, body);
+    const stored = async () => {
+      const read = `/api/v1/workspaces/${seededCredentials().workspace}/projects/${project}/pages/${PATH}`;
+      return (await api.call<{ body_markdown: string }>("GET", read)).body_markdown;
+    };
+    try {
+      await run({ address, stored });
+    } finally {
+      await purgeTestProject(api, project);
+    }
+  }
+
+  test("scope-page-table: creating a table by the button, typing with Tab, and saving writes the table in the engine", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage("# Tabela nova\n", async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      await screen.getByRole("button", "Tabela").tap();
+      const table = browser.locator('[data-testid="markdown-editor"] table');
+      await table.waitFor();
+      await expect(table.getByRole("row")).toHaveCount(3);
+      await expect(table.getByRole("columnheader")).toHaveCount(3);
+      // O cursor nasce na primeira célula: digita e anda com Tab.
+      await browser.keyboard.type("Nome");
+      await browser.keyboard.press("Tab");
+      await browser.keyboard.type("Cidade");
+      await browser.keyboard.press("Tab");
+      await browser.keyboard.type("Lisboa");
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      const body = await stored();
+      expect(body).toContain("Nome");
+      expect(body).toContain("Cidade");
+      expect(body).toContain("Lisboa");
+      expect(body).toMatch(/^\|.*\|.*\|$/m);
+    });
+  });
+
+  test("scope-page-table: opening a page with a table, editing a cell and adding a column by the handle saves the table", async ({
+    app,
+    screen,
+    browser,
+  }) => {
+    await withPage("# Tabela\n\n| A | B |\n|---|---|\n| 1 | 2 |\n", async ({ address, stored }) => {
+      await app.open(`${address}${PATH}?mode=edit`);
+      await screen.getByTestId("page-editor").waitFor();
+      await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
+      await expect(browser.locator('[data-testid="page-editor"] [role="status"]')).toHaveCount(0);
+      // O cursor na tabela faz as alças aparecerem; editar a célula de
+      // cabeçalho e acrescentar uma coluna pelo `+` da borda direita.
+      await screen.getByRole("columnheader", "A").tap();
+      await browser.keyboard.press("End");
+      await browser.keyboard.type(" Novo");
+      await expect(screen.getByRole("button", "Adicionar coluna")).toBeVisible();
+      await screen.getByRole("button", "Adicionar coluna").tap();
+      await expect(
+        browser.locator('[data-testid="markdown-editor"] table').getByRole("columnheader"),
+      ).toHaveCount(3);
+      await screen.getByRole("button", "Salvar").tap();
+      await expect(screen.getByRole("button", "Ações")).toBeVisible();
+      const body = await stored();
+      expect(body).toContain("Novo");
+      const headerLine = body.split("\n").find((line) => line.includes("Novo"))!;
+      expect(headerLine.split("|").length).toBeGreaterThanOrEqual(5);
     });
   });
 });

@@ -78,7 +78,7 @@ function replaceRaw(host: HTMLElement, text: string): void {
 }
 
 const FITTING = "# Título\n\nTexto com [[a]] e [[b/c.md|rótulo]].\n";
-const TABLE = "# List\n\n- one\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+const IMAGE = "# Foto\n\n![alt](imagem.png)\n";
 
 describe("MarkdownEditor: página que cabe abre no Visual", () => {
   it("opens in Visual, without warning, editable, and onLoaded keeps [[links]]", async () => {
@@ -106,7 +106,7 @@ describe("MarkdownEditor: página que cabe abre no Visual", () => {
 
 describe("MarkdownEditor: página que não cabe abre no Markdown", () => {
   it("opens in Markdown with the warning, read-only Visual, disabled format buttons", async () => {
-    const mounted = mount(TABLE);
+    const mounted = mount(IMAGE);
     await ready(mounted);
     expect(tab(mounted.host, "Markdown").getAttribute("aria-selected")).toBe("true");
     expect(statuses(mounted.host)).toHaveLength(1);
@@ -129,12 +129,12 @@ describe("MarkdownEditor: página que não cabe abre no Markdown", () => {
     expect(visual(mounted.host).getAttribute("contenteditable")).toBe("false");
   });
 
-  it("entering Visual right after pasting a table in the source locks the visual panel", async () => {
+  it("entering Visual right after pasting an image in the source locks the visual panel", async () => {
     const mounted = mount(FITTING);
     await ready(mounted);
     tab(mounted.host, "Markdown").click();
     await tick();
-    replaceRaw(mounted.host, TABLE);
+    replaceRaw(mounted.host, IMAGE);
     await tick();
     tab(mounted.host, "Visual").click();
     await tick();
@@ -149,8 +149,8 @@ describe("MarkdownEditor: página que não cabe abre no Markdown", () => {
     expect(mounted.onChange.mock.calls).toHaveLength(writes);
   });
 
-  it("removing the table in Markdown restores visual editing", async () => {
-    const mounted = mount(TABLE);
+  it("removing the image in Markdown restores visual editing", async () => {
+    const mounted = mount(IMAGE);
     await ready(mounted);
     expect(tab(mounted.host, "Markdown").getAttribute("aria-selected")).toBe("true");
     replaceRaw(mounted.host, "# List\n\n- one\n");
@@ -170,7 +170,7 @@ describe("MarkdownEditor: no Dividido o encaixe recalcula após 300 ms", () => {
     tab(mounted.host, "Split").click();
     await tick();
     expect(visual(mounted.host).getAttribute("contenteditable")).toBe("true");
-    replaceRaw(mounted.host, TABLE);
+    replaceRaw(mounted.host, IMAGE);
     await tick();
     expect(visual(mounted.host).getAttribute("contenteditable")).toBe("false");
     await new Promise((resolve) => setTimeout(resolve, 400));
@@ -195,7 +195,7 @@ describe("MarkdownEditor: o desfazer do Visual não apaga o que veio da fonte", 
   const NEW = "# List\n\n- one\n\nTexto novo com [[a]].\n";
 
   it.each([
-    ["the page had a table", TABLE],
+    ["the page had an image", IMAGE],
     ["the page always fitted", FITTING],
   ])("%s: undo in Visual keeps the text written in Markdown", async (_name, initial) => {
     const mounted = mount(initial);
@@ -241,7 +241,7 @@ describe("MarkdownEditor: cálculo pendente no Dividido", () => {
     tab(mounted.host, "Split").click();
     await tick();
     expect(format(mounted.host, "Heading").disabled).toBe(false);
-    replaceRaw(mounted.host, TABLE);
+    replaceRaw(mounted.host, IMAGE);
     await tick();
     expect(format(mounted.host, "Heading").disabled).toBe(true);
     tab(mounted.host, "Markdown").click();

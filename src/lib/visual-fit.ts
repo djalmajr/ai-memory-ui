@@ -55,8 +55,10 @@ export function restoreWikilinks(markdown: string): string {
 }
 
 function unescape(text: string): string {
+  // Dentro do link, `\|` fica: ele separa o caminho do rótulo, e a barra
+  // pertence à sintaxe que o leitor e o motor entendem.
   return text
-    .replace(/\\([!-/:-@[-`{-~])/g, "$1")
+    .replace(/\\([!-/:-@[-`{-~])/g, (whole, char: string) => (char === "|" ? whole : char))
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
@@ -68,6 +70,14 @@ const BLOCK = /^(?:BLOCKQUOTE|BODY|DIV|H[1-6]|HR|LI|OL|P|PRE|TABLE|UL)$/;
  * texto corrido qualquer sequência vale um espaço. Em código ele conta. */
 function canonicalHtml(markdown: string, env: VisualFitEnv): string {
   const { body } = new DOMParser().parseFromString(renderMarkdown(markdown, env), "text/html");
+  // Lista com e sem linha em branco entre os itens valem o mesmo: o parágrafo
+  // que abre o item equivale ao texto solto. Um segundo parágrafo conta.
+  for (const first of body.querySelectorAll("li > p:first-child")) {
+    for (const beside of [first.previousSibling, first.nextSibling]) {
+      if (beside?.nodeType === Node.TEXT_NODE && !beside.textContent!.trim()) beside.remove();
+    }
+    if (!first.previousSibling) first.replaceWith(...first.childNodes);
+  }
   const texts = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   const drop: Node[] = [];
   for (let node = texts.nextNode(); node; node = texts.nextNode()) {

@@ -30,7 +30,9 @@ import { applyServerIdentity } from "~/lib/auth";
 const PAGE = "notes/old.md";
 const EDIT = `/s/default/beta/pages/${PAGE}?mode=edit`;
 const LIST = "notes/list.md";
-const LIST_BODY = "# List\n\n* one\n* two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+const LIST_BODY = "# List\n\n* one\n* two\n\n![alt](imagem.png)\n";
+const TABLE_END = "notes/table-end.md";
+const TABLE_END_BODY = "# Fim\n\nTexto.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
 const NUM = "notes/num.md";
 const NUM_BODY = "# Num\n\n1. one\n2. two\n";
 interface Stored {
@@ -80,6 +82,7 @@ beforeEach(() => {
   put("default/beta", PAGE, "# Old");
   put("default/beta", LIST, LIST_BODY);
   put("default/beta", NUM, NUM_BODY);
+  put("default/beta", TABLE_END, TABLE_END_BODY);
   sent = [];
   net.route = async (url, init) => {
     const { pathname } = new URL(url, "http://localhost");
@@ -286,7 +289,7 @@ describe("leaving with unsaved text asks first", () => {
 
   it("a page whose markdown the editor normalizes leaves without asking, also across the view tabs", async () => {
     await edit(`/s/default/beta/pages/${LIST}?mode=edit`);
-    // A tabela não cabe no visual: abre na aba Markdown, com o aviso, e o
+    // A imagem não cabe no visual: abre na aba Markdown, com o aviso, e o
     // painel visual fica só para leitura nas três abas.
     expect(editor()!.querySelector<HTMLButtonElement>('button[aria-label="Markdown"]')?.getAttribute("aria-selected")).toBe("true");
     expect(editor()!.querySelector('[role="status"]')?.textContent).toContain("does not keep");
@@ -302,10 +305,20 @@ describe("leaving with unsaved text asks first", () => {
     expect(editor()).toBeNull();
   });
 
-  it("changing only a table column alignment in the Markdown tab asks", async () => {
+  it("opening a page that ends in a table and leaving does not ask", async () => {
+    await edit(`/s/default/beta/pages/${TABLE_END}?mode=edit`);
+    await settle();
+    expect(editor()).not.toBeNull();
+    icon("Cancel").click();
+    await settle();
+    expect(dialogs()).toHaveLength(0);
+    expect(editor()).toBeNull();
+  });
+
+  it("changing only an image in the Markdown tab asks", async () => {
     await editRaw(`/s/default/beta/pages/${LIST}?mode=edit`);
-    // Só o alinhamento da tabela muda: nem o literal nem o normalizado do editor batem.
-    replaceRaw(LIST_BODY.replace("|---|---|", "|:---|---|"));
+    // Só o texto alternativo da imagem muda: nem o literal nem o normalizado do editor batem.
+    replaceRaw(LIST_BODY.replace("![alt]", "![novo]"));
     await settle();
     icon("Cancel").click();
     await settle();
@@ -315,7 +328,7 @@ describe("leaving with unsaved text asks first", () => {
     expect(editor()).not.toBeNull();
   });
 
-  it("removing the table in the Markdown tab asks, although the visual editor drops tables too", async () => {
+  it("removing the image in the Markdown tab asks, although the visual editor drops images too", async () => {
     await editRaw(`/s/default/beta/pages/${LIST}?mode=edit`);
     // O mesmo texto que o editor visual devolve ao carregar a página.
     replaceRaw("# List\n\n- one\n- two");
@@ -372,8 +385,7 @@ describe("leaving with unsaved text asks first", () => {
   });
 
   it("changing and undoing in the visual mode of a page with a list leaves without asking", async () => {
-    // A página da tabela abre na aba Markdown com o visual só para leitura:
-    // o desfazer no visual é provado numa página que cabe nele, sem tabela.
+    // O desfazer no visual é provado numa página que cabe nele.
     await edit(`/s/default/beta/pages/${NUM}?mode=edit`);
     const visual = editor()!.querySelector<HTMLElement>('[data-testid="markdown-editor"] [contenteditable="true"]')!;
     editor()!.querySelector<HTMLButtonElement>('button[aria-label="Heading"]')!.click();

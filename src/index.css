@@ -153,6 +153,19 @@
   .prose table {
     @apply w-max min-w-full text-sm;
   }
+  /* No editor, a tabela mostra a grade e rola dentro dela mesma. */
+  .ProseMirror .tableWrapper {
+    @apply overflow-x-auto;
+  }
+  .ProseMirror :is(th, td) {
+    @apply border border-border px-2! py-1! align-top;
+  }
+  .ProseMirror :is(th, td) > p {
+    @apply m-0!;
+  }
+  .ProseMirror .selectedCell {
+    @apply bg-muted;
+  }
 
   .hljs-comment,
   .hljs-quote {

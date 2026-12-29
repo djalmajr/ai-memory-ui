@@ -12,10 +12,12 @@ import { Show, createEffect, createSignal, onSettled, untrack } from "solid-js";
 
 import { Button } from "~/components/ui/button";
 import { Bold, Code, Columns2, Eye, FileCode, Heading, Italic, List } from "~/components/icons";
+import { TableHandles, TableToolbarButton } from "~/components/editor-table-controls";
 import { ScrollArea } from "~/components/scroll-area";
 import { Tooltip } from "~/components/tooltip";
 import { t } from "~/lib/i18n";
 import { cn } from "~/lib/utils";
+import { tableExtensions } from "~/lib/editor-table";
 import { fitsVisual, restoreWikilinks } from "~/lib/visual-fit";
 import * as m from "~/paraglide/messages";
 
@@ -74,6 +76,7 @@ export function MarkdownEditor(props: {
   workspace?: string;
 }) {
   let host: HTMLDivElement | undefined;
+  let wrap: HTMLDivElement | undefined;
   let rawHost: HTMLDivElement | undefined;
   let rawViewport: HTMLElement | undefined;
   let source: EditorView | undefined;
@@ -131,7 +134,7 @@ export function MarkdownEditor(props: {
         },
       },
       element,
-      extensions: [StarterKit, Markdown],
+      extensions: [StarterKit, Markdown, ...tableExtensions],
       onTransaction: () => setRev((value) => value + 1),
       onUpdate: ({ editor: current, transaction }) => {
         // `setEditable` também dispara `onUpdate`, sem mudar o documento: sem
@@ -294,6 +297,11 @@ export function MarkdownEditor(props: {
           label={t(() => m.page_edit_code())}
           onClick={() => run((current) => current.chain().focus().toggleCodeBlock().run())}
         />
+        <TableToolbarButton
+          disabled={() => view() === "raw" || !visualEditable()}
+          editor={editor}
+          rev={rev}
+        />
         <ViewSwitch value={view()} onChange={selectView} />
         <Show when={props.actions}>
           <div class="flex shrink-0 items-center gap-0.5">{props.actions}</div>
@@ -327,7 +335,20 @@ export function MarkdownEditor(props: {
           class={cn("min-h-0 min-w-0 flex-1", view() === "raw" && "hidden")}
           tabIndex={-1}
         >
-          <div ref={host} data-testid="markdown-editor" />
+          <div
+            ref={(el) => {
+              wrap = el ?? undefined;
+            }}
+            class="relative min-h-full"
+          >
+            <div ref={host} data-testid="markdown-editor" />
+            <TableHandles
+              editor={editor}
+              rev={rev}
+              visible={() => view() !== "raw" && visualEditable()}
+              wrap={() => wrap}
+            />
+          </div>
         </ScrollArea>
       </div>
     </div>
