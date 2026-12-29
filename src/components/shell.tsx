@@ -332,7 +332,7 @@ function NavRow(props: { collapsed?: boolean; item: NavItem; onNavigate?: () => 
       </Show>
       <Show when={!props.collapsed && props.item.badge?.()}>
         {(count) => (
-          <SidebarMenuBadge class="right-2 rounded bg-muted px-1.5 text-muted-foreground">
+          <SidebarMenuBadge class="right-2 rounded bg-muted px-1.5 text-on-muted">
             {count()}
           </SidebarMenuBadge>
         )}

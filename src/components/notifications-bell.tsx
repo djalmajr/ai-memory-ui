@@ -32,7 +32,7 @@ import * as m from "~/paraglide/messages";
 
 export const TONES: Record<NoticeSeverity, string> = {
   error: "bg-destructive/10 text-destructive",
-  suggestion: "bg-muted text-muted-foreground",
+  suggestion: "bg-muted text-on-muted",
   // No tema claro, `warning-foreground` fica abaixo de 3:1 sobre o quadro.
   warning: "bg-warning text-primary dark:text-warning-foreground",
 };
