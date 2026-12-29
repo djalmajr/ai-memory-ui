@@ -111,6 +111,10 @@ describe("visual-fit: o que não aparece na leitura", () => {
     expect(fitsVisual("*a* _b_", "*a*_b_", env)).toBe(false);
   });
 
+  it("célula com espaços seguidos em código cabe", () => {
+    expect(fits("| A |\n|---|\n| `a  b` |\n")).toBe(true);
+  });
+
   it("barra antes de `|` em código de célula: o editor lê errado, então não cabe", () => {
     expect(fits(String.raw`| A |
 |---|

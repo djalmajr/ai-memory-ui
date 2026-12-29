@@ -273,6 +273,14 @@ describe("editor-table: o que muda de lugar ou se perde sem querer", () => {
       expect(tableJson(editor).content.map((row) => row.content[1]!.attrs.align)).toEqual(["right", "right", "right"]);
     }));
 
+  it("espaços dentro de código contam", () =>
+    withEditor("| A |\n|---|\n| `a  b` |\n", (editor) => {
+      expect(written(editor)).toContain("| `a  b` |");
+      placeInCell(editor, 1);
+      editor.commands.insertContent({ marks: [{ type: "code" }], text: "c\td", type: "text" });
+      expect(written(editor)).toContain("c\td");
+    }));
+
   it("barra antes de `|` em código não se perde ao gravar", () =>
     withEditor("| A |\n|---|\n| b |\n", (editor) => {
       placeInCell(editor, 1);

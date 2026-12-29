@@ -16,10 +16,6 @@ export function escapeCellPipes(text: string): string {
   return text.replaceAll("|", "\\|");
 }
 
-function collapseWhitespace(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
-}
-
 /** Igual ao gravador do pacote, mas com o `|` de cada célula escapado antes de
  * as linhas serem montadas: o pacote grava `a | b` e o leitor volta com duas
  * células. Aqui o escape acontece por célula, antes de as delimitadoras
@@ -48,7 +44,7 @@ function renderTableMarkdown(
       cells.push({
         align: align === "left" || align === "center" || align === "right" ? align : null,
         isHeader: cellNode.type === "tableHeader",
-        text: collapseWhitespace(raw),
+        text: raw.trim(),
       });
     }
     rows.push(cells);

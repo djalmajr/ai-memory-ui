@@ -1,4 +1,5 @@
 import type { Editor } from "@tiptap/core";
+import { EditorView } from "@codemirror/view";
 import { TextSelection } from "@tiptap/pm/state";
 import { render } from "@solidjs/web";
 import { flush } from "solid-js";
@@ -211,6 +212,38 @@ describe("editor-table-controls: alças", () => {
     button(mounted.host, "Add column").click();
     await tick();
     expect(visual(mounted.host).querySelectorAll("table th")).toHaveLength(4);
+  });
+
+  it("com o cursor na tabela, somem enquanto o visual está travado e voltam depois", async () => {
+    const TABLE = "| A | B |\n|---|---|\n| 1 | 2 |\n";
+    const mounted = mount(TABLE);
+    await ready(mounted);
+    button(mounted.host, "Split").click();
+    await tick();
+    const handles = () => ["Column", "Row", "Add column", "Add row"].map((label) => hasButton(mounted.host, label));
+    const write = async (text: string) => {
+      const cm = EditorView.findFromDOM(
+        mounted.host.querySelector<HTMLElement>('[data-testid="markdown-source"] .cm-content')!,
+      )!;
+      cm.dispatch({ changes: { from: 0, insert: text, to: cm.state.doc.length } });
+      await tick();
+      placeInCell(editorOf(mounted.host), 0);
+      await tick();
+    };
+    const settled = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      await tick();
+    };
+    placeInCell(editorOf(mounted.host), 0);
+    await tick();
+    expect(handles()).toEqual([true, true, true, true]);
+    await write(`${TABLE}\n![alt](imagem.png)\n`);
+    expect(handles(), "cálculo pendente").toEqual([false, false, false, false]);
+    await settled();
+    expect(handles(), "não cabe").toEqual([false, false, false, false]);
+    await write(TABLE);
+    await settled();
+    expect(handles(), "cabe de novo").toEqual([true, true, true, true]);
   });
 
   it("as alças somem na aba Markdown e no visual travado", async () => {
