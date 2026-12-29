@@ -36,6 +36,8 @@ import { cn } from "~/lib/utils";
 import * as m from "~/paraglide/messages";
 
 const HANDLE_GAP = 28;
+/** Altura do botão (`size-6`). */
+const HANDLE_SIZE = 24;
 
 interface BlockInfo {
   first: boolean;
@@ -122,12 +124,17 @@ export function EditorBlockHandle(props: {
       return;
     }
     const wrapRect = wrapEl.getBoundingClientRect();
-    const rect = domNode.getBoundingClientRect();
+    // Na tabela, o nó é o contêiner, que tem margem: vale a própria tabela.
+    const box = domNode.querySelector(":scope > table") ?? domNode;
+    const rect = box.getBoundingClientRect();
+    // No meio da primeira linha: a da tabela é a linha inteira, com o respiro.
+    const row = box.querySelector("tr")?.getBoundingClientRect().height;
+    const line = row || parseFloat(getComputedStyle(box.querySelector("p") ?? box).lineHeight) || HANDLE_SIZE;
     setInfo({ first: index === 0, index, last: index === blocks.length - 1 });
     setPosition({
       index,
       left: Math.max(4, rect.left - wrapRect.left - HANDLE_GAP),
-      top: rect.top - wrapRect.top + 4,
+      top: rect.top - wrapRect.top + (line - HANDLE_SIZE) / 2,
     });
   };
 

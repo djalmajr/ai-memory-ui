@@ -134,6 +134,7 @@ describe("editor-block-handle: aparece e some", () => {
     const mounted = mount("Antes\n\nMeio\n\nDepois");
     await ready(mounted);
     mockRects(mounted.host);
+    document.body.insertAdjacentHTML("beforeend", "<style>p { line-height: 20px }</style>");
     expect(handle(mounted.host)).toBeNull();
     focusText(mounted.host, "Meio");
     await tick();
@@ -142,7 +143,8 @@ describe("editor-block-handle: aparece e some", () => {
     expect(el!.getAttribute("data-block-index")).toBe("1");
     expect(el!.getAttribute("aria-label")).toBe("Move block");
     expect(el!.parentElement!.style.left).toBe("12px");
-    expect(el!.parentElement!.style.top).toBe("44px");
+    // Bloco em 40, linha de 20: o botão de 24 fica no meio dela.
+    expect(el!.parentElement!.style.top).toBe("38px");
   });
 
   it("segue o ponteiro: mousemove mostra o bloco sob ele e sair esconde", async () => {
