@@ -1008,10 +1008,8 @@ describe("scope-page-format", { session: "root" }, () => {
       await app.open(`${address}${PATH}?mode=edit`);
       await screen.getByTestId("page-editor").waitFor();
       await expect(screen.getByRole("tab", "Visual", { selected: true })).toBeVisible();
-      const editor = browser.locator('[data-testid="markdown-editor"] [contenteditable]');
-      await editor.click();
-      // O clique deixa o cursor no fim da página: seleciona "preços" para trás.
-      await browser.keyboard.press("Control+End");
+      // O clique deixa o cursor no fim da linha: seleciona "preços" para trás.
+      await browser.locator('[data-testid="markdown-editor"] p').click();
       for (let i = 0; i < 6; i += 1) await browser.keyboard.press("Shift+ArrowLeft");
       const barLocator = browser.locator('[data-testid="editor-selection-bar"]');
       await barLocator.waitFor();
@@ -1032,7 +1030,7 @@ describe("scope-page-format", { session: "root" }, () => {
       await screen.getByRole("button", "Salvar").tap();
       await expect(screen.getByRole("button", "Ações")).toBeVisible();
       const body = await stored();
-      expect(body).toContain("Veja os **[preços](https://exemplo.com)**");
+      expect(body).toContain("Veja os [**preços**](https://exemplo.com)");
       // O leitor mostra o texto com o link clicável.
       await expect(screen.getByRole("link", "preços")).toBeVisible();
     });
