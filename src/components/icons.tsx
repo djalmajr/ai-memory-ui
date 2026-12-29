@@ -941,6 +941,48 @@ export function ZoomIn(props: IconProps) {
   );
 }
 
+export function Table(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <rect width="18" height="18" x="3" y="3" rx="2" />
+      <path d="M3 9h18" />
+      <path d="M3 15h18" />
+      <path d="M9 3v18" />
+      <path d="M15 3v18" />
+    </IconBase>
+  );
+}
+
+export function AlignLeft(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M3 6h18" />
+      <path d="M3 12h9" />
+      <path d="M3 18h13" />
+    </IconBase>
+  );
+}
+
+export function AlignCenter(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M6 6h12" />
+      <path d="M4 12h16" />
+      <path d="M8 18h8" />
+    </IconBase>
+  );
+}
+
+export function AlignRight(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <path d="M21 6H3" />
+      <path d="M21 12h-9" />
+      <path d="M21 18H7" />
+    </IconBase>
+  );
+}
+
 export function ZoomOut(props: IconProps) {
   return (
     <IconBase {...props}>
