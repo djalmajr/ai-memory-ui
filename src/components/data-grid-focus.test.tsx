@@ -209,6 +209,23 @@ describe("DataGrid: foco acompanha a linha", () => {
   });
 });
 
+describe("DataGrid: duas tabelas na mesma tela", () => {
+  it("quem foi para a outra tabela e saiu não volta para a primeira", async () => {
+    const first = mountGrid([a, b, c]);
+    const second = mountGrid([a, b, c]);
+    await tick();
+    first.rowByName("beta")!.focus();
+    const other = second.rowByName("beta")!;
+    other.focus();
+    expect(document.activeElement).toBe(other);
+    other.blur();
+    expect(document.activeElement).toBe(document.body);
+    first.setItems([fresh, a, b, c]);
+    await tick();
+    expect(document.activeElement, "the first table does not take the focus back").toBe(document.body);
+  });
+});
+
 describe("DataGrid: foco com a consulta real", () => {
   // Critério 2: sem sinais — a consulta de sessões refaz com uma nova no
   // topo e o foco (e o Enter) continuam na mesma sessão.
