@@ -550,8 +550,9 @@ export function DataGrid<T>(props: {
     }
   };
   const releaseRowFocus = (event: FocusEvent) => {
-    const related = event.relatedTarget as Node | null;
-    if (!related || !(related as HTMLElement).closest?.("tbody tr")) {
+    const related = event.relatedTarget as HTMLElement | null;
+    // Uma linha de outra tabela da mesma tela também é "outro lugar".
+    if (!related || !root?.contains(related) || !related.closest?.("tbody tr")) {
       focusedRowElement = null;
     }
   };
