@@ -120,43 +120,25 @@ export function wikilinkExtension(env: MentionEnv) {
     atom: true,
     selectable: true,
     draggable: false,
+    // Só o texto do link: o endereço e o rótulo saem dele, e nada que venha em
+    // HTML colado os troca.
     addAttributes() {
-      return {
-        raw: { default: "" },
-        label: { default: "" },
-        href: { default: "" },
-        workspace: { default: null },
-        project: { default: null },
-        path: { default: null },
-      };
+      return { raw: { default: "", parseHTML: (element: HTMLElement) => element.dataset.raw } };
     },
     parseHTML() {
       return [
         {
           tag: "a.wikilink",
-          // Colado de outro lugar: vale o texto do link, nunca o endereço que
-          // veio no HTML.
-          getAttrs: (element) => wikilinkAttrsFor((element as HTMLElement).dataset.raw ?? "", env) ?? false,
+          getAttrs: (element) => wikilinkAttrsFor(element.dataset.raw ?? "", env) !== null && null,
         },
       ];
     },
     renderHTML({ node }) {
-      return [
-        "a",
-        {
-          class: "wikilink",
-          "data-path": node.attrs.path,
-          "data-proj": node.attrs.project,
-          "data-raw": node.attrs.raw,
-          "data-ws": node.attrs.workspace,
-          href: node.attrs.href,
-          title: node.attrs.path,
-        },
-        node.attrs.label,
-      ];
+      const link = wikilinkAttrsFor(node.attrs.raw, env);
+      return ["a", { class: "wikilink", "data-raw": node.attrs.raw, href: link?.href, title: link?.path }, link?.label ?? node.attrs.raw];
     },
     renderText({ node }) {
-      return node.attrs.label;
+      return wikilinkAttrsFor(node.attrs.raw, env)?.label ?? node.attrs.raw;
     },
     addProseMirrorPlugins() {
       return [
@@ -172,7 +154,7 @@ export function wikilinkExtension(env: MentionEnv) {
                 if (!attrs) continue;
                 const from = tr.mapping.map(pos + found.index);
                 const to = tr.mapping.map(pos + found.index + found[0].length);
-                tr.replaceWith(from, to, state.schema.nodes.wikilink!.create(attrs, null, node.marks));
+                tr.replaceWith(from, to, state.schema.nodes.wikilink!.create({ raw: attrs.raw }, null, node.marks));
               }
               return false;
             });
@@ -182,24 +164,21 @@ export function wikilinkExtension(env: MentionEnv) {
       ];
     },
     addNodeView() {
-      return ({ node, getPos, editor, HTMLAttributes }) => {
+      return ({ node, getPos, editor }) => {
+        const link = wikilinkAttrsFor(node.attrs.raw, env);
         const element = document.createElement("a");
         element.className = "wikilink";
-        element.setAttribute("href", node.attrs.href);
-        element.setAttribute("title", node.attrs.path ?? "");
-        element.dataset.ws = node.attrs.workspace ?? "";
-        element.dataset.proj = node.attrs.project ?? "";
-        element.dataset.path = node.attrs.path ?? "";
         element.dataset.raw = node.attrs.raw;
-        element.textContent = node.attrs.label;
-        for (const [name, value] of Object.entries(HTMLAttributes)) {
-          if (value !== undefined && value !== null && value !== false) element.setAttribute(name, String(value));
+        element.textContent = link?.label ?? node.attrs.raw;
+        if (link) {
+          element.href = link.href;
+          element.title = link.path;
         }
         element.addEventListener("click", (event) => {
           event.preventDefault();
           event.stopPropagation();
           if (event.metaKey || event.ctrlKey) {
-            window.open(node.attrs.href, "_blank", "noopener");
+            if (link) window.open(link.href, "_blank", "noopener");
             return;
           }
           const pos = getPos();
@@ -207,15 +186,7 @@ export function wikilinkExtension(env: MentionEnv) {
           editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
           editor.view.focus();
         });
-        return {
-          dom: element,
-          stopEvent: () => true,
-          update(updated: ProseNode) {
-            if (updated.type.name !== "wikilink" || updated.attrs.raw !== node.attrs.raw) return false;
-            element.textContent = updated.attrs.label;
-            return true;
-          },
-        };
+        return { dom: element, stopEvent: () => true };
       };
     },
     addKeyboardShortcuts() {
@@ -311,7 +282,7 @@ export function insertWikilinkPick(editor: Editor, range: TextRange, attrs: Wiki
   if (from === null || to === null || !nodeType) return;
   programmatic.add(editor);
   try {
-    const tr = editor.state.tr.replaceWith(from, to, nodeType.create(attrs, null, editor.state.doc.resolve(from).marks()));
+    const tr = editor.state.tr.replaceWith(from, to, nodeType.create({ raw: attrs.raw }, null, editor.state.doc.resolve(from).marks()));
     tr.insertText(" ", from + 1);
     tr.setSelection(TextSelection.create(tr.doc, from + 2));
     editor.view.dispatch(tr);
