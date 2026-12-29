@@ -348,6 +348,8 @@ describe("editor-block-handle: arrastar pelo caminho real do ProseMirror", () =>
     handle(mounted.host)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     handle(mounted.host)!.dispatchEvent(dragEvent("dragstart", { effectAllowed: "", setData: () => {} }));
     const wrap = visual(mounted.host).closest(".relative")!;
+    // A linha do editor só some enquanto a alça arrasta.
+    expect(mounted.host.querySelector(".handle-dragging")).not.toBeNull();
     wrap.dispatchEvent(dragEvent("dragover", undefined, 55));
     await tick();
     const line = mounted.host.querySelector<HTMLElement>('[data-testid="editor-block-drop-line"]');
@@ -357,6 +359,7 @@ describe("editor-block-handle: arrastar pelo caminho real do ProseMirror", () =>
     visual(mounted.host).dispatchEvent(dragEvent("drop", { getData: () => "" }, 55));
     await tick();
     expect(mounted.host.querySelector('[data-testid="editor-block-drop-line"]')).toBeNull();
+    expect(mounted.host.querySelector(".handle-dragging")).toBeNull();
   });
 
   it("depois de soltar, o editor tem foco, a seleção volta ao texto e nada fica arrastável", async () => {

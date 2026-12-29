@@ -386,6 +386,46 @@ describe("editor-move: listas vizinhas criadas se juntam", () => {
     }
   });
 
+  it("tirar uma lista do meio de duas junta as duas e leva ela inteira ao destino", () => {
+    const made = makeEditor("- a\n\n1. x\n\n- b\n\nP\n\n- c");
+    try {
+      expect(moveTopLevelToBoundary(made.editor, 1, 4)).toMatchObject({ toPosition: 3, total: 4 });
+      expect(written(made.editor)).toBe("- a\n- b\n\nP\n\n1. x\n\n- c");
+      made.editor.commands.undo();
+      expect(written(made.editor)).toBe("- a\n\n1. x\n\n- b\n\nP\n\n- c");
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("um movimento que cria duas vizinhanças junta as duas", () => {
+    const made = makeEditor("- a\n\nQ\n\n- b\n\nP\n\nR\n\n- c");
+    try {
+      // Q sai: a e x (inserida no lugar) já eram vizinhas; levar x para antes de c cria a+b e x+c.
+      const { doc, tr } = made.editor.state;
+      const { bulletList, listItem, paragraph } = made.editor.state.schema.nodes;
+      const x = bulletList!.create(null, [listItem!.create(null, [paragraph!.create(null, made.editor.state.schema.text("x"))])]);
+      const start = doc.child(0).nodeSize;
+      made.editor.view.dispatch(tr.replaceWith(start, start + doc.child(1).nodeSize, x));
+      expect(moveTopLevelToBoundary(made.editor, 1, 5)).toMatchObject({ toPosition: 4, total: 4 });
+      expect(written(made.editor)).toBe("- a\n- b\n\nP\n\nR\n\n- x\n- c");
+    } finally {
+      destroy(made);
+    }
+  });
+
+  it("duas listas que já eram vizinhas trocam de lugar sem se juntar", () => {
+    const made = makeEditor("- a\n\nP\n\n- b");
+    try {
+      const { doc, tr } = made.editor.state;
+      made.editor.view.dispatch(tr.delete(doc.child(0).nodeSize, doc.child(0).nodeSize + doc.child(1).nodeSize));
+      expect(moveTopLevelBlockByIndex(made.editor, 1, "up")).toMatchObject({ toPosition: 1, total: 2 });
+      expect(topLevelBlocks(made.editor.state.doc).map(({ node }) => node.textContent)).toEqual(["b", "a"]);
+    } finally {
+      destroy(made);
+    }
+  });
+
   it("listas numeradas vizinhas também se juntam", () => {
     const source = "1. um\n2. dois\n\nMeio\n\n1. três\n2. quatro";
     const made = makeEditor(source);
